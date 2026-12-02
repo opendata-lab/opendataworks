@@ -1,0 +1,61 @@
+name: odw-pc-seatunnel
+
+networks:
+  odw-doris_doris:
+    external: true
+
+services:
+  pc-mysql:
+    image: mysql:8.0
+    container_name: odw-pc-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: PcMysqlRoot7a1
+    ports:
+      - "127.0.0.1:33316:3306"
+    volumes:
+      - ./init-mysql.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pPcMysqlRoot7a1"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  pc-pg:
+    image: postgres:16
+    container_name: odw-pc-pg
+    environment:
+      POSTGRES_DB: odw_pc_pgdb
+      POSTGRES_USER: odw_pc_pgadmin
+      POSTGRES_PASSWORD: PcPgRoot8b2
+    ports:
+      - "127.0.0.1:55443:5432"
+    volumes:
+      - ./init-pg.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odw_pc_pgadmin -d odw_pc_pgdb"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  pc-dolphin:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: odw-pc-dolphin
+    ports:
+      - "127.0.0.1:12355:12345"
+    environment:
+      SEATUNNEL_HOME: /opt/seatunnel
+    volumes:
+      - ./seatunnel:/opt/seatunnel
+      - ${HOME}/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
+      - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
+    networks:
+      - odw-doris_doris
+    depends_on:
+      pc-mysql:
+        condition: service_healthy
+      pc-pg:
+        condition: service_healthy
