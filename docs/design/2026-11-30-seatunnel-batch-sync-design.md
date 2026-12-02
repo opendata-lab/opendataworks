@@ -197,6 +197,7 @@ DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附�
 
 - 上线后把独立 Dinky 平台上的 4–5 个批作业，用批同步节点重建到对应工作流里，并行核对结果后停掉 Dinky。这是运维动作，不改代码。
 - 平台代码里 Dinky 残留的清理，不依赖上面的迁移，随时可以做：删除 `dinky_job_id`；`data_task.engine` 只剩 `dolphin` 一个值，是删掉整个字段还是只收窄取值，要另外决定。注意几个集成测试（`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest`）借 `engine = "dinky"` 来隐藏库里已有的任务，要换一种做法。
+- 同步节点的权限控制，首版不做（2026-12-01 用户决定）：同步账号不按提交人身份校验，后续限定只有管理员能创建、修改同步节点，以及发布、部署含同步节点的工作流。
 - 平台向 Worker 按任务动态下发密码，替代手工维护文件。
 - 自定义 HOCON 模式、多表作业。
 - 数据量增大后切换到 `deployMode = "cluster"`。

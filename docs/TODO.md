@@ -36,6 +36,7 @@
 
 
 - **平台用户与服务账号功能权限模型（RBAC）**（2026-11-03 用户决策登记）：在尚未设计平台级用户功能权限的前提下，23 个 MCP 工具（含工作流/任务查询、SQL 分析、表设计、草稿编辑及执行时重新预检的发布/上线）对已通过认证的服务账号保持可用，不再硬编码拦截为 403（数据源原生库/表/列权限与物理 DDL 映射账号校验仍严格生效）。后续需独立设计平台级功能权限体系（涵盖门户用户与服务账号对工作流、任务、建表、元数据修改等平台资源与 MCP 工具动作的细粒度授权与审计）。关联：[主收敛设计 §2.2](design/2026-11-03-backend-mcp-auth-consolidation-design.md#22-非目标与待办边界out-of-scope)、[历史验证报告](reports/2026-11-03-dataagent-widget-question-verification.md)、[设计11](design/2026-10-26-dataagent-datasource-identity-design.md#service-accounts)。
+- **工作流发布审批只有骨架（2026-12-01 核对 PR #527 评审时发现）**：现状：后端发布接口支持 `requireApproval`，另有 `POST /v1/workflows/{id}/publish/{recordId}/approve`（`WorkflowController`），但前端所有发布入口都传 `requireApproval: false`（`WorkflowDetail.vue`、`WorkflowList.vue` 共 8 处），从不进入待审批；审批接口没有角色检查，审批人取自请求体；审批通过后按当前任务表部署，而不是按发布记录里的版本（`WorkflowPublishService.performDeploy` 调 `workflowDeployService.deploy(workflow)`）。要做：决定补全（审批人角色、按版本部署、前端入口）还是删除这套骨架。与上条平台功能权限模型一并考虑。
 - **PG／Doris服务Token真实回归**（2026-11-02验证范围）：本轮服务账号Bearer到MCP与原生库的完整验收使用MySQL；PG此前原生角色／问数已验收，但新SERVICE身份与Token链路未在本轮重新建立真实PG环境，Doris仍无实例。需在对应环境复跑服务账号查询、视图、撤销和只读拒绝（2026-11-09 起 MCP 不再做人交集）；当前不将SQL契约及MySQL结果记作这些引擎的真实验收。[报告](reports/2026-11-02-service-accounts-verification.md)。
 
 用户管理和源内多角色中心已实现并完成本机验收，结果移至「已完成」。当前模型以[设计第10节](design/2026-10-26-dataagent-datasource-identity-design.md#implementation-contract)为准，历史单角色／共享角色账号草案不适用。
@@ -115,6 +116,7 @@
 - **编码前的三项实测（2026-12-01）**：现状：执行层实测（[报告](reports/2026-11-30-seatunnel-batch-sync-demo.md)）里 Doris 用空密码 root、时间列用 `DATE_FORMAT` 转成了字符串，也没测 Doris Sink 的先删后写。要做：在同一 compose 环境验证 ① Doris 一侧经 `${ODW_DS_<id>_SYNC_PWD}` 传密码；② MySQL / PG 的 DATETIME / TIMESTAMP 直接写入 Doris；③ Doris Sink `data_save_mode = "CUSTOM_PROCESSING"` + `custom_sql`（决定 Duplicate Key 表能否作为同步目标）。结果写回报告和设计第 7 节。
 - **独立 Dinky 平台上的批作业迁移（2026-12-01 用户确认约 4–5 个）**：现状：Doris ↔ MySQL 批作业跑在一套独立的 Dinky 平台上，本平台从未有过 Dinky 任务。要做：批同步上线后，运维用批同步节点重建到对应工作流，并行核对结果后停掉 Dinky。运维动作，不改代码。
 - **平台代码里的 Dinky 残留（2026-12-01）**：现状：`data_task.dinky_job_id` 和 `engine` 的 `dinky` 值从 V1 起就没用过；`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest` 借 `engine = "dinky"` 隐藏库里已有任务。要做：删除 `dinky_job_id`；决定 `engine` 整列删除还是只收窄取值；改掉测试的隐藏做法。小变更，不依赖批同步。
+- **同步节点的权限控制（2026-12-01 Codex 评审 PR #527 发现，用户决定首版不做）**：现状：任务创建只要求登录（`DataTaskController` 的 `@RequireAuth`），同步节点用数据源上的专用同步账号执行，不按提交人身份校验，普通用户可借同步节点读写自己在权限中心无权访问的表；工作流全局参数 `biz_date` 由 Dolphin 按文本替换进过滤条件和删除条件，能编辑工作流的人可借此改变删除范围。要做：参照 DataWorks（数据源只由管理员维护、生产任务用数据源调度身份执行）：① 只有管理员能创建和修改同步节点；② 含同步节点的工作流只有管理员能发布和部署。两处都在服务层检查，覆盖 REST 和 MCP。同步账号按源表、目标表最小授权，凭据文件只放在专用 Worker 组。关联[设计 §8](design/2026-11-30-seatunnel-batch-sync-design.md#8-后续记入-todo)，评审记录见 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`（仓库外）。
 - **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；手写 HOCON 的自定义模式与多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
 
 ## 测试与工程卫生
