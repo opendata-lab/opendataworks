@@ -1,0 +1,43 @@
+name: odw-seatunnel-demo
+
+networks:
+  odw-doris_doris:
+    external: true
+
+services:
+  demo-mysql:
+    image: mysql:8.0
+    container_name: st-demo-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: demo_root_pwd
+    ports:
+      - "127.0.0.1:33306:3306"
+    volumes:
+      - ./init-mysql.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pdemo_root_pwd"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  demo-dolphin:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: st-demo-dolphin
+    ports:
+      - "127.0.0.1:12345:12345"
+    environment:
+      SEATUNNEL_HOME: /opt/seatunnel
+      # Demo secret env vars for testing credential injection without plaintext in rawScript
+      ODW_MYSQL_SYNC_PWD: st_sync_pwd
+      ODW_DORIS_SYNC_PWD: ""
+    volumes:
+      - ./seatunnel:/opt/seatunnel
+      - ${HOME}/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
+      - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
+    networks:
+      - odw-doris_doris
+    depends_on:
+      demo-mysql:
+        condition: service_healthy
