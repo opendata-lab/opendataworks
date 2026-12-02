@@ -155,7 +155,7 @@ public class WorkflowDefinitionAssembler {
         }
     }
 
-    public void normalizeTaskMetadata(List<Long> taskIds, String workflowTaskGroupName) {
+    public void normalizeTaskMetadata(List<Long> taskIds, String workflowTaskGroupName, Long dolphinConfigId) {
         if (CollectionUtils.isEmpty(taskIds)) {
             return;
         }
@@ -167,7 +167,7 @@ public class WorkflowDefinitionAssembler {
                 .filter(Objects::nonNull)
                 .map(DataTask::getDatasourceName)
                 .anyMatch(StringUtils::hasText)
-                        ? loadDatasourceCatalog()
+                        ? loadDatasourceCatalog(dolphinConfigId)
                         : DatasourceCatalog.empty();
         List<Long> existingDolphinTaskCodes = tasks.stream()
                 .map(DataTask::getDolphinTaskCode)
@@ -1009,10 +1009,6 @@ public class WorkflowDefinitionAssembler {
                 || StringUtils.hasText(workflow.getScheduleTimezone())
                 || workflow.getScheduleStartTime() != null
                 || workflow.getScheduleEndTime() != null;
-    }
-
-    private DatasourceCatalog loadDatasourceCatalog() {
-        return loadDatasourceCatalog(null);
     }
 
     private void resetDefinitionRuntimeBinding(ObjectNode rootObject, Long projectCode) {

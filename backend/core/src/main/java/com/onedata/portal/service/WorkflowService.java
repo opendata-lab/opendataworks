@@ -134,7 +134,8 @@ public class WorkflowService {
         workflow.setExitTaskIds(workflowDefinitionAssembler.toJson(
                 workflowDefinitionAssembler.orderTaskIds(topology.getExitTaskIds(), taskIdsInOrder)));
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
-        workflowDefinitionAssembler.normalizeTaskMetadata(taskIdsInOrder, workflow.getTaskGroupName());
+        workflowDefinitionAssembler.normalizeTaskMetadata(
+                taskIdsInOrder, workflow.getTaskGroupName(), workflow.getDolphinConfigId());
         workflow.setDefinitionJson(workflowDefinitionAssembler.resolveDefinitionJson(workflow, null, taskBindings, topology));
         if (StringUtils.hasText(operator)) {
             workflow.setUpdatedBy(operator.trim());
