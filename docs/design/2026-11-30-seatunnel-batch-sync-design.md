@@ -1,7 +1,7 @@
 # SeaTunnel 批同步（入仓 / 出仓）设计
 
-日期：2026-11-30。2026-12-01 修订三次：先按代码核对改写；再按 [Neon 评审](#附评审记录) 和用户的回答修改；最后按 Codex 评审和用户决定，把同步定义改成参照 DataWorks 的 YAML / JSON，覆盖写只按一个切片列。
-状态：设计待评审，计划未写。执行层已在本机 Docker Compose 环境实测（DolphinScheduler 3.2.2 + SeaTunnel 2.3.13 + Doris 2.0.15 ↔ MySQL 8.0 / PostgreSQL 16），见[实测报告](../reports/2026-11-30-seatunnel-batch-sync-demo.md)。
+日期：2026-11-30。2026-12-01 修订四次：先按代码核对改写；再按 [Neon 评审](#附评审记录) 和用户的回答修改；再按 Codex 评审和用户决定，把同步定义改成参照 DataWorks 的 YAML / JSON，覆盖写只按一个切片列；最后按[编码前实测](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)和[实施计划](../plans/2026-12-01-seatunnel-batch-sync-plan.md)核对代码时的发现修改。
+状态：设计已评审，编码前实测已完成，实施计划见 [plans](../plans/2026-12-01-seatunnel-batch-sync-plan.md)。执行层已在本机 Docker Compose 环境实测（DolphinScheduler 3.2.2 + SeaTunnel 2.3.13 + Doris 2.0.15 ↔ MySQL 8.0 / PostgreSQL 16），见[实测报告](../reports/2026-11-30-seatunnel-batch-sync-demo.md)。
 涉及：后端（core / api / app 迁移 / mcp-server）、前端（任务编辑、数据集成页、数据源、调度配置）、部署（Dolphin Worker 安装 SeaTunnel）。
 
 关联文档：
@@ -16,7 +16,7 @@
 
 - **数据集成只是占位**：节点类型 `DATAX` 从没在执行层验证过；它的源和目标是 **DolphinScheduler 里另外登记的数据源名**（`datasourceName` / `targetDatasourceName`），和门户 `doris_cluster` 是两套。用户确认（2026-12-01）现网没有 `DATAX` 任务。
 - **Doris → MySQL 导出跑在一套独立的 Dinky 平台上**，大约 4–5 个批作业，和 Dolphin 上的数仓 DAG 割裂。本平台从来没有过 Dinky 任务，代码里的 `data_task.engine` 的 `dinky` 值和 `dinky_job_id`（V1）只是建表时留下的，和这些外部作业无关。
-- **发布主链路**：`WorkflowController` / `McpToolHandlers` → `WorkflowPublishService.publish` → `WorkflowDeployService.deploy`。`WorkflowDeployService.java:149-154` 只区分 SQL 节点和「其他一律包成 Shell 脚本」。`DataTaskService.publish` 里有 DATAX 分支，但只有测试在用。部署按当前任务表下发（`performDeploy` 调 `workflowDeployService.deploy(workflow)`，不用版本参数），这对现有 SQL 节点也一样。
+- **发布主链路**：`WorkflowController` / `McpToolHandlers` → `WorkflowPublishService.publish` → `WorkflowDeployService.deploy`。`WorkflowDeployService.java:149-154` 只区分 SQL 节点和「其他一律包成 Shell 脚本」。`DataTaskService.publish` 里有 DATAX 分支，但只有测试在用。部署链路现有两个问题，由独立的修复 PR 先行处理（见 4.8）：① 部署先自动保存当前定义，但请求带的 `versionId` 会覆盖记录的版本（`WorkflowPublishService.java:585`），而下发的始终是当前任务表；② 部署确定了工作流绑定的 Dolphin 配置，构造任务定义时却又取默认配置（`DolphinSchedulerService.java:1628`），平台支持多套 Dolphin 配置时 Worker 组会取错。
 - **任务级 `environmentCode` 写死 `-1`**（`DolphinSchedulerService.java:1856`）。工作流的定时调度另有自己的 environmentCode（`scheduleEnvironmentCode`），两者不是一回事。Environment 列表接口已经有了：`GET /v1/dolphin/environments`（`DolphinMetaController.java:45`）。
 - **业务日期已经有了**：工作流详情页可编辑全局参数（`WorkflowDetail.vue`），存在 `data_workflow.global_params`，发布时原样写进 Dolphin 工作流定义（`WorkflowDefinitionAssembler.java:590`）。定义 `biz_date = $[yyyy-MM-dd-1]` 这类时间表达式后，Dolphin 按每个实例的调度时间求值，补数时每天各取各的。
 - **DAG 的边由表级血缘推导**：`WorkflowDefinitionAssembler.inferTaskEdges` 只在「上游写的表 ∩ 下游读的表」不为空时连边，没有上游的任务都挂到入口。部署前有环检测（`WorkflowDeployService` 约 L417、L520），成环拒绝发布。
@@ -80,7 +80,8 @@ Dolphin 3.2.2 的 `SEATUNNEL` 节点原生只接受一段 `rawScript`：SeaTunne
 
 - `dolphin_config` 新增 `seatunnel_environment_code BIGINT NULL`（Flyway）。调度引擎配置页用现有的 `GET /v1/dolphin/environments` 做下拉框。
 - 只有 `SEATUNNEL` 任务的任务级 `environmentCode` 取这个值，从本次部署选定的 `dolphinConfigId` 读取；没配置时拒绝发布并提示去哪里配。其他任务保持 `-1`；工作流定时调度的 `scheduleEnvironmentCode` 不受影响。
-- Environment 内容由运维维护：`JAVA_HOME`、`SEATUNNEL_HOME`、`source /etc/odw-sync-secrets.env`。
+- Environment 内容由运维维护：`JAVA_HOME`、`SEATUNNEL_HOME`、`TZ`（与 Doris 的 `time_zone` 一致）、`source /etc/odw-sync-secrets.env`。
+- 调度引擎配置页的 Environment 下拉框要先保存配置、再按该配置 ID 加载（现有 `GET /v1/dolphin/environments` 按 `dolphinConfigId` 查询）。
 
 ### 4.3 同步定义
 
@@ -114,7 +115,7 @@ settings:                          # 可省略
 | --- | --- | --- | --- |
 | `append` | 纯追加 | `enable_upsert = false` | 直接 Stream Load。**只允许 Unique Key 表**（引擎按主键覆盖，重跑不会重复） |
 | `upsert` | 出仓回写 | `enable_upsert = true`、`primary_keys` | 不提供（用 Unique Key 表 + `append`） |
-| `overwrite` | 按业务日期整片重跑；Doris Duplicate Key 表必须用它 | `data_save_mode = "CUSTOM_PROCESSING"`，`custom_sql` 由后端生成 | 同左，Doris Sink 的 `custom_sql`（**需先实测，见第 7 节**） |
+| `overwrite` | 按业务日期整片重跑；Doris Duplicate Key 表必须用它 | `data_save_mode = "CUSTOM_PROCESSING"`，`custom_sql` 由后端生成 | 同左，Doris Sink 的 `custom_sql`（2026-12-01 实测通过，Duplicate Key / Unique Key 都可以） |
 
 - **覆盖写只按一个切片列**：`overwrite` 只填 `partitionColumn`，后端用它和 `${biz_date}` 同时生成源端过滤 `<partitionColumn> = '${biz_date}'`（与 `where` 用 AND 连接）和目标端删除 `DELETE FROM <目标表> WHERE <partitionColumn> = '${biz_date}'`。删除范围和回填范围由同一处生成，不会对不上。没有单独的删除条件，也不接受任意 preSql。
 - **业务日期**：`${biz_date}` 来自工作流全局参数（第 1 节），由 Dolphin 在运行时替换。工作流没有定义 `biz_date` 时，含 `overwrite` 节点的工作流拒绝发布。
@@ -133,7 +134,7 @@ settings:                          # 可省略
 
 按（源引擎，目标引擎）注册渲染器，发布前预检和部署调用同一个渲染器：
 
-1. **MySQL / PG 源（Jdbc Source）**：`query = "SELECT <列> FROM <库表> [WHERE <条件>]"`。PG 的库表写成带引号的 `"<schema>"."<table>"`，MySQL 用反引号。
+1. **MySQL / PG 源（Jdbc Source）**：`query = "SELECT <列> FROM <库表> [WHERE <条件>]"`。PG 的库表写成带引号的 `"<schema>"."<table>"`，MySQL 用反引号。MySQL URL **不加** `serverTimezone`：实测它与 Worker JVM 时区不同时，连 `DATETIME` 也会静默偏移。PG `TIMESTAMPTZ` 按 Worker 时区（Environment 的 `TZ`）转成本地时间写入 Doris `DATETIME`。
 2. **Doris 目标（Doris Sink）**：`fenodes = "<feHost>:<feHttpPort>"`、`query-port = <fePort>`、`sink.label-prefix = "odw_<taskId>"`、`sink.enable-2pc = "false"`、`doris.config { format = "json", read_json_by_line = "true" }`。
 3. **Doris 源（Doris Source）**：`doris.read.field = "<列>"`、`doris.filter.query = "<条件>"`。
 4. **列名不同**时插入 `transform { FieldMapper { ... } }`。
@@ -150,10 +151,11 @@ Dolphin 3.2.2 会把 `rawScript` 全文打进任务日志，所以 HOCON 里不�
 - 数据源页显示这一行模板，可以一键复制。
 - 平台无法提前检查 Worker 上的文件；漏配或改密码没同步时，运行时报认证失败。
 - Worker 还要能连通 Doris FE 的 HTTP 端口和查询端口、BE 的 8040 / 9060。
+- 2026-12-01 实测：Doris Source / Sink 和 Jdbc 两端都按此方式取密码，成功和失败运行的全部任务日志里都没有明文。
 
 ### 4.7 血缘与 DAG
 
-保存 `SEATUNNEL` 任务时调用 `taskLineageWriteService.replaceTaskLineage`：源表写 `read`，目标表写 `write`。DAG 边由现有的 `inferTaskEdges` 推导。SQL 血缘解析和血缘一致性检查本来就跳过非 SQL 节点。
+保存 `SEATUNNEL` 任务时调用 `taskLineageWriteService.replaceTaskLineage`：源表写 `read`，目标表写 `write`，随后按现有路径刷新工作流定义和 DAG。DAG 边由现有的 `inferTaskEdges` 推导。SQL 血缘解析跳过非 SQL 节点；血缘一致性检查的定义漂移部分（`TaskLineageConsistencyChecker` 约 L157）对所有任务都生效，所以保存后必须刷新。
 
 约束：同一个工作流里，如果入仓节点读的业务表又被出仓节点写回，推导出的边会成环，现有环检测会拒绝发布。这类作业要拆成两个工作流。迁移 Dinky 作业前先核对。
 
@@ -171,7 +173,9 @@ Dolphin 3.2.2 会把 `rawScript` 全文打进任务日志，所以 HOCON 里不�
 
 以已发布快照为基线，是为了区分两种情况：平台改了配置但还没重新发布（显示为待发布），以及有人在 Dolphin 里手工改了。
 
-部署按当前任务表下发、不按版本参数，是现有行为（第 1 节）；它在发布审批启用时才会造成「记录的版本」和「实际下发」不一致，审批目前没有启用，记在 TODO，本设计不改。
+第 1 节的两个部署问题由独立修复 PR 先行处理，批同步基于修好的链路实现：① 部署一律下发当前定义，版本就是自动保存的那个，请求带了不同的 `versionId` 直接拒绝（要部署历史版本先回滚；这一条待用户确认没有直接调 REST 部署接口并传 `versionId` 的调用方）；② 整次部署使用同一个已确定的 Dolphin 配置构造任务定义，`SEATUNNEL` 的 Worker 组和 Environment 都来自它。
+
+运行态同步服务（`WorkflowRuntimeSyncService`）目前没有 REST / MCP 入口，只在后端内部调用；批同步的对账在该服务内实现和测试，匹配时加上 Dolphin 配置条件。
 
 ### 4.9 前端
 
@@ -196,7 +200,7 @@ Dolphin 3.2.2 会把 `rawScript` 全文打进任务日志，所以 HOCON 里不�
 
 迁移：`dolphin_config.seatunnel_environment_code`；`data_task.sync_config_json`；新 Flyway 迁移删除 V7 的四列（V7 本身不改）。用户已确认现网没有 `DATAX` 任务；发版前仍要在生产库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX'` 确认为 0（Flyway 迁移在启动时执行，无法中途询问）。
 
-DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附近）、`DataIntegration.vue`、`DataTask` 实体和 DTO、`DataTaskService`（DATAX 分支和校验）、`DolphinSchedulerService`（`buildDataxParams` 及相关方法）、`DolphinSchedulerDataxParamsTest` 和其他测试里的 DataX 用例、`scripts/setup-readme-demo.sql`（插入 `source_table` / `target_table` 的列和值）、`backend/mcp-server/src/main/resources/mcp/tools.json`、`deploy/README.md` 的「DataX Sync Prerequisites」一节（改为 SeaTunnel Worker 准备）、`odw-skills/opendataworks-business-knowledge/reference/30-ontology.md` 的 DataX 说明。
+DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附近）、`taskEditForm.js`（L30–34 的四个字段）、`DataIntegration.vue`、`DataTask` 实体和 DTO、`DataTaskService`（DATAX 分支和校验）、`DolphinSchedulerService`（`buildDataxParams` 及相关方法）、`DolphinSchedulerDataxParamsTest` 和其他测试里的 DataX 用例、`scripts/setup-readme-demo.sql`（插入 `source_table` / `target_table` 的列和值）、`backend/mcp-server/src/main/resources/mcp/tools.json`、`deploy/README.md` 的「DataX Sync Prerequisites」一节（改为 SeaTunnel Worker 准备）、`odw-skills/opendataworks-business-knowledge/reference/30-ontology.md` 和 `assets/ontology.json`（约 L471、L1510）的 DataX 说明、`docs/handbook/features/metadata-collection.md` 第 3 行「数据集成只保留 DataX」。
 
 ## 6. 取舍
 
@@ -210,14 +214,15 @@ DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附�
 
 ## 7. 验证
 
-**编码前**，先在实测报告的 compose 环境补三项：
-1. Doris 一侧经 `${ODW_DS_<id>_SYNC_PWD}` 传密码（之前实测用的是空密码 root）。
-2. MySQL / PG 的 DATETIME / TIMESTAMP 不做格式转换直接写入 Doris。
-3. Doris Sink 的 `data_save_mode = "CUSTOM_PROCESSING"` + `custom_sql` 能否先删后写，以及删除成功后写入失败时其他日期的数据是否完好。不支持的话，Doris 目标就不提供 `overwrite`，Duplicate Key 表不能作为同步目标。
+**编码前**（2026-12-01 已完成，见[编码前实测](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)）：
+1. Doris 一侧经 `${ODW_DS_<id>_SYNC_PWD}` 传密码：通过。
+2. MySQL / PG 时间类型不做格式转换直接写入 Doris：Worker 时区与库一致时通过；`serverTimezone` 不一致和 PG `TIMESTAMPTZ` 会偏移，已写入 4.2、4.5。
+3. Doris Sink `CUSTOM_PROCESSING` 先删后写：通过；删除后写入失败时当天为空、其他日期完好。
+4. Sink 默认值（`ERROR_WHEN_SCHEMA_NOT_EXIST`、`enable_upsert = false`、`query-port`）：通过。
 
 **编码时**：
 - 定义解析：同一份定义的 YAML 和 JSON 解析结果相同；名称与 ID 互转；第 4.4 节每条校验各有拒绝用例。
-- 渲染器单元测试：每个（源，目标）× 写入模式组合，锁住以下约束：密码引用不带引号、Jdbc Sink 有 `generate_sink_sql = true` 且 `enable_upsert` 显式输出、两类 Sink 都有 `ERROR_WHEN_SCHEMA_NOT_EXIST`、覆盖写的过滤条件和删除条件来自同一个切片列、用户输入已转义、没有明文密码。
+- 渲染器单元测试：每个（源，目标）× 写入模式组合，锁住以下约束：MySQL URL 没有 `serverTimezone`、密码引用不带引号、Jdbc Sink 有 `generate_sink_sql = true` 且 `enable_upsert` 显式输出、两类 Sink 都有 `ERROR_WHEN_SCHEMA_NOT_EXIST`、覆盖写的过滤条件和删除条件来自同一个切片列、用户输入已转义、没有明文密码。
 - 发布：`SEATUNNEL` 任务的 taskParams 和任务级 `environmentCode` 正确；其他任务仍为 `-1`；工作流缺 `biz_date` 时含覆盖写节点的发布被拒绝。
 - 血缘与 DAG：读写关系正确，推导出的边正确；入仓读、出仓写同一张表时被环检测拒绝。
 - 运行态同步：未改动时通过；在 Dolphin 里改过 `rawScript` 或 `deployMode` 时报手工修改，且不改写平台任务；只改了平台配置时显示为待发布，不误报。
@@ -240,3 +245,4 @@ DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附�
 - 2026-12-01 Gemini 4 Neon 只读评审了本设计和 JDBC Catalog 备选方案，12 条发现经 Claude 对照代码和 Doris branch-2.0 源码核实后全部采纳。记录在 `~/.agents/handoffs/2026-12-01-neon-batch-sync-design-review/`。
 - 2026-12-01 用户确认：现网没有 DataX 任务；Dinky 约 4–5 个批作业，跑在独立的 Dinky 平台上，本平台从未有过 Dinky 任务；同步用 Dolphin 上配置的专用账号；入仓和出仓都是必须的功能。
 - 2026-12-01 Codex 只读评审 PR #527，10 条发现经 Claude 核实：权限控制按用户决定首版不做（记入 TODO）；补数日期按用户指出改用已有的工作流全局参数；覆盖写改为单一切片列；Sink 默认值、发布快照、运行态同步、成环约束、DataX 清理清单已写入本版。用户同时决定同步定义参照 DataWorks，表单与 YAML / JSON 编辑同一份定义。记录在 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`。
+- 2026-12-01 Neon 完成编码前实测（[报告](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)），Claude 抽查日志后采纳。Codex 起草实施计划时核对代码，发现部署链路两个现有问题（版本、Dolphin 配置）及 DataX 清单遗漏，已写入本版；部署链路问题单独修复。记录在 `~/.agents/handoffs/2026-12-01-neon-batch-sync-precode-checks/`、`~/.agents/handoffs/2026-12-01-codex-batch-sync-plan-draft/`。

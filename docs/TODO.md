@@ -111,9 +111,8 @@
 
 ## 批同步（SeaTunnel）
 
-来源：[批同步设计](design/2026-11-30-seatunnel-batch-sync-design.md) 第 7、8 节（2026-12-01 确认）。设计待评审、实施计划未写。
+来源：[批同步设计](design/2026-11-30-seatunnel-batch-sync-design.md) 第 7、8 节（2026-12-01 确认）。设计已评审，编码前实测已完成（[报告](reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)），[实施计划](plans/2026-12-01-seatunnel-batch-sync-plan.md)已写。
 
-- **编码前的三项实测（2026-12-01）**：现状：执行层实测（[报告](reports/2026-11-30-seatunnel-batch-sync-demo.md)）里 Doris 用空密码 root、时间列用 `DATE_FORMAT` 转成了字符串，也没测 Doris Sink 的先删后写。要做：在同一 compose 环境验证 ① Doris 一侧经 `${ODW_DS_<id>_SYNC_PWD}` 传密码；② MySQL / PG 的 DATETIME / TIMESTAMP 直接写入 Doris；③ Doris Sink `data_save_mode = "CUSTOM_PROCESSING"` + `custom_sql` 能否先删后写，以及删除后写入失败时其他日期的数据是否完好（决定 Duplicate Key 表能否作为同步目标）。结果写回报告和设计第 7 节。
 - **独立 Dinky 平台上的批作业迁移（2026-12-01 用户确认约 4–5 个）**：现状：Doris ↔ MySQL 批作业跑在一套独立的 Dinky 平台上，本平台从未有过 Dinky 任务。要做：批同步上线后，运维用批同步节点重建到对应工作流，并行核对结果后停掉 Dinky。运维动作，不改代码。
 - **平台代码里的 Dinky 残留（2026-12-01）**：现状：`data_task.dinky_job_id` 和 `engine` 的 `dinky` 值从 V1 起就没用过；`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest` 借 `engine = "dinky"` 隐藏库里已有任务。要做：删除 `dinky_job_id`；决定 `engine` 整列删除还是只收窄取值；改掉测试的隐藏做法。小变更，不依赖批同步。
 - **同步节点的权限控制（2026-12-01 Codex 评审 PR #527 发现，用户决定首版不做）**：现状：任务创建只要求登录（`DataTaskController` 的 `@RequireAuth`），同步节点用数据源上的专用同步账号执行，不按提交人身份校验，普通用户可借同步节点读写自己在权限中心无权访问的表；工作流全局参数 `biz_date` 由 Dolphin 按文本替换进过滤条件和删除条件，能编辑工作流的人可借此改变删除范围。要做：参照 DataWorks（数据源只由管理员维护、生产任务用数据源调度身份执行）：① 只有管理员能创建和修改同步节点；② 含同步节点的工作流只有管理员能发布和部署。两处都在服务层检查，覆盖 REST 和 MCP。同步账号按源表、目标表最小授权，凭据文件只放在专用 Worker 组。关联[设计 §8](design/2026-11-30-seatunnel-batch-sync-design.md#8-后续记入-todo)，评审记录见 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`（仓库外）。
@@ -139,6 +138,8 @@
 - **助手 ID 手填后不做校验**（2026-11-10 评审 PR #512 发现）：「管理中心 / 智能助手」改为直接填写助手 ID、不再请求 DataAgent 助手目录，非空即显示「已配置」；ID 写错时要到实际使用（智能元数据建话题、问数悬浮窗）才由 DataAgent 报 agent not found。若需要提前发现，可在保存时由后端向 DataAgent 校验一次（不在浏览器跨服务调用）。
 
 ## 已完成
+
+- **批同步编码前实测（2026-12-01）**：Doris 密码变量、时间类型、Doris Sink 覆盖写、Sink 默认值四项通过；时间类型要求 Worker `TZ` 与 Doris 一致、MySQL URL 不加 `serverTimezone`，已写入设计。见[报告](reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。
 
 ### MCP 只按服务账号 Token 授权（2026-11-09）
 
