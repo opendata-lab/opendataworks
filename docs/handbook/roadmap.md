@@ -29,8 +29,8 @@
 
 - **正交拆分「引擎类型」与「平台角色」**：通过 `DatasourceAdapter` 与 `capabilities` 兼容多引擎，但在产品语义上明确区分 **数仓底座（Warehouse Engine）** 与 **外围业务源（External Source / Sink）**。
 - **能力三层分级（L1 / L2 / L3）**：
-  - **L1（所有数据源）**：连接测试、元数据采集、受控查询、AI 问数（MCP）、批同步（SeaTunnel）Source / Sink。
-  - **L2（数仓底座引擎）**：DolphinScheduler 离线 SQL 调度、SQL 血缘解析、质量巡检、原生账号与表级权限中心。
+  - **L1（所有数据源）**：连接测试、元数据采集、受控查询、AI 问数（MCP）、批同步（SeaTunnel）Source / Sink、原生账号与表级权限中心（按引擎能力提供，现支持 Doris / MySQL / PostgreSQL）。批同步首发组合为 MySQL / PG ↔ Doris，数据源需配置同步专用账号。
+  - **L2（数仓底座引擎）**：DolphinScheduler 离线 SQL 调度、SQL 血缘解析、质量巡检。
   - **L3（仅保留主力底座 Doris 已有实现）**：可视化物理属性编辑、Tablet 巡检、审计日志接入、Schema 备份；**不向新引擎横向复制**。
 - **前台编辑边界**：见下方[前台展示与编辑边界](#前台展示与编辑边界)。
 - **不做实时流计算与 CDC**：实时 CDC 与复杂流处理交由独立 Flink 集群；本平台保持 DolphinScheduler 单调度内核，批同步由 SeaTunnel（Zeta Local 起步）承接。
@@ -68,7 +68,7 @@
 ### P0：补齐开源离线数仓完整闭环（最高优先级）
 
 1. **批同步数据集成（SeaTunnel Zeta）**
-   - 落地 [批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)：引用门户数据源和已采集库表、同步专用账号、Dolphin Environment 绑定、三种写入模式（追加 / Upsert / 先删后插）、任务定义和日志里没有明文密码、自动写两头表级血缘（同时决定 DAG 边）；同一变更删除未验证的 DataX 分支。上线后把独立 Dinky 平台上的批作业重建为批同步节点；平台代码里从未使用的 Dinky 字段另行清理。
+   - 落地 [批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)：引用门户数据源和已采集库表、表单与 YAML / JSON 编辑同一份同步定义（参照 DataWorks）、同步专用账号、Dolphin Environment 绑定、三种写入模式（追加 / Upsert / 按业务日期覆盖）、任务定义和日志里没有明文密码、自动写两头表级血缘（同时决定 DAG 边）；同一变更删除未验证的 DataX 分支。上线后把独立 Dinky 平台上的批作业重建为批同步节点；平台代码里从未使用的 Dinky 字段另行清理。
 2. **资产目录与跨源全局检索**
    - 补齐「数据治理 → 数据地图」下延期的**资产目录**与**元数据检索**（见 [TODO.md](../TODO.md)）：支持按表名、字段名、注释、分层、业务域/数据域、负责人、数据源跨源检索，提供独立只读表资产详情页（聚合结构、统计、血缘、新鲜度、热度、样例数据），服务非研发角色；
    - 表的标签、收藏与热门排行（热度复用已落库的访问统计）。

@@ -21,10 +21,10 @@
 | --- | --- | --- |
 | V1 | 同一 DAG：MySQL → Doris ODS（SEATUNNEL）→ ADS（SQL）→ MySQL（SEATUNNEL Upsert），`biz_date=2026-11-30` | 通过，20.2s；只入了当天 3 条，ADS 两行与 MySQL 回写一致 |
 | V2 | 改源数据后重跑 V1 | 通过；MySQL 原行更新，行数不变 |
-| V3 | Doris Source 列裁剪 + 过滤 → FieldMapper → Jdbc Sink `CUSTOM_PROCESSING` 先删后插 | 通过；读 2 写 2 失败 0 |
+| V3 | Doris Source 列裁剪 + 过滤 → FieldMapper → Jdbc Sink `CUSTOM_PROCESSING` 先删后插 | 通过；读 2 写 2 失败 0。在原会话中手工验证，目录里的两个脚本没有这个用例 |
 | V4 | 同 V1，换成 PG 16 非 `public` schema | 通过，20.3s |
 | V5 | 改 PG 源数据后重跑 V4 | 通过；原行更新 |
-| V6 | 从 Dolphin `/log/detail` 拉全部任务日志查明文密码 | 通过；只出现 `${ODW_MYSQL_SYNC_PWD}` / `${ODW_PG_SYNC_PWD}` |
+| V6 | 从 Dolphin `/log/detail` 拉任务日志查明文密码（脚本只读每个节点日志的前 500 行，且只检查第一次运行） | 通过；只出现 `${ODW_MYSQL_SYNC_PWD}` / `${ODW_PG_SYNC_PWD}` |
 
 ## 得出的约束
 
@@ -40,4 +40,5 @@
 - **约束 1 的原因没法从脚本确认**：设计原稿说 Dolphin 用 `sudo -u <tenant> -i` 清空了环境变量，但脚本用的是 `tenantCode: "default"`。不过「必须绑定 Environment」这个结论不受影响。
 - **Doris 一侧用的是空密码 root**，所以 Doris 端经环境变量传密码没有验证过。
 - **入仓源查询里对时间列用了 `DATE_FORMAT` 转成字符串**，所以直接 `SELECT` DATETIME 列写入 Doris 的类型映射没有验证过。
+- **脚本依赖本机环境**（2026-12-01 Codex 评审发现）：PG 脚本依赖 compose 没有声明的 `dataagent-mysql` 容器和 `host.docker.internal`；compose 里写死了 Doris 地址和外部网络名。换机器复现前要改成自己的地址。目录里只有本地测试容器的演示口令，没有生产凭据。
 - 实测后临时库和容器已清理（据原会话记录，本次未复核）。
