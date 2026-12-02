@@ -108,6 +108,15 @@
 - **跨调度绑定历史定位**（2026-10-29）：仅 workflowId/数字 instanceId 不能证明切换 Dolphin 后的旧实例归属；完整历史定位需独立执行目标快照设计，本次不新增运行详情。
 - **完整运行日志与执行快照**（2026-10-29）：全局监控最近 50 条、平台提交历史不等于全量周期实例，暂无门户原生日志/任意节点重跑/完整运行 SQL 快照契约；本次不扩此能力。
 
+## 批同步（SeaTunnel）
+
+来源：[批同步设计](design/2026-11-30-seatunnel-batch-sync-design.md) 第 7、8 节（2026-12-01 确认）。设计已定、实施计划未写。
+
+- **编码前的三项实测（2026-12-01）**：现状：执行层实测（[报告](reports/2026-11-30-seatunnel-batch-sync-demo.md)）里 Doris 用空密码 root、时间列用 `DATE_FORMAT` 转成了字符串，也没测 Doris Sink 的先删后写。要做：在同一 compose 环境验证 ① Doris 一侧经 `${ODW_DS_<id>_SYNC_PWD}` 传密码；② MySQL / PG 的 DATETIME / TIMESTAMP 直接写入 Doris；③ Doris Sink `data_save_mode = "CUSTOM_PROCESSING"` + `custom_sql`（决定 Duplicate Key 表能否作为同步目标）。结果写回报告和设计第 7 节。
+- **独立 Dinky 平台上的批作业迁移（2026-12-01 用户确认约 4–5 个）**：现状：Doris ↔ MySQL 批作业跑在一套独立的 Dinky 平台上，本平台从未有过 Dinky 任务。要做：批同步上线后，运维用批同步节点重建到对应工作流，并行核对结果后停掉 Dinky。运维动作，不改代码。
+- **平台代码里的 Dinky 残留（2026-12-01）**：现状：`data_task.dinky_job_id` 和 `engine` 的 `dinky` 值从 V1 起就没用过；`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest` 借 `engine = "dinky"` 隐藏库里已有任务。要做：删除 `dinky_job_id`；决定 `engine` 整列删除还是只收窄取值；改掉测试的隐藏做法。小变更，不依赖批同步。
+- **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；手写 HOCON 的自定义模式与多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
+
 ## 测试与工程卫生
 
 - **Data Studio浏览器草稿按用户隔离**（2026-11-02服务账号浏览器验收发现）：管理员退出后，同一浏览器登录临时普通用户，编辑器恢复了上一轮测试的连接ID、表标签与SQL草稿（结果未显示，实际查询仍由后端受限账号校验）。需检查本地持久化键和退出清理，按平台用户隔离标签、SQL、详情缓存，避免共用浏览器串出前一账号的编辑上下文；当前服务账号／Token变更不顺带改编辑器持久化。来源：[本轮报告](reports/2026-11-02-service-accounts-verification.md)。

@@ -1,0 +1,42 @@
+name: odw-seatunnel-pg-demo
+
+networks:
+  odw-doris_doris:
+    external: true
+
+services:
+  demo-pg:
+    image: postgres:16
+    container_name: st-demo-pg
+    environment:
+      POSTGRES_DB: demo_pgdb
+      POSTGRES_USER: pgadmin
+      POSTGRES_PASSWORD: pg_root_pwd
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - ./init-pg.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgadmin -d demo_pgdb"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  demo-dolphin:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: st-demo-dolphin-pg
+    ports:
+      - "127.0.0.1:12346:12345"
+    environment:
+      SEATUNNEL_HOME: /opt/seatunnel
+    volumes:
+      - ./seatunnel:/opt/seatunnel
+      - ${HOME}/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
+      - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
+    networks:
+      - odw-doris_doris
+    depends_on:
+      demo-pg:
+        condition: service_healthy
