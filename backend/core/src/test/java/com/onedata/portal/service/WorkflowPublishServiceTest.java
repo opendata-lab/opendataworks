@@ -285,6 +285,79 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
+    void publishDeployShouldRejectMismatchingVersionIdWithoutSendingToDolphin() {
+        DataWorkflow storedWorkflow = workflow(1L, null, 101L);
+        DataWorkflow syncedWorkflow = workflow(1L, null, 202L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(storedWorkflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(syncedWorkflow);
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setVersionId(101L);
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(true);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.publish(1L, request));
+
+        assertEquals("部署只能发布当前定义；要部署历史版本请先回滚到该版本", ex.getMessage());
+        verify(publishRecordMapper, never()).insert(any());
+        verify(workflowDeployService, never()).deploy(any());
+    }
+
+    @Test
+    void publishDeployShouldSucceedWhenRequestVersionIdMatchesSyncedCurrentVersion() {
+        DataWorkflow storedWorkflow = workflow(1L, null, 101L);
+        DataWorkflow syncedWorkflow = workflow(1L, null, 202L);
+        WorkflowVersion version = version(202L, 4);
+        mockPreviewInputs(syncedWorkflow);
+
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(storedWorkflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(syncedWorkflow);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(version);
+        when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
+        WorkflowDeployService.DeploymentResult result =
+                new WorkflowDeployService.DeploymentResult(90004L, 11L, 1, false);
+        when(workflowDeployService.deploy(eq(syncedWorkflow))).thenReturn(result);
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setVersionId(202L);
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(false);
+
+        WorkflowPublishRecord record = service.publish(1L, request);
+
+        assertEquals("success", record.getStatus());
+        assertEquals(202L, record.getVersionId());
+        verify(workflowDeployService).deploy(eq(syncedWorkflow));
+    }
+
+    @Test
+    void publishOnlineShouldStillHonorExplicitVersionId() {
+        DataWorkflow workflow = workflow(1L, 90001L, 101L);
+        workflow.setLastPublishedVersionId(88L);
+        workflow.setStatus("offline");
+        WorkflowVersion explicitVersion = version(77L, 2);
+
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(77L)).thenReturn(explicitVersion);
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("online");
+        request.setVersionId(77L);
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+
+        WorkflowPublishRecord record = service.publish(1L, request);
+
+        assertEquals("success", record.getStatus());
+        assertEquals(77L, record.getVersionId());
+        verify(workflowVersionMapper, times(1)).selectById(77L);
+    }
+
+    @Test
     void previewPublishShouldExposeReadableDiffAcrossWorkflowScheduleTasksAndEdges() {
         WorkflowPublishService previewService = buildPreviewServiceWithRealDiff();
 

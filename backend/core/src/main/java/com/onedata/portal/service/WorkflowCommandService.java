@@ -86,7 +86,8 @@ public class WorkflowCommandService {
         dataWorkflowMapper.insert(workflow);
 
         workflowTaskRelationService.persistTaskRelations(workflow.getId(), taskBindings, null, topology);
-        workflowDefinitionAssembler.normalizeTaskMetadata(taskIdsInOrder, workflow.getTaskGroupName());
+        workflowDefinitionAssembler.normalizeTaskMetadata(
+                taskIdsInOrder, workflow.getTaskGroupName(), workflow.getDolphinConfigId());
 
         String resolvedDefinitionJson = workflowDefinitionAssembler.resolveDefinitionJson(workflow, request, taskBindings, topology);
         workflow.setDefinitionJson(resolvedDefinitionJson);
@@ -128,7 +129,8 @@ public class WorkflowCommandService {
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
 
         workflowTaskRelationService.persistTaskRelations(workflowId, taskBindings, workflow.getCurrentVersionId(), topology);
-        workflowDefinitionAssembler.normalizeTaskMetadata(taskIdsInOrder, workflow.getTaskGroupName());
+        workflowDefinitionAssembler.normalizeTaskMetadata(
+                taskIdsInOrder, workflow.getTaskGroupName(), workflow.getDolphinConfigId());
 
         String resolvedDefinitionJson = workflowDefinitionAssembler.resolveDefinitionJson(workflow, request, taskBindings, topology);
         workflow.setDefinitionJson(resolvedDefinitionJson);

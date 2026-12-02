@@ -162,10 +162,12 @@ public class WorkflowPublishService {
         }
         if ("deploy".equals(operation)) {
             workflow = workflowService.syncCurrentVersion(workflowId, request.getOperator(), "publish_auto_save");
+        }
+        Long versionId = resolvePublishVersionId(workflow, request);
+        if ("deploy".equals(operation)) {
             // preview 可能被绕过（平台侧没有 previewToken 校验），因此在真正部署前再复检一次。
             ensureBlockingRepairIssuesResolved(workflow, BlockingCheckScenario.PUBLISH_DEPLOY);
         }
-        Long versionId = resolvePublishVersionId(workflow, request);
         WorkflowVersion version = versionId == null ? null : workflowVersionMapper.selectById(versionId);
         if (version == null) {
             throw new IllegalArgumentException("Workflow version not found for publish");
@@ -583,17 +585,24 @@ public class WorkflowPublishService {
     }
 
     private Long resolvePublishVersionId(DataWorkflow workflow, WorkflowPublishRequest request) {
+        String operation = request != null ? request.getOperation() : null;
+        String normalized = StringUtils.hasText(operation) ? operation.trim().toLowerCase() : null;
+        if ("deploy".equals(normalized)) {
+            Long currentVersionId = workflow != null ? workflow.getCurrentVersionId() : null;
+            if (request != null
+                    && request.getVersionId() != null
+                    && !Objects.equals(request.getVersionId(), currentVersionId)) {
+                throw new IllegalArgumentException("部署只能发布当前定义；要部署历史版本请先回滚到该版本");
+            }
+            return currentVersionId;
+        }
         if (request != null && request.getVersionId() != null) {
             return request.getVersionId();
         }
-        String operation = request != null ? request.getOperation() : null;
-        if (StringUtils.hasText(operation)) {
-            String normalized = operation.trim().toLowerCase();
-            if (("online".equals(normalized) || "offline".equals(normalized))
-                    && workflow != null
-                    && workflow.getLastPublishedVersionId() != null) {
-                return workflow.getLastPublishedVersionId();
-            }
+        if (("online".equals(normalized) || "offline".equals(normalized))
+                && workflow != null
+                && workflow.getLastPublishedVersionId() != null) {
+            return workflow.getLastPublishedVersionId();
         }
         return workflow != null ? workflow.getCurrentVersionId() : null;
     }

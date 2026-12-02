@@ -55,9 +55,10 @@ public class WorkflowDeployService {
         // deploy 加入外层事务时，自动保存和配置解析早已建立 RR 快照并写过 data_workflow。
         boolean needsPinning = workflow.getDolphinConfigId() == null;
 
-        // 整次部署只认这一个显式 id。此前每处都写成"未绑定就用默认"，各自独立解析一次默认配置，
-        // 管理员在部署中途切换默认，同一次部署的 Dolphin 调用会被分散到两个环境。
-        Long dolphinConfigId = resolveDeployConfigId(workflow);
+        // 整次部署只认这一个显式环境配置。此前每处都写成"未绑定就用默认"，各自独立解析一次默认配置，
+        // 管理员在部署中途切换默认，同一次部署的 Dolphin 调用会被分散到两个环境；任务定义构建也必须复用此配置。
+        DolphinConfig deployConfig = resolveDeployConfig(workflow);
+        Long dolphinConfigId = deployConfig.getId();
         Long actualProjectCode = dolphinSchedulerService.getProjectCode(dolphinConfigId, true);
 
         List<WorkflowTaskRelation> bindings = workflowTaskRelationMapper.selectList(
@@ -173,7 +174,8 @@ public class WorkflowDeployService {
                         taskLabel(task), groupName));
             }
 
-            Map<String, Object> definition = dolphinSchedulerService.buildTaskDefinition(
+            Map<String, Object> definition = dolphinSchedulerService.buildTaskDefinitionAtTarget(
+                    deployConfig,
                     task.getDolphinTaskCode(),
                     version,
                     task.getTaskName(),
@@ -282,17 +284,14 @@ public class WorkflowDeployService {
 
     /**
      * 在部署开始前定下本次要用的 Dolphin 环境：已绑定就用绑定值，未绑定则解析当前默认环境。
-     * 解析一次并贯穿整次部署，避免中途默认切换导致调用分散或归属写错。
+     * 解析一次并贯穿整次部署，避免中途默认切换或任务定义回落到默认环境导致配置错配。
      */
-    private Long resolveDeployConfigId(DataWorkflow workflow) {
-        if (workflow.getDolphinConfigId() != null) {
-            return workflow.getDolphinConfigId();
-        }
-        DolphinConfig config = dolphinSchedulerService.getConfig(null);
+    private DolphinConfig resolveDeployConfig(DataWorkflow workflow) {
+        DolphinConfig config = dolphinSchedulerService.getConfig(workflow.getDolphinConfigId());
         if (config == null || config.getId() == null) {
             throw new IllegalStateException("未找到可用的 Dolphin 环境，无法发布");
         }
-        return config.getId();
+        return config;
     }
 
     private Map<Long, TaskDeployMetadata> loadTaskDeployMetadata(DataWorkflow workflow) {
