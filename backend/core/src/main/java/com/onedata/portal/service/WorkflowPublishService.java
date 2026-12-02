@@ -161,6 +161,10 @@ public class WorkflowPublishService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         if ("deploy".equals(operation)) {
+            if (request.getVersionId() != null
+                    && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
+                throw new IllegalArgumentException("部署只能发布当前定义；要部署历史版本请先回滚到该版本");
+            }
             workflow = workflowService.syncCurrentVersion(workflowId, request.getOperator(), "publish_auto_save");
         }
         Long versionId = resolvePublishVersionId(workflow, request);

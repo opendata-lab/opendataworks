@@ -285,7 +285,27 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
-    void publishDeployShouldRejectMismatchingVersionIdWithoutSendingToDolphin() {
+    void publishDeployShouldRejectMismatchingVersionIdBeforeAutoSaveAndWithoutSendingToDolphin() {
+        DataWorkflow storedWorkflow = workflow(1L, null, 101L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(storedWorkflow);
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setVersionId(99L);
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(true);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.publish(1L, request));
+
+        assertEquals("部署只能发布当前定义；要部署历史版本请先回滚到该版本", ex.getMessage());
+        verify(workflowService, never()).syncCurrentVersion(any(), any(), any());
+        verify(publishRecordMapper, never()).insert(any());
+        verify(workflowDeployService, never()).deploy(any());
+    }
+
+    @Test
+    void publishDeployShouldRejectWhenAutoSaveProducesNewerVersionThanRequestedVersionId() {
         DataWorkflow storedWorkflow = workflow(1L, null, 101L);
         DataWorkflow syncedWorkflow = workflow(1L, null, 202L);
         when(dataWorkflowMapper.selectById(1L)).thenReturn(storedWorkflow);
@@ -306,8 +326,8 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
-    void publishDeployShouldSucceedWhenRequestVersionIdMatchesSyncedCurrentVersion() {
-        DataWorkflow storedWorkflow = workflow(1L, null, 101L);
+    void publishDeployShouldSucceedWhenRequestVersionIdMatchesCurrentVersion() {
+        DataWorkflow storedWorkflow = workflow(1L, null, 202L);
         DataWorkflow syncedWorkflow = workflow(1L, null, 202L);
         WorkflowVersion version = version(202L, 4);
         mockPreviewInputs(syncedWorkflow);
