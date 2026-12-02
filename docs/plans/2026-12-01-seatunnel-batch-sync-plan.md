@@ -31,7 +31,7 @@ export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" &
 
 **改动**
 
-- 部署一律下发当前定义，版本就是自动保存的那个；请求带了不同的 `versionId` 直接拒绝，提示先回滚（待用户确认没有直接调 REST 部署接口并传 `versionId` 的调用方；未确认前只合 Dolphin 配置这一半）。上线、下线不变。`WorkflowPublishService.java:163`、`:585`。
+- 部署一律下发当前定义，版本就是自动保存的那个；请求带了不同的 `versionId` 直接拒绝，提示先回滚（用户 2026-12-01 确认没有直接调 REST 部署接口并传 `versionId` 的调用方）。上线、下线不变。`WorkflowPublishService.java:163`、`:585`。
 - 整次部署用同一个已确定的 Dolphin 配置构造任务定义（`buildTaskDefinitionAtTarget`），并排查部署链路里其他取默认配置的调用。`WorkflowDeployService.java:60`、`:176`，`DolphinSchedulerService.java:1628`。
 
 **验证**  
