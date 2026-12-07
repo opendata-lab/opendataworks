@@ -23,6 +23,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -64,6 +65,23 @@ public class WorkflowRuntimeDiffService {
         REDACTED_HASH_FIELD_NAMES = Collections.unmodifiableMap(map);
     }
 
+    private static final List<String> ALIGNMENT_WORKFLOW_FIELDS =
+            Collections.unmodifiableList(Arrays.asList("workflowName", "description", "globalParams"));
+    private static final List<String> ALIGNMENT_COMMON_TASK_FIELDS =
+            Collections.unmodifiableList(Arrays.asList(
+                    "nodeType",
+                    "taskName",
+                    "description",
+                    "flag",
+                    "timeoutSeconds",
+                    "retryTimes",
+                    "retryInterval",
+                    "taskPriority",
+                    "taskGroupName"));
+    private static final List<String> ALIGNMENT_SQL_TASK_FIELDS =
+            Collections.unmodifiableList(Arrays.asList(
+                    "sql", "datasourceName", "datasourceType", "inputTableIds", "outputTableIds"));
+
     private final ObjectMapper objectMapper;
 
     /**
@@ -74,6 +92,84 @@ public class WorkflowRuntimeDiffService {
         JsonNode beforeNode = baselineTask == null ? null : objectMapper.valueToTree(buildSingleTaskSnapshot(baselineTask));
         JsonNode afterNode = runtimeTask == null ? null : objectMapper.valueToTree(buildSingleTaskSnapshot(runtimeTask));
         return collectChangedTaskFields(beforeNode, afterNode, SEATUNNEL_COMPARE_FIELDS);
+    }
+
+    /**
+     * 判断 Dolphin 运行态定义与已发布基线是否语义一致。
+     * 直接复用 {@link #buildWorkflowSnapshot}、{@link #buildSingleTaskSnapshot} 与 {@link #buildEdgeSnapshot}
+     * 的同一套字段规范化规则，避免差异快照与基线对齐判断各自维护平行规范化逻辑。
+     */
+    public boolean isRuntimeAlignedWithPublishedBaseline(
+            RuntimeWorkflowDefinition baselineDef,
+            Collection<RuntimeTaskEdge> baselineEdges,
+            RuntimeWorkflowDefinition runtimeDef,
+            Collection<RuntimeTaskEdge> runtimeEdges) {
+        if (baselineDef == null || runtimeDef == null) {
+            return false;
+        }
+        Map<String, Object> baselineWf = buildWorkflowSnapshot(baselineDef);
+        Map<String, Object> runtimeWf = buildWorkflowSnapshot(runtimeDef);
+        for (String field : ALIGNMENT_WORKFLOW_FIELDS) {
+            if (!Objects.equals(baselineWf.get(field), runtimeWf.get(field))) {
+                return false;
+            }
+        }
+
+        List<RuntimeTaskDefinition> baselineTasks =
+                baselineDef.getTasks() != null ? baselineDef.getTasks() : Collections.emptyList();
+        List<RuntimeTaskDefinition> runtimeTasks =
+                runtimeDef.getTasks() != null ? runtimeDef.getTasks() : Collections.emptyList();
+
+        Map<Long, Map<String, Object>> baselineTaskMap = new LinkedHashMap<>();
+        for (RuntimeTaskDefinition task : baselineTasks) {
+            if (task == null || task.getTaskCode() == null) {
+                return false;
+            }
+            baselineTaskMap.put(task.getTaskCode(), buildSingleTaskSnapshot(task));
+        }
+
+        Map<Long, Map<String, Object>> runtimeTaskMap = new LinkedHashMap<>();
+        for (RuntimeTaskDefinition task : runtimeTasks) {
+            if (task == null || task.getTaskCode() == null) {
+                return false;
+            }
+            runtimeTaskMap.put(task.getTaskCode(), buildSingleTaskSnapshot(task));
+        }
+
+        if (!runtimeTaskMap.keySet().equals(baselineTaskMap.keySet())) {
+            return false;
+        }
+
+        for (Map.Entry<Long, Map<String, Object>> entry : runtimeTaskMap.entrySet()) {
+            Map<String, Object> baseSnap = baselineTaskMap.get(entry.getKey());
+            Map<String, Object> rtSnap = entry.getValue();
+            if (baseSnap == null || rtSnap == null) {
+                return false;
+            }
+            for (String field : ALIGNMENT_COMMON_TASK_FIELDS) {
+                if (!Objects.equals(baseSnap.get(field), rtSnap.get(field))) {
+                    return false;
+                }
+            }
+            boolean isSeatunnel =
+                    BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                            (String) rtSnap.get("nodeType"));
+            if (isSeatunnel) {
+                for (String field : SEATUNNEL_COMPARE_FIELDS) {
+                    if (!Objects.equals(baseSnap.get(field), rtSnap.get(field))) {
+                        return false;
+                    }
+                }
+            } else {
+                for (String field : ALIGNMENT_SQL_TASK_FIELDS) {
+                    if (!Objects.equals(baseSnap.get(field), rtSnap.get(field))) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return Objects.equals(buildEdgeSnapshot(baselineEdges), buildEdgeSnapshot(runtimeEdges));
     }
 
     public RuntimeSnapshot buildSnapshot(RuntimeWorkflowDefinition definition, Collection<RuntimeTaskEdge> edges) {
@@ -125,10 +221,10 @@ public class WorkflowRuntimeDiffService {
         }
         workflow.put("projectCode", definition.getProjectCode());
         workflow.put("workflowCode", definition.getWorkflowCode());
-        workflow.put("workflowName", definition.getWorkflowName());
-        workflow.put("description", definition.getDescription());
-        workflow.put("releaseState", definition.getReleaseState());
-        workflow.put("globalParams", normalizeJsonString(definition.getGlobalParams()));
+        workflow.put("workflowName", normalizeBlankToNull(definition.getWorkflowName()));
+        workflow.put("description", normalizeBlankToNull(definition.getDescription()));
+        workflow.put("releaseState", normalizeUpperOrNull(definition.getReleaseState()));
+        workflow.put("globalParams", normalizeGlobalParams(definition.getGlobalParams()));
         return workflow;
     }
 
@@ -152,23 +248,24 @@ public class WorkflowRuntimeDiffService {
     private Map<String, Object> buildSingleTaskSnapshot(
             RuntimeTaskDefinition task, Set<Long> protectedSeatunnelTaskCodes) {
         Map<String, Object> item = new LinkedHashMap<>();
-        boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType());
+        String normalizedNodeType = normalizeUpperOrNull(task.getNodeType());
+        boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(normalizedNodeType);
         boolean protectScript = isSeatunnel
                 || (task.getTaskCode() != null
                         && protectedSeatunnelTaskCodes != null
                         && protectedSeatunnelTaskCodes.contains(task.getTaskCode()));
         item.put("taskCode", task.getTaskCode());
         item.put("taskVersion", task.getTaskVersion());
-        item.put("taskName", task.getTaskName());
-        item.put("description", task.getDescription());
-        item.put("nodeType", task.getNodeType());
-        item.put("datasourceId", task.getDatasourceId());
-        item.put("datasourceName", task.getDatasourceName());
-        item.put("datasourceType", task.getDatasourceType());
-        item.put("taskGroupName", task.getTaskGroupName());
-        item.put("taskGroupId", task.getTaskGroupId());
-        item.put("flag", task.getFlag());
-        item.put("taskPriority", task.getTaskPriority());
+        item.put("taskName", normalizeBlankToNull(task.getTaskName()));
+        item.put("description", normalizeBlankToNull(task.getDescription()));
+        item.put("nodeType", normalizedNodeType);
+        item.put("datasourceId", normalizePositiveLong(task.getDatasourceId()));
+        item.put("datasourceName", normalizeBlankToNull(task.getDatasourceName()));
+        item.put("datasourceType", normalizeUpperOrNull(task.getDatasourceType()));
+        item.put("taskGroupName", normalizeBlankToNull(task.getTaskGroupName()));
+        item.put("taskGroupId", normalizePositiveInt(task.getTaskGroupId()));
+        item.put("flag", normalizeDolphinFlag(task.getFlag()));
+        item.put("taskPriority", normalizeTaskPriority(task.getTaskPriority()));
         item.put("retryTimes", task.getRetryTimes());
         item.put("retryInterval", task.getRetryInterval());
         item.put("timeoutSeconds", task.getTimeoutSeconds());
@@ -211,9 +308,15 @@ public class WorkflowRuntimeDiffService {
         if (edges == null || edges.isEmpty()) {
             return Collections.emptyList();
         }
-        return edges.stream()
-                .filter(Objects::nonNull)
-                .filter(edge -> edge.getUpstreamTaskCode() != null && edge.getDownstreamTaskCode() != null)
+        Map<String, RuntimeTaskEdge> dedup = new LinkedHashMap<>();
+        for (RuntimeTaskEdge edge : edges) {
+            if (edge == null || edge.getUpstreamTaskCode() == null || edge.getDownstreamTaskCode() == null) {
+                continue;
+            }
+            String key = edge.getUpstreamTaskCode() + "->" + edge.getDownstreamTaskCode();
+            dedup.putIfAbsent(key, edge);
+        }
+        return dedup.values().stream()
                 .sorted(Comparator.comparing(RuntimeTaskEdge::getUpstreamTaskCode)
                         .thenComparing(RuntimeTaskEdge::getDownstreamTaskCode))
                 .map(edge -> {
@@ -317,7 +420,7 @@ public class WorkflowRuntimeDiffService {
                 .forEach(key -> {
                     JsonNode beforeValue = before != null ? before.get(key) : null;
                     JsonNode afterValue = after != null ? after.get(key) : null;
-                    if (!Objects.equals(beforeValue, afterValue)) {
+                    if (!isSemanticallyEqual(beforeValue, afterValue)) {
                         RuntimeDiffFieldChange change = new RuntimeDiffFieldChange();
                         change.setField(prefix + "." + key);
                         change.setBefore(toText(beforeValue));
@@ -654,17 +757,89 @@ public class WorkflowRuntimeDiffService {
         return sql.replace("\r\n", "\n").trim();
     }
 
-    private String normalizeJsonString(String value) {
+    private String normalizeBlankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private String normalizeUpperOrNull(String value) {
+        return StringUtils.hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : null;
+    }
+
+    private Integer normalizePositiveInt(Integer value) {
+        return value != null && value > 0 ? value : null;
+    }
+
+    private Long normalizePositiveLong(Long value) {
+        return value != null && value > 0 ? value : null;
+    }
+
+    private String normalizeDolphinFlag(String value) {
+        if (!StringUtils.hasText(value)) {
+            return "YES";
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return "NO".equals(normalized) ? "NO" : "YES";
+    }
+
+    /**
+     * 将平台数字优先级（1-10，与 {@code WorkflowDeployService#mapPriority} 一致）与 Dolphin 枚举优先级统一为标准大写字符串。
+     */
+    private String normalizeTaskPriority(String value) {
         if (!StringUtils.hasText(value)) {
             return null;
+        }
+        String normalized = value.trim();
+        String uppercase = normalized.toUpperCase(Locale.ROOT);
+        switch (uppercase) {
+            case "HIGHEST":
+            case "HIGH":
+            case "MEDIUM":
+            case "LOW":
+            case "LOWEST":
+                return uppercase;
+            default:
+                break;
+        }
+        try {
+            int priority = Integer.parseInt(normalized);
+            if (priority >= 9) {
+                return "HIGHEST";
+            }
+            if (priority >= 7) {
+                return "HIGH";
+            }
+            if (priority >= 5) {
+                return "MEDIUM";
+            }
+            if (priority >= 3) {
+                return "LOW";
+            }
+            return "LOWEST";
+        } catch (NumberFormatException ex) {
+            return uppercase;
+        }
+    }
+
+    /**
+     * 规范化 workflow.globalParams：空白、null 与空数组 "[]" 统一为 "[]"，非空 JSON 按键排序紧凑序列化。
+     */
+    private String normalizeGlobalParams(String value) {
+        if (!StringUtils.hasText(value)) {
+            return "[]";
         }
         String trimmed = value.trim();
         try {
             JsonNode node = objectMapper.readTree(trimmed);
-            return toJson(node);
+            if (node == null || node.isNull() || node.isMissingNode()) {
+                return "[]";
+            }
+            if (node.isArray() && node.isEmpty()) {
+                return "[]";
+            }
+            return JsonCanonicalizer.canonicalize(node);
         } catch (Exception e) {
             // 非法 JSON 时回退为原始文本
-            log.trace("规范化 JSON 失败，回退原始文本", e);
+            log.trace("规范化 globalParams 失败，回退原始文本", e);
             return trimmed;
         }
     }

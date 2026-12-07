@@ -424,6 +424,9 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         assertTrue(
                 diffResp.getErrors().isEmpty(),
                 "Dolphin 未手改时 runtimeDiff 不应报错: " + safeJson(diffResp.getErrors()));
+        assertFalse(
+                Boolean.TRUE.equals(diffResp.getDiffSummary().getChanged()),
+                "Dolphin 未手改时 runtimeDiff 不应产生虚假差异: " + safeJson(diffResp.getDiffSummary()));
 
         RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
         previewReq.setDolphinConfigId(activeConfig.getId());
