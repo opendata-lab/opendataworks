@@ -128,7 +128,7 @@ settings:                          # 可省略
 - 源、目标数据源支持 `batchSync`、配了 `syncUsername`，组合在 4.1 的范围内；两张表都已采集且属于对应数据源。
 - 按 2026-12-07 的用户决定，`source.where` 去除首尾空白后透传，空白值视为未填写。后端不校验 SQL 表达式，由源端使用同步账号的权限执行。Doris 源拒绝双引号，以免发送给 Doris FE 的过滤条件生成无效 JSON。保留 `${ODW_...}` 参数引用限制。
 - 列映射里的列都存在于对应表；省略时两表同名列至少一列。`partitionColumn`、`primaryKeys` 必须在目标表的映射列里，`partitionColumn` 也必须在源表的映射列里。
-- Doris 目标：`append` 只允许 Unique Key 表；不允许 `upsert`。
+- Doris 目标：`append` 只允许 Unique Key 表；`overwrite` 允许 Unique Key 与 Duplicate Key 表（Duplicate Key 表仅允许 `overwrite`，`AGGREGATE` 及未知模型表拒绝）；不允许 `upsert`。
 
 ### 4.5 翻译成 HOCON
 

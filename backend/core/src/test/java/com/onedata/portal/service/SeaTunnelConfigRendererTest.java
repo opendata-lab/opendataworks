@@ -299,7 +299,68 @@ class SeaTunnelConfigRendererTest {
     }
 
     @Test
-    void rejectsUnsupportedEngineDirectionsAndDorisOverwriteInTask4() {
+    void rendersMysqlAndPostgresqlToDorisOverwriteWithCustomProcessingAndCombinedSourceFilter() {
+        DorisCluster mysql = cluster(10L, "mysql_order", "MYSQL", "10.0.1.10", 3306, null, "mysql_sync", null);
+        DorisCluster pg = cluster(30L, "pg_biz", "POSTGRESQL", "10.0.3.30", 5432, "biz_db", "pg_sync", null);
+        DorisCluster doris = cluster(20L, "doris_dw", "DORIS", "10.0.2.20", 9030, null, "doris_sync", 8030);
+        DataTable mysqlSrc = table(101L, 10L, "shop", "orders", null);
+        DataTable pgSrc = table(301L, 30L, "biz_schema", "pg_orders", null);
+        DataTable dorisDupTgt = table(202L, 20L, "ods", "ods_orders_dup", "DUPLICATE");
+        DataTable dorisUniqTgt = table(203L, 20L, "ods", "ods_orders_uniq", "UNIQUE");
+
+        List<BatchSyncConfig.ColumnMapping> cols = Arrays.asList(
+                new BatchSyncConfig.ColumnMapping("biz_date", "biz_date"),
+                new BatchSyncConfig.ColumnMapping("order_id", "order_id"),
+                new BatchSyncConfig.ColumnMapping("amt", "amount"));
+
+        // 1) MySQL -> Doris DUPLICATE overwrite with where clause (preserves parentheses + FieldMapper)
+        String mysqlToDoris = renderer.render(
+                88L,
+                buildResolved(
+                        mysql, doris, mysqlSrc, dorisDupTgt, "status = 1 OR status = 2",
+                        "overwrite", "biz_date", null, cols, 2, 500));
+        assertTrue(mysqlToDoris.contains(
+                "query = \"SELECT `biz_date`, `order_id`, `amt` FROM `shop`.`orders` WHERE (status = 1 OR status = 2) AND `biz_date` = '${biz_date}'\""));
+        assertTrue(mysqlToDoris.contains("transform {\n  FieldMapper {"));
+        assertTrue(mysqlToDoris.contains("\"amt\" = \"amount\""));
+        assertTrue(mysqlToDoris.contains("sink.label-prefix = \"odw_88\""));
+        assertTrue(mysqlToDoris.contains("sink.enable-2pc = \"false\""));
+        assertTrue(mysqlToDoris.contains("schema_save_mode = \"ERROR_WHEN_SCHEMA_NOT_EXIST\""));
+        assertTrue(mysqlToDoris.contains("data_save_mode = \"CUSTOM_PROCESSING\""));
+        assertTrue(mysqlToDoris.contains(
+                "custom_sql = \"DELETE FROM `ods`.`ods_orders_dup` WHERE `biz_date` = '${biz_date}'\""));
+        assertFalse(mysqlToDoris.contains("data_save_mode = \"APPEND_DATA\""));
+        assertTrue(mysqlToDoris.contains("doris.batch.size = 500"));
+
+        // 2) PostgreSQL -> Doris UNIQUE overwrite without where clause (same-name columns, no FieldMapper)
+        List<BatchSyncConfig.ColumnMapping> sameCols = Arrays.asList(
+                new BatchSyncConfig.ColumnMapping("biz_date", "biz_date"),
+                new BatchSyncConfig.ColumnMapping("order_id", "order_id"));
+        String pgToDoris = renderer.render(
+                89L,
+                buildResolved(
+                        pg, doris, pgSrc, dorisUniqTgt, null,
+                        "overwrite", "biz_date", null, sameCols, 1, 1000));
+        assertTrue(pgToDoris.contains(
+                "query = \"SELECT \\\"biz_date\\\", \\\"order_id\\\" FROM \\\"biz_schema\\\".\\\"pg_orders\\\" WHERE \\\"biz_date\\\" = '${biz_date}'\""));
+        assertFalse(pgToDoris.contains("FieldMapper"));
+        assertTrue(pgToDoris.contains("data_save_mode = \"CUSTOM_PROCESSING\""));
+        assertTrue(pgToDoris.contains(
+                "custom_sql = \"DELETE FROM `ods`.`ods_orders_uniq` WHERE `biz_date` = '${biz_date}'\""));
+
+        // 3) Identifier quoting + HOCON escaping in Doris custom_sql
+        DataTable specialDorisTgt = table(204L, 20L, "ods\"db", "ods`tbl", "DUPLICATE");
+        String escapedHocon = renderer.render(
+                90L,
+                buildResolved(
+                        mysql, doris, mysqlSrc, specialDorisTgt, null,
+                        "overwrite", "biz_date", null, sameCols, 1, 1000));
+        assertTrue(escapedHocon.contains(
+                "custom_sql = \"DELETE FROM `ods\\\"db`.`ods``tbl` WHERE `biz_date` = '${biz_date}'\""));
+    }
+
+    @Test
+    void rejectsUnsupportedEngineDirectionsAndDorisUpsert() {
         DorisCluster mysql1 = cluster(10L, "m1", "MYSQL", "10.0.1.10", 3306, null, "u1", null);
         DorisCluster mysql2 = cluster(11L, "m2", "MYSQL", "10.0.1.11", 3306, null, "u2", null);
         DorisCluster doris = cluster(20L, "d1", "DORIS", "10.0.2.20", 9030, null, "u3", null);
@@ -313,9 +374,10 @@ class SeaTunnelConfigRendererTest {
                 IllegalArgumentException.class,
                 () -> renderer.render(1L, buildResolved(mysql1, mysql2, t1, t2, null, "append", null, null, cols, 1, 1000)));
 
-        assertThrows(
+        IllegalArgumentException upsertEx = assertThrows(
                 IllegalArgumentException.class,
-                () -> renderer.render(1L, buildResolved(mysql1, doris, t1, t3, null, "overwrite", "biz_date", null, cols, 1, 1000)));
+                () -> renderer.render(1L, buildResolved(mysql1, doris, t1, t3, null, "upsert", null, Collections.singletonList("biz_date"), cols, 1, 1000)));
+        assertTrue(upsertEx.getMessage().contains("upsert"));
     }
 
     private DorisCluster cluster(

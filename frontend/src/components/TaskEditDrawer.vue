@@ -374,8 +374,8 @@
               <span v-if="targetTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
             </div>
             <el-alert
-              v-if="dorisAppendModelWarning"
-              :title="dorisAppendModelWarning"
+              v-if="dorisTargetModelWarning"
+              :title="dorisTargetModelWarning"
               type="warning"
               show-icon
               :closable="false"
@@ -394,8 +394,8 @@
               <el-radio value="upsert" :disabled="!availableWriteModes.includes('upsert')">主键更新（upsert）</el-radio>
               <el-radio value="overwrite" :disabled="!availableWriteModes.includes('overwrite')">切片覆盖（overwrite）</el-radio>
             </el-radio-group>
-            <div v-if="selectedTargetEngineType === 'DORIS'" class="hint-text">
-              Doris 目标当前仅支持 Unique Key 表的追加写入（append）；覆盖写将在后续步骤开放
+            <div v-if="dorisWriteModeHint" class="hint-text" data-test="batch-sync-doris-write-mode-hint">
+              {{ dorisWriteModeHint }}
             </div>
           </el-form-item>
 
@@ -425,7 +425,7 @@
             <div v-if="batchSync.target.writeMode !== 'overwrite' && batchSync.target.partitionColumn" class="error-text">
               partitionColumn 仅用于 overwrite 写入模式
             </div>
-            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中；运行时使用工作流全局参数 <code>${biz_date}</code></div>
+            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中（两端同为 DATE 或字符类型）；运行时按工作流全局参数 <code>${biz_date}</code> 先删后写</div>
           </el-form-item>
 
           <el-form-item
@@ -871,17 +871,47 @@ const batchSyncTargetDatasourceOptions = computed(() => {
   ))
 })
 
-const availableWriteModes = computed(() => (
-  getAvailableWriteModes(selectedTargetEngineType.value)
+const selectedTargetTableModel = computed(() => (
+  String(targetTableInfo.value?.tableModel || '').trim().toUpperCase()
 ))
 
-const dorisAppendModelWarning = computed(() => {
-  if (selectedTargetEngineType.value !== 'DORIS' || batchSync.target.writeMode !== 'append') {
+const availableWriteModes = computed(() => (
+  getAvailableWriteModes(selectedTargetEngineType.value, selectedTargetTableModel.value)
+))
+
+const dorisTargetModelWarning = computed(() => {
+  if (selectedTargetEngineType.value !== 'DORIS') {
     return ''
   }
-  const model = String(targetTableInfo.value?.tableModel || '').trim().toUpperCase()
-  if (!model || model === 'UNIQUE') return ''
-  return `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${model}`
+  const model = selectedTargetTableModel.value
+  if (!model) return ''
+  if (model === 'DUPLICATE') {
+    if (batchSync.target.writeMode !== 'overwrite') {
+      return 'Doris DUPLICATE 模型表仅支持切片覆盖（overwrite）写入模式（append 仅支持 UNIQUE 模型表），请切换为 overwrite 并指定切片列'
+    }
+    return ''
+  }
+  if (model === 'UNIQUE') {
+    return ''
+  }
+  return `Doris 目标仅支持 UNIQUE（append / overwrite）与 DUPLICATE（仅 overwrite）模型表，当前表模型为 ${model}`
+})
+
+const dorisWriteModeHint = computed(() => {
+  if (selectedTargetEngineType.value !== 'DORIS') {
+    return ''
+  }
+  const model = selectedTargetTableModel.value
+  if (model === 'DUPLICATE') {
+    return '当前 Doris 目标表为 Duplicate Key（DUPLICATE）模型，仅支持切片覆盖（overwrite），须指定切片列并配置工作流全局参数 biz_date'
+  }
+  if (model === 'UNIQUE') {
+    return '当前 Doris 目标表为 Unique Key（UNIQUE）模型，支持追加（append）与切片覆盖（overwrite）；不支持 upsert'
+  }
+  if (model) {
+    return `当前 Doris 目标表为 ${model} 模型，不支持批同步写入；仅支持 Unique Key（append / overwrite）与 Duplicate Key（仅 overwrite）表`
+  }
+  return 'Doris 目标支持 Unique Key 表的追加（append）或切片覆盖（overwrite），Duplicate Key 表仅支持切片覆盖（overwrite）；不支持 upsert'
 })
 
 const autoMatchedColumnPairs = computed(() => {

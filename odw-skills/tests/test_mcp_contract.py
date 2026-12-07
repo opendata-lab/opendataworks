@@ -100,6 +100,9 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         assert 'syncConfig' in text, doc_name
         assert 'biz_date' in text, doc_name
         assert 'ODW_' in text, doc_name
+        assert 'DUPLICATE' in text, doc_name
+        assert '暂未开放' not in text, doc_name
+        assert '仅开放 `append`' not in text, doc_name
         for legacy in LEGACY_DATAX_FIELDS:
             assert legacy not in text, (doc_name, legacy)
 
@@ -134,6 +137,13 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         assert 'tableId' not in json.dumps(task['syncConfig'])
     modes = {ex['task']['syncConfig']['target']['writeMode'] for ex in task_examples}
     assert {'append', 'overwrite'}.issubset(modes)
+    doris_overwrite_examples = [
+        ex for ex in task_examples
+        if ex['task']['syncConfig']['target']['datasource'] == 'doris_dw'
+        and ex['task']['syncConfig']['target']['writeMode'] == 'overwrite'
+        and ex['task']['syncConfig']['target'].get('partitionColumn')
+    ]
+    assert doris_overwrite_examples, 'expected a Doris target overwrite example in 30-tool-recipes.md'
 
     # Verify workflow.globalParams recipe example matches tools.json schema type ("string")
     tools = {

@@ -211,7 +211,10 @@ describe('batchSyncDefinition', () => {
     expect(isAllowedSyncDirection('MYSQL', 'POSTGRESQL')).toBe(false)
     expect(isAllowedSyncDirection('DORIS', 'DORIS')).toBe(false)
 
-    expect(getAvailableWriteModes('DORIS')).toEqual(['append'])
+    expect(getAvailableWriteModes('DORIS')).toEqual(['append', 'overwrite'])
+    expect(getAvailableWriteModes('DORIS', 'UNIQUE')).toEqual(['append', 'overwrite'])
+    expect(getAvailableWriteModes('DORIS', 'DUPLICATE')).toEqual(['overwrite'])
+    expect(getAvailableWriteModes('DORIS', 'AGGREGATE')).toEqual([])
     expect(getAvailableWriteModes('MYSQL')).toEqual(['append', 'upsert', 'overwrite'])
     expect(getAvailableWriteModes('POSTGRESQL')).toEqual(['append', 'upsert', 'overwrite'])
   })
@@ -234,14 +237,71 @@ describe('batchSyncDefinition', () => {
   })
 
   it('validates Doris model constraint and mode-specific fields on submit', () => {
-    const dorisDupErr = validateBatchSyncConfigForSubmit(
+    const dorisDupAppendErr = validateBatchSyncConfigForSubmit(
       {
         source: { datasource: 'mysql_order', table: 'shop.orders' },
         target: { datasource: 'doris_dw', table: 'ods.ods_orders', writeMode: 'append' }
       },
       { sourceType: 'MYSQL', targetType: 'DORIS', targetTableModel: 'DUPLICATE' }
     )
-    expect(dorisDupErr).toContain('UNIQUE')
+    expect(dorisDupAppendErr).toContain('UNIQUE')
+    expect(dorisDupAppendErr).toContain('overwrite')
+
+    const dorisDupOverwriteOk = validateBatchSyncConfigForSubmit(
+      {
+        source: { datasource: 'mysql_order', table: 'shop.orders' },
+        target: {
+          datasource: 'doris_dw',
+          table: 'ods.ods_orders',
+          writeMode: 'overwrite',
+          partitionColumn: 'biz_date'
+        }
+      },
+      { sourceType: 'MYSQL', targetType: 'DORIS', targetTableModel: 'DUPLICATE' }
+    )
+    expect(dorisDupOverwriteOk).toBe('')
+
+    const dorisUniqueOverwriteOk = validateBatchSyncConfigForSubmit(
+      {
+        source: { datasource: 'mysql_order', table: 'shop.orders' },
+        target: {
+          datasource: 'doris_dw',
+          table: 'ods.ods_orders',
+          writeMode: 'overwrite',
+          partitionColumn: 'biz_date'
+        }
+      },
+      { sourceType: 'MYSQL', targetType: 'DORIS', targetTableModel: 'UNIQUE' }
+    )
+    expect(dorisUniqueOverwriteOk).toBe('')
+
+    const dorisAggOverwriteErr = validateBatchSyncConfigForSubmit(
+      {
+        source: { datasource: 'mysql_order', table: 'shop.orders' },
+        target: {
+          datasource: 'doris_dw',
+          table: 'ods.ods_orders_agg',
+          writeMode: 'overwrite',
+          partitionColumn: 'biz_date'
+        }
+      },
+      { sourceType: 'MYSQL', targetType: 'DORIS', targetTableModel: 'AGGREGATE' }
+    )
+    expect(dorisAggOverwriteErr).toContain('AGGREGATE')
+
+    const dorisUpsertErr = validateBatchSyncConfigForSubmit(
+      {
+        source: { datasource: 'mysql_order', table: 'shop.orders' },
+        target: {
+          datasource: 'doris_dw',
+          table: 'ods.ods_orders',
+          writeMode: 'upsert',
+          primaryKeys: ['id']
+        }
+      },
+      { sourceType: 'MYSQL', targetType: 'DORIS', targetTableModel: 'UNIQUE' }
+    )
+    expect(dorisUpsertErr).toContain('upsert')
 
     const dorisUniqueOk = validateBatchSyncConfigForSubmit(
       {

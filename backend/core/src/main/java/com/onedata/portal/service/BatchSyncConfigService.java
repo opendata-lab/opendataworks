@@ -498,14 +498,23 @@ public class BatchSyncConfigService {
         if (WRITE_MODE_UPSERT.equals(writeMode)) {
             throw new IllegalArgumentException("Doris 目标不支持 upsert 写入模式，请使用 Unique Key 表配合 append 模式");
         }
-        if (WRITE_MODE_OVERWRITE.equals(writeMode)) {
-            throw new IllegalArgumentException("Doris 目标暂不支持 overwrite 写入模式");
-        }
         String tableModel = normalizeBlankToNull(targetTable.getTableModel());
+        if (WRITE_MODE_OVERWRITE.equals(writeMode)) {
+            if (!"UNIQUE".equalsIgnoreCase(tableModel) && !"DUPLICATE".equalsIgnoreCase(tableModel)) {
+                throw new IllegalArgumentException(
+                        "Doris 目标使用 overwrite 模式时仅支持 UNIQUE 或 DUPLICATE 模型表，当前表模型为: "
+                                + (tableModel == null ? "未知" : tableModel));
+            }
+            return;
+        }
         if (!"UNIQUE".equalsIgnoreCase(tableModel)) {
+            String duplicateHint = "DUPLICATE".equalsIgnoreCase(tableModel)
+                    ? "（DUPLICATE 模型表仅支持 overwrite 模式）"
+                    : "";
             throw new IllegalArgumentException(
                     "Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为: "
-                            + (tableModel == null ? "未知" : tableModel));
+                            + (tableModel == null ? "未知" : tableModel)
+                            + duplicateHint);
         }
     }
 

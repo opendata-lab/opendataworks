@@ -70,12 +70,20 @@ export const getAllowedTargetTypes = (sourceType) => {
 
 /**
  * 当前可用写入模式。
- * Doris 目标目前按任务 3 后端契约仅开放 append（UNIQUE 表），overwrite 由任务 8 开放。
+ * Doris 目标：UNIQUE 表支持 append 与 overwrite，DUPLICATE 表仅支持 overwrite，其他模型（如 AGGREGATE）不支持；均不支持 upsert。
+ * MySQL / PostgreSQL 目标：支持 append、upsert、overwrite。
  */
-export const getAvailableWriteModes = (targetType) => {
+export const getAvailableWriteModes = (targetType, targetTableModel = '') => {
   const tgt = normalizeEngineType(targetType)
   if (tgt === 'DORIS') {
-    return ['append']
+    const model = normalizeEngineType(targetTableModel)
+    if (model === 'DUPLICATE') {
+      return ['overwrite']
+    }
+    if (model && model !== 'UNIQUE') {
+      return []
+    }
+    return ['append', 'overwrite']
   }
   return ['append', 'upsert', 'overwrite']
 }
@@ -561,12 +569,17 @@ export const validateBatchSyncConfigForSubmit = (config, options = {}) => {
     if (writeMode === 'upsert') {
       return 'Doris 目标不支持 upsert 写入模式，请使用 Unique Key 表配合 append 模式'
     }
-    if (writeMode === 'overwrite') {
-      return 'Doris 目标暂不支持 overwrite 写入模式'
-    }
     const targetTableModel = normalizeEngineType(options.targetTableModel)
-    if (targetTableModel && targetTableModel !== 'UNIQUE') {
-      return `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${targetTableModel}`
+    if (writeMode === 'append') {
+      if (targetTableModel && targetTableModel !== 'UNIQUE') {
+        return targetTableModel === 'DUPLICATE'
+          ? 'Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前 DUPLICATE 模型表仅支持 overwrite 模式'
+          : `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${targetTableModel}`
+      }
+    } else if (writeMode === 'overwrite') {
+      if (targetTableModel && targetTableModel !== 'UNIQUE' && targetTableModel !== 'DUPLICATE') {
+        return `Doris 目标使用 overwrite 模式时仅支持 UNIQUE 或 DUPLICATE 模型表，当前表模型为 ${targetTableModel}`
+      }
     }
   }
 

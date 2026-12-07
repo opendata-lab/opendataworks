@@ -73,7 +73,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 批同步使用 `task.syncConfig`（数据源名称 + 两段表名，不传内部表 ID）；血缘由后端从 `syncConfig` 自动推导，**创建与更新均可省略 `inputTableIds` / `outputTableIds`**（若显式传入且与推导结果冲突会被拒绝）。
 
 ```json
-// 示例 1：入仓（MySQL -> Doris UNIQUE 表，当前 Doris 目标仅支持 UNIQUE 表 + append）
+// 示例 1：入仓（MySQL -> Doris UNIQUE 表，append）
 // 若 source.where 引用了 ${biz_date}，工作流 globalParams 必须定义 biz_date
 {
   "task": {
@@ -109,7 +109,35 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 ```
 
 ```json
-// 示例 2：出仓按业务日期覆盖（Doris -> PostgreSQL 非 public schema，overwrite）
+// 示例 2：入仓按业务日期覆盖（MySQL -> Doris DUPLICATE / UNIQUE 表，overwrite；DUPLICATE 表仅支持 overwrite）
+// partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族，工作流须定义 biz_date
+{
+  "task": {
+    "taskName": "ods_events_sync_di",
+    "taskType": "batch",
+    "engine": "dolphin",
+    "dolphinNodeType": "SEATUNNEL",
+    "taskDesc": "明细事件表按业务日期覆盖入仓",
+    "status": "draft",
+    "syncConfig": {
+      "source": {
+        "datasource": "mysql_order",
+        "table": "shop.events",
+        "where": "status = 1"
+      },
+      "target": {
+        "datasource": "doris_dw",
+        "table": "ods.ods_events_dup",
+        "writeMode": "overwrite",
+        "partitionColumn": "biz_date"
+      }
+    }
+  }
+}
+```
+
+```json
+// 示例 3：出仓按业务日期覆盖（Doris -> PostgreSQL 非 public schema，overwrite）
 // partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族，工作流须定义 biz_date
 {
   "task": {
@@ -142,7 +170,7 @@ odw_update_task { taskId, task: { syncConfig: {...} } }
 odw_update_task { taskId, task: { taskDesc: "..." } }
 ```
 
-> 注：MySQL / PostgreSQL 目标也支持 `writeMode: "upsert"`（必填 `target.primaryKeys`，且主键列须在目标映射列中）；`columns` 省略时按源/目标同名列交集映射。
+> 注：Doris 目标支持 `UNIQUE` 表 `append` / `overwrite` 与 `DUPLICATE` 表 `overwrite`（不支持 `upsert` 及 `AGGREGATE` 表）；MySQL / PostgreSQL 目标支持 `append`、`upsert`（必填 `target.primaryKeys`，且主键列须在目标映射列中）与 `overwrite`；`columns` 省略时按源/目标同名列交集映射。
 
 ## 4. 组装工作流（draft）
 
