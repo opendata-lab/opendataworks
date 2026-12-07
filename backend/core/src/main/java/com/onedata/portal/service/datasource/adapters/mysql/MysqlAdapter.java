@@ -25,6 +25,8 @@ public class MysqlAdapter extends MysqlProtocolAdapter {
                         .editorDialect("mysql")
                         .driverClass("com.mysql.cj.jdbc.Driver")
                         .connectionDatabaseRequired(false)
+                        .connectionField(Descriptors.syncUsernameField())
+                        .capability("batchSync", true)
                         .capability("catalog", true)
                         .capability("query", true)
                         .capability("preview", true)

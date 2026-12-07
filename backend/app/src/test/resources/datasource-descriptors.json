@@ -42,6 +42,20 @@
     "required" : false,
     "defaultValue" : "",
     "help" : "编辑时留空表示不修改"
+  }, {
+    "key" : "feHttpPort",
+    "label" : "FE HTTP 端口",
+    "control" : "number",
+    "required" : false,
+    "defaultValue" : 8030,
+    "help" : "可选，默认 8030，用于批同步 Stream Load 与数据直读"
+  }, {
+    "key" : "syncUsername",
+    "label" : "同步用户名",
+    "control" : "text",
+    "required" : false,
+    "defaultValue" : "",
+    "help" : "可选，用于批同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {
@@ -49,6 +63,10 @@
       "reason" : ""
     },
     "auditAccess" : {
+      "supported" : true,
+      "reason" : ""
+    },
+    "batchSync" : {
       "supported" : true,
       "reason" : ""
     },
@@ -164,6 +182,13 @@
     "required" : false,
     "defaultValue" : "",
     "help" : "编辑时留空表示不修改"
+  }, {
+    "key" : "syncUsername",
+    "label" : "同步用户名",
+    "control" : "text",
+    "required" : false,
+    "defaultValue" : "",
+    "help" : "可选，用于批同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {
@@ -173,6 +198,10 @@
     "auditAccess" : {
       "supported" : false,
       "reason" : "此数据源不支持Doris 审计访问统计"
+    },
+    "batchSync" : {
+      "supported" : true,
+      "reason" : ""
     },
     "catalog" : {
       "supported" : true,
@@ -286,6 +315,13 @@
     "required" : false,
     "defaultValue" : "",
     "help" : "编辑时留空表示不修改"
+  }, {
+    "key" : "syncUsername",
+    "label" : "同步用户名",
+    "control" : "text",
+    "required" : false,
+    "defaultValue" : "",
+    "help" : "可选，用于批同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {
@@ -295,6 +331,10 @@
     "auditAccess" : {
       "supported" : false,
       "reason" : "此数据源不支持Doris 审计访问统计"
+    },
+    "batchSync" : {
+      "supported" : true,
+      "reason" : ""
     },
     "catalog" : {
       "supported" : true,

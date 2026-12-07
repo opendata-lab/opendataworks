@@ -99,6 +99,31 @@ class DatasourceConnectionOptionsIntegrationTest {
         assertThrows(IllegalArgumentException.class, () -> clusters.create(input));
     }
 
+    @Test
+    void dorisBatchSyncOptionsSurviveStorageWithoutLeakingPassword() throws Exception {
+        DorisCluster input = new DorisCluster();
+        input.setClusterName("test-doris-batch-sync-options");
+        input.setSourceType("DORIS");
+        input.setFeHost("127.0.0.1");
+        input.setFePort(9030);
+        input.setUsername("doris_reader");
+        input.setPassword("doris-secret");
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("feHttpPort", 18030);
+        options.put("syncUsername", "odw_sync");
+        input.setConnectionOptions(options);
+
+        DorisCluster saved = clusters.create(input);
+        DorisCluster restored = clusters.getById(saved.getId());
+        assertEquals(18030, restored.getConnectionOptions().get("feHttpPort"));
+        assertEquals("odw_sync", restored.getConnectionOptions().get("syncUsername"));
+        String body = json.writeValueAsString(restored);
+        assertFalse(body.contains("doris-secret"));
+        com.fasterxml.jackson.databind.JsonNode root = json.readTree(body);
+        assertEquals(18030, root.path("connectionOptions").path("feHttpPort").asInt());
+        assertEquals("odw_sync", root.path("connectionOptions").path("syncUsername").asText());
+    }
+
     @TestConfiguration
     static class Configuration {
 

@@ -3,24 +3,38 @@ package com.onedata.portal.service;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.service.datasource.adapters.Descriptors;
+import com.onedata.portal.service.datasource.adapters.postgresql.PostgresqlAdapter;
+import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.service.datasource.driver.JdbcDriverRegistry;
+import com.onedata.portal.service.datasource.model.DatasourceDescriptor;
+import com.onedata.portal.service.datasource.spi.DatasourceAdapter;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 class DorisClusterServiceTest {
     private DorisClusterMapper mapper;
+    private DatasourceAdapterRegistry registry;
     private DorisClusterService service;
 
     @BeforeEach
     void setUp() {
         mapper = mock(DorisClusterMapper.class);
-        service =
-                new DorisClusterService(
-                        mapper,
-                        DatasourceAdapterFixtures.registry(
-                                new com.onedata.portal.config.DatasourceJdbcProperties()));
+        registry = DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties());
+        service = new DorisClusterService(mapper, registry);
     }
 
     private DorisCluster datasource() {
@@ -142,5 +156,227 @@ class DorisClusterServiceTest {
         assertTrue(sql.contains("last_sync_time"));
         assertFalse(sql.contains("username"));
         assertFalse(sql.contains("fe_host"));
+    }
+
+    private DorisCluster clusterFor(String type) {
+        DorisCluster cluster = new DorisCluster();
+        cluster.setClusterName(type.toLowerCase() + "-ds");
+        cluster.setSourceType(type);
+        cluster.setFeHost("127.0.0.1");
+        if ("DORIS".equals(type)) {
+            cluster.setFePort(9030);
+        } else if ("MYSQL".equals(type)) {
+            cluster.setFePort(3306);
+        } else {
+            cluster.setFePort(5432);
+            cluster.setDatabaseName("business");
+        }
+        cluster.setUsername("reader");
+        return cluster;
+    }
+
+    private DatasourceDescriptor.ConnectionField findField(
+            DatasourceDescriptor descriptor, String key) {
+        return descriptor.getConnectionFields().stream()
+                .filter(field -> key.equals(field.getKey()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    @Test
+    void builtinDescriptorsDeclareBatchSyncAndExtensionFields() {
+        for (String type : Arrays.asList("DORIS", "MYSQL", "POSTGRESQL")) {
+            DatasourceDescriptor descriptor = registry.require(type).descriptor();
+            assertTrue(descriptor.supports("batchSync"), type + " should support batchSync");
+            DatasourceDescriptor.ConnectionField syncUser = findField(descriptor, "syncUsername");
+            assertNotNull(syncUser, type + " should declare syncUsername");
+            assertEquals("text", syncUser.getControl());
+            assertFalse(syncUser.isRequired());
+            assertEquals("", syncUser.getDefaultValue());
+
+            DatasourceDescriptor.ConnectionField feHttpPort = findField(descriptor, "feHttpPort");
+            if ("DORIS".equals(type)) {
+                assertNotNull(feHttpPort);
+                assertEquals("number", feHttpPort.getControl());
+                assertFalse(feHttpPort.isRequired());
+                assertEquals(8030, feHttpPort.getDefaultValue());
+                DatasourceDescriptor.ConnectionField fePort = findField(descriptor, "fePort");
+                assertNotNull(fePort);
+                assertEquals(9030, fePort.getDefaultValue());
+                assertTrue(fePort.isRequired());
+            } else {
+                assertNull(feHttpPort, type + " should not declare feHttpPort");
+            }
+        }
+    }
+
+    @Test
+    void customAdapterDefaultsBatchSyncToUnsupportedWithoutSyncFields() {
+        DatasourceAdapter customAdapter =
+                new PostgresqlAdapter() {
+                    private final DatasourceDescriptor descriptor =
+                            Descriptors.builder("CUSTOM_DB", "Custom DB")
+                                    .agentEngine("custom_db")
+                                    .defaultPort(15400)
+                                    .namespaceLabel("数据库")
+                                    .identifierQuote("\"")
+                                    .editorDialect("standard")
+                                    .driverClass("org.postgresql.Driver")
+                                    .connectionDatabaseRequired(false)
+                                    .build();
+
+                    @Override
+                    public DatasourceDescriptor descriptor() {
+                        return descriptor;
+                    }
+                };
+        DatasourceAdapterRegistry customRegistry =
+                new DatasourceAdapterRegistry(
+                        Collections.singletonList(customAdapter), new JdbcDriverRegistry());
+
+        DatasourceDescriptor descriptor = customRegistry.require("CUSTOM_DB").descriptor();
+        assertFalse(descriptor.supports("batchSync"));
+        assertEquals("此数据源不支持批同步", descriptor.getCapabilities().get("batchSync").getReason());
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> customRegistry.requireCapability("CUSTOM_DB", "batchSync"));
+        assertNull(findField(descriptor, "syncUsername"));
+        assertNull(findField(descriptor, "feHttpPort"));
+    }
+
+    @Test
+    void optionalSyncUsernameAllowedAcrossBuiltinsAndInvalidValuesRejected() {
+        for (String type : Arrays.asList("DORIS", "MYSQL", "POSTGRESQL")) {
+            DorisCluster omitted = clusterFor(type);
+            assertDoesNotThrow(() -> service.create(omitted));
+
+            DorisCluster emptyMap = clusterFor(type);
+            emptyMap.setConnectionOptions(Collections.emptyMap());
+            assertDoesNotThrow(() -> service.create(emptyMap));
+
+            DorisCluster blankUser = clusterFor(type);
+            blankUser.setConnectionOptions(Collections.singletonMap("syncUsername", ""));
+            assertDoesNotThrow(() -> service.create(blankUser));
+
+            DorisCluster namedUser = clusterFor(type);
+            namedUser.setConnectionOptions(Collections.singletonMap("syncUsername", "odw_sync_01"));
+            assertDoesNotThrow(() -> service.create(namedUser));
+        }
+
+        reset(mapper);
+        for (Object invalidUser : Arrays.asList("bad?inject=1", 123)) {
+            DorisCluster cluster = clusterFor("MYSQL");
+            cluster.setConnectionOptions(Collections.singletonMap("syncUsername", invalidUser));
+            assertThrows(IllegalArgumentException.class, () -> service.create(cluster));
+        }
+        for (String nonDoris : Arrays.asList("MYSQL", "POSTGRESQL")) {
+            DorisCluster cluster = clusterFor(nonDoris);
+            cluster.setConnectionOptions(Collections.singletonMap("feHttpPort", 8030));
+            assertThrows(IllegalArgumentException.class, () -> service.create(cluster));
+        }
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void dorisFeHttpPortValidatesBoundsAndIntegerType() {
+        DorisCluster omitted = clusterFor("DORIS");
+        assertDoesNotThrow(() -> service.create(omitted));
+
+        DorisCluster explicitNull = clusterFor("DORIS");
+        Map<String, Object> nullPort = new LinkedHashMap<>();
+        nullPort.put("feHttpPort", null);
+        explicitNull.setConnectionOptions(nullPort);
+        assertDoesNotThrow(() -> service.create(explicitNull));
+
+        for (Object validPort :
+                Arrays.asList(1, 8030, 65535, 8030L, BigInteger.valueOf(8030))) {
+            DorisCluster cluster = clusterFor("DORIS");
+            cluster.setConnectionOptions(Collections.singletonMap("feHttpPort", validPort));
+            assertDoesNotThrow(() -> service.create(cluster), "Expected valid port: " + validPort);
+        }
+
+        reset(mapper);
+        for (Object invalidPort :
+                Arrays.asList(
+                        0,
+                        -1,
+                        65536,
+                        70000L,
+                        (1L << 32) | 8030L,
+                        BigInteger.valueOf(65536),
+                        8030.5d,
+                        8030.0d,
+                        8030.5f,
+                        new BigDecimal("8030.5"),
+                        "8030",
+                        "abc",
+                        true)) {
+            DorisCluster cluster = clusterFor("DORIS");
+            cluster.setConnectionOptions(Collections.singletonMap("feHttpPort", invalidPort));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.create(cluster),
+                    "Expected invalid port to fail: " + invalidPort);
+        }
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void batchSyncConnectionOptionsRoundTripOnCreateReadAndUpdate() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+
+        DorisCluster doris = clusterFor("DORIS");
+        doris.setId(10L);
+        doris.setPassword("doris-secret");
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("feHttpPort", 18030);
+        options.put("syncUsername", "doris_sync");
+        doris.setConnectionOptions(options);
+
+        DorisCluster created = service.create(doris);
+        assertTrue(created.getTypeDefinition().getDescriptor().supports("batchSync"));
+        assertEquals(18030, created.visibleConnectionOptions().get("feHttpPort"));
+        assertEquals("doris_sync", created.visibleConnectionOptions().get("syncUsername"));
+
+        String serialized = json.writeValueAsString(created);
+        assertFalse(serialized.contains("doris-secret"));
+        JsonNode root = json.readTree(serialized);
+        assertEquals(18030, root.path("connectionOptions").path("feHttpPort").asInt());
+        assertEquals("doris_sync", root.path("connectionOptions").path("syncUsername").asText());
+
+        DorisCluster deserialized = json.readValue(serialized, DorisCluster.class);
+        assertEquals(18030, deserialized.getConnectionOptions().get("feHttpPort"));
+        assertEquals("doris_sync", deserialized.getConnectionOptions().get("syncUsername"));
+
+        when(mapper.selectById(10L)).thenReturn(created);
+        DorisCluster readBack = service.getById(10L);
+        assertEquals(18030, readBack.visibleConnectionOptions().get("feHttpPort"));
+        assertEquals("doris_sync", readBack.visibleConnectionOptions().get("syncUsername"));
+
+        DorisCluster omittedOptionsUpdate = clusterFor("DORIS");
+        omittedOptionsUpdate.setConnectionOptions(null);
+        service.update(10L, omittedOptionsUpdate);
+        assertEquals(18030, omittedOptionsUpdate.getConnectionOptions().get("feHttpPort"));
+        assertEquals("doris_sync", omittedOptionsUpdate.getConnectionOptions().get("syncUsername"));
+
+        DorisCluster explicitOptionsUpdate = clusterFor("DORIS");
+        Map<String, Object> updatedOptions = new LinkedHashMap<>();
+        updatedOptions.put("feHttpPort", 8031);
+        updatedOptions.put("syncUsername", "");
+        explicitOptionsUpdate.setConnectionOptions(updatedOptions);
+        service.update(10L, explicitOptionsUpdate);
+        assertEquals(8031, explicitOptionsUpdate.getConnectionOptions().get("feHttpPort"));
+        assertEquals("", explicitOptionsUpdate.getConnectionOptions().get("syncUsername"));
+
+        for (String type : Arrays.asList("MYSQL", "POSTGRESQL")) {
+            DorisCluster jdbc = clusterFor(type);
+            jdbc.setPassword("jdbc-secret");
+            jdbc.setConnectionOptions(Collections.singletonMap("syncUsername", "jdbc_sync"));
+            DorisCluster savedJdbc = service.create(jdbc);
+            String jdbcJson = json.writeValueAsString(savedJdbc);
+            assertFalse(jdbcJson.contains("jdbc-secret"));
+            DorisCluster parsedJdbc = json.readValue(jdbcJson, DorisCluster.class);
+            assertEquals("jdbc_sync", parsedJdbc.getConnectionOptions().get("syncUsername"));
+        }
     }
 }
