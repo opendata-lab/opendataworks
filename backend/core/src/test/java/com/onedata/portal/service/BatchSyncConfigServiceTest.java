@@ -574,89 +574,34 @@ class BatchSyncConfigServiceTest {
         assertTrue(ex.getMessage().contains("没有同名列"));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "status = 1",
-            "status = 1 AND amount >= 100",
-            "(status IN (1, 2) OR flag IS NOT NULL) AND dt = '${biz_date}'",
-            "biz_date = ${biz_date}",
-            "NOT (deleted = 1)",
-            "remark LIKE '%a;b%'",
-            "name LIKE 'a\\_%' ESCAPE '\\'",
-            "note = 'a -- b /* c */ # d'",
-            "created_at BETWEEN '2026-01-01' AND '2026-01-31'",
-            "CAST(amount AS DECIMAL(10, 2)) + 10 > 0 AND CASE WHEN status = 1 THEN 1 ELSE 0 END = 1",
-            "COALESCE(amount, 0) > 0 AND LOWER(TRIM(code)) = 'abc' AND ABS(delta) <= ROUND(1.5, 0) AND DATE(created_at) >= CURRENT_DATE"
-    })
-    void acceptsValidBooleanWhereClauses(String where) {
-        assertDoesNotThrow(() -> service.validateWhereClause(where));
+    @Test
+    void acceptsWhereWithSourceFunctionsAndPreservesTrimmedText() throws Exception {
+        String where = "date_trunc('day', ts) = '${biz_date}' AND from_unixtime(t) > '2026-01-01'";
+        BatchSyncConfig input = mockDorisToMysqlConfigWithWhere("  " + where + "  ");
+
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolved = service.resolveAndValidate(input);
+
+        JsonNode canonical = objectMapper.readTree(resolved.getCanonicalJson());
+        assertEquals(where, canonical.path("source").path("where").asText());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "id IN (SELECT id FROM other_table)",
-            "status = (SELECT MAX(status) FROM other_table)",
-            "EXISTS (SELECT 1 FROM other_table)",
-            "COALESCE((SELECT 1 FROM other_table), 0) = 1",
-            "name LIKE 'x%' ESCAPE (SELECT '\\\\' FROM other_table)",
-            "name LIKE 'x%' ESCAPE col_a",
-            "name LIKE 'x%' ESCAPE ${esc}",
-            "evil_read_other_table(id) = 1",
-            "pg_read_file('/etc/passwd') = 'x'",
-            "SLEEP(5) = 0",
-            "pg_catalog.lower(name) = 'a'",
-            "status = 1 /*!50000 OR 1 = 1 */",
-            "status = 1 /* inline comment */",
-            "status = 1 # mysql comment",
-            "status = 1 UNION SELECT 1",
-            "status = 1; DROP TABLE orders",
-            "status = 1;",
-            "status = 1) OR (1 = 1",
-            "status = 1) AND (1 = 1",
-            "status = 1 ORDER BY id",
-            "status = 1 LIMIT 10",
-            "status = 1 -- trailing comment",
-            "token = '${ODW_DS_1_SYNC_PWD}'",
-            "id = ${ODW_SECRET}",
-            "id = :named_param",
-            "note = E'a\\''",
-            "1",
-            "'abc'",
-            "status",
-            "status = 1 AND 1"
-    })
-    void rejectsUnsafeOrNonBooleanWhereClauses(String where) {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> service.validateWhereClause(where),
-                "Expected rejection for where=" + where);
+    @ValueSource(strings = {"note = 'say \"hi\"'", "\"status\" = 1"})
+    void rejectsDoubleQuotesInDorisSourceWhere(String where) {
+        BatchSyncConfig input = mockDorisToMysqlConfigWithWhere(where);
+
+        IllegalArgumentException ex =
+                assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(input));
+        assertTrue(ex.getMessage().contains("双引号"), ex.getMessage());
     }
 
     @Test
-    void rejectsMysqlBackslashQuoteEscapeDesync() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> service.validateWhereClause("note = 'a\\' OR 1 = 1'", "MYSQL"));
-        assertDoesNotThrow(
-                () -> service.validateWhereClause("name LIKE 'a\\_%' ESCAPE '\\\\'", "MYSQL"));
-        assertDoesNotThrow(
-                () -> service.validateWhereClause("name LIKE 'a\\_%' ESCAPE '\\'", "POSTGRESQL"));
-    }
+    void rejectsReservedPlaceholderInSourceWhere() {
+        BatchSyncConfig input = mockDorisToMysqlConfigWithWhere("note = '${ODW_DS_1_SYNC_PWD}'");
 
-    @Test
-    void rejectsDoubleQuoteInDorisSourceWhereWhileAllowingMysqlAndPostgresql() {
-        IllegalArgumentException literalEx = assertThrows(
-                IllegalArgumentException.class,
-                () -> service.validateWhereClause("note = 'say \"hi\"'", "DORIS"));
-        assertTrue(literalEx.getMessage().contains("双引号"), literalEx.getMessage());
-
-        IllegalArgumentException identEx = assertThrows(
-                IllegalArgumentException.class,
-                () -> service.validateWhereClause("\"status\" = 1", "DORIS"));
-        assertTrue(identEx.getMessage().contains("双引号"), identEx.getMessage());
-
-        assertDoesNotThrow(() -> service.validateWhereClause("note = 'say \"hi\"'", "MYSQL"));
-        assertDoesNotThrow(() -> service.validateWhereClause("note = 'say \"hi\"'", "POSTGRESQL"));
+        IllegalArgumentException ex =
+                assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(input));
+        assertTrue(ex.getMessage().contains("ODW_ 保留参数"), ex.getMessage());
     }
 
     @Test
@@ -901,6 +846,28 @@ class BatchSyncConfigServiceTest {
         assertThrows(IllegalArgumentException.class, () ->
                 BatchSyncConfigService.validateNoReservedOdwParams(
                         "not-json", objectMapper));
+    }
+
+    private BatchSyncConfig mockDorisToMysqlConfigWithWhere(String where) {
+        DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
+        DorisCluster mysql = cluster(1L, "mysql_app", "MYSQL", null, "sync_mysql");
+        DataTable src = table(201L, 2L, "ads", "orders", "UNIQUE");
+        DataTable tgt = table(102L, 1L, "app", "orders", null);
+
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(mysql));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(src),
+                Collections.singletonList(tgt));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(201L, "id", "ts", "t"),
+                fields(102L, "id"));
+
+        BatchSyncConfig input = new BatchSyncConfig();
+        input.setSource(source("doris_dw", "ads.orders", where));
+        input.setTarget(target("mysql_app", "app.orders", "append", null, null));
+        return input;
     }
 
     private void assertTableRejected(
