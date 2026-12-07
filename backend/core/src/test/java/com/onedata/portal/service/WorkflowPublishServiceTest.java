@@ -1252,6 +1252,54 @@ class WorkflowPublishServiceTest {
         verify(lineageConsistencyChecker).checkWorkflow(any(), eq(false));
     }
 
+    @Test
+    void previewPublishShouldSetCanPublishFalseWhenBatchSyncPrecheckFails() {
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        mockPreviewInputs(workflow);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
+
+        com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue batchSyncIssue =
+                com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue.error(
+                        WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED,
+                        "批同步任务[sync_orders] 的目标表[ods.ods_orders] 在数据源[doris_dw]中物理不存在");
+        when(workflowDeployService.precheckBatchSync(eq(workflow), any()))
+                .thenReturn(Collections.singletonList(batchSyncIssue));
+
+        WorkflowPublishPreviewResponse preview = service.previewPublish(1L);
+
+        assertFalse(Boolean.TRUE.equals(preview.getCanPublish()));
+        assertTrue(preview.getErrors().stream()
+                .anyMatch(e -> WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED.equals(e.getCode())
+                        && e.getMessage().contains("ods.ods_orders")));
+    }
+
+    @Test
+    void publishDeployShouldBlockBeforeDeployWhenBatchSyncPrecheckFailsEvenIfPreviewBypassed() {
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        mockPreviewInputs(workflow);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
+
+        com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue batchSyncIssue =
+                com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue.error(
+                        WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED,
+                        "批同步任务[sync_export] 使用 overwrite 覆盖写模式，但工作流全局参数(globalParams)缺少 biz_date 参数");
+        when(workflowDeployService.precheckBatchSync(eq(workflow), any()))
+                .thenReturn(Collections.singletonList(batchSyncIssue));
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(true);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.publish(1L, request));
+        assertTrue(ex.getMessage().contains("biz_date"));
+        verify(publishRecordMapper, never()).insert(any());
+        verify(workflowDeployService, never()).deploy(any());
+    }
+
     private WorkflowPublishService buildPreviewServiceWithRealDiff() {
         return new WorkflowPublishService(
                 publishRecordMapper,

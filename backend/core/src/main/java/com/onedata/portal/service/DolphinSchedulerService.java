@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1602,13 +1601,9 @@ public class DolphinSchedulerService {
                 datasourceId,
                 datasourceType,
                 null,
-                null,
-                null,
-                null,
-                null,
-                null,
                 taskGroupId,
-                taskGroupPriority);
+                taskGroupPriority,
+                null);
     }
 
     public Map<String, Object> buildTaskDefinition(
@@ -1643,7 +1638,8 @@ public class DolphinSchedulerService {
                 datasourceType,
                 dolphinFlag,
                 taskGroupId,
-                taskGroupPriority);
+                taskGroupPriority,
+                null);
     }
 
     public Map<String, Object> buildTaskDefinitionAtTarget(
@@ -1677,56 +1673,10 @@ public class DolphinSchedulerService {
                 nodeType,
                 datasourceId,
                 datasourceType,
-                null,
-                null,
-                null,
-                null,
-                null,
                 dolphinFlag,
                 taskGroupId,
-                taskGroupPriority);
-    }
-
-    /** Build task definition payload for DolphinScheduler with DataX support. */
-    public Map<String, Object> buildTaskDefinition(
-            long taskCode,
-            int taskVersion,
-            String taskName,
-            String description,
-            String rawScript,
-            String taskPriority,
-            int retryTimes,
-            int retryInterval,
-            int timeoutSeconds,
-            String nodeType,
-            Long datasourceId,
-            String datasourceType,
-            Long targetDatasourceId,
-            String sourceTable,
-            String targetTable,
-            String customJson,
-            Integer taskGroupId,
-            Integer taskGroupPriority) {
-        return buildTaskDefinitionAtTarget(
-                dolphinConfigService.resolveActiveOrTargetConfig(null),
-                taskCode,
-                taskVersion,
-                taskName,
-                description,
-                rawScript,
-                taskPriority,
-                retryTimes,
-                retryInterval,
-                timeoutSeconds,
-                nodeType,
-                datasourceId,
-                datasourceType,
-                targetDatasourceId,
-                sourceTable,
-                targetTable,
-                customJson,
-                taskGroupId,
-                taskGroupPriority);
+                taskGroupPriority,
+                null);
     }
 
     public Map<String, Object> buildTaskDefinitionAtTarget(
@@ -1743,104 +1693,28 @@ public class DolphinSchedulerService {
             String nodeType,
             Long datasourceId,
             String datasourceType,
-            Long targetDatasourceId,
-            String sourceTable,
-            String targetTable,
-            String customJson,
-            Integer taskGroupId,
-            Integer taskGroupPriority) {
-        return buildTaskDefinitionAtTarget(
-                targetConfig,
-                taskCode,
-                taskVersion,
-                taskName,
-                description,
-                rawScript,
-                taskPriority,
-                retryTimes,
-                retryInterval,
-                timeoutSeconds,
-                nodeType,
-                datasourceId,
-                datasourceType,
-                targetDatasourceId,
-                null,
-                sourceTable,
-                targetTable,
-                customJson,
-                null,
-                taskGroupId,
-                taskGroupPriority);
-    }
-
-    /** Build task definition payload for DolphinScheduler with DataX support. */
-    public Map<String, Object> buildTaskDefinition(
-            long taskCode,
-            int taskVersion,
-            String taskName,
-            String description,
-            String rawScript,
-            String taskPriority,
-            int retryTimes,
-            int retryInterval,
-            int timeoutSeconds,
-            String nodeType,
-            Long datasourceId,
-            String datasourceType,
-            Long targetDatasourceId,
-            String targetDatasourceType,
-            String sourceTable,
-            String targetTable,
-            String customJson,
             String dolphinFlag,
             Integer taskGroupId,
-            Integer taskGroupPriority) {
-        return buildTaskDefinitionAtTarget(
-                dolphinConfigService.resolveActiveOrTargetConfig(null),
-                taskCode,
-                taskVersion,
-                taskName,
-                description,
-                rawScript,
-                taskPriority,
-                retryTimes,
-                retryInterval,
-                timeoutSeconds,
-                nodeType,
-                datasourceId,
-                datasourceType,
-                targetDatasourceId,
-                targetDatasourceType,
-                sourceTable,
-                targetTable,
-                customJson,
-                dolphinFlag,
-                taskGroupId,
-                taskGroupPriority);
-    }
+            Integer taskGroupPriority,
+            Long environmentCode) {
+        if ("DATAX".equalsIgnoreCase(nodeType)) {
+            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 批同步节点");
+        }
+        boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
+        DolphinConfig config = targetConfig;
+        Object effectiveEnvironmentCode = -1;
+        if (isSeatunnel) {
+            Long seatunnelEnvCode =
+                    environmentCode != null
+                            ? environmentCode
+                            : (config != null ? config.getSeatunnelEnvironmentCode() : null);
+            if (seatunnelEnvCode == null || seatunnelEnvCode <= 0) {
+                throw new IllegalStateException(
+                        "SEATUNNEL 批同步任务缺少 Dolphin Environment 配置，请在调度引擎配置中设置 SeaTunnel Environment");
+            }
+            effectiveEnvironmentCode = seatunnelEnvCode;
+        }
 
-    public Map<String, Object> buildTaskDefinitionAtTarget(
-            DolphinConfig targetConfig,
-            long taskCode,
-            int taskVersion,
-            String taskName,
-            String description,
-            String rawScript,
-            String taskPriority,
-            int retryTimes,
-            int retryInterval,
-            int timeoutSeconds,
-            String nodeType,
-            Long datasourceId,
-            String datasourceType,
-            Long targetDatasourceId,
-            String targetDatasourceType,
-            String sourceTable,
-            String targetTable,
-            String customJson,
-            String dolphinFlag,
-            Integer taskGroupId,
-            Integer taskGroupPriority) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("code", taskCode);
         payload.put("name", taskName);
@@ -1851,10 +1725,13 @@ public class DolphinSchedulerService {
         payload.put("failRetryTimes", String.valueOf(Math.max(retryTimes, 0)));
         payload.put("flag", normalizeDolphinFlag(dolphinFlag));
         payload.put("taskPriority", taskPriority);
-        DolphinConfig config = targetConfig;
         payload.put("workerGroup", config.getWorkerGroup());
-        payload.put("environmentCode", -1);
-        payload.put("taskType", nodeType == null ? "SHELL" : nodeType);
+        payload.put("environmentCode", effectiveEnvironmentCode);
+        payload.put(
+                "taskType",
+                isSeatunnel
+                        ? BatchSyncConfigService.NODE_TYPE_SEATUNNEL
+                        : (nodeType == null ? "SHELL" : nodeType));
         payload.put("timeout", timeoutSeconds);
         payload.put("timeoutFlag", timeoutSeconds > 0 ? "OPEN" : "CLOSE");
         payload.put("timeoutNotifyStrategy", "FAILED");
@@ -1870,17 +1747,8 @@ public class DolphinSchedulerService {
         try {
             if ("SQL".equalsIgnoreCase(nodeType)) {
                 payload.put("taskParams", TaskParams.sql(rawScript, datasourceId, datasourceType));
-            } else if ("DATAX".equalsIgnoreCase(nodeType)) {
-                payload.put(
-                        "taskParams",
-                        buildDataxParams(
-                                datasourceId,
-                                datasourceType,
-                                targetDatasourceId,
-                                targetDatasourceType,
-                                sourceTable,
-                                targetTable,
-                                customJson));
+            } else if (isSeatunnel) {
+                payload.put("taskParams", buildSeatunnelParams(rawScript));
             } else {
                 payload.put("taskParams", TaskParams.shell(rawScript));
             }
@@ -1891,135 +1759,21 @@ public class DolphinSchedulerService {
     }
 
     /**
-     * Build DolphinScheduler DataX task params.
-     *
-     * <p>{@code columnMapping} 语义：
-     *
-     * <ul>
-     *   <li>空 -> 向导模式，{@code SELECT * FROM sourceTable} 全列同步
-     *   <li>完整 DataX 作业 JSON（含 {@code job} 键）-> 自定义模式（{@code customConfig=1}，原样放入 {@code json}）
-     *   <li>列清单（JSON 数组 / JSON 对象映射 / 逗号分隔）-> 向导模式，生成 {@code SELECT <cols> FROM sourceTable}
-     * </ul>
+     * Build DolphinScheduler native SEATUNNEL taskParams payload (Zeta local mode, custom HOCON).
      */
-    Map<String, Object> buildDataxParams(
-            Long sourceDatasourceId,
-            String sourceDatasourceType,
-            Long targetDatasourceId,
-            String targetDatasourceType,
-            String sourceTable,
-            String targetTable,
-            String columnMapping) {
+    Map<String, Object> buildSeatunnelParams(String rawScript) {
+        if (!StringUtils.hasText(rawScript)) {
+            throw new IllegalArgumentException("SEATUNNEL 任务缺少 rawScript HOCON 配置");
+        }
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("localParams", new ArrayList<>());
         params.put("resourceList", new ArrayList<>());
-
-        String mapping = columnMapping == null ? "" : columnMapping.trim();
-        // JSON-shaped mapping must be well-formed; reject loudly instead of silently degrading.
-        JsonNode mappingNode = parseMappingJsonOrThrow(mapping);
-        boolean customJson =
-                mappingNode != null && mappingNode.isObject() && mappingNode.has("job");
-        if (customJson) {
-            params.put("customConfig", 1);
-            params.put("json", columnMapping);
-        } else {
-            params.put("customConfig", 0);
-            params.put("dsType", normalizeDataxDatasourceType(sourceDatasourceType));
-            params.put("dataSource", sourceDatasourceId);
-            params.put("dtType", normalizeDataxDatasourceType(targetDatasourceType));
-            params.put("dataTarget", targetDatasourceId);
-            params.put("sql", buildDataxExtractSql(sourceTable, mapping, mappingNode));
-            params.put("targetTable", targetTable);
-            params.put("preStatements", new ArrayList<>());
-            params.put("postStatements", new ArrayList<>());
-        }
-        params.put("jobSpeedByte", 0);
-        params.put("jobSpeedRecord", 1000);
-        params.put("xms", 1);
-        params.put("xmx", 1);
+        params.put("startupScript", "seatunnel.sh");
+        params.put("useCustom", true);
+        params.put("rawScript", rawScript);
+        params.put("deployMode", "local");
+        params.put("others", "");
         return params;
-    }
-
-    /**
-     * Parse a JSON-shaped column mapping. Returns {@code null} when the mapping is blank or a plain
-     * comma-separated column list. Throws when it looks like JSON ({@code {}/[]}) but is malformed.
-     */
-    private JsonNode parseMappingJsonOrThrow(String mapping) {
-        if (!StringUtils.hasText(mapping)
-                || (!mapping.startsWith("{") && !mapping.startsWith("["))) {
-            return null;
-        }
-        try {
-            return objectMapper.readTree(mapping);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("DataX 列映射不是合法 JSON: " + e.getOriginalMessage(), e);
-        }
-    }
-
-    private String buildDataxExtractSql(String sourceTable, String mapping, JsonNode mappingNode) {
-        String columns = "*";
-        if (StringUtils.hasText(mapping)) {
-            List<String> cols = parseColumnList(mapping, mappingNode);
-            if (!cols.isEmpty()) {
-                columns = String.join(", ", cols);
-            }
-        }
-        return "SELECT " + columns + " FROM " + sourceTable;
-    }
-
-    private List<String> parseColumnList(String mapping, JsonNode mappingNode) {
-        List<String> columns = new ArrayList<>();
-        if (mappingNode != null && mappingNode.isArray()) {
-            for (JsonNode item : mappingNode) {
-                if (item.isTextual()) {
-                    addColumn(columns, item.asText());
-                } else if (item.isObject()) {
-                    String src =
-                            firstNonEmpty(
-                                    item.path("source").asText(""), item.path("from").asText(""));
-                    String tgt =
-                            firstNonEmpty(
-                                    item.path("target").asText(""), item.path("to").asText(""));
-                    if (StringUtils.hasText(src) && StringUtils.hasText(tgt) && !src.equals(tgt)) {
-                        addColumn(columns, src + " AS " + tgt);
-                    } else {
-                        addColumn(columns, firstNonEmpty(src, tgt));
-                    }
-                }
-            }
-            return columns;
-        }
-        if (mappingNode != null && mappingNode.isObject()) {
-            Iterator<Map.Entry<String, JsonNode>> fields = mappingNode.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> entry = fields.next();
-                String src = entry.getKey();
-                String tgt = entry.getValue().asText("");
-                if (StringUtils.hasText(tgt) && !tgt.equals(src)) {
-                    addColumn(columns, src + " AS " + tgt);
-                } else {
-                    addColumn(columns, src);
-                }
-            }
-            return columns;
-        }
-        for (String part : mapping.split(",")) {
-            addColumn(columns, part);
-        }
-        return columns;
-    }
-
-    private void addColumn(List<String> columns, String col) {
-        if (col != null && StringUtils.hasText(col.trim())) {
-            columns.add(col.trim());
-        }
-    }
-
-    private String firstNonEmpty(String a, String b) {
-        return StringUtils.hasText(a) ? a : b;
-    }
-
-    private String normalizeDataxDatasourceType(String type) {
-        return StringUtils.hasText(type) ? type.trim().toUpperCase(Locale.ROOT) : "MYSQL";
     }
 
     private String normalizeDolphinFlag(String dolphinFlag) {
@@ -2377,8 +2131,8 @@ public class DolphinSchedulerService {
     }
 
     /**
-     * Parameters for shell and SQL tasks. DataX params are built separately by {@link
-     * #buildDataxParams} to match DolphinScheduler's native DataX schema.
+     * Parameters for shell and SQL tasks. SEATUNNEL params are built separately by {@link
+     * #buildSeatunnelParams} to match DolphinScheduler's native SEATUNNEL schema.
      */
     @Getter
     public static class TaskParams {
