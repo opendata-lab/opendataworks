@@ -295,5 +295,143 @@ class McpContractTest {
                         "task", Map.of("syncConfig", Map.of(
                                 "source", Map.of("datasource", "mysql_order", "table", "shop.orders", "tableId", 1),
                                 "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append")))))));
+
+        // Nested syncConfig constraints (writeMode enum, settings minimum, columns required fields, syncConfigJson rejected)
+        assertDoesNotThrow(() -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "sync_padded",
+                                "dolphinNodeType", " SEATUNNEL ",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders", "where", "status = 1"),
+                                        "target", Map.of(
+                                                "datasource", "mysql_target",
+                                                "table", "app.orders",
+                                                "writeMode", "upsert",
+                                                "primaryKeys", List.of("id")),
+                                        "columns", List.of(Map.of("source", "id", "target", "id")),
+                                        "settings", Map.of("parallelism", 2, "batchSize", 500)))))));
+
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "bad_mode",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                                        "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "replace")))))));
+
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "bad_parallelism",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                                        "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append"),
+                                        "settings", Map.of("parallelism", 0)))))));
+
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "bad_column",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                                        "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append"),
+                                        "columns", List.of(Map.of("source", "id"))))))));
+
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "raw_json_rejected",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfigJson", "{}")))));
+    }
+
+    @Test
+    void handlersMapSyncConfigOnWriteDetailAndListWithoutExposingCanonicalJson() {
+        var hydrated = new com.onedata.portal.dto.task.BatchSyncConfig();
+        var src = new com.onedata.portal.dto.task.BatchSyncConfig.Source();
+        src.setDatasource("mysql_order");
+        src.setTable("shop.orders");
+        src.setWhere("status = 1");
+        hydrated.setSource(src);
+        var tgt = new com.onedata.portal.dto.task.BatchSyncConfig.Target();
+        tgt.setDatasource("doris_dw");
+        tgt.setTable("ods.ods_orders");
+        tgt.setWriteMode("append");
+        hydrated.setTarget(tgt);
+        var settings = new com.onedata.portal.dto.task.BatchSyncConfig.Settings();
+        settings.setParallelism(1);
+        settings.setBatchSize(1000);
+        hydrated.setSettings(settings);
+
+        var persisted = new com.onedata.portal.entity.DataTask();
+        persisted.setId(42L);
+        persisted.setTaskName("ods_orders_sync");
+        persisted.setDolphinNodeType("SEATUNNEL");
+        persisted.setSyncConfigJson("{\"source\":{\"tableId\":10},\"target\":{\"tableId\":20,\"writeMode\":\"append\"}}");
+        persisted.setSyncConfig(hydrated);
+
+        Map<String, Object> syncConfigArg = Map.of(
+                "source", Map.of("datasource", "mysql_order", "table", "shop.orders", "where", "status = 1"),
+                "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append"));
+
+        when(tasks.createFromDefinition(any(), eq("7"))).thenReturn(persisted);
+        var createRes = handlers.call(
+                "odw_create_task",
+                Map.of(
+                        "task", Map.of(
+                                "taskName", "ods_orders_sync",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", syncConfigArg)));
+        assertFalse(createRes.isError());
+        var createCaptor = ArgumentCaptor.forClass(com.onedata.portal.dto.TaskDefinitionRequest.class);
+        verify(tasks).createFromDefinition(createCaptor.capture(), eq("7"));
+        assertNull(createCaptor.getValue().getInputTableIds());
+        assertNull(createCaptor.getValue().getOutputTableIds());
+        assertEquals(syncConfigArg, createCaptor.getValue().getTask().get("syncConfig"));
+        var createBody = mapper.valueToTree(createRes.structuredContent());
+        assertEquals("mysql_order", createBody.path("syncConfig").path("source").path("datasource").asText());
+        assertEquals("ods.ods_orders", createBody.path("syncConfig").path("target").path("table").asText());
+        assertFalse(createBody.has("syncConfigJson"));
+
+        when(tasks.updateFromDefinition(eq(42L), any(), eq("7"))).thenReturn(persisted);
+        var updateRes = handlers.call(
+                "odw_update_task",
+                Map.of(
+                        "taskId", 42,
+                        "task", Map.of("syncConfig", syncConfigArg)));
+        assertFalse(updateRes.isError());
+        var updateCaptor = ArgumentCaptor.forClass(com.onedata.portal.dto.TaskDefinitionRequest.class);
+        verify(tasks).updateFromDefinition(eq(42L), updateCaptor.capture(), eq("7"));
+        assertEquals(syncConfigArg, updateCaptor.getValue().getTask().get("syncConfig"));
+        var updateBody = mapper.valueToTree(updateRes.structuredContent());
+        assertEquals("append", updateBody.path("syncConfig").path("target").path("writeMode").asText());
+        assertFalse(updateBody.has("syncConfigJson"));
+
+        when(tasks.getTaskOrThrow(42L)).thenReturn(persisted);
+        var detailRes = handlers.call("odw_get_task", Map.of("taskId", 42));
+        assertFalse(detailRes.isError());
+        var detailBody = mapper.valueToTree(detailRes.structuredContent());
+        assertEquals("shop.orders", detailBody.path("syncConfig").path("source").path("table").asText());
+        assertFalse(detailBody.has("syncConfigJson"));
+        assertFalse(detailBody.path("syncConfig").path("source").has("tableId"));
+
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.onedata.portal.entity.DataTask>();
+        page.setRecords(List.of(persisted));
+        when(tasks.listTasks("ods", null, 50)).thenReturn(page);
+        var listRes = handlers.call("odw_list_tasks", Map.of("keyword", "ods"));
+        assertFalse(listRes.isError());
+        var listBody = mapper.valueToTree(listRes.structuredContent());
+        var firstRecord = listBody.path("records").get(0);
+        assertEquals("doris_dw", firstRecord.path("syncConfig").path("target").path("datasource").asText());
+        assertFalse(firstRecord.has("syncConfigJson"));
     }
 }

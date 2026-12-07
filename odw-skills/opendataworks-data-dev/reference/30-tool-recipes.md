@@ -39,6 +39,8 @@ odw_create_table {
 
 ## 3. 创建任务（draft）
 
+### 3.1 SQL 加工任务
+
 ```
 odw_create_task {
   task: { taskName, taskType:"batch", engine:"dolphin",
@@ -48,7 +50,7 @@ odw_create_task {
   outputTableIds: [<来自 analyze>]
 }
 ```
-创建时两个血缘字段都必须显式给出；无输入表就传 `[]`，输出表至少一个。
+非 `SEATUNNEL` 任务创建时两个血缘字段都必须显式给出；无输入表就传 `[]`，输出表至少一个。
 
 更新：`odw_update_task {taskId, task, inputTableIds?, outputTableIds?}`（仅 draft）。
 
@@ -66,12 +68,91 @@ odw_update_task { taskId, task: {...}, inputTableIds: [<全部输入>] }
 SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL 中已明确解析出的表
 必须出现在最终血缘里，否则保存被拒并列出缺失表，按提示补齐后重试。
 
+### 3.2 SeaTunnel 批同步任务（`dolphinNodeType: "SEATUNNEL"`）
+
+批同步使用 `task.syncConfig`（数据源名称 + 两段表名，不传内部表 ID）；血缘由后端从 `syncConfig` 自动推导，**创建与更新均可省略 `inputTableIds` / `outputTableIds`**（若显式传入且与推导结果冲突会被拒绝）。
+
+```json
+// 示例 1：入仓（MySQL -> Doris UNIQUE 表，当前 Doris 目标仅支持 UNIQUE 表 + append）
+// 若 source.where 引用了 ${biz_date}，工作流 globalParams 必须定义 biz_date
+{
+  "task": {
+    "taskName": "ods_orders_sync_di",
+    "taskType": "batch",
+    "engine": "dolphin",
+    "dolphinNodeType": "SEATUNNEL",
+    "taskDesc": "订单表每日入仓同步",
+    "status": "draft",
+    "syncConfig": {
+      "source": {
+        "datasource": "mysql_order",
+        "table": "shop.orders",
+        "where": "status = 1 AND biz_date = '${biz_date}'"
+      },
+      "target": {
+        "datasource": "doris_dw",
+        "table": "ods.ods_orders",
+        "writeMode": "append"
+      },
+      "columns": [
+        { "source": "id", "target": "id" },
+        { "source": "biz_date", "target": "biz_date" },
+        { "source": "amt", "target": "amount" }
+      ],
+      "settings": {
+        "parallelism": 1,
+        "batchSize": 1000
+      }
+    }
+  }
+}
+```
+
+```json
+// 示例 2：出仓按业务日期覆盖（Doris -> PostgreSQL 非 public schema，overwrite）
+// partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族，工作流须定义 biz_date
+{
+  "task": {
+    "taskName": "ads_orders_export_pg_di",
+    "taskType": "batch",
+    "engine": "dolphin",
+    "dolphinNodeType": "SEATUNNEL",
+    "status": "draft",
+    "syncConfig": {
+      "source": {
+        "datasource": "doris_dw",
+        "table": "ads.ads_order_summary"
+      },
+      "target": {
+        "datasource": "pg_app",
+        "table": "app_schema.ads_order_summary",
+        "writeMode": "overwrite",
+        "partitionColumn": "biz_date"
+      }
+    }
+  }
+}
+```
+
+```
+# 更新批同步定义（省略血缘数组时也会自动按新 syncConfig 刷新血缘）
+odw_update_task { taskId, task: { syncConfig: {...} } }
+
+# 仅改任务描述等元数据（省略 syncConfig 时沿用已有定义）
+odw_update_task { taskId, task: { taskDesc: "..." } }
+```
+
+> 注：MySQL / PostgreSQL 目标也支持 `writeMode: "upsert"`（必填 `target.primaryKeys`，且主键列须在目标映射列中）；`columns` 省略时按源/目标同名列交集映射。
+
 ## 4. 组装工作流（draft）
 
 ```
 odw_create_workflow { workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
 odw_update_workflow { workflowId, workflow: {...} }
 ```
+含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `globalParams` 中按 Dolphin 3.2.2 Property 数组格式定义 `biz_date`，例如：
+`[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`。
+全局参数名与任务本地参数名均禁止以 `ODW_` 开头。
 绑定后向用户复述 DAG，确认后进入发布。
 
 ## 5. 发布与上线（强制顺序）

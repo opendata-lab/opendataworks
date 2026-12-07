@@ -452,7 +452,7 @@
         },
         {
           "column": "dolphin_node_type",
-          "meaning": "Dolphin 节点类型，例如 SHELL、SQL、PYTHON、SPARK、FLINK。"
+          "meaning": "Dolphin 节点类型，例如 SHELL、SQL、SEATUNNEL、PYTHON、SPARK、FLINK。"
         },
         {
           "column": "datasource_name",
@@ -467,20 +467,8 @@
           "meaning": "Dolphin 任务组名称，空值表示继承工作流默认任务组。"
         },
         {
-          "column": "target_datasource_name",
-          "meaning": "DataX 目标数据源名称。"
-        },
-        {
-          "column": "source_table",
-          "meaning": "DataX 源表名。"
-        },
-        {
-          "column": "target_table",
-          "meaning": "DataX 目标表名。"
-        },
-        {
-          "column": "column_mapping",
-          "meaning": "DataX 字段映射 JSON。"
+          "column": "sync_config_json",
+          "meaning": "SeaTunnel 批同步任务内部规范 JSON 定义（保存源/目标 data_table.id、过滤条件、写入模式、列映射与并发/批大小设置；对外经 syncConfig 以数据源名称和两段表名返回，表级读写血缘同步写入 table_task_relation 与 data_lineage）。"
         },
         {
           "column": "task_sql",
@@ -1507,7 +1495,7 @@
     },
     {
       "id": "task_sql_priority",
-      "description": "排查任务逻辑时优先查看 data_task.task_sql；DataX 任务还需要查看 source_table、target_table、column_mapping、target_datasource_name。"
+      "description": "排查任务逻辑时，SQL 任务优先查看 data_task.task_sql；SeaTunnel 批同步任务（dolphin_node_type='SEATUNNEL'）查看 data_task.sync_config_json（内部规范 JSON，保存源/目标 data_table.id、过滤、写入模式、列映射与设置），表级读写血缘以 table_task_relation 与 data_lineage 为入口。"
     },
     {
       "id": "sensitive_datasource_fields",

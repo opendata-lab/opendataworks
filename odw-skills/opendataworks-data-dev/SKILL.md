@@ -17,7 +17,7 @@ tools: [Bash, Read]
 
 - 生成与润色 SQL（先核实表结构与输入/输出表，再产出）。
 - 按目标引擎规范生成建表 DDL，并通过建表工具创建目标表(见 `reference/40-ddl-standards.md`)。
-- 创建/更新数据任务（draft 优先），维护输入/输出表血缘。
+- 创建/更新数据任务（draft 优先），包括 SQL 加工任务（显式维护输入/输出表血缘）与 SeaTunnel 批同步任务（`dolphinNodeType: SEATUNNEL`，经 `task.syncConfig` 定义并自动推导读写血缘）。
 - 组装工作流（绑定任务、设置依赖边）。
 - 发布(deploy)、上线/下线(online/offline)、调度配置与上线/下线。
 - 发布前强制预览，把差异/告警交给用户确认。
@@ -36,7 +36,7 @@ tools: [Bash, Read]
 
 - 探查：`odw_search_tables`、`odw_get_table_ddl`、`odw_analyze_sql`（平台工具技能提供前两者）。
 - 建表：`odw_preview_create_table`(只读预览表名+DDL)、`odw_create_table`(执行建表，高危)。
-- 任务：`odw_create_task`、`odw_update_task`、`odw_get_task`、`odw_list_tasks`。
+- 任务：`odw_create_task`、`odw_update_task`、`odw_get_task`、`odw_list_tasks`（支持 `SQL` 与 `SEATUNNEL` 批同步；`SEATUNNEL` 通过 `task.syncConfig` 定义并自动推导血缘）。
 - 工作流：`odw_create_workflow`、`odw_update_workflow`、`odw_get_workflow`、`odw_list_workflows`。
 - 发布：`odw_preview_publish` →（确认）→ `odw_publish_workflow`。
 - 调度：`odw_upsert_schedule`、`odw_workflow_schedule_online`、`odw_workflow_schedule_offline`。
@@ -49,7 +49,7 @@ tools: [Bash, Read]
 1. **SQL 生成 / 润色**
    - 生成前用 `odw_search_tables` / `odw_get_table_ddl` 核实库、表、字段，不臆造表名或字段。
    - 润色或落任务前，先 `odw_analyze_sql` 识别输入/输出表与操作类型；据此推荐 `inputTableIds` / `outputTableIds`。
-   - 血缘字段是**全量列表**：创建时两侧都必须显式提供；更新时省略某侧表示保留原值，传数组表示整体替换该侧。只改一侧就省略另一侧，绝不要回传不完整的列表，漏掉的表 ID 会被删除。详见 `reference/10-task-fields.md`。
+   - 非 `SEATUNNEL` 任务（如 SQL）的血缘字段是**全量列表**：创建时两侧都必须显式提供；更新时省略某侧表示保留原值，传数组表示整体替换该侧。只改一侧就省略另一侧，绝不要回传不完整的列表，漏掉的表 ID 会被删除。`SEATUNNEL` 批同步任务的血缘由 `task.syncConfig` 自动推导，创建/更新时可省略血缘数组。详见 `reference/10-task-fields.md`。
    - 常见加工场景(每日增量/全量快照/聚合/关联拉宽/upsert)可参照 `reference/50-sql-scenarios.md` 的模板起手，再按真实表结构改写。
    - 含写操作的 SQL（INSERT/UPDATE/INSERT OVERWRITE 等）只允许写进任务定义，**不要**用只读查询工具试跑。
 
@@ -61,11 +61,14 @@ tools: [Bash, Read]
    - 确认后 `odw_create_table` 执行建表(高危，会触发确认卡；批准即执行)。建成的表再进入建任务环节维护血缘。
    - 后端建表当前仅执行 Doris；MySQL 等目标表按规范产出 DDL 供落任务或人工执行。
 
-3. **创建任务（DML 加工）**
-   - **落任务前 DML SQL 必须验证通过**:`odw_analyze_sql` 解析成功、输入/输出表可解析、无 error 级风险;必要时用 `odw_query_readonly` 只读抽样核对 SELECT 逻辑。**验证不通过不建任务、不加入计划**;含写操作的整段 SQL 不试跑,只落任务定义。
-   - 一律以 draft 创建（`status: draft`）。
-   - 必填字段参照 `reference/10-task-fields.md` 与 `assets/task-template.json`；命名遵循 `assets/dev-policies.json`。
-   - 传入 analyze 得到的输入/输出表 ID，保持血缘完整。
+3. **创建任务（DML 加工 / SeaTunnel 批同步）**
+   - **SQL 加工任务**：落任务前 DML SQL 必须验证通过：`odw_analyze_sql` 解析成功、输入/输出表可解析、无 error 级风险；必要时用 `odw_query_readonly` 只读抽样核对 SELECT 逻辑。**验证不通过不建任务、不加入计划**；含写操作的整段 SQL 不试跑，只落任务定义。传入 analyze 得到的 `inputTableIds` / `outputTableIds`，保持血缘完整。
+   - **SeaTunnel 批同步任务（`dolphinNodeType: SEATUNNEL`）**：
+     - 通过 `task.syncConfig` 描述同步定义（门户代码视图支持 YAML / JSON 同一模型，MCP 传 JSON 对象），统一使用门户数据源名称与已采集两段表名（MySQL/Doris 为 `库.表`，PG 为 `schema.表`），不使用内部表 ID；仅支持 `MySQL / PostgreSQL → Doris` 与 `Doris → MySQL / PostgreSQL`，两端数据源须支持 `batchSync` 且已配置 `syncUsername`。
+     - 写入模式按现行实现约束：**Doris 目标当前仅开放 `append`，且目标表采集模型必须为 `UNIQUE`**（拒绝 `upsert`；Doris `overwrite` 暂未开放）；**MySQL / PostgreSQL 目标**支持 `append`、`upsert`（必填 `target.primaryKeys`）、`overwrite`（必填 `target.partitionColumn`）。
+     - `overwrite` 切片列必须在源/目标同名列映射中，且两端同为 `DATE` 族或同为字符族（不支持 `DATETIME`/`TIMESTAMP` 或跨类型族）；使用 `overwrite` 或在 `source.where` 等处引用 `${biz_date}` 时，工作流 `globalParams` 必须定义 `biz_date`（Dolphin Property 数组格式）。全局参数与任务本地参数禁止以 `ODW_` 开头。
+     - 血缘由 `syncConfig` 自动推导（源表 `read`、目标表 `write`）并刷新工作流 DAG 边；创建/更新时可省略 `inputTableIds` / `outputTableIds`，显式传入与定义冲突的表 ID 会被拒绝。
+   - 一律以 draft 创建（`status: draft`）；字段契约见 `reference/10-task-fields.md`，命名遵循 `assets/dev-policies.json`。
 
 4. **组装工作流**
    - 绑定任务、设置依赖边后，向用户复述 DAG 结构（节点 + 依赖），口头确认无误再进入发布。

@@ -442,8 +442,6 @@ INSERT INTO data_task (
     retry_interval,
     owner,
     status,
-    source_table,
-    target_table,
     created_at,
     updated_at
 )
@@ -466,8 +464,6 @@ VALUES
     60,
     'readme',
     'published',
-    'demo_order_event_raw,demo_member_profile',
-    'demo_order_detail',
     '2026-03-10 09:20:00',
     '2026-03-11 09:32:00'
 ),
@@ -489,8 +485,6 @@ VALUES
     60,
     'readme',
     'running',
-    'demo_order_detail',
-    'demo_store_sales_daily',
     '2026-03-10 09:40:00',
     '2026-03-11 10:06:00'
 ),
@@ -512,8 +506,6 @@ VALUES
     30,
     'readme',
     'failed',
-    'demo_order_detail',
-    'demo_order_risk_alert',
     '2026-03-10 10:00:00',
     '2026-03-11 10:12:00'
 );

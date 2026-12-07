@@ -2,7 +2,12 @@
 import json
 import re
 from pathlib import Path
+
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
+LEGACY_DATAX_FIELDS = ('targetDatasourceName', 'sourceTable', 'targetTable', 'columnMapping')
+LEGACY_DATAX_COLUMNS = ('target_datasource_name', 'source_table', 'target_table', 'column_mapping')
 
 
 def test_skill_recipes_use_current_publish_and_argument_contract():
@@ -33,3 +38,127 @@ def test_tool_schemas_register_all_tools_without_legacy_wrapper():
         assert not re.search(r'\b(?:table_id|field_id|field_name|input_tableIds|output_tableIds)\b', json.dumps(tool))
         assert '$ref' not in json.dumps(schema)
         assert all('_' not in key for key in schema['properties'])
+
+
+def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
+    tools = {
+        tool['name']: tool
+        for tool in json.loads((ROOT / 'backend/mcp-server/src/main/resources/mcp/tools.json').read_text())
+    }
+    for tool_name in ('odw_create_task', 'odw_update_task'):
+        schema = tools[tool_name]['inputSchema']
+        task_props = schema['properties']['task']['properties']
+        for legacy in LEGACY_DATAX_FIELDS:
+            assert legacy not in task_props, (tool_name, legacy)
+        assert 'syncConfigJson' not in task_props, tool_name
+
+        sync_cfg = task_props['syncConfig']
+        assert sync_cfg['type'] == 'object'
+        assert sync_cfg['additionalProperties'] is False
+        assert sync_cfg['required'] == ['source', 'target']
+
+        src = sync_cfg['properties']['source']
+        assert src['additionalProperties'] is False
+        assert src['required'] == ['datasource', 'table']
+        assert set(src['properties']) == {'datasource', 'table', 'where'}
+
+        tgt = sync_cfg['properties']['target']
+        assert tgt['additionalProperties'] is False
+        assert tgt['required'] == ['datasource', 'table', 'writeMode']
+        assert tgt['properties']['writeMode']['enum'] == ['append', 'upsert', 'overwrite']
+        assert set(tgt['properties']) == {'datasource', 'table', 'writeMode', 'partitionColumn', 'primaryKeys'}
+
+        cols = sync_cfg['properties']['columns']['items']
+        assert cols['additionalProperties'] is False
+        assert cols['required'] == ['source', 'target']
+
+        settings = sync_cfg['properties']['settings']
+        assert settings['additionalProperties'] is False
+        assert settings['properties']['parallelism']['minimum'] == 1
+        assert settings['properties']['batchSize']['minimum'] == 1
+
+    create_schema = tools['odw_create_task']['inputSchema']
+    assert create_schema['required'] == ['task']
+    assert 'SEATUNNEL' in create_schema['if']['properties']['task']['properties']['dolphinNodeType']['pattern'].upper() or (
+        re.match(create_schema['if']['properties']['task']['properties']['dolphinNodeType']['pattern'], 'SEATUNNEL')
+    )
+    assert create_schema['then']['properties']['task']['required'] == ['syncConfig']
+    assert create_schema['else']['required'] == ['inputTableIds', 'outputTableIds']
+
+    update_schema = tools['odw_update_task']['inputSchema']
+    assert update_schema['required'] == ['taskId', 'task']
+    assert 'if' not in update_schema
+
+
+def test_data_dev_skill_docs_and_examples_cover_batch_sync():
+    skill_md = (ROOT / 'odw-skills/opendataworks-data-dev/SKILL.md').read_text()
+    fields_md = (ROOT / 'odw-skills/opendataworks-data-dev/reference/10-task-fields.md').read_text()
+    recipes_md = (ROOT / 'odw-skills/opendataworks-data-dev/reference/30-tool-recipes.md').read_text()
+
+    for doc_name, text in (('SKILL.md', skill_md), ('10-task-fields.md', fields_md), ('30-tool-recipes.md', recipes_md)):
+        assert 'SEATUNNEL' in text, doc_name
+        assert 'syncConfig' in text, doc_name
+        assert 'biz_date' in text, doc_name
+        assert 'ODW_' in text, doc_name
+        for legacy in LEGACY_DATAX_FIELDS:
+            assert legacy not in text, (doc_name, legacy)
+
+    # Parse YAML batch-sync example from 10-task-fields.md
+    yaml_blocks = re.findall(r'```yaml\n(.*?)```', fields_md, flags=re.DOTALL)
+    assert yaml_blocks, 'expected YAML syncConfig example in 10-task-fields.md'
+    parsed_yaml = yaml.safe_load(yaml_blocks[0])
+    assert parsed_yaml['source']['datasource'] == 'mysql_order'
+    assert parsed_yaml['source']['table'] == 'shop.orders'
+    assert parsed_yaml['target']['datasource'] == 'doris_dw'
+    assert parsed_yaml['target']['writeMode'] == 'append'
+    assert 'tableId' not in json.dumps(parsed_yaml)
+    assert parsed_yaml['settings']['parallelism'] >= 1
+    assert parsed_yaml['settings']['batchSize'] >= 1
+
+    # Parse JSON SEATUNNEL recipes from 30-tool-recipes.md
+    json_blocks = re.findall(r'```json\n(.*?)```', recipes_md, flags=re.DOTALL)
+    assert len(json_blocks) >= 2, 'expected at least 2 JSON batch-sync examples in 30-tool-recipes.md'
+    parsed_examples = []
+    for raw in json_blocks:
+        cleaned = '\n'.join(line for line in raw.splitlines() if not line.lstrip().startswith('//'))
+        parsed_examples.append(json.loads(cleaned))
+    for example in parsed_examples:
+        task = example['task']
+        assert task['dolphinNodeType'] == 'SEATUNNEL'
+        assert 'syncConfig' in task
+        assert 'inputTableIds' not in example
+        assert 'outputTableIds' not in example
+        assert 'tableId' not in json.dumps(task['syncConfig'])
+    modes = {ex['task']['syncConfig']['target']['writeMode'] for ex in parsed_examples}
+    assert {'append', 'overwrite'}.issubset(modes)
+
+
+def test_business_knowledge_ontology_replaces_datax_with_sync_config():
+    ontology_md = (ROOT / 'odw-skills/opendataworks-business-knowledge/reference/30-ontology.md').read_text()
+    ontology_json_path = ROOT / 'odw-skills/opendataworks-business-knowledge/assets/ontology.json'
+    ontology_raw = ontology_json_path.read_text()
+    ontology = json.loads(ontology_raw)
+
+    for text in (ontology_md, ontology_raw):
+        assert 'DataX' not in text
+        for legacy_col in LEGACY_DATAX_COLUMNS:
+            assert legacy_col not in text, legacy_col
+        assert 'sync_config_json' in text
+        assert 'table_task_relation' in text
+        assert 'data_lineage' in text
+
+    task_entity = next(
+        obj
+        for obj in ontology['object_types']
+        if any(src.get('table') == 'opendataworks.data_task' for src in obj.get('physical_sources', []))
+    )
+    col_map = {item['column']: item['meaning'] for item in task_entity['properties']}
+    assert 'sync_config_json' in col_map
+    assert 'SEATUNNEL' in col_map['dolphin_node_type']
+    for legacy_col in LEGACY_DATAX_COLUMNS:
+        assert legacy_col not in col_map
+
+    rule = next(r for r in ontology['semantic_rules'] if r['id'] == 'task_sql_priority')
+    assert 'sync_config_json' in rule['description']
+    assert 'table_task_relation' in rule['description']
+    assert 'data_lineage' in rule['description']
