@@ -136,7 +136,7 @@ Use this method for isolated environments without internet access. You will use 
   - Apache DolphinScheduler `3.2.2`（独立容器 `apache/dolphinscheduler-standalone-server:3.2.2`，通过卷挂载 `/opt/seatunnel` 与 `/opt/dolphinscheduler/conf/dolphinscheduler_env.sh`）
   - 业务库与数仓：Doris `2.0.15`、MySQL `8.0`、PostgreSQL `16`
   - 连接器与驱动：`connector-doris-2.3.13.jar`、`connector-jdbc-2.3.13.jar`、`mysql-connector-j-8.0.33.jar`、`postgresql-42.7.8.jar`
-- **当前未实测项（上生产前须按需自测）**：独立分布式多节点 Dolphin Worker 集群或宿主机裸机部署、宿主机 bind-mount `/etc/odw-sync-secrets.env` 在容器重建后的持久化行为、非 `root` / 多 OS 租户下的凭据文件权限隔离、不挂载 `dolphinscheduler_env.sh` 仅依赖 Dolphin Environment 的组合、多 Worker 滚动轮换密码、Doris 同步账号不含 `ALTER/CREATE/DROP` 的更小权限集、使用动态表达式 `$[yyyy-MM-dd-1]` 补数时 `biz_date` 按日求值（待任务 9 验收实测）、SeaTunnel `deployMode: "cluster"`、千万级大表的 Worker 内存与限速配置，以及其他 SeaTunnel / Dolphin / JDBC 驱动版本。
+- **当前未实测项（上生产前须按需自测）**：独立分布式多节点 Dolphin Worker 集群或宿主机裸机部署、宿主机 bind-mount `/etc/odw-sync-secrets.env` 在容器重建后的持久化行为、非 `root` / 多 OS 租户下的凭据文件权限隔离、不挂载 `dolphinscheduler_env.sh` 仅依赖 Dolphin Environment 的组合、多 Worker 滚动轮换密码、Doris 同步账号不含 `ALTER/CREATE/DROP` 的更小权限集、Doris **分区表**上的 `overwrite`（`DELETE`）实测、SeaTunnel `deployMode: "cluster"`、千万级大表的 Worker 内存与限速配置，以及其他 SeaTunnel / Dolphin / JDBC 驱动版本。（注：宿主机 bind-mount `/etc/odw-sync-secrets.env` 权限 `0600` 在运行态读取、以及工作流全局参数 `biz_date=$[yyyy-MM-dd-1]` 2 天补数 + 单日重跑已于 2026-12-07 任务 9b 实测通过。）
 
 ### 2. Worker 容器安装 SeaTunnel、连接器与 JDBC 驱动
 
@@ -159,6 +159,7 @@ Use this method for isolated environments without internet access. You will use 
    #    - postgresql-42.7.8.jar
    cp mysql-connector-j-8.0.33.jar postgresql-42.7.8.jar ./seatunnel/lib/
    ```
+   > **Dolphin `SQL` 节点驱动补充**：`apache/dolphinscheduler-standalone-server:3.2.2` 官方镜像默认**不自带** MySQL JDBC 驱动（受 GPL 协议限制）。若工作流包含 `SEATUNNEL → SQL → SEATUNNEL` 混排或任何对接 Doris / MySQL 的 `SQL` 节点，仅将 `mysql-connector-j-8.0.33.jar` 放入 `./seatunnel/lib/` 仍会导致 Dolphin `SQL` 节点报 `No suitable driver found` / `ClassNotFoundException`，须同时将其挂载到 `/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro`（分布式部署对应 Worker 的 `libs/` 目录）。
 2. **准备 `dolphinscheduler_env.sh`**（随容器挂载到 `/opt/dolphinscheduler/conf/dolphinscheduler_env.sh`）：
    ```bash
    cat > ./dolphinscheduler_env.sh <<'EOF'
@@ -166,7 +167,7 @@ Use this method for isolated environments without internet access. You will use 
    export PATH=$SEATUNNEL_HOME/bin:$PATH
    EOF
    ```
-3. **在 DolphinScheduler 容器的 Compose 中挂载 SeaTunnel、`dolphinscheduler_env.sh` 与宿主机凭据文件**（仓库内参考：[setup_seatunnel.sh](../docs/reports/2026-12-01-seatunnel-batch-sync-precode-checks/setup_seatunnel.sh)、[docker-compose.yml](../docs/reports/2026-12-01-seatunnel-batch-sync-precode-checks/docker-compose.yml)）：
+3. **在 DolphinScheduler 容器的 Compose 中挂载 SeaTunnel、Dolphin JDBC 驱动、`dolphinscheduler_env.sh` 与宿主机凭据文件**（仓库内参考：[setup_seatunnel.sh](../docs/reports/2026-12-01-seatunnel-batch-sync-precode-checks/setup_seatunnel.sh)、[docker-compose.yml](../docs/reports/2026-12-01-seatunnel-batch-sync-precode-checks/docker-compose.yml)、[docker-compose.acc-infra.yml](../docs/reports/2026-11-30-seatunnel-batch-sync-demo/docker-compose.acc-infra.yml)）：
    ```yaml
    services:
      dolphinscheduler:
@@ -177,6 +178,8 @@ Use this method for isolated environments without internet access. You will use 
          SEATUNNEL_HOME: /opt/seatunnel
        volumes:
          - ./seatunnel:/opt/seatunnel
+         # 供 Dolphin SQL 节点连接 Doris / MySQL（镜像默认不含 MySQL 驱动）
+         - ./seatunnel/lib/mysql-connector-j-8.0.33.jar:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
          - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
          # 凭据文件须从宿主机只读挂载，勿用 docker exec 写入容器内部（容器重建会丢失）
          - /path/to/odw-sync-secrets.env:/etc/odw-sync-secrets.env:ro
@@ -220,7 +223,7 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
    - **如何加载**：Dolphin 执行绑定了该 Environment 的 `SEATUNNEL` 任务时，会先加载 Environment 脚本并 `source /etc/odw-sync-secrets.env`，从而将 `ODW_DS_<clusterId>_SYNC_PWD` 注入 SeaTunnel 进程环境。实测中不绑定 Environment（`environmentCode=-1`）会直接报 `/bin/seatunnel.sh: No such file or directory`。
    - **关于 `dolphinscheduler_env.sh`**：实测 Docker Compose 环境同时将上文第 2 节中的 `dolphinscheduler_env.sh` 挂载到了 `/opt/dolphinscheduler/conf/dolphinscheduler_env.sh`（仓库内参考：[dolphinscheduler_env.sh](../docs/reports/2026-11-30-seatunnel-batch-sync-demo/dolphinscheduler_env.sh)）；仅靠容器环境变量不绑定 Dolphin Environment 实测会失败，不挂载 `dolphinscheduler_env.sh` 的情况**未实测**。
    - **`JAVA_HOME`**：按实际 Worker 宿主机/镜像 JDK 路径填写（`standalone-server:3.2.2` 镜像内实测为 `/opt/java/openjdk`）。
-   - **`TZ` 时区**：必须与 Doris 的 `time_zone` 一致。实测表明：MySQL JDBC URL 不带 `serverTimezone`（若与 Worker JVM 时区不一致，连 `DATETIME` 也会静默偏移）；PostgreSQL `TIMESTAMPTZ` 会按 Worker 的 `TZ` 转成本地时间写入 Doris `DATETIME`；时区一致时 MySQL `DATETIME`/`TIMESTAMP` 与 PG `TIMESTAMP` 直读直写无偏移。
+   - **`TZ` 时区**：必须与 Doris 的 `time_zone` 一致。实测表明：MySQL JDBC URL 不带 `serverTimezone`（若与 Worker JVM 时区不一致，连 `DATETIME` 也会静默偏移）；时区一致时 MySQL `DATETIME`/`TIMESTAMP` 与 PostgreSQL `TIMESTAMP` 直读直写无偏移。**PostgreSQL `TIMESTAMPTZ` 注意事项**：SeaTunnel `connector-doris` 会将带时区时间戳序列化为带偏移的 ISO-8601 字符串（如 `+00:00`），而 **Doris `2.0.15` Stream Load HTTP 接口在未显式传 `timezone` 请求头时默认按 `Asia/Shanghai`（`+08:00`）解析**——即便 Doris `@@global.time_zone = Etc/UTC` 且 Worker `TZ = UTC`，`2026-11-29 08:00:00+00` 仍会按 `+08:00` 落库为 `2026-11-29 16:00:00`（2026-12-07 任务 9b 实测确认）。若 Doris 部署为非 `Asia/Shanghai` 时区且需同步 PostgreSQL `TIMESTAMPTZ`，须在下游或 Doris Stream Load 时区配置上做对应处理（见 `docs/TODO.md`）。
 3. **凭据轮换**：修改数据库同步账号密码后，更新宿主机挂载源 `/path/to/odw-sync-secrets.env`（同步覆盖所有接单 Worker）；无需重启 Worker 或重新发布工作流，下一次任务启动会重新 `source`（注意：若使用编辑器原子替换 inode，宿主机单文件 bind-mount 可能看不到新文件，建议原地覆写内容或挂载目录；多 Worker 滚动更新**未实测**，建议避开在途任务窗口）。平台无法提前检测 Worker 上的文件，漏配或密码不一致会在任务运行时报认证失败。
 
 ### 5. 门户配置（数据源与调度引擎）
@@ -256,14 +259,14 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
 ### 7. 运行期约束与故障恢复
 
 - **禁止手工启动传入 `ODW_` 参数**：平台在工作流保存时会拒绝全局参数（`globalParams`）中任何以 `ODW_`（不区分大小写）开头的参数名，任务本地参数（`localParams`）中的 `ODW_` 参数名则在**发布预检**时拒绝（保存工作流阶段不校验 `localParams`）；平台均无法拦截运维在 DolphinScheduler 界面手工触发时填写的启动参数（Start Params）。**手动运行或补数时严禁传入任何 `ODW_` 开头参数**。
-- **`biz_date` 来源**：`${biz_date}` 来自工作流全局参数（`data_workflow.global_params`），必须使用 Dolphin 3.2.2 Property 数组格式，例如 `[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`，由 Dolphin 按实例调度时间求值（使用动态表达式 `$[yyyy-MM-dd-1]` 补数时“每天各取各的”的行为**尚未实测，待任务 9 验收实测**）。含 `overwrite` 模式或在 `source.where` 中引用 `${biz_date}` 的工作流缺少该全局参数会被发布预检拒绝。
-- **覆盖写（`overwrite`）失败恢复**：无论目标为 Doris 还是 MySQL / PostgreSQL，`overwrite` 均通过 `data_save_mode = "CUSTOM_PROCESSING"` 先执行 `DELETE FROM <目标表> WHERE <partitionColumn> = '${biz_date}'` 再写入，删除与写入**分开提交、不在同一事务中**。若删除后写入失败（编码前已在非分区 Doris Duplicate Key / Unique Key 表实测复现），该业务日期切片在目标表中可能为空或残缺、其他日期不受影响；恢复方式为定位原因后通过 Dolphin 重试或按该 `biz_date` 重跑（必要时先按备份恢复该日切片）。注：Doris **分区表**上的 `DELETE` 实测验证安排在任务 9（当前仅按元数据在保存期校验切片列与单分区列一致）。
+- **`biz_date` 来源与时区注意**：`${biz_date}` 来自工作流全局参数（`data_workflow.global_params`），必须使用 Dolphin 3.2.2 Property 数组格式，例如 `[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`，由 Dolphin 按实例调度时间求值（使用 `$[yyyy-MM-dd-1]` 进行 2 天门户补数 + 单日重跑已于 2026-12-07 任务 9b 在 `fdf96221` / V65 实测通过）。含 `overwrite` 模式或在 `source.where` 中引用 `${biz_date}` 的工作流缺少该全局参数会被发布预检拒绝。**注意调度时区（`schedule_timezone`）**：DolphinScheduler 按工作流调度配置中的时区求值 `$[yyyy-MM-dd-1]`，而门户定时配置表单默认取浏览器时区；若浏览器时区相对 Dolphin 服务 `TZ` 为负偏移（例如 `America/Los_Angeles` 对比 `UTC`），补数区间填 `YYYY-MM-DD 00:00:00` 会在换算后回退 1 天（实测 `2026-11-30 00:00:00` 求值为 `2026-11-28`）。生产应将工作流 `schedule_timezone` 与 Dolphin 服务 `TZ` 保持一致，或在跨时区操作补数时显式对齐时刻。
+- **覆盖写（`overwrite`）失败恢复**：无论目标为 Doris 还是 MySQL / PostgreSQL，`overwrite` 均通过 `data_save_mode = "CUSTOM_PROCESSING"` 先执行 `DELETE FROM <目标表> WHERE <partitionColumn> = '${biz_date}'` 再写入，删除与写入**分开提交、不在同一事务中**。若删除后写入失败（已在非分区 Doris Duplicate Key / Unique Key 表实测复现，含任务 9b 门户端到端验证），该业务日期切片在目标表中可能为空或残缺、其他日期不受影响；恢复方式为定位原因后通过 Dolphin 重试或按该 `biz_date` 重跑（必要时先按备份恢复该日切片）。注：Doris **分区表**上的 `DELETE` 尚未实测（当前仅按元数据在保存期校验切片列与单分区列一致，已记入 `docs/TODO.md`）。
 - **避免同表同日并发**：禁止对同一目标表的同一业务日期并发运行两个同步实例（例如补数与例行调度重叠），防止先删后写互相覆盖或写入残缺。
 - **成环约束**：同一工作流中若入仓节点读某业务表、出仓节点又写回同一张表，表级血缘推导出的 DAG 边会成环并被发布拒绝，需拆分为两个工作流。
 
 ### 8. 上线与回退要点
 
-> 迁移说明：`V62` 新增 `dolphin_config.seatunnel_environment_code`，`V63` 新增 `data_task.sync_config_json`，`V64` 不可逆删除 V7 四个 DataX 旧列（`target_datasource_name`、`source_table`、`target_table`、`column_mapping`）并将 `data_task.task_sql` 放宽为 `TEXT NULL`（均已就位）。完整清单见[SeaTunnel 批同步实施计划](../docs/plans/2026-12-01-seatunnel-batch-sync-plan.md#上线与回退)。
+> 迁移说明：`V62` 新增 `dolphin_config.seatunnel_environment_code`，`V63` 新增 `data_task.sync_config_json`，`V64` 不可逆删除 V7 四个 DataX 旧列（`target_datasource_name`、`source_table`、`target_table`、`column_mapping`）并将 `data_task.task_sql` 放宽为 `TEXT NULL`，`V65` 将 `task_execution_log.trigger_type` 从 `ENUM('manual','schedule','api')` 放宽为 `VARCHAR(20)` 以支持门户补数写入 `'backfill'`（均已就位）。完整清单见[SeaTunnel 批同步实施计划](../docs/plans/2026-12-01-seatunnel-batch-sync-plan.md#上线与回退)。
 
 1. **上线前**：确认候选镜像来自同一通过 CI 的提交；在生产主库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX';`（含软删记录）确认结果为 `0`；冻结写入并保留可恢复的平台库完整备份、Flyway 历史、旧镜像及受影响的 Dolphin 工作流定义；使用覆盖写的目标表另备份受影响的业务日期切片。
 2. **部署顺序**：先在全部会接单的 Dolphin Worker 上完成 SeaTunnel、连接器/驱动、`/etc/odw-sync-secrets.env`、Dolphin Environment 与网络验证 → 启动匹配版本的门户后端与前端并核对 Flyway 迁移成功、既有 SQL 工作流读写正常 → 在门户配置数据源 `syncUsername` 与调度引擎 SeaTunnel Environment → 验收后再启用批同步调度。
