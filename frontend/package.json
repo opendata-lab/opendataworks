@@ -39,7 +39,8 @@
     "pinia": "^2.1.7",
     "vue": "^3.4.0",
     "vue-echarts": "^6.6.8",
-    "vue-router": "^4.2.5"
+    "vue-router": "^4.2.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",

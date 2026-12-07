@@ -29,10 +29,7 @@ export const createDefaultTaskModel = () => ({
   clusterId: null,
   database: '',
   workflowId: null,
-  targetDatasourceName: '',
-  sourceTable: '',
-  targetTable: '',
-  columnMapping: ''
+  syncConfig: null
 })
 
 export const findDatasourceOption = (options, datasourceName) => {
@@ -62,16 +59,24 @@ export const syncTaskDatasourceType = (task, options = []) => {
 }
 
 export const buildTaskPayload = (task) => {
-  const { taskGroupName, ...rawTaskPayload } = task || {}
+  const {
+    taskGroupName: _taskGroupName,
+    targetDatasourceName: _targetDatasourceName,
+    sourceTable: _sourceTable,
+    targetTable: _targetTable,
+    columnMapping: _columnMapping,
+    ...rawTaskPayload
+  } = task || {}
+  const isBatchSync = String(rawTaskPayload.dolphinNodeType || '').trim().toUpperCase() === 'SEATUNNEL'
   const payload = {
     ...rawTaskPayload,
     dolphinFlag: normalizeDolphinFlag(rawTaskPayload.dolphinFlag),
-    datasourceName: normalizeOptionalText(rawTaskPayload.datasourceName),
-    datasourceType: normalizeOptionalText(rawTaskPayload.datasourceType),
-    targetDatasourceName: normalizeOptionalText(rawTaskPayload.targetDatasourceName),
-    sourceTable: normalizeOptionalText(rawTaskPayload.sourceTable),
-    targetTable: normalizeOptionalText(rawTaskPayload.targetTable),
-    columnMapping: normalizeOptionalText(rawTaskPayload.columnMapping)
+    datasourceName: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceName),
+    datasourceType: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceType),
+    syncConfig: isBatchSync ? (rawTaskPayload.syncConfig || null) : null
+  }
+  if (isBatchSync) {
+    payload.taskSql = null
   }
   if (!payload.datasourceName) {
     payload.datasourceType = null

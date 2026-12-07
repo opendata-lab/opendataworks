@@ -1,5 +1,5 @@
 import { builtinDefinitions, definition } from '@/utils/__tests__/datasourceFixtures'
-import { shallowMount, flushPromises } from '@vue/test-utils'
+import { mount, shallowMount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
@@ -191,5 +191,223 @@ describe('DataSourceManagement PostgreSQL', () => {
     } finally {
       setActivePinia(undefined)
     }
+  })
+
+  it('validates Doris feHttpPort bounds, persists trimmed syncUsername, and exposes copyable placeholder template only for saved datasources', async () => {
+    const dorisDef = definition('DORIS', 9030, {
+      connectionFields: [
+        ...definition('DORIS', 9030).connectionFields,
+        { key: 'feHttpPort', label: 'FE HTTP 端口', control: 'number', required: false, defaultValue: 8030 },
+        { key: 'syncUsername', label: '同步用户名', control: 'text', required: false, defaultValue: '' }
+      ],
+      capabilities: {
+        ...definition('DORIS', 9030).capabilities,
+        batchSync: { supported: true, reason: '' }
+      }
+    })
+    api.types.mockResolvedValue([dorisDef])
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.openCreate()
+    await flushPromises()
+
+    // 新建时未分配 ID，不生成带具体 ID 的模板
+    expect(wrapper.vm.syncPasswordEnvTemplate).toBe('')
+
+    // feHttpPort 端口边界校验（1-65535 整数，空值放行）
+    const portValidator = wrapper.vm.rules.feHttpPort[0].validator
+    const runValidator = (val) => new Promise((resolve) => portValidator({}, val, (err) => resolve(err || null)))
+    expect(await runValidator(null)).toBeNull()
+    expect(await runValidator(8030)).toBeNull()
+    expect(await runValidator(1)).toBeNull()
+    expect(await runValidator(65535)).toBeNull()
+    expect(await runValidator(0)).toBeInstanceOf(Error)
+    expect(await runValidator(65536)).toBeInstanceOf(Error)
+    expect(await runValidator(8030.5)).toBeInstanceOf(Error)
+
+    // 表单上的 feHttpPort 数字输入框不应通过 max 静默钳制，越界值由表单校验拒绝
+    const numberInputs = wrapper.findAllComponents({ name: 'ElInputNumber' })
+    expect(numberInputs.length).toBe(2)
+    expect(numberInputs[1].props('min')).toBeLessThan(1)
+    expect(numberInputs[1].props('max')).toBeGreaterThan(65535)
+
+    // 提交时裁剪 syncUsername 并保存到 connectionOptions
+    wrapper.vm.form.clusterName = 'doris_prod'
+    wrapper.vm.form.feHost = '10.0.0.1'
+    wrapper.vm.form.username = 'admin'
+    wrapper.vm.form.password = 'super_secret_pwd'
+    wrapper.vm.form.feHttpPort = 8031
+    wrapper.vm.form.syncUsername = '  doris_sync_user  '
+    await wrapper.vm.handleSubmit()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
+    }))
+
+    // 编辑已保存数据源 -> 显示带真实 ID 且仅含占位符（不含真实密码）的可复制模板
+    api.getById.mockResolvedValue({
+      id: 42,
+      clusterName: 'doris_prod',
+      sourceType: 'DORIS',
+      feHost: '10.0.0.1',
+      fePort: 9030,
+      username: 'admin',
+      connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
+    })
+    await wrapper.vm.openEdit(42)
+    await flushPromises()
+
+    expect(wrapper.vm.form.feHttpPort).toBe(8031)
+    expect(wrapper.vm.form.syncUsername).toBe('doris_sync_user')
+    expect(wrapper.vm.syncPasswordEnvTemplate).toBe("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
+    expect(wrapper.vm.syncPasswordEnvTemplate).not.toContain('super_secret_pwd')
+
+    await wrapper.vm.copySyncPasswordTemplate()
+    expect(writeText).toHaveBeenCalledWith("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
+    expect(messages.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('ignores stale out-of-order openEdit responses so currentId, form, and password template stay matched', async () => {
+    const dorisDef = definition('DORIS', 9030, {
+      connectionFields: [
+        ...definition('DORIS', 9030).connectionFields,
+        { key: 'syncUsername', label: '同步用户名', control: 'text', required: false, defaultValue: '' }
+      ],
+      capabilities: {
+        ...definition('DORIS', 9030).capabilities,
+        batchSync: { supported: true, reason: '' }
+      }
+    })
+    api.types.mockResolvedValue([dorisDef])
+
+    let resolveA
+    let resolveB
+    api.getById.mockImplementation((id) => new Promise((resolve) => {
+      if (id === 10) resolveA = resolve
+      else resolveB = resolve
+    }))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const openA = wrapper.vm.openEdit(10)
+    const openB = wrapper.vm.openEdit(20)
+
+    // B 先返回，A 后返回 -> 最终表单与密码模板必须保持为 B（ID 20）
+    resolveB({
+      id: 20,
+      clusterName: 'ds_B',
+      sourceType: 'DORIS',
+      feHost: '10.0.0.20',
+      fePort: 9030,
+      username: 'user_b',
+      connectionOptions: { syncUsername: 'sync_b' }
+    })
+    await openB
+    await flushPromises()
+
+    resolveA({
+      id: 10,
+      clusterName: 'ds_A',
+      sourceType: 'DORIS',
+      feHost: '10.0.0.10',
+      fePort: 9030,
+      username: 'user_a',
+      connectionOptions: { syncUsername: 'sync_a' }
+    })
+    await openA
+    await flushPromises()
+
+    expect(wrapper.vm.currentId).toBe(20)
+    expect(wrapper.vm.form.clusterName).toBe('ds_B')
+    expect(wrapper.vm.syncPasswordEnvTemplate).toBe("export ODW_DS_20_SYNC_PWD='<替换为同步账号密码>'")
+
+    await wrapper.vm.handleSubmit()
+    expect(api.update).toHaveBeenCalledWith(20, expect.objectContaining({ clusterName: 'ds_B' }))
+    wrapper.unmount()
+  })
+
+  it('rejects out-of-range feHttpPort input through the real ElInputNumber control without clamping and saving', async () => {
+    const dorisDef = definition('DORIS', 9030, {
+      connectionFields: [
+        ...definition('DORIS', 9030).connectionFields,
+        { key: 'feHttpPort', label: 'FE HTTP 端口', control: 'number', required: false, defaultValue: 8030 },
+        { key: 'syncUsername', label: '同步用户名', control: 'text', required: false, defaultValue: '' }
+      ],
+      capabilities: {
+        ...definition('DORIS', 9030).capabilities,
+        batchSync: { supported: true, reason: '' }
+      }
+    })
+    api.types.mockResolvedValue([dorisDef])
+
+    const wrapper = mount(DataSourceManagement, {
+      global: {
+        stubs: {
+          ElDialog: { template: '<div class="dialog-stub"><slot /><slot name="footer" /></div>' },
+          ElTable: { template: '<div />' },
+          DatasourcePermissionCenter: true,
+          SchemaBackupManager: true
+        },
+        config: { warnHandler: () => {} }
+      },
+      attachTo: document.body
+    })
+    await flushPromises()
+
+    wrapper.vm.openCreate()
+    await flushPromises()
+
+    wrapper.vm.form.clusterName = 'doris_real_check'
+    wrapper.vm.form.feHost = '10.0.0.8'
+    wrapper.vm.form.username = 'admin'
+    wrapper.vm.form.password = 'pwd'
+    await flushPromises()
+
+    const feHttpInput = wrapper.find('[data-testid="field-feHttpPort"] input')
+    expect(feHttpInput.exists()).toBe(true)
+
+    // 输入越界端口 65536 -> 不应被钳制为 65535，提交时表单校验拒绝且不调用 create
+    await feHttpInput.setValue('65536')
+    await feHttpInput.trigger('change')
+    await flushPromises()
+    expect(wrapper.vm.form.feHttpPort).toBe(65536)
+
+    const saveBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(api.create).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('FE HTTP 端口必须为 1-65535 之间的整数')
+    })
+
+    // 输入非整数 8030.5 同样被拒绝，不会被静默取整
+    await feHttpInput.setValue('8030.5')
+    await feHttpInput.trigger('change')
+    await flushPromises()
+    expect(wrapper.vm.form.feHttpPort).toBe(8030.5)
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(api.create).not.toHaveBeenCalled()
+
+    // 输入合法端口 8031 -> 通过校验并提交 8031
+    await feHttpInput.setValue('8031')
+    await feHttpInput.trigger('change')
+    await flushPromises()
+
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(api.create.mock.calls[0][0].connectionOptions.feHttpPort).toBe(8031)
+
+    wrapper.unmount()
   })
 })

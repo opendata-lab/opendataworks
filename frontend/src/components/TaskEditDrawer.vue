@@ -75,7 +75,7 @@
           style="width: 100%"
         >
           <el-option label="SQL" value="SQL" />
-          <el-option label="DataX" value="DATAX" />
+          <el-option label="批同步" value="SEATUNNEL" />
           <el-option label="Shell" value="SHELL" />
           <el-option label="Python" value="PYTHON" />
         </el-select>
@@ -217,60 +217,407 @@
         </el-form-item>
       </template>
 
-      <template v-if="form.task.dolphinNodeType === 'DATAX'">
-        <el-form-item label="源数据源" prop="task.datasourceName">
-          <el-select
-            v-model="form.task.datasourceName"
-            placeholder="请选择源数据源"
-            filterable
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in datasourceOptions"
-              :key="item.name"
-              :label="item.name"
-              :value="item.name"
+      <template v-if="isBatchSyncNode">
+        <el-form-item label="编辑模式">
+          <div class="batch-sync-mode-bar">
+            <el-radio-group
+              :model-value="batchSyncEditorMode"
+              size="small"
+              data-test="batch-sync-mode-toggle"
+              @update:model-value="handleBatchSyncModeSwitch"
             >
-              <span>{{ item.name }}</span>
-              <span style="float: right; color: #8492a6; font-size: 13px; margin-left: 10px">{{ item.dbName }}</span>
-            </el-option>
-          </el-select>
+              <el-radio-button value="form">表单模式</el-radio-button>
+              <el-radio-button value="code">代码模式（YAML / JSON）</el-radio-button>
+            </el-radio-group>
+            <span class="hint-text">表单与代码编辑同一份同步定义，可随时切换</span>
+          </div>
         </el-form-item>
 
-        <el-form-item label="源表名" prop="task.sourceTable">
-          <el-input v-model="form.task.sourceTable" placeholder="例如: user_info" />
-        </el-form-item>
+        <template v-if="batchSyncEditorMode === 'form'">
+          <div class="batch-sync-section-title">源端配置</div>
 
-        <el-form-item label="目标数据源" prop="task.targetDatasourceName">
-          <el-select
-            v-model="form.task.targetDatasourceName"
-            placeholder="请选择目标数据源"
-            filterable
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in datasourceOptions"
-              :key="item.name"
-              :label="item.name"
-              :value="item.name"
+          <el-form-item label="源数据源" prop="batchSync.source.datasource" required>
+            <el-select
+              v-model="batchSync.source.datasource"
+              placeholder="请选择已配置同步账号的源数据源"
+              :loading="portalDatasourceLoading"
+              filterable
+              style="width: 100%"
+              data-test="batch-sync-source-ds"
+              @change="handleBatchSyncSourceDatasourceChange"
             >
-              <span>{{ item.name }}</span>
-              <span style="float: right; color: #8492a6; font-size: 13px; margin-left: 10px">{{ item.dbName }}</span>
-            </el-option>
-          </el-select>
-        </el-form-item>
+              <el-option
+                v-for="item in batchSyncSourceDatasourceOptions"
+                :key="item.id ?? item.clusterName"
+                :label="item.clusterName"
+                :value="item.clusterName"
+              >
+                <span>{{ item.clusterName }}</span>
+                <span class="ds-option-meta">
+                  {{ item.sourceType }} · {{ item.connectionOptions?.syncUsername }}
+                </span>
+              </el-option>
+            </el-select>
+            <div
+              v-if="!portalDatasourceLoading && (portalDatasourceError || !batchSyncDatasourceOptions.length)"
+              class="hint-text"
+              data-test="batch-sync-ds-status"
+            >
+              {{ portalDatasourceError || '暂无可用于批同步的数据源，请在数据源管理中配置同步用户名（syncUsername）' }}
+              <el-button link type="primary" size="small" @click="fetchPortalDatasources">重试</el-button>
+            </div>
+          </el-form-item>
 
-        <el-form-item label="目标表名" prop="task.targetTable">
-          <el-input v-model="form.task.targetTable" placeholder="例如: user_info_copy" />
-        </el-form-item>
+          <el-form-item label="源表" prop="batchSync.source.table" required>
+            <el-select
+              v-model="batchSync.source.table"
+              placeholder="输入表名搜索已采集表（如 shop.orders）"
+              :disabled="!selectedSourceCluster"
+              :loading="sourceTableLoading"
+              filterable
+              remote
+              reserve-keyword
+              clearable
+              style="width: 100%"
+              data-test="batch-sync-source-table"
+              :remote-method="handleSourceTableSearch"
+              @change="handleSourceTableChange"
+            >
+              <el-option
+                v-for="option in availableSourceTableOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+                :disabled="option.disabled"
+              />
+            </el-select>
+            <div v-if="sourceMetaLoading" class="hint-text" data-test="batch-sync-source-loading">正在加载源表字段元数据...</div>
+            <div v-else-if="sourceMetaError" class="error-text" data-test="batch-sync-source-meta-error">
+              {{ sourceMetaError }}
+              <el-button link type="primary" size="small" @click="hydrateBatchSyncSideByName('source')">重试</el-button>
+            </div>
+            <div v-else-if="sourceTableInfo" class="hint-text" data-test="batch-sync-source-meta">
+              已加载 {{ sourceFields.length }} 列
+              <span v-if="sourceTableInfo.tableModel"> · 表模型：{{ sourceTableInfo.tableModel }}</span>
+              <span v-if="sourceTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
+            </div>
+          </el-form-item>
 
-        <el-form-item label="列映射（可选）" prop="task.columnMapping">
-          <el-input
-            v-model="form.task.columnMapping"
-            type="textarea"
-            :rows="3"
-            placeholder="留空表示全部列同步，或输入JSON格式的列映射配置"
-          />
+          <el-form-item label="过滤条件">
+            <el-input
+              v-model="batchSync.source.where"
+              placeholder="可选，单个 SQL 布尔表达式，例如 status = 1"
+              clearable
+              data-test="batch-sync-source-where"
+            />
+            <div class="hint-text">支持调度参数如 <code>${biz_date}</code>，禁止分号、注释、子查询及 <code>ODW_</code> 保留参数</div>
+          </el-form-item>
+
+          <div class="batch-sync-section-title">目标端配置</div>
+
+          <el-form-item label="目标数据源" prop="batchSync.target.datasource" required>
+            <el-select
+              v-model="batchSync.target.datasource"
+              placeholder="请选择已配置同步账号的目标数据源"
+              :loading="portalDatasourceLoading"
+              filterable
+              style="width: 100%"
+              data-test="batch-sync-target-ds"
+              @change="handleBatchSyncTargetDatasourceChange"
+            >
+              <el-option
+                v-for="item in batchSyncTargetDatasourceOptions"
+                :key="item.id ?? item.clusterName"
+                :label="item.clusterName"
+                :value="item.clusterName"
+              >
+                <span>{{ item.clusterName }}</span>
+                <span class="ds-option-meta">
+                  {{ item.sourceType }} · {{ item.connectionOptions?.syncUsername }}
+                </span>
+              </el-option>
+            </el-select>
+            <div class="hint-text">仅支持 MySQL / PostgreSQL → Doris 与 Doris → MySQL / PostgreSQL</div>
+          </el-form-item>
+
+          <el-form-item label="目标表" prop="batchSync.target.table" required>
+            <el-select
+              v-model="batchSync.target.table"
+              placeholder="输入表名搜索已采集表（如 ods.ods_orders）"
+              :disabled="!selectedTargetCluster"
+              :loading="targetTableLoading"
+              filterable
+              remote
+              reserve-keyword
+              clearable
+              style="width: 100%"
+              data-test="batch-sync-target-table"
+              :remote-method="handleTargetTableSearch"
+              @change="handleTargetTableChange"
+            >
+              <el-option
+                v-for="option in availableTargetTableOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+                :disabled="option.disabled"
+              />
+            </el-select>
+            <div v-if="targetMetaLoading" class="hint-text" data-test="batch-sync-target-loading">正在加载目标表详情与字段...</div>
+            <div v-else-if="targetMetaError" class="error-text" data-test="batch-sync-target-meta-error">
+              {{ targetMetaError }}
+              <el-button link type="primary" size="small" @click="hydrateBatchSyncSideByName('target')">重试</el-button>
+            </div>
+            <div v-else-if="targetTableInfo" class="hint-text" data-test="batch-sync-target-meta">
+              已加载 {{ targetFields.length }} 列
+              <span v-if="targetTableInfo.tableModel"> · 表模型：{{ targetTableInfo.tableModel }}</span>
+              <span v-if="targetTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
+            </div>
+            <el-alert
+              v-if="dorisAppendModelWarning"
+              :title="dorisAppendModelWarning"
+              type="warning"
+              show-icon
+              :closable="false"
+              class="batch-sync-inline-alert"
+              data-test="batch-sync-doris-model-warning"
+            />
+          </el-form-item>
+
+          <el-form-item label="写入模式" prop="batchSync.target.writeMode" required>
+            <el-radio-group
+              v-model="batchSync.target.writeMode"
+              data-test="batch-sync-write-mode"
+              @change="handleWriteModeChange"
+            >
+              <el-radio value="append" :disabled="!availableWriteModes.includes('append')">追加（append）</el-radio>
+              <el-radio value="upsert" :disabled="!availableWriteModes.includes('upsert')">主键更新（upsert）</el-radio>
+              <el-radio value="overwrite" :disabled="!availableWriteModes.includes('overwrite')">切片覆盖（overwrite）</el-radio>
+            </el-radio-group>
+            <div v-if="selectedTargetEngineType === 'DORIS'" class="hint-text">
+              Doris 目标当前仅支持 Unique Key 表的追加写入（append）；覆盖写将在后续步骤开放
+            </div>
+          </el-form-item>
+
+          <el-form-item
+            v-if="batchSync.target.writeMode === 'overwrite' || Boolean(batchSync.target.partitionColumn)"
+            label="切片列"
+            prop="batchSync.target.partitionColumn"
+            :required="batchSync.target.writeMode === 'overwrite'"
+          >
+            <el-select
+              v-model="batchSync.target.partitionColumn"
+              placeholder="请选择或输入切片列（如 biz_date）"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              style="width: 100%"
+              data-test="batch-sync-partition-column"
+            >
+              <el-option
+                v-for="col in sameNameMappedColumnOptions"
+                :key="col"
+                :label="col"
+                :value="col"
+              />
+            </el-select>
+            <div v-if="batchSync.target.writeMode !== 'overwrite' && batchSync.target.partitionColumn" class="error-text">
+              partitionColumn 仅用于 overwrite 写入模式
+            </div>
+            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中；运行时使用工作流全局参数 <code>${biz_date}</code></div>
+          </el-form-item>
+
+          <el-form-item
+            v-if="batchSync.target.writeMode === 'upsert' || batchSync.target.primaryKeys.length > 0"
+            label="主键列"
+            prop="batchSync.target.primaryKeys"
+            :required="batchSync.target.writeMode === 'upsert'"
+          >
+            <el-select
+              v-model="batchSync.target.primaryKeys"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              placeholder="请选择或输入目标表主键列"
+              style="width: 100%"
+              data-test="batch-sync-primary-keys"
+            >
+              <el-option
+                v-for="col in mappedTargetColumnOptions"
+                :key="col"
+                :label="col"
+                :value="col"
+              />
+            </el-select>
+            <div v-if="batchSync.target.writeMode !== 'upsert' && batchSync.target.primaryKeys.length > 0" class="error-text">
+              primaryKeys 仅用于 upsert 写入模式
+            </div>
+            <div v-else class="hint-text">主键列必须包含在目标表的映射列中</div>
+          </el-form-item>
+
+          <div class="batch-sync-section-title">列映射</div>
+
+          <el-form-item label="字段映射">
+            <div class="column-mapping-block">
+              <div class="column-mapping-toolbar">
+                <span class="hint-text" style="margin-top: 0">
+                  <template v-if="!batchSync.columns.length">
+                    未配置显式映射，保存时默认按同名列自动配对
+                    <template v-if="sourceFields.length && targetFields.length">
+                      （当前匹配 {{ autoMatchedColumnPairs.length }} 列）
+                    </template>
+                  </template>
+                  <template v-else>
+                    已配置 {{ batchSync.columns.length }} 组显式列映射
+                  </template>
+                </span>
+                <div class="column-mapping-actions">
+                  <el-button
+                    v-if="autoMatchedColumnPairs.length"
+                    link
+                    type="primary"
+                    size="small"
+                    data-test="batch-sync-fill-same-name"
+                    @click="fillSameNameColumns"
+                  >
+                    填充同名列
+                  </el-button>
+                  <el-button
+                    link
+                    type="primary"
+                    size="small"
+                    data-test="batch-sync-add-column"
+                    @click="addColumnMappingRow"
+                  >
+                    添加映射
+                  </el-button>
+                  <el-button
+                    v-if="batchSync.columns.length"
+                    link
+                    type="info"
+                    size="small"
+                    @click="clearColumnMappings"
+                  >
+                    清空（改为同名自动）
+                  </el-button>
+                </div>
+              </div>
+
+              <div v-if="batchSync.columns.length" class="column-mapping-rows">
+                <div
+                  v-for="(row, index) in batchSync.columns"
+                  :key="index"
+                  class="column-mapping-row"
+                >
+                  <el-select
+                    v-model="row.source"
+                    placeholder="源列"
+                    filterable
+                    allow-create
+                    default-first-option
+                    size="small"
+                    style="flex: 1"
+                  >
+                    <el-option
+                      v-for="field in sourceFields"
+                      :key="field.fieldName"
+                      :label="field.fieldName"
+                      :value="field.fieldName"
+                    />
+                  </el-select>
+                  <span class="mapping-arrow">→</span>
+                  <el-select
+                    v-model="row.target"
+                    placeholder="目标列"
+                    filterable
+                    allow-create
+                    default-first-option
+                    size="small"
+                    style="flex: 1"
+                  >
+                    <el-option
+                      v-for="field in targetFields"
+                      :key="field.fieldName"
+                      :label="field.fieldName"
+                      :value="field.fieldName"
+                    />
+                  </el-select>
+                  <el-button link type="danger" size="small" @click="removeColumnMappingRow(index)">删除</el-button>
+                </div>
+              </div>
+            </div>
+          </el-form-item>
+
+          <div class="batch-sync-section-title">同步设置</div>
+
+          <el-form-item label="运行参数">
+            <div class="batch-sync-settings-wrap">
+              <div class="batch-sync-settings-grid">
+                <div class="batch-sync-setting-field">
+                  <span class="setting-label">并行度</span>
+                  <el-input-number
+                    v-model="batchSync.settings.parallelism"
+                    :min="1"
+                    :step="1"
+                    :precision="0"
+                    controls-position="right"
+                    data-test="batch-sync-parallelism"
+                  />
+                </div>
+                <div class="batch-sync-setting-field">
+                  <span class="setting-label">批大小</span>
+                  <el-input-number
+                    v-model="batchSync.settings.batchSize"
+                    :min="1"
+                    :step="100"
+                    :precision="0"
+                    controls-position="right"
+                    data-test="batch-sync-batch-size"
+                  />
+                </div>
+              </div>
+            </div>
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <el-form-item label="同步定义" class="sql-editor-item">
+            <div class="batch-sync-code-panel">
+              <TextCodeEditor
+                :model-value="batchSyncCodeText"
+                class="batch-sync-code-editor"
+                placeholder="请输入 YAML 或 JSON 格式的批同步定义"
+                data-test="batch-sync-code-editor"
+                @update:model-value="handleBatchSyncCodeInput"
+              />
+              <el-alert
+                v-if="batchSyncCodeError"
+                :title="`第 ${batchSyncCodeError.line} 行第 ${batchSyncCodeError.col} 列：${batchSyncCodeError.message}`"
+                type="error"
+                show-icon
+                :closable="false"
+                class="batch-sync-inline-alert"
+                data-test="batch-sync-code-error"
+              />
+              <div class="hint-text">
+                支持 YAML 或粘贴 JSON；保存后由服务端校验并返回规范名称模型，YAML 注释不会保留
+              </div>
+            </div>
+          </el-form-item>
+        </template>
+
+        <el-form-item label="推导血缘">
+          <el-descriptions :column="2" border size="small" style="width: 100%" data-test="batch-sync-lineage">
+            <el-descriptions-item label="输入表（读）">
+              {{ derivedSourceLineageText }}
+            </el-descriptions-item>
+            <el-descriptions-item label="输出表（写）">
+              {{ derivedTargetLineageText }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <div class="hint-text">批同步任务的表级血缘由同步定义自动推导并在保存时写入</div>
         </el-form-item>
       </template>
 
@@ -288,47 +635,49 @@
         </el-form-item>
       </template>
 
-      <el-form-item label="输入表" prop="inputTableIds">
-        <el-select
-          v-model="form.inputTableIds"
-          multiple
-          filterable
-          remote
-          reserve-keyword
-          placeholder="搜索输入表"
-          style="width: 100%"
-          :remote-method="handleTableSearch"
-          :loading="tableLoading"
-        >
-          <el-option
-            v-for="option in availableTableOptions"
-            :key="option.id"
-            :label="formatTableOptionLabel(option)"
-            :value="option.id"
-          />
-        </el-select>
-      </el-form-item>
+      <template v-if="!isBatchSyncNode">
+        <el-form-item label="输入表" prop="inputTableIds">
+          <el-select
+            v-model="form.inputTableIds"
+            multiple
+            filterable
+            remote
+            reserve-keyword
+            placeholder="搜索输入表"
+            style="width: 100%"
+            :remote-method="handleTableSearch"
+            :loading="tableLoading"
+          >
+            <el-option
+              v-for="option in availableTableOptions"
+              :key="option.id"
+              :label="formatTableOptionLabel(option)"
+              :value="option.id"
+            />
+          </el-select>
+        </el-form-item>
 
-      <el-form-item label="输出表" prop="outputTableIds">
-        <el-select
-          v-model="form.outputTableIds"
-          multiple
-          filterable
-          remote
-          reserve-keyword
-          placeholder="搜索输出表"
-          style="width: 100%"
-          :remote-method="handleTableSearch"
-          :loading="tableLoading"
-        >
-          <el-option
-            v-for="option in availableTableOptions"
-            :key="option.id"
-            :label="formatTableOptionLabel(option)"
-            :value="option.id"
-          />
-        </el-select>
-      </el-form-item>
+        <el-form-item label="输出表" prop="outputTableIds">
+          <el-select
+            v-model="form.outputTableIds"
+            multiple
+            filterable
+            remote
+            reserve-keyword
+            placeholder="搜索输出表"
+            style="width: 100%"
+            :remote-method="handleTableSearch"
+            :loading="tableLoading"
+          >
+            <el-option
+              v-for="option in availableTableOptions"
+              :key="option.id"
+              :label="formatTableOptionLabel(option)"
+              :value="option.id"
+            />
+          </el-select>
+        </el-form-item>
+      </template>
 
       <el-form-item label="优先级" prop="task.priority">
         <el-slider v-model="form.task.priority" :min="1" :max="10" show-stops />
@@ -355,8 +704,26 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, CircleClose, CircleCheck } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
+import { dorisClusterApi } from '@/api/doris'
 import { workflowApi } from '@/api/workflow'
 import { tableApi } from '@/api/table'
+import TextCodeEditor from '@/components/TextCodeEditor.vue'
+import {
+  BATCH_SYNC_NODE_TYPE,
+  buildBatchSyncConfigFromForm,
+  buildTableSearchParams,
+  createEmptyBatchSyncFormState,
+  formatBatchSyncYaml,
+  formatTwoPartTableName,
+  getAllowedTargetTypes,
+  getAvailableWriteModes,
+  isAllowedSyncDirection,
+  isBatchSyncSupportedDatasource,
+  parseBatchSyncDefinition,
+  splitTwoPartTableName,
+  toBatchSyncFormState,
+  validateBatchSyncConfigForSubmit
+} from './batchSyncDefinition'
 import {
   buildTaskPayload,
   buildTaskSaveSuccessMessage,
@@ -437,8 +804,628 @@ let analyzeSeq = 0
 const form = reactive({
   task: createDefaultTaskModel(),
   inputTableIds: [],
-  outputTableIds: []
+  outputTableIds: [],
+  batchSync: createEmptyBatchSyncFormState()
 })
+
+const batchSync = form.batchSync
+const isBatchSyncNode = computed(() => (
+  String(form.task.dolphinNodeType || '').trim().toUpperCase() === BATCH_SYNC_NODE_TYPE
+))
+
+const batchSyncEditorMode = ref('form')
+const batchSyncCodeText = ref('')
+const batchSyncCodeError = ref(null)
+
+const portalDatasources = ref([])
+const portalDatasourceLoading = ref(false)
+const portalDatasourceError = ref('')
+let portalDatasourceSeq = 0
+
+const sourceTableOptions = ref([])
+const sourceTableLoading = ref(false)
+const sourceTableInfo = ref(null)
+const sourceFields = ref([])
+const sourceMetaLoading = ref(false)
+const sourceMetaError = ref('')
+let sourceTableSearchSeq = 0
+let sourceTableMetaSeq = 0
+let sourceTableSearchTimer = null
+
+const targetTableOptions = ref([])
+const targetTableLoading = ref(false)
+const targetTableInfo = ref(null)
+const targetFields = ref([])
+const targetMetaLoading = ref(false)
+const targetMetaError = ref('')
+let targetTableSearchSeq = 0
+let targetTableMetaSeq = 0
+let targetTableSearchTimer = null
+
+const batchSyncDatasourceOptions = computed(() => (
+  portalDatasources.value.filter(isBatchSyncSupportedDatasource)
+))
+
+const selectedSourceCluster = computed(() => (
+  batchSyncDatasourceOptions.value.find((item) => item.clusterName === batchSync.source.datasource) || null
+))
+
+const selectedTargetCluster = computed(() => (
+  batchSyncDatasourceOptions.value.find((item) => item.clusterName === batchSync.target.datasource) || null
+))
+
+const selectedSourceEngineType = computed(() => (
+  String(selectedSourceCluster.value?.sourceType || '').trim().toUpperCase()
+))
+
+const selectedTargetEngineType = computed(() => (
+  String(selectedTargetCluster.value?.sourceType || '').trim().toUpperCase()
+))
+
+const batchSyncSourceDatasourceOptions = computed(() => batchSyncDatasourceOptions.value)
+
+const batchSyncTargetDatasourceOptions = computed(() => {
+  const allowedTargets = new Set(getAllowedTargetTypes(selectedSourceEngineType.value))
+  return batchSyncDatasourceOptions.value.filter((item) => (
+    allowedTargets.has(String(item.sourceType || '').trim().toUpperCase())
+  ))
+})
+
+const availableWriteModes = computed(() => (
+  getAvailableWriteModes(selectedTargetEngineType.value)
+))
+
+const dorisAppendModelWarning = computed(() => {
+  if (selectedTargetEngineType.value !== 'DORIS' || batchSync.target.writeMode !== 'append') {
+    return ''
+  }
+  const model = String(targetTableInfo.value?.tableModel || '').trim().toUpperCase()
+  if (!model || model === 'UNIQUE') return ''
+  return `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${model}`
+})
+
+const autoMatchedColumnPairs = computed(() => {
+  const targetSet = new Set(targetFields.value.map((field) => field.fieldName).filter(Boolean))
+  return sourceFields.value
+    .map((field) => field.fieldName)
+    .filter((name) => name && targetSet.has(name))
+    .map((name) => ({ source: name, target: name }))
+})
+
+const effectiveMappedColumns = computed(() => {
+  if (batchSync.columns.length > 0) {
+    return batchSync.columns
+      .filter((item) => item.source && item.target)
+      .map((item) => ({ source: item.source.trim(), target: item.target.trim() }))
+  }
+  return autoMatchedColumnPairs.value
+})
+
+const sameNameMappedColumnOptions = computed(() => {
+  const names = new Set()
+  effectiveMappedColumns.value.forEach((item) => {
+    if (item.source && item.source === item.target) {
+      names.add(item.source)
+    }
+  })
+  return [...names]
+})
+
+const mappedTargetColumnOptions = computed(() => {
+  const names = new Set()
+  if (effectiveMappedColumns.value.length > 0) {
+    effectiveMappedColumns.value.forEach((item) => {
+      if (item.target) names.add(item.target)
+    })
+  } else {
+    targetFields.value.forEach((field) => {
+      if (field?.fieldName) names.add(field.fieldName)
+    })
+  }
+  return [...names]
+})
+
+const isCollectedTableRecord = (record) => (
+  record?.isSynced === 1 || record?.isSynced === true
+)
+
+const buildBatchSyncSelectTableOptions = (rawOptions, selectedValue, tableInfo) => {
+  const seen = new Set()
+  const result = []
+  const pushOption = (option) => {
+    const value = formatTwoPartTableName(option)
+    if (!value || seen.has(value)) return
+    seen.add(value)
+    const collected = isCollectedTableRecord(option)
+    const comment = option?.tableComment ? ` (${option.tableComment})` : ''
+    const disabledSuffix = collected ? '' : '（未采集物理元数据，不可用于批同步）'
+    result.push({
+      id: option?.id ?? null,
+      value,
+      label: `${value}${comment}${disabledSuffix}`,
+      disabled: !collected,
+      raw: option
+    })
+  }
+  ;(rawOptions || []).forEach(pushOption)
+  if (tableInfo) pushOption(tableInfo)
+  if (selectedValue && !seen.has(selectedValue)) {
+    result.push({ id: null, value: selectedValue, label: selectedValue, disabled: false, raw: null })
+  }
+  return result
+}
+
+const availableSourceTableOptions = computed(() => (
+  buildBatchSyncSelectTableOptions(sourceTableOptions.value, batchSync.source.table, sourceTableInfo.value)
+))
+
+const availableTargetTableOptions = computed(() => (
+  buildBatchSyncSelectTableOptions(targetTableOptions.value, batchSync.target.table, targetTableInfo.value)
+))
+
+const derivedSourceLineageText = computed(() => {
+  const ds = String(batchSync.source.datasource || '').trim()
+  const tbl = String(batchSync.source.table || '').trim()
+  if (!ds && !tbl) return '未配置'
+  return [ds, tbl].filter(Boolean).join(' / ')
+})
+
+const derivedTargetLineageText = computed(() => {
+  const ds = String(batchSync.target.datasource || '').trim()
+  const tbl = String(batchSync.target.table || '').trim()
+  if (!ds && !tbl) return '未配置'
+  return [ds, tbl].filter(Boolean).join(' / ')
+})
+
+const applyBatchSyncFormState = (next) => {
+  const normalized = next || createEmptyBatchSyncFormState()
+  batchSync.source.datasource = normalized.source.datasource
+  batchSync.source.table = normalized.source.table
+  batchSync.source.where = normalized.source.where
+  batchSync.target.datasource = normalized.target.datasource
+  batchSync.target.table = normalized.target.table
+  batchSync.target.writeMode = normalized.target.writeMode
+  batchSync.target.partitionColumn = normalized.target.partitionColumn
+  batchSync.target.primaryKeys = [...normalized.target.primaryKeys]
+  batchSync.columns = normalized.columns.map((item) => ({ ...item }))
+  batchSync.settings.parallelism = normalized.settings.parallelism
+  batchSync.settings.batchSize = normalized.settings.batchSize
+}
+
+const clearBatchSyncSide = (side) => {
+  if (side === 'source') {
+    sourceTableSearchSeq += 1
+    sourceTableMetaSeq += 1
+    if (sourceTableSearchTimer) {
+      clearTimeout(sourceTableSearchTimer)
+      sourceTableSearchTimer = null
+    }
+    sourceTableOptions.value = []
+    sourceTableLoading.value = false
+    sourceTableInfo.value = null
+    sourceFields.value = []
+    sourceMetaLoading.value = false
+    sourceMetaError.value = ''
+  } else {
+    targetTableSearchSeq += 1
+    targetTableMetaSeq += 1
+    if (targetTableSearchTimer) {
+      clearTimeout(targetTableSearchTimer)
+      targetTableSearchTimer = null
+    }
+    targetTableOptions.value = []
+    targetTableLoading.value = false
+    targetTableInfo.value = null
+    targetFields.value = []
+    targetMetaLoading.value = false
+    targetMetaError.value = ''
+  }
+}
+
+const resetBatchSyncState = () => {
+  portalDatasourceSeq += 1
+  portalDatasourceLoading.value = false
+  portalDatasourceError.value = ''
+  clearBatchSyncSide('source')
+  clearBatchSyncSide('target')
+  applyBatchSyncFormState(createEmptyBatchSyncFormState())
+  batchSyncEditorMode.value = 'form'
+  batchSyncCodeText.value = ''
+  batchSyncCodeError.value = null
+}
+
+const fetchPortalDatasources = async () => {
+  const seq = ++portalDatasourceSeq
+  portalDatasourceLoading.value = true
+  portalDatasourceError.value = ''
+  try {
+    const res = await dorisClusterApi.list()
+    if (seq !== portalDatasourceSeq || !visible.value) return
+    portalDatasources.value = Array.isArray(res) ? res : []
+  } catch (error) {
+    if (seq !== portalDatasourceSeq || !visible.value) return
+    console.error('获取门户数据源列表失败:', error)
+    portalDatasources.value = []
+    portalDatasourceError.value = '门户数据源加载失败，请稍后重试'
+  } finally {
+    if (seq === portalDatasourceSeq) portalDatasourceLoading.value = false
+  }
+}
+
+const loadBatchSyncTableMetadata = async (side, tableId, expectedTableName = '') => {
+  if (!tableId) return
+  const isSource = side === 'source'
+  const seq = isSource ? ++sourceTableMetaSeq : ++targetTableMetaSeq
+  if (isSource) {
+    sourceMetaLoading.value = true
+    sourceMetaError.value = ''
+  } else {
+    targetMetaLoading.value = true
+    targetMetaError.value = ''
+  }
+
+  try {
+    const [detail, fields] = await Promise.all([
+      tableApi.getById(tableId),
+      tableApi.getFields(tableId)
+    ])
+    const currentSeq = isSource ? sourceTableMetaSeq : targetTableMetaSeq
+    if (seq !== currentSeq || !visible.value || !isBatchSyncNode.value) return
+
+    const activeFields = Array.isArray(fields)
+      ? fields.filter((item) => item && item.fieldName && item.deleted !== 1)
+      : []
+
+    if (isSource) {
+      sourceTableInfo.value = detail || null
+      sourceFields.value = activeFields
+      sourceMetaError.value = ''
+    } else {
+      targetTableInfo.value = detail || null
+      targetFields.value = activeFields
+      targetMetaError.value = ''
+    }
+  } catch (error) {
+    const currentSeq = isSource ? sourceTableMetaSeq : targetTableMetaSeq
+    if (seq !== currentSeq || !visible.value) return
+    console.error(`加载${isSource ? '源' : '目标'}表元数据失败:`, error)
+    const tableLabel = expectedTableName || (isSource ? batchSync.source.table : batchSync.target.table) || String(tableId)
+    if (isSource) {
+      sourceTableInfo.value = null
+      sourceFields.value = []
+      sourceMetaError.value = `加载源表 ${tableLabel} 元数据失败，请重试`
+    } else {
+      targetTableInfo.value = null
+      targetFields.value = []
+      targetMetaError.value = `加载目标表 ${tableLabel} 元数据失败，请重试`
+    }
+  } finally {
+    const currentSeq = isSource ? sourceTableMetaSeq : targetTableMetaSeq
+    if (seq === currentSeq) {
+      if (isSource) sourceMetaLoading.value = false
+      else targetMetaLoading.value = false
+    }
+  }
+}
+
+const searchBatchSyncTables = async (side, query) => {
+  const isSource = side === 'source'
+  const cluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+  const params = buildTableSearchParams(cluster?.id, query, 30)
+  const seq = isSource ? ++sourceTableSearchSeq : ++targetTableSearchSeq
+
+  if (!params) {
+    if (isSource) {
+      sourceTableOptions.value = []
+      sourceTableLoading.value = false
+    } else {
+      targetTableOptions.value = []
+      targetTableLoading.value = false
+    }
+    return
+  }
+
+  if (isSource) sourceTableLoading.value = true
+  else targetTableLoading.value = true
+
+  try {
+    const res = await tableApi.searchOptions(params)
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    const activeCluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+    if (seq !== currentSeq || !visible.value || !isBatchSyncNode.value || activeCluster?.id !== cluster.id) {
+      return
+    }
+    const list = Array.isArray(res) ? res : []
+    if (isSource) sourceTableOptions.value = list
+    else targetTableOptions.value = list
+  } catch (error) {
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    if (seq !== currentSeq || !visible.value) return
+    console.error(`搜索${isSource ? '源' : '目标'}表失败:`, error)
+  } finally {
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    if (seq === currentSeq) {
+      if (isSource) sourceTableLoading.value = false
+      else targetTableLoading.value = false
+    }
+  }
+}
+
+const handleSourceTableSearch = (query) => {
+  if (sourceTableSearchTimer) clearTimeout(sourceTableSearchTimer)
+  const keyword = String(query || '').trim()
+  if (!keyword) {
+    sourceTableSearchSeq += 1
+    sourceTableOptions.value = []
+    sourceTableLoading.value = false
+    return
+  }
+  sourceTableSearchTimer = setTimeout(() => {
+    searchBatchSyncTables('source', keyword)
+  }, 200)
+}
+
+const handleTargetTableSearch = (query) => {
+  if (targetTableSearchTimer) clearTimeout(targetTableSearchTimer)
+  const keyword = String(query || '').trim()
+  if (!keyword) {
+    targetTableSearchSeq += 1
+    targetTableOptions.value = []
+    targetTableLoading.value = false
+    return
+  }
+  targetTableSearchTimer = setTimeout(() => {
+    searchBatchSyncTables('target', keyword)
+  }, 200)
+}
+
+const handleBatchSyncSourceDatasourceChange = () => {
+  batchSync.source.table = ''
+  batchSync.columns = []
+  batchSync.target.partitionColumn = ''
+  clearBatchSyncSide('source')
+
+  if (
+    batchSync.target.datasource
+    && selectedSourceEngineType.value
+    && selectedTargetEngineType.value
+    && !isAllowedSyncDirection(selectedSourceEngineType.value, selectedTargetEngineType.value)
+  ) {
+    batchSync.target.datasource = ''
+    batchSync.target.table = ''
+    batchSync.target.writeMode = 'append'
+    batchSync.target.partitionColumn = ''
+    batchSync.target.primaryKeys = []
+    clearBatchSyncSide('target')
+  }
+}
+
+const handleBatchSyncTargetDatasourceChange = () => {
+  batchSync.target.table = ''
+  batchSync.target.partitionColumn = ''
+  batchSync.target.primaryKeys = []
+  batchSync.columns = []
+  clearBatchSyncSide('target')
+
+  if (!availableWriteModes.value.includes(batchSync.target.writeMode)) {
+    batchSync.target.writeMode = availableWriteModes.value[0] || 'append'
+  }
+}
+
+const handleSourceTableChange = (tableValue) => {
+  sourceTableMetaSeq += 1
+  sourceTableInfo.value = null
+  sourceFields.value = []
+  sourceMetaError.value = ''
+  if (!tableValue) return
+  const matched = availableSourceTableOptions.value.find((opt) => opt.value === tableValue)
+  if (matched?.disabled) {
+    batchSync.source.table = ''
+    ElMessage.warning('该源表尚未采集物理元数据，不可用于批同步')
+    return
+  }
+  if (matched?.id) {
+    loadBatchSyncTableMetadata('source', matched.id, tableValue)
+  }
+}
+
+const handleTargetTableChange = (tableValue) => {
+  targetTableMetaSeq += 1
+  targetTableInfo.value = null
+  targetFields.value = []
+  targetMetaError.value = ''
+  if (!tableValue) return
+  const matched = availableTargetTableOptions.value.find((opt) => opt.value === tableValue)
+  if (matched?.disabled) {
+    batchSync.target.table = ''
+    ElMessage.warning('该目标表尚未采集物理元数据，不可用于批同步')
+    return
+  }
+  if (matched?.id) {
+    loadBatchSyncTableMetadata('target', matched.id, tableValue)
+  }
+}
+
+const handleWriteModeChange = (mode) => {
+  if (mode !== 'overwrite') {
+    batchSync.target.partitionColumn = ''
+  }
+  if (mode !== 'upsert') {
+    batchSync.target.primaryKeys = []
+  }
+}
+
+const fillSameNameColumns = () => {
+  batchSync.columns = autoMatchedColumnPairs.value.map((pair) => ({ ...pair }))
+}
+
+const addColumnMappingRow = () => {
+  batchSync.columns.push({ source: '', target: '' })
+}
+
+const removeColumnMappingRow = (index) => {
+  batchSync.columns.splice(index, 1)
+}
+
+const clearColumnMappings = () => {
+  batchSync.columns = []
+}
+
+const doesLoadedSideMatchSelection = (side) => {
+  const isSource = side === 'source'
+  const cluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+  const qualifiedTable = isSource ? batchSync.source.table : batchSync.target.table
+  const info = isSource ? sourceTableInfo.value : targetTableInfo.value
+  if (!cluster?.id || !qualifiedTable || !info) return false
+  return Number(info.clusterId) === Number(cluster.id) && formatTwoPartTableName(info) === qualifiedTable
+}
+
+const hydrateBatchSyncSideByName = async (side) => {
+  const isSource = side === 'source'
+  const cluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+  const qualifiedTable = isSource ? batchSync.source.table : batchSync.target.table
+
+  // 立即清理旧表详情、字段与旧错误，防止异步完成前由旧元数据参与校验或展示
+  if (isSource) {
+    sourceTableMetaSeq += 1
+    sourceTableInfo.value = null
+    sourceFields.value = []
+    sourceMetaError.value = ''
+  } else {
+    targetTableMetaSeq += 1
+    targetTableInfo.value = null
+    targetFields.value = []
+    targetMetaError.value = ''
+  }
+
+  if (!cluster?.id || !qualifiedTable) {
+    clearBatchSyncSide(side)
+    return
+  }
+
+  const { dbName, tableName } = splitTwoPartTableName(qualifiedTable)
+  if (!tableName) {
+    if (isSource) sourceMetaLoading.value = false
+    else targetMetaLoading.value = false
+    return
+  }
+
+  const searchSeq = isSource ? ++sourceTableSearchSeq : ++targetTableSearchSeq
+  if (isSource) sourceMetaLoading.value = true
+  else targetMetaLoading.value = true
+
+  try {
+    const params = { clusterId: cluster.id, keyword: tableName, limit: 30 }
+    if (dbName) params.dbName = dbName
+    const res = await tableApi.searchOptions(params)
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    const activeCluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+    const activeTable = isSource ? batchSync.source.table : batchSync.target.table
+    if (
+      searchSeq !== currentSeq
+      || !visible.value
+      || !isBatchSyncNode.value
+      || activeCluster?.id !== cluster.id
+      || activeTable !== qualifiedTable
+    ) {
+      return
+    }
+    const list = Array.isArray(res) ? res : []
+    if (isSource) sourceTableOptions.value = list
+    else targetTableOptions.value = list
+
+    const exact = list.find((item) => formatTwoPartTableName(item) === qualifiedTable)
+    if (exact?.id) {
+      await loadBatchSyncTableMetadata(side, exact.id, qualifiedTable)
+    } else {
+      if (isSource) {
+        sourceMetaError.value = `未在数据源 ${cluster.clusterName} 下找到表 ${qualifiedTable}`
+        sourceMetaLoading.value = false
+      } else {
+        targetMetaError.value = `未在数据源 ${cluster.clusterName} 下找到表 ${qualifiedTable}`
+        targetMetaLoading.value = false
+      }
+    }
+  } catch (error) {
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    if (searchSeq !== currentSeq || !visible.value) return
+    console.error(`解析${isSource ? '源' : '目标'}表元数据失败:`, error)
+    if (isSource) {
+      sourceTableInfo.value = null
+      sourceFields.value = []
+      sourceMetaError.value = `加载源表 ${qualifiedTable} 元数据失败，请重试`
+      sourceMetaLoading.value = false
+    } else {
+      targetTableInfo.value = null
+      targetFields.value = []
+      targetMetaError.value = `加载目标表 ${qualifiedTable} 元数据失败，请重试`
+      targetMetaLoading.value = false
+    }
+  }
+}
+
+const syncChangedSidesOnCodeUpdate = (prevSource, prevTarget) => {
+  if (
+    batchSync.source.datasource !== prevSource.datasource
+    || batchSync.source.table !== prevSource.table
+  ) {
+    clearBatchSyncSide('source')
+  }
+  if (
+    batchSync.target.datasource !== prevTarget.datasource
+    || batchSync.target.table !== prevTarget.table
+  ) {
+    clearBatchSyncSide('target')
+  }
+}
+
+const handleBatchSyncCodeInput = (nextText) => {
+  batchSyncCodeText.value = nextText
+  const parsed = parseBatchSyncDefinition(nextText)
+  if (parsed.ok) {
+    const prevSource = { datasource: batchSync.source.datasource, table: batchSync.source.table }
+    const prevTarget = { datasource: batchSync.target.datasource, table: batchSync.target.table }
+    batchSyncCodeError.value = null
+    applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+    syncChangedSidesOnCodeUpdate(prevSource, prevTarget)
+  } else {
+    batchSyncCodeError.value = parsed.error
+  }
+}
+
+const handleBatchSyncModeSwitch = async (nextMode) => {
+  if (nextMode === batchSyncEditorMode.value) return
+  if (nextMode === 'code') {
+    const config = buildBatchSyncConfigFromForm(batchSync)
+    batchSyncCodeText.value = formatBatchSyncYaml(config)
+    batchSyncCodeError.value = null
+    batchSyncEditorMode.value = 'code'
+    return
+  }
+
+  const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
+  if (!parsed.ok) {
+    batchSyncCodeError.value = parsed.error
+    ElMessage.error(`定义存在语法或结构错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列），请修正后再切换`)
+    return
+  }
+
+  const prevSource = { datasource: batchSync.source.datasource, table: batchSync.source.table }
+  const prevTarget = { datasource: batchSync.target.datasource, table: batchSync.target.table }
+  batchSyncCodeError.value = null
+  applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+  syncChangedSidesOnCodeUpdate(prevSource, prevTarget)
+  batchSyncEditorMode.value = 'form'
+
+  const tasks = []
+  if (!doesLoadedSideMatchSelection('source') || sourceMetaError.value) {
+    tasks.push(hydrateBatchSyncSideByName('source'))
+  }
+  if (!doesLoadedSideMatchSelection('target') || targetMetaError.value) {
+    tasks.push(hydrateBatchSyncSideByName('target'))
+  }
+  await Promise.all(tasks)
+}
 
 const fetchWorkflowOptions = async () => {
   try {
@@ -484,13 +1471,37 @@ const outputTableRule = [{ type: 'array', required: true, min: 1, message: '请�
 
 const rules = computed(() => {
   const baseRules = {
-    'task.taskName': [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
+    'task.taskName': [{ required: true, message: '请输入任务名称', trigger: 'blur' }]
+  }
+
+  if (isBatchSyncNode.value) {
+    if (batchSyncEditorMode.value === 'code') {
+      return baseRules
+    }
+    return {
+      ...baseRules,
+      'batchSync.source.datasource': [{ required: true, message: '请选择源数据源', trigger: 'change' }],
+      'batchSync.source.table': [{ required: true, message: '请选择源表', trigger: 'change' }],
+      'batchSync.target.datasource': [{ required: true, message: '请选择目标数据源', trigger: 'change' }],
+      'batchSync.target.table': [{ required: true, message: '请选择目标表', trigger: 'change' }],
+      'batchSync.target.writeMode': [{ required: true, message: '请选择写入模式', trigger: 'change' }],
+      ...(batchSync.target.writeMode === 'overwrite'
+        ? { 'batchSync.target.partitionColumn': [{ required: true, message: '请指定切片列', trigger: 'change' }] }
+        : {}),
+      ...(batchSync.target.writeMode === 'upsert'
+        ? { 'batchSync.target.primaryKeys': [{ type: 'array', required: true, min: 1, message: '请选择至少一个主键列', trigger: 'change' }] }
+        : {})
+    }
+  }
+
+  const nonBatchSyncBase = {
+    ...baseRules,
     outputTableIds: outputTableRule
   }
 
   if (form.task.dolphinNodeType === 'SQL') {
     return {
-      ...baseRules,
+      ...nonBatchSyncBase,
       'task.taskSql': [{ required: true, message: 'SQL 脚本不能为空', trigger: 'blur' }],
       ...(queryTarget.value
         ? { 'task.datasourceName': [{ required: true, message: '请选择查询目标对应的调度数据源', trigger: 'change' }] }
@@ -498,22 +1509,14 @@ const rules = computed(() => {
     }
   }
 
-  if (form.task.dolphinNodeType === 'DATAX') {
-    return {
-      ...baseRules,
-      'task.sourceTable': [{ required: true, message: '请输入源表名', trigger: 'blur' }],
-      'task.targetTable': [{ required: true, message: '请输入目标表名', trigger: 'blur' }]
-    }
-  }
-
   if (['SHELL', 'PYTHON'].includes(form.task.dolphinNodeType)) {
     return {
-      ...baseRules,
+      ...nonBatchSyncBase,
       'task.taskSql': [{ required: true, message: '脚本内容不能为空', trigger: 'blur' }]
     }
   }
 
-  return baseRules
+  return nonBatchSyncBase
 })
 
 const availableTableOptions = computed(() => {
@@ -857,9 +1860,19 @@ const open = async (id = null, initialData = {}) => {
       form.task.workflowId = initialData.workflowId
       lockedWorkflowId.value = initialData.workflowId
     }
+    if (!id && initialData.dolphinNodeType) {
+      form.task.dolphinNodeType = String(initialData.dolphinNodeType).trim().toUpperCase()
+    }
     await fetchWorkflowOptions()
     if (seq !== drawerOpenSeq || !visible.value) return
-    if (!id) await fetchDatasourceOptions()
+    if (!id) {
+      if (isBatchSyncNode.value) {
+        await fetchPortalDatasources()
+        batchSyncCodeText.value = formatBatchSyncYaml(buildBatchSyncConfigFromForm(batchSync))
+      } else {
+        await fetchDatasourceOptions()
+      }
+    }
     if (seq !== drawerOpenSeq || !visible.value) return
 
     if (id) {
@@ -868,19 +1881,45 @@ const open = async (id = null, initialData = {}) => {
         if (seq !== drawerOpenSeq || !visible.value) return
         Object.assign(form.task, taskData)
         form.task.dolphinFlag = normalizeDolphinFlag(taskData.dolphinFlag)
-        syncSqlDatasourceType()
         originalTaskName.value = form.task.taskName
-        await fetchDatasourceOptions()
-        if (seq !== drawerOpenSeq || !visible.value) return
 
-        const lineage = await taskApi.getTaskLineage(id)
-        if (seq !== drawerOpenSeq || !visible.value) return
-        const inputIds = Array.isArray(lineage.inputTableIds) ? lineage.inputTableIds : []
-        const outputIds = Array.isArray(lineage.outputTableIds) ? lineage.outputTableIds : []
-        setTableSelections(inputIds, outputIds)
+        if (isBatchSyncNode.value) {
+          applyBatchSyncFormState(toBatchSyncFormState(taskData.syncConfig))
+          batchSyncCodeText.value = formatBatchSyncYaml(
+            taskData.syncConfig || buildBatchSyncConfigFromForm(batchSync)
+          )
+          batchSyncCodeError.value = null
+          batchSyncEditorMode.value = 'form'
 
-        await ensureTableOptionsLoaded([...inputIds, ...outputIds])
-        if (seq !== drawerOpenSeq || !visible.value) return
+          const [, lineage] = await Promise.all([
+            fetchPortalDatasources(),
+            taskApi.getTaskLineage(id).catch(() => ({ inputTableIds: [], outputTableIds: [] }))
+          ])
+          if (seq !== drawerOpenSeq || !visible.value) return
+
+          const inputIds = Array.isArray(lineage?.inputTableIds) ? lineage.inputTableIds : []
+          const outputIds = Array.isArray(lineage?.outputTableIds) ? lineage.outputTableIds : []
+          setTableSelections(inputIds, outputIds)
+
+          await Promise.all([
+            inputIds[0] ? loadBatchSyncTableMetadata('source', inputIds[0]) : hydrateBatchSyncSideByName('source'),
+            outputIds[0] ? loadBatchSyncTableMetadata('target', outputIds[0]) : hydrateBatchSyncSideByName('target')
+          ])
+          if (seq !== drawerOpenSeq || !visible.value) return
+        } else {
+          syncSqlDatasourceType()
+          await fetchDatasourceOptions()
+          if (seq !== drawerOpenSeq || !visible.value) return
+
+          const lineage = await taskApi.getTaskLineage(id)
+          if (seq !== drawerOpenSeq || !visible.value) return
+          const inputIds = Array.isArray(lineage.inputTableIds) ? lineage.inputTableIds : []
+          const outputIds = Array.isArray(lineage.outputTableIds) ? lineage.outputTableIds : []
+          setTableSelections(inputIds, outputIds)
+
+          await ensureTableOptionsLoaded([...inputIds, ...outputIds])
+          if (seq !== drawerOpenSeq || !visible.value) return
+        }
       } catch (error) {
         console.error(error)
         ElMessage.error('加载任务详情失败')
@@ -922,6 +1961,10 @@ const safeResetOnClose = () => {
   drawerOpening.value = false
   datasourceSeq++
   datasourceLoading.value = false
+  portalDatasourceSeq++
+  portalDatasourceLoading.value = false
+  clearBatchSyncSide('source')
+  clearBatchSyncSide('target')
   cancelPendingAnalyze()
   if (tableSearchTimer) {
     clearTimeout(tableSearchTimer)
@@ -1042,20 +2085,72 @@ const handleSave = async () => {
     return
   }
 
+  let syncConfigToSubmit = null
+  if (isBatchSyncNode.value) {
+    if (batchSyncEditorMode.value === 'code') {
+      const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
+      if (!parsed.ok) {
+        batchSyncCodeError.value = parsed.error
+        ElMessage.error(`同步定义存在错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列）：${parsed.error.message}`)
+        return
+      }
+      batchSyncCodeError.value = null
+      applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+      syncConfigToSubmit = parsed.value
+    } else {
+      syncConfigToSubmit = buildBatchSyncConfigFromForm(batchSync)
+    }
+  }
+
   try {
     await formRef.value.validate()
   } catch {
     return
   }
 
+  if (isBatchSyncNode.value) {
+    if (batchSyncEditorMode.value === 'form') {
+      if (sourceMetaLoading.value || targetMetaLoading.value) {
+        ElMessage.warning('表元数据正在加载中，请等待加载完成后再保存')
+        return
+      }
+      if (sourceMetaError.value || targetMetaError.value) {
+        ElMessage.error(sourceMetaError.value || targetMetaError.value)
+        return
+      }
+    }
+    const sourceCluster = batchSyncDatasourceOptions.value.find(
+      (item) => item.clusterName === syncConfigToSubmit?.source?.datasource
+    )
+    const targetCluster = batchSyncDatasourceOptions.value.find(
+      (item) => item.clusterName === syncConfigToSubmit?.target?.datasource
+    )
+    const validationError = validateBatchSyncConfigForSubmit(syncConfigToSubmit, {
+      sourceType: sourceCluster?.sourceType || '',
+      targetType: targetCluster?.sourceType || '',
+      targetTableModel: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.tableModel : '',
+      sourceIsSynced: batchSyncEditorMode.value === 'form' ? sourceTableInfo.value?.isSynced : undefined,
+      targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
+    })
+    if (validationError) {
+      ElMessage.error(validationError)
+      return
+    }
+  }
+
   loading.value = true
   try {
-    const taskPayload = buildTaskPayload(form.task)
-    const payload = {
-      task: taskPayload,
-      inputTableIds: form.inputTableIds,
-      outputTableIds: form.outputTableIds
-    }
+    const taskPayload = buildTaskPayload({
+      ...form.task,
+      syncConfig: isBatchSyncNode.value ? syncConfigToSubmit : null
+    })
+    const payload = isBatchSyncNode.value
+      ? { task: taskPayload }
+      : {
+          task: taskPayload,
+          inputTableIds: form.inputTableIds,
+          outputTableIds: form.outputTableIds
+        }
 
     let savedTask = null
     if (isEdit.value) {
@@ -1063,6 +2158,14 @@ const handleSave = async () => {
     } else {
       savedTask = await taskApi.create(payload)
     }
+
+    if (isBatchSyncNode.value && savedTask?.syncConfig) {
+      form.task.syncConfig = savedTask.syncConfig
+      applyBatchSyncFormState(toBatchSyncFormState(savedTask.syncConfig))
+      batchSyncCodeText.value = formatBatchSyncYaml(savedTask.syncConfig)
+      batchSyncCodeError.value = null
+    }
+
     const workflowId = resolveTaskWorkflowId(savedTask, payload, form.task)
     const saveOptions = { fromRelatedTask: openedFromRelatedTask.value }
     ElMessage.success(buildTaskSaveSuccessMessage(isEdit.value, workflowId, saveOptions))
@@ -1081,6 +2184,7 @@ const handleSave = async () => {
 
 const resetForm = () => {
   form.task = createDefaultTaskModel()
+  resetBatchSyncState()
 
   setTableSelections([], [])
   tableOptions.value = []
@@ -1094,17 +2198,24 @@ const resetForm = () => {
   clearSqlAnalysis()
 }
 
-const handleNodeTypeChange = (newType) => {
+const handleNodeTypeChange = async (newType) => {
   if (newType !== 'SQL') {
     form.task.datasourceName = ''
     form.task.datasourceType = null
     clearSqlAnalysis()
   }
-  if (newType !== 'DATAX') {
-    form.task.targetDatasourceName = ''
-    form.task.sourceTable = ''
-    form.task.targetTable = ''
-    form.task.columnMapping = ''
+  if (newType === BATCH_SYNC_NODE_TYPE) {
+    form.task.taskSql = ''
+    batchSyncEditorMode.value = 'form'
+    batchSyncCodeError.value = null
+    batchSyncCodeText.value = formatBatchSyncYaml(buildBatchSyncConfigFromForm(batchSync))
+    await fetchPortalDatasources()
+  } else {
+    form.task.syncConfig = null
+    resetBatchSyncState()
+    if (newType === 'SQL' && !datasourceOptions.value.length && !datasourceLoading.value) {
+      await fetchDatasourceOptions()
+    }
   }
   if (!['SQL', 'SHELL', 'PYTHON'].includes(newType)) {
     form.task.taskSql = ''
@@ -1157,14 +2268,13 @@ watch(
 )
 
 watch(effectiveDolphinConfigId, async (nextId, prevId) => {
-  if (!visible.value || nextId === prevId) {
+  if (!visible.value || nextId === prevId || isBatchSyncNode.value) {
     return
   }
   // 切换工作流所属调度实例后，原实例的数据源不能继续使用。
   if (!drawerOpening.value) {
     form.task.datasourceName = ''
     form.task.datasourceType = null
-    form.task.targetDatasourceName = ''
   }
   await fetchDatasourceOptions()
 })
@@ -1172,13 +2282,18 @@ watch(effectiveDolphinConfigId, async (nextId, prevId) => {
 onBeforeUnmount(() => {
   drawerOpenSeq++
   datasourceSeq++
+  portalDatasourceSeq++
+  clearBatchSyncSide('source')
+  clearBatchSyncSide('target')
   cancelPendingAnalyze()
   if (tableSearchTimer) clearTimeout(tableSearchTimer)
   if (taskNameCheckTimer) clearTimeout(taskNameCheckTimer)
 })
 
 defineExpose({
-  open
+  open,
+  batchSync,
+  batchSyncCodeText
 })
 </script>
 
@@ -1415,6 +2530,111 @@ defineExpose({
   color: #909399;
   font-size: 12px;
   margin-top: 4px;
+  line-height: 1.45;
+}
+
+.batch-sync-mode-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.batch-sync-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  margin: 18px 0 10px 24px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.ds-option-meta {
+  float: right;
+  color: #8492a6;
+  font-size: 12px;
+  margin-left: 10px;
+}
+
+.batch-sync-inline-alert {
+  margin-top: 8px;
+}
+
+.column-mapping-block {
+  width: 100%;
+}
+
+.column-mapping-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.column-mapping-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.column-mapping-rows {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.column-mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mapping-arrow {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.batch-sync-settings-wrap {
+  width: 100%;
+  container-type: inline-size;
+}
+
+.batch-sync-settings-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.batch-sync-setting-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@container (max-width: 420px) {
+  .batch-sync-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.setting-label {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.batch-sync-code-panel {
+  width: 100%;
+}
+
+.batch-sync-code-editor {
+  height: 360px;
 }
 
 .error-icon {

@@ -107,13 +107,35 @@
           </el-select>
         </el-form-item>
         <el-form-item v-for="field in selectedDefinition?.connectionFields || []" :key="field.key" :label="field.label" :prop="field.key">
-          <el-input-number v-if="field.control === 'number'" v-model="form[field.key]" :min="field.key === 'fePort' ? 1 : undefined" :max="field.key === 'fePort' ? 65535 : undefined" />
+          <el-input-number
+            v-if="field.control === 'number'"
+            v-model="form[field.key]"
+            :min="field.key === 'fePort' ? 1 : undefined"
+            :max="field.key === 'fePort' ? 65535 : undefined"
+            :data-testid="`field-${field.key}`"
+          />
           <el-select v-else-if="field.control === 'select'" v-model="form[field.key]">
             <el-option v-for="option in field.options || []" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-switch v-else-if="field.control === 'switch'" v-model="form[field.key]" />
           <el-input v-else v-model="form[field.key]" :type="field.control === 'password' ? 'password' : 'text'" :show-password="field.control === 'password'" />
           <div v-if="field.help" class="cron-tip">{{ field.help }}</div>
+        </el-form-item>
+        <el-form-item v-if="supportsBatchSync" label="同步密码变量" data-testid="sync-password-template">
+          <div v-if="syncPasswordEnvTemplate" class="sync-secret-template">
+            <div class="sync-secret-row">
+              <code class="sync-secret-code">{{ syncPasswordEnvTemplate }}</code>
+              <el-button type="primary" link size="small" data-testid="copy-sync-password-btn" @click="copySyncPasswordTemplate">
+                复制
+              </el-button>
+            </div>
+            <div class="cron-tip">
+              请将此行加入 Dolphin Worker 的 <code>/etc/odw-sync-secrets.env</code>（权限 600），并将占位符替换为同步账号的实际密码。
+            </div>
+          </div>
+          <div v-else class="cron-tip">
+            保存数据源后，可在此获取可复制的 <code>export ODW_DS_&lt;clusterId&gt;_SYNC_PWD=...</code> 变量模板。
+          </div>
         </el-form-item>
         <p class="account-tip">连接账号用于平台元数据采集与后台检查；个人访问在权限配置中分配角色并绑定账号。</p>
         <el-alert v-if="selectedDefinition && selectedDefinition.driverStatus !== 'AVAILABLE'" title="所需 JDBC 驱动不可用，请联系管理员" type="error" :closable="false" />
@@ -212,11 +234,55 @@ const form = reactive({
 const typeDefinitions = ref([])
 const typeError = ref('')
 const selectedDefinition = computed(() => typeDefinitions.value.find(d => d.type === form.sourceType))
-const rules = computed(() => ({
-  clusterName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }],
-  sourceType: [{ required: true, message: '请选择类型', trigger: 'change' }],
-  ...connectionRules(selectedDefinition.value)
-}))
+const supportsBatchSync = computed(() => selectedDefinition.value?.capabilities?.batchSync?.supported === true)
+const syncPasswordEnvTemplate = computed(() => (
+  supportsBatchSync.value && isEdit.value && currentId.value
+    ? `export ODW_DS_${currentId.value}_SYNC_PWD='<替换为同步账号密码>'`
+    : ''
+))
+
+const validateOptionalPort = (label) => (_, value, callback) => {
+  if (value === null || value === undefined || value === '') {
+    callback()
+    return
+  }
+  const num = Number(value)
+  if (!Number.isInteger(num) || num < 1 || num > 65535) {
+    callback(new Error(`${label}必须为 1-65535 之间的整数`))
+    return
+  }
+  callback()
+}
+
+async function copySyncPasswordTemplate() {
+  if (!syncPasswordEnvTemplate.value) return
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(syncPasswordEnvTemplate.value)
+      ElMessage.success('已复制同步密码变量模板')
+      return
+    }
+    throw new Error('Clipboard API unavailable')
+  } catch {
+    ElMessage.error('复制失败，请手动复制模板内容')
+  }
+}
+
+const rules = computed(() => {
+  const dynamicRules = connectionRules(selectedDefinition.value)
+  const portFields = (selectedDefinition.value?.connectionFields || []).filter(field => field.key === 'feHttpPort')
+  for (const field of portFields) {
+    dynamicRules[field.key] = [
+      ...(dynamicRules[field.key] || []),
+      { validator: validateOptionalPort(field.label || 'FE HTTP 端口'), trigger: ['change', 'blur'] }
+    ]
+  }
+  return {
+    clusterName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }],
+    sourceType: [{ required: true, message: '请选择类型', trigger: 'change' }],
+    ...dynamicRules
+  }
+})
 
 const dialogTitle = computed(() => (isEdit.value ? '编辑数据源' : '新增数据源'))
 
@@ -268,7 +334,13 @@ function handleTypeChange(val) {
   previousSourceType = val
 }
 
+let editRequestSeq = 0
+watch(dialogVisible, visible => {
+  if (!visible) editRequestSeq += 1
+})
+
 function openCreate() {
+  editRequestSeq += 1
   resetForm()
   isEdit.value = false
   currentId.value = null
@@ -276,11 +348,13 @@ function openCreate() {
 }
 
 async function openEdit(id) {
-  isEdit.value = true
-  currentId.value = id
+  const reqSeq = ++editRequestSeq
   try {
     const data = await dorisClusterApi.getById(id)
+    if (reqSeq !== editRequestSeq) return
     resetForm()
+    isEdit.value = true
+    currentId.value = data?.id ?? id
     form.clusterName = data.clusterName
     form.sourceType = data.sourceType || ''
     previousSourceType = form.sourceType
@@ -295,6 +369,7 @@ async function openEdit(id) {
     form.password = ''
     dialogVisible.value = true
   } catch (error) {
+    if (reqSeq !== editRequestSeq) return
     console.error(error)
   }
 }
@@ -311,7 +386,14 @@ async function handleSubmit() {
   saving.value = true
   const connectionOptions = Object.fromEntries((selectedDefinition.value?.connectionFields || [])
     .filter(field => !baseConnectionKeys.has(field.key))
-    .map(field => [field.key, form[field.key]]))
+    .map(field => {
+      const value = form[field.key]
+      if (field.control === 'number' && (value === '' || value === undefined)) {
+        return [field.key, null]
+      }
+      const normalized = field.control === 'text' && typeof value === 'string' ? value.trim() : value
+      return [field.key, normalized]
+    }))
   const payload = {
     connectionOptions,
     clusterName: form.clusterName,
@@ -428,6 +510,29 @@ initialize()
   margin-top: 4px;
   color: #94a3b8;
   font-size: 12px;
+  line-height: 1.45;
+}
+
+.sync-secret-template {
+  width: 100%;
+}
+
+.sync-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+
+.sync-secret-code {
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--el-text-color-primary);
+  word-break: break-all;
 }
 
 </style>

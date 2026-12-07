@@ -1,4 +1,4 @@
-<template><div class="data-integration"><TaskTable node-type="DATAX" /></div></template>
+<template><div class="data-integration"><TaskTable node-type="SEATUNNEL" /></div></template>
 <script setup>
 import TaskTable from '@/views/tasks/TaskTable.vue'
 </script>

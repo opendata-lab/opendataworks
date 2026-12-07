@@ -86,9 +86,12 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="数据源" width="150">
+      <el-table-column label="数据源" width="180">
         <template #default="{ row }">
-          <span v-if="row.datasourceName">
+          <span v-if="row.dolphinNodeType === 'SEATUNNEL' && row.syncConfig?.source?.datasource && row.syncConfig?.target?.datasource">
+            {{ row.syncConfig.source.datasource }} → {{ row.syncConfig.target.datasource }}
+          </span>
+          <span v-else-if="row.datasourceName">
             {{ row.datasourceName }}
             <el-tag size="small" v-if="row.datasourceType">{{ row.datasourceType }}</el-tag>
           </span>
@@ -446,6 +449,9 @@ const openCreateDrawer = () => {
   if (props.dolphinConfigId) {
     initialData.dolphinConfigId = props.dolphinConfigId
   }
+  if (props.nodeType) {
+    initialData.dolphinNodeType = props.nodeType
+  }
   drawerRef.value?.open(null, initialData)
 }
 
@@ -499,6 +505,7 @@ const getStatusType = (status) => {
 const getNodeTypeColor = (nodeType) => {
   const colors = {
     'SQL': 'success',
+    'SEATUNNEL': 'primary',
     'SHELL': 'warning',
     'PYTHON': 'primary'
   }
