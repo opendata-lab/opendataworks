@@ -60,7 +60,7 @@
       width="660px"
       :close-on-click-modal="false"
     >
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" status-icon>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="130px" status-icon>
         <el-form-item label="环境名称" prop="configName">
           <el-input v-model="form.configName" placeholder="例如：生产 Dolphin / 新 Dolphin" />
         </el-form-item>
@@ -92,6 +92,31 @@
 
         <el-form-item label="Worker 分组" prop="workerGroup">
           <el-input v-model="form.workerGroup" placeholder="default" />
+        </el-form-item>
+
+        <el-form-item label="SeaTunnel 环境" prop="seatunnelEnvironmentCode">
+          <div v-if="isEdit" class="environment-picker-row">
+            <el-select
+              v-model="form.seatunnelEnvironmentCode"
+              filterable
+              clearable
+              :value-on-clear="null"
+              placeholder="请选择 SeaTunnel Environment（可选）"
+              :loading="environmentLoading"
+              style="flex: 1"
+            >
+              <el-option
+                v-for="env in environmentOptions"
+                :key="getEnvironmentOptionValue(env)"
+                :label="formatEnvironmentOptionLabel(env)"
+                :value="getEnvironmentOptionValue(env)"
+              />
+            </el-select>
+            <el-button :loading="environmentLoading" @click="loadEnvironmentOptions(currentId)">
+              刷新
+            </el-button>
+          </div>
+          <el-input v-else disabled placeholder="保存配置后可加载并选择 SeaTunnel Environment" />
         </el-form-item>
 
         <el-form-item label="执行模式" prop="executionType">
@@ -129,6 +154,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '@/api/settings'
+import { taskApi } from '@/api/task'
 import SettingsSection from './components/SettingsSection.vue'
 
 const loading = ref(false)
@@ -136,6 +162,9 @@ const saving = ref(false)
 const testingId = ref(null)
 const testingForm = ref(false)
 const configs = ref([])
+const environmentOptions = ref([])
+const environmentLoading = ref(false)
+let environmentRequestSeq = 0
 
 const dialogVisible = ref(false)
 const isEdit = ref(false)
@@ -150,6 +179,7 @@ const form = reactive({
   projectCode: '',
   tenantCode: 'default',
   workerGroup: 'default',
+  seatunnelEnvironmentCode: null,
   executionType: 'PARALLEL',
   isActive: true,
   isDefault: 0,
@@ -174,6 +204,49 @@ const rules = computed(() => ({
   projectName: [{ required: true, message: '请输入项目名称', trigger: 'blur' }]
 }))
 
+const normalizeEnvironmentCode = value => {
+  if (value === null || value === undefined) return null
+  const text = String(value).trim()
+  return text ? text : null
+}
+
+const getEnvironmentOptionValue = env => {
+  if (!env) return ''
+  if (env.codeStr !== null && env.codeStr !== undefined && String(env.codeStr).trim()) {
+    return String(env.codeStr).trim()
+  }
+  return env.code !== null && env.code !== undefined ? String(env.code) : ''
+}
+
+const formatEnvironmentOptionLabel = env => {
+  const code = getEnvironmentOptionValue(env)
+  if (!env?.name) return code
+  return code ? `${env.name} (${code})` : env.name
+}
+
+const loadEnvironmentOptions = async configId => {
+  const reqSeq = ++environmentRequestSeq
+  if (!configId) {
+    environmentOptions.value = []
+    environmentLoading.value = false
+    return
+  }
+  environmentLoading.value = true
+  try {
+    const list = await taskApi.fetchEnvironments({ dolphinConfigId: configId })
+    if (reqSeq !== environmentRequestSeq) return
+    environmentOptions.value = Array.isArray(list) ? list : []
+  } catch (error) {
+    if (reqSeq !== environmentRequestSeq) return
+    console.error('加载 SeaTunnel Environment 列表失败:', error)
+    environmentOptions.value = []
+  } finally {
+    if (reqSeq === environmentRequestSeq) {
+      environmentLoading.value = false
+    }
+  }
+}
+
 const resetForm = () => {
   form.configName = ''
   form.url = ''
@@ -182,6 +255,7 @@ const resetForm = () => {
   form.projectCode = ''
   form.tenantCode = 'default'
   form.workerGroup = 'default'
+  form.seatunnelEnvironmentCode = null
   form.executionType = 'PARALLEL'
   form.isActive = true
   form.isDefault = 0
@@ -203,6 +277,9 @@ const loadConfigs = async () => {
 
 const openCreate = () => {
   resetForm()
+  environmentRequestSeq += 1
+  environmentOptions.value = []
+  environmentLoading.value = false
   isEdit.value = false
   currentId.value = null
   dialogVisible.value = true
@@ -219,26 +296,34 @@ const openEdit = row => {
   form.projectCode = row.projectCode || ''
   form.tenantCode = row.tenantCode || 'default'
   form.workerGroup = row.workerGroup || 'default'
+  form.seatunnelEnvironmentCode = normalizeEnvironmentCode(row.seatunnelEnvironmentCode)
   form.executionType = row.executionType || 'PARALLEL'
   form.isActive = row.isActive !== false
   form.isDefault = row.isDefault === 1 ? 1 : 0
   form.description = row.description || ''
   dialogVisible.value = true
+  loadEnvironmentOptions(row.id)
 }
 
-const buildPayload = () => ({
-  configName: form.configName,
-  url: form.url,
-  token: form.token || null,
-  projectName: form.projectName,
-  projectCode: form.projectCode || null,
-  tenantCode: form.tenantCode || 'default',
-  workerGroup: form.workerGroup || 'default',
-  executionType: form.executionType || 'PARALLEL',
-  isActive: form.isActive,
-  isDefault: form.isDefault,
-  description: form.description || null
-})
+const buildPayload = () => {
+  const payload = {
+    configName: form.configName,
+    url: form.url,
+    token: form.token || null,
+    projectName: form.projectName,
+    projectCode: form.projectCode || null,
+    tenantCode: form.tenantCode || 'default',
+    workerGroup: form.workerGroup || 'default',
+    executionType: form.executionType || 'PARALLEL',
+    isActive: form.isActive,
+    isDefault: form.isDefault,
+    description: form.description || null
+  }
+  if (isEdit.value) {
+    payload.seatunnelEnvironmentCode = normalizeEnvironmentCode(form.seatunnelEnvironmentCode)
+  }
+  return payload
+}
 
 const saveConfig = async () => {
   if (!formRef.value) return
@@ -366,4 +451,9 @@ loadConfigs()
   margin: 0 auto;
 }
 
+.environment-picker-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
 </style>

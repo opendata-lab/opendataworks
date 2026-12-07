@@ -1,6 +1,6 @@
 # SeaTunnel 批同步实施计划
 
-日期：2026-12-01。对应[批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)，编码前实测见[报告](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。草稿由 Codex 起草（代码行号按合并 PR #527 后的 `main` 核对），Claude 抽查后定稿。当前最高 Flyway 版本为 **V61**，计划使用 **V62**。涉及门户后端、Vue 前端、Java MCP 与 `odw-skills`，以及 Dolphin Worker。DataAgent 独立仓库无需修改。
+日期：2026-12-01。对应[批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)，编码前实测见[报告](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。草稿由 Codex 起草（代码行号按合并 PR #527 后的 `main` 核对），Claude 抽查后定稿。当前基线 Flyway 版本为 **V61**，任务 2 携带增量迁移 **V62**（`dolphin_config`），任务 3/9 的 `data_task` 变更使用 **V63**。涉及门户后端、Vue 前端、Java MCP 与 `odw-skills`，以及 Dolphin Worker。DataAgent 独立仓库无需修改。
 
 ## 设计与现有代码的差异
 
@@ -18,7 +18,7 @@
 
 每项由 Neon 在独立分支或依赖分支上实现，Codex 评审，Claude 核对并合并。任务 0 先行。任务 1、2 可并行。任务 3 依赖任务 1。任务 4、5、6、7 可在任务 3 的模型和请求契约确定后并行开发，其中任务 4 的部署部分依赖任务 2，任务 5 的发布快照部分依赖任务 4 的实际下发载荷，任务 7 的 MCP 回归依赖任务 3 的保存入口。任务 8 开放 Doris 覆盖写（实测已通过）。任务 9 收口迁移并完成全链路验证。
 
-这些是同一发行版本内的审阅单元。集成分支在 V62 和 DataX 移除全部就位后统一做部署验收。合并前核对 CI 对应当前 PR head。下文新文件均标为「新增」，命令从仓库根目录执行。每个前端验证 shell 先执行：
+这些是同一发行版本内的审阅单元。各任务按依赖顺序逐个通过 PR 合并到 `main`（不设集成分支），每次合并保持 `main` 可启动且 CI 对应当前 PR head；待 V62、V63 和 DataX 移除全部就位后在任务 9 统一做部署验收。下文新文件均标为「新增」，命令从仓库根目录执行。每个前端验证 shell 先执行：
 
 ```sh
 export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use
@@ -57,10 +57,11 @@ backend/mvnw -f backend/pom.xml -o -pl core -am test -Dtest=DorisClusterServiceT
 ### 任务 2 · Dolphin 配置与 Environment
 
 **目标与依赖**  
-持久化每个 Dolphin 配置的 SeaTunnel Environment，向发布代码提供明确的目标配置。可与任务 1 并行，数据库验证使用任务 9 的 V62。
+持久化每个 Dolphin 配置的 SeaTunnel Environment，向发布代码提供明确的目标配置。可与任务 1 并行，本任务自带增量迁移 V62，真实库迁移验证在任务 9 执行。
 
 **改动**
 
+- 新增 `backend/app/src/main/resources/db/migration/V62__dolphin_config_seatunnel_environment.sql`，在 `dolphin_config` 增加可空列 `seatunnel_environment_code BIGINT NULL`。
 - 在 `backend/core/src/main/java/com/onedata/portal/entity/DolphinConfig.java:31` 增加可空 `Long seatunnelEnvironmentCode`。在 `backend/core/src/main/java/com/onedata/portal/service/DolphinConfigService.java:87`、`:101`、`:162` 处理新增、读取和更新。已有客户端省略字段时保留旧值，显式 `null` 时清除。区分字段是否提交，并显式写入清空值，避免 `updateById` 跳过 `null`。
 - 复用 `backend/api/src/main/java/com/onedata/portal/controller/DolphinConfigController.java:34` 的配置读写接口与 `backend/api/src/main/java/com/onedata/portal/controller/DolphinMetaController.java:45` 的选项接口。按配置 ID 加载列表。为长整型编码做无损往返测试，若编码超出 JavaScript 安全整数范围，在该字段的 API 边界使用十进制字符串，并回归既有调度 Environment 选择器。
 
@@ -204,8 +205,8 @@ npm --prefix frontend run test -- src/components/__tests__/taskEditDrawerBatchSy
 
 **迁移与验证**
 
-- 新增 `backend/app/src/main/resources/db/migration/V62__seatunnel_batch_sync.sql`。在 `dolphin_config` 加 `seatunnel_environment_code BIGINT NULL`。在同一条 `ALTER TABLE data_task` 中增加 `sync_config_json TEXT NULL`，并删除 `target_datasource_name`、`source_table`、`target_table`、`column_mapping`。基线见 `backend/app/src/main/resources/db/migration/V61__sys_user_identity.sql:1`、`V5__create_dolphin_config.sql:1`、`V7__add_datax_fields_to_data_task.sql:6` 和 `V1__init.sql:105`。Flyway 由应用启动配置加载。`backend/app/src/main/resources/application.yml:20`。
-- 新增 `backend/app/src/test/java/com/onedata/portal/service/SeaTunnelBatchSyncMigrationTest.java`，在隔离 MySQL 8 分别执行空库全量迁移及 V61 → V62 升级。V61 测试库预置带旧列数据的 SQL 任务并验证任务、血缘和 Dolphin 配置保留，新列为 `NULL`，四个旧列消失。执行更新后的 `scripts/setup-readme-demo.sql`，再用 ORM 读写 SQL 和批同步任务。记录 `flyway_schema_history` 的 V62 成功状态。测试使用隔离的 `SPRING_DATASOURCE_*`，为两个迁移场景准备独立 schema。
+- `dolphin_config.seatunnel_environment_code` 已由任务 2 的 `V62__dolphin_config_seatunnel_environment.sql` 增量落地。本任务新增 `backend/app/src/main/resources/db/migration/V63__seatunnel_batch_sync.sql`，在同一条 `ALTER TABLE data_task` 中增加 `sync_config_json TEXT NULL`，并删除 `target_datasource_name`、`source_table`、`target_table`、`column_mapping`。基线见 `backend/app/src/main/resources/db/migration/V61__sys_user_identity.sql:1`、`V5__create_dolphin_config.sql:1`、`V7__add_datax_fields_to_data_task.sql:6` 和 `V1__init.sql:105`。Flyway 由应用启动配置加载。`backend/app/src/main/resources/application.yml:20`。
+- 新增 `backend/app/src/test/java/com/onedata/portal/service/SeaTunnelBatchSyncMigrationTest.java`，在隔离 MySQL 8 分别执行空库全量迁移及 V61 → V62 → V63 升级。V61 测试库预置带旧列数据的 SQL 任务并验证任务、血缘和 Dolphin 配置保留，新列为 `NULL`，四个旧列消失。执行更新后的 `scripts/setup-readme-demo.sql`，再用 ORM 读写 SQL 和批同步任务。记录 `flyway_schema_history` 的 V62、V63 成功状态。测试使用隔离的 `SPRING_DATASOURCE_*`，为两个迁移场景准备独立 schema。
 
 ```sh
 backend/mvnw -f backend/pom.xml -o -pl app -am test -Dtest=SeaTunnelBatchSyncMigrationTest,DatasourceConnectionOptionsIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
@@ -230,5 +231,5 @@ backend/mvnw -f backend/pom.xml -o -pl app -am test '-Dtest=WorkflowRuntimeSyncR
 ## 上线与回退
 
 1. **上线前**。确认所有候选镜像来自同一通过 CI 的提交。在生产主库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX';`，结果必须为 `0`，包括软删记录。这项确认在启动新后端前完成。非零时先盘点并保全旧任务信息。冻结门户等写入者，保存可恢复的 V61 平台库备份及 Flyway 历史，保留旧镜像、站点配置和受影响的 Dolphin 工作流定义。在隔离库试恢复。使用覆盖写的目标表另备份受影响的业务日期切片。
-2. **部署**。先在所有会接单的 Dolphin Worker 安装和配置 SeaTunnel、驱动、同步专用账号与变量文件，检查网络连通。以匹配版本启动门户后端和前端，核对 Flyway V62 成功、普通 SQL 工作流读写正常，再配置同步用户名和实际 Environment，运行已验收的工作流。外部 Dinky 作业迁移留在现有运维待办。
-3. **回退**。V62 的 `DROP COLUMN` 会丢失旧列数据，**Flyway 迁移不可逆**。执行前可以用旧镜像和原库恢复服务。执行后，先冻结写入并停用新批同步调度，确认在途 Worker 任务结束或已停止，再导出上线后的必要变更用于核对。用发版前的完整 V61 备份恢复独立数据库，连同原 Flyway 历史切回旧后端和前端。恢复受影响的 Dolphin 定义及上线状态，验证 SQL 工作流后恢复流量。迁移部分失败时同样按数据库恢复处理，不能靠改 Flyway 记录恢复已删除的数据。业务库独立恢复，已被覆盖写影响的日期按备份恢复或用已验证的作业重跑，核对后再开调度。
+2. **部署**。先在所有会接单的 Dolphin Worker 安装和配置 SeaTunnel、驱动、同步专用账号与变量文件，检查网络连通。以匹配版本启动门户后端和前端，核对 Flyway V62、V63 成功、普通 SQL 工作流读写正常，再配置同步用户名和实际 Environment，运行已验收的工作流。外部 Dinky 作业迁移留在现有运维待办。
+3. **回退**。V63 的 `DROP COLUMN` 会丢失旧列数据，**Flyway 迁移不可逆**。执行前可以用旧镜像和原库恢复服务。执行后，先冻结写入并停用新批同步调度，确认在途 Worker 任务结束或已停止，再导出上线后的必要变更用于核对。用发版前的完整 V61 备份恢复独立数据库，连同原 Flyway 历史切回旧后端和前端。恢复受影响的 Dolphin 定义及上线状态，验证 SQL 工作流后恢复流量。迁移部分失败时同样按数据库恢复处理，不能靠改 Flyway 记录恢复已删除的数据。业务库独立恢复，已被覆盖写影响的日期按备份恢复或用已验证的作业重跑，核对后再开调度。

@@ -1,5 +1,6 @@
 package com.onedata.portal.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.mapper.DolphinConfigMapper;
 import org.junit.jupiter.api.Test;
@@ -10,10 +11,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -138,6 +141,127 @@ class DolphinConfigServiceTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.delete(3L));
         assertEquals("Dolphin 环境已被运行态工作流绑定，不能删除", ex.getMessage());
+    }
+
+    @Test
+    void createShouldPersistLargePositiveSeatunnelEnvironmentCode() {
+        DolphinConfigService service = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
+        long largeCode = 9223372036854775807L;
+        DolphinConfig config = new DolphinConfig();
+        config.setConfigName("Prod Dolphin");
+        config.setUrl("http://prod-ds/dolphinscheduler");
+        config.setToken("secret-token");
+        config.setProjectName("prod_project");
+        config.setSeatunnelEnvironmentCode(largeCode);
+
+        DolphinConfig created = service.create(config);
+
+        ArgumentCaptor<DolphinConfig> captor = ArgumentCaptor.forClass(DolphinConfig.class);
+        verify(dolphinConfigMapper).insert(captor.capture());
+        assertEquals(largeCode, captor.getValue().getSeatunnelEnvironmentCode());
+        assertEquals(largeCode, created.getSeatunnelEnvironmentCode());
+    }
+
+    @Test
+    void createShouldRejectNonPositiveSeatunnelEnvironmentCode() {
+        DolphinConfigService service = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
+
+        DolphinConfig zero = new DolphinConfig();
+        zero.setConfigName("Zero Env");
+        zero.setUrl("http://ds/dolphinscheduler");
+        zero.setToken("token");
+        zero.setProjectName("opendataworks");
+        zero.setSeatunnelEnvironmentCode(0L);
+
+        IllegalArgumentException zeroEx = assertThrows(IllegalArgumentException.class, () -> service.create(zero));
+        assertTrue(zeroEx.getMessage().contains("正整数"));
+
+        DolphinConfig negative = new DolphinConfig();
+        negative.setConfigName("Negative Env");
+        negative.setUrl("http://ds/dolphinscheduler");
+        negative.setToken("token");
+        negative.setProjectName("opendataworks");
+        negative.setSeatunnelEnvironmentCode(-1L);
+
+        IllegalArgumentException negEx = assertThrows(IllegalArgumentException.class, () -> service.create(negative));
+        assertTrue(negEx.getMessage().contains("正整数"));
+        verify(dolphinConfigMapper, never()).insert(any());
+    }
+
+    @Test
+    void updateShouldPreserveSeatunnelEnvironmentCodeAndTokenWhenOmitted() {
+        DolphinConfigService service = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
+        long existingEnvCode = 9007199254740993L;
+        DolphinConfig existing = activeConfig(1L);
+        existing.setToken("existing-secret");
+        existing.setSeatunnelEnvironmentCode(existingEnvCode);
+        when(dolphinConfigMapper.selectById(1L)).thenReturn(existing);
+        when(dolphinConfigMapper.countRuntimeBoundWorkflows(1L)).thenReturn(0L);
+
+        DolphinConfig update = new DolphinConfig();
+        update.setConfigName("Renamed");
+        update.setUrl("http://ds/dolphinscheduler");
+        update.setProjectName("opendataworks");
+        // Intentionally omit token and seatunnelEnvironmentCode
+
+        service.update(1L, update);
+
+        ArgumentCaptor<DolphinConfig> captor = ArgumentCaptor.forClass(DolphinConfig.class);
+        verify(dolphinConfigMapper).updateById(captor.capture());
+        verify(dolphinConfigMapper, never()).update(isNull(), any());
+        assertEquals("existing-secret", captor.getValue().getToken());
+        assertEquals(existingEnvCode, captor.getValue().getSeatunnelEnvironmentCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateShouldExplicitlyClearSeatunnelEnvironmentCodeWhenNullSubmitted() {
+        DolphinConfigService service = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
+        DolphinConfig existing = activeConfig(2L);
+        existing.setToken("keep-token");
+        existing.setSeatunnelEnvironmentCode(9007199254740995L);
+        when(dolphinConfigMapper.selectById(2L)).thenReturn(existing);
+        when(dolphinConfigMapper.countRuntimeBoundWorkflows(2L)).thenReturn(1L);
+
+        DolphinConfig update = new DolphinConfig();
+        update.setConfigName("active");
+        update.setUrl("http://ds/dolphinscheduler");
+        update.setProjectName("opendataworks");
+        update.setSeatunnelEnvironmentCode(null);
+
+        service.update(2L, update);
+
+        ArgumentCaptor<DolphinConfig> entityCaptor = ArgumentCaptor.forClass(DolphinConfig.class);
+        verify(dolphinConfigMapper).updateById(entityCaptor.capture());
+        assertNull(entityCaptor.getValue().getSeatunnelEnvironmentCode());
+        assertEquals("keep-token", entityCaptor.getValue().getToken());
+
+        ArgumentCaptor<UpdateWrapper<DolphinConfig>> wrapperCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(dolphinConfigMapper).update(isNull(), wrapperCaptor.capture());
+        UpdateWrapper<DolphinConfig> clearWrapper = wrapperCaptor.getValue();
+        String sqlSet = clearWrapper.getSqlSet();
+        String sqlSegment = clearWrapper.getSqlSegment();
+        assertTrue(sqlSet.startsWith("seatunnel_environment_code="));
+        assertTrue(sqlSegment.contains("id ="));
+        assertTrue(clearWrapper.getParamNameValuePairs().containsValue(null));
+        assertTrue(clearWrapper.getParamNameValuePairs().containsValue(2L));
+    }
+
+    @Test
+    void resolveActiveOrTargetConfigShouldCopySeatunnelEnvironmentCodePerConfig() {
+        DolphinConfigService service = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
+        DolphinConfig cfgA = activeConfig(1L);
+        cfgA.setSeatunnelEnvironmentCode(9007199254740993L);
+        DolphinConfig cfgB = activeConfig(2L);
+        cfgB.setSeatunnelEnvironmentCode(9007199254740999L);
+        when(dolphinConfigMapper.selectById(1L)).thenReturn(cfgA);
+        when(dolphinConfigMapper.selectById(2L)).thenReturn(cfgB);
+
+        DolphinConfig snapA = service.resolveActiveOrTargetConfig(1L);
+        DolphinConfig snapB = service.resolveActiveOrTargetConfig(2L);
+
+        assertEquals(9007199254740993L, snapA.getSeatunnelEnvironmentCode());
+        assertEquals(9007199254740999L, snapB.getSeatunnelEnvironmentCode());
     }
 
     private DolphinConfig activeConfig(Long id) {
