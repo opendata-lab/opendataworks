@@ -350,6 +350,109 @@ class WorkflowRuntimeDiffServiceTest {
         assertTrue(summary.getTaskModified().isEmpty());
     }
 
+    @Test
+    void buildDiffAndAlignmentShouldNormalizeObservedDolphin322BaselineVsRuntimePayloads() {
+        // 基于真实 DolphinScheduler 3.2.2 导出与平台发布快照（脱敏）构造：
+        // 1) workflow.globalParams: 基线 null vs 运行态 "[]"
+        // 2) workflow.description / task.description: null vs ""
+        // 3) task.taskPriority: 平台数字 "5" vs Dolphin 枚举 "MEDIUM"
+        // 4) task.taskGroupId: 基线 null vs Dolphin 默认 0
+        // 5) task.flag: null/"" vs "YES"
+        String rawScript = "env {\n  job.mode = \"BATCH\"\n  parallelism = 1\n}\n"
+                + "source {\n  Jdbc {\n    user = \"sync_user\"\n    password = ${ODW_DS_2_SYNC_PWD}\n  }\n}\n"
+                + "sink {\n  Doris {\n    username = \"doris_sync\"\n    password = ${ODW_DS_3_SYNC_PWD}\n  }\n}\n";
+
+        RuntimeWorkflowDefinition publishedBaseline = new RuntimeWorkflowDefinition();
+        publishedBaseline.setProjectCode(191740857856960L);
+        publishedBaseline.setWorkflowCode(191740950423488L);
+        publishedBaseline.setWorkflowName("wf_seatunnel_real_baseline");
+        publishedBaseline.setDescription(null);
+        publishedBaseline.setReleaseState("OFFLINE");
+        publishedBaseline.setGlobalParams(null);
+        RuntimeTaskDefinition baselineTask = seatunnelTask(
+                1796677421005L, "seatunnel_sync_orders", 191740830880704L,
+                rawScript, true, "seatunnel.sh", "local", "");
+        baselineTask.setTaskVersion(1);
+        baselineTask.setDescription(null);
+        baselineTask.setTimeoutSeconds(300);
+        baselineTask.setRetryTimes(1);
+        baselineTask.setRetryInterval(1);
+        baselineTask.setTaskPriority("5");
+        baselineTask.setTaskGroupId(null);
+        baselineTask.setFlag(null);
+        publishedBaseline.setTasks(Collections.singletonList(baselineTask));
+
+        RuntimeWorkflowDefinition dolphinRuntime = new RuntimeWorkflowDefinition();
+        dolphinRuntime.setProjectCode(191740857856960L);
+        dolphinRuntime.setWorkflowCode(191740950423488L);
+        dolphinRuntime.setWorkflowName("wf_seatunnel_real_baseline");
+        dolphinRuntime.setDescription("");
+        dolphinRuntime.setReleaseState("OFFLINE");
+        dolphinRuntime.setGlobalParams("[]");
+        RuntimeTaskDefinition runtimeTask = seatunnelTask(
+                1796677421005L, "seatunnel_sync_orders", 191740830880704L,
+                rawScript, true, "seatunnel.sh", "local", "");
+        runtimeTask.setTaskVersion(1);
+        runtimeTask.setDescription("");
+        runtimeTask.setTimeoutSeconds(300);
+        runtimeTask.setRetryTimes(1);
+        runtimeTask.setRetryInterval(1);
+        runtimeTask.setTaskPriority("MEDIUM");
+        runtimeTask.setTaskGroupId(0);
+        runtimeTask.setFlag("YES");
+        dolphinRuntime.setTasks(Collections.singletonList(runtimeTask));
+
+        java.util.List<RuntimeTaskEdge> edges = Collections.singletonList(new RuntimeTaskEdge(0L, 1796677421005L));
+
+        RuntimeDiffSummary summary = buildDiff(publishedBaseline, dolphinRuntime, edges, edges);
+        assertFalse(Boolean.TRUE.equals(summary.getChanged()),
+                "真实 Dolphin 3.2.2 与已发布基线无实质差异时不应产生虚假变更: " + summary);
+        assertTrue(summary.getWorkflowFieldChanges().isEmpty());
+        assertTrue(summary.getTaskModified().isEmpty());
+        assertTrue(summary.getEdgeAdded().isEmpty());
+        assertTrue(summary.getEdgeRemoved().isEmpty());
+
+        assertTrue(diffService.isRuntimeAlignedWithPublishedBaseline(
+                publishedBaseline, edges, dolphinRuntime, edges),
+                "同一套规范化规则下基线对齐检查应返回 true");
+    }
+
+    @Test
+    void buildDiffAndAlignmentShouldCanonicalizeGlobalParamsAndNumericPrioritiesAndDetectRealChanges() {
+        RuntimeWorkflowDefinition baselineDef = definition("wf_gp_prio");
+        baselineDef.setGlobalParams("[{\"prop\":\"biz_date\",\"value\":\"$[yyyy-MM-dd-1]\",\"direct\":\"IN\",\"type\":\"VARCHAR\"}]");
+        RuntimeTaskDefinition baseTask1 = task(1L, "t_lowest", "SELECT 1", 11L, 21L);
+        baseTask1.setTaskPriority("1");
+        RuntimeTaskDefinition baseTask2 = task(2L, "t_highest", "SELECT 2", 21L, 31L);
+        baseTask2.setTaskPriority("9");
+        baselineDef.setTasks(Arrays.asList(baseTask1, baseTask2));
+
+        RuntimeWorkflowDefinition runtimeDef = definition("wf_gp_prio");
+        runtimeDef.setGlobalParams("[ { \"direct\": \"IN\", \"type\": \"VARCHAR\", \"prop\": \"biz_date\", \"value\": \"$[yyyy-MM-dd-1]\" } ]");
+        RuntimeTaskDefinition rtTask1 = task(1L, "t_lowest", "SELECT 1", 11L, 21L);
+        rtTask1.setTaskPriority("LOWEST");
+        RuntimeTaskDefinition rtTask2 = task(2L, "t_highest", "SELECT 2", 21L, 31L);
+        rtTask2.setTaskPriority("HIGHEST");
+        runtimeDef.setTasks(Arrays.asList(rtTask1, rtTask2));
+
+        java.util.List<RuntimeTaskEdge> edges = Arrays.asList(
+                new RuntimeTaskEdge(0L, 1L), new RuntimeTaskEdge(1L, 2L));
+
+        RuntimeDiffSummary alignedSummary = buildDiff(baselineDef, runtimeDef, edges, edges);
+        assertFalse(Boolean.TRUE.equals(alignedSummary.getChanged()), "仅 JSON 键序与数字优先级映射不同不应报差异: " + alignedSummary);
+        assertTrue(diffService.isRuntimeAlignedWithPublishedBaseline(baselineDef, edges, runtimeDef, edges));
+
+        // 真实修改优先级（1/LOWEST -> HIGH）应同时在 diff 与对齐检查中检出
+        rtTask1.setTaskPriority("HIGH");
+        RuntimeDiffSummary changedSummary = buildDiff(baselineDef, runtimeDef, edges, edges);
+        assertTrue(Boolean.TRUE.equals(changedSummary.getChanged()));
+        assertTrue(changedSummary.getTaskModified().stream()
+                .anyMatch(item -> item.contains("task.taskPriority")
+                        && item.contains("LOWEST")
+                        && item.contains("HIGH")));
+        assertFalse(diffService.isRuntimeAlignedWithPublishedBaseline(baselineDef, edges, runtimeDef, edges));
+    }
+
     private RuntimeTaskDefinition seatunnelTask(
             Long code,
             String name,

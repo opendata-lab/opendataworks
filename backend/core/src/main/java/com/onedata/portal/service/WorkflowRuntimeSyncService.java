@@ -1643,9 +1643,10 @@ public class WorkflowRuntimeSyncService {
         }
         PublishedBaseline baseline = new PublishedBaseline();
         JsonNode processNode = firstPresentJson(root, "processDefinition", "workflowDefinition", "workflow");
-        baseline.setWorkflowName(readJsonText(processNode, "name", "workflowName"));
-        baseline.setDescription(readJsonText(processNode, "description", "desc"));
-        baseline.setGlobalParams(readJsonRawOrText(processNode != null ? processNode.get("globalParams") : null));
+        String baselineWorkflowName = readJsonText(processNode, "name", "workflowName");
+        String baselineDescription = readJsonText(processNode, "description", "desc");
+        String baselineGlobalParams =
+                readJsonRawOrText(processNode != null ? processNode.get("globalParams") : null);
 
         RuntimeWorkflowDefinition baselineDef = new RuntimeWorkflowDefinition();
         baselineDef.setProjectCode(
@@ -1656,9 +1657,9 @@ public class WorkflowRuntimeSyncService {
                 readJsonLong(processNode, "code", "workflowCode", "processDefinitionCode") != null
                         ? readJsonLong(processNode, "code", "workflowCode", "processDefinitionCode")
                         : workflow.getWorkflowCode());
-        baselineDef.setWorkflowName(baseline.getWorkflowName());
-        baselineDef.setDescription(baseline.getDescription());
-        baselineDef.setGlobalParams(baseline.getGlobalParams());
+        baselineDef.setWorkflowName(baselineWorkflowName);
+        baselineDef.setDescription(baselineDescription);
+        baselineDef.setGlobalParams(baselineGlobalParams);
         baselineDef.setReleaseState(
                 "online".equalsIgnoreCase(workflow.getStatus())
                         ? "ONLINE"
@@ -1757,132 +1758,18 @@ public class WorkflowRuntimeSyncService {
         return baseline;
     }
 
-    private boolean isRuntimeHeaderAlignedWithBaseline(PreviewContext context) {
-        if (context == null
-                || context.getDefinition() == null
-                || context.getPublishedBaseline() == null) {
-            return false;
-        }
-        RuntimeWorkflowDefinition runtime = context.getDefinition();
-        PublishedBaseline baseline = context.getPublishedBaseline();
-        return Objects.equals(
-                        normalizeBlankToNull(runtime.getWorkflowName()),
-                        normalizeBlankToNull(baseline.getWorkflowName()))
-                && Objects.equals(
-                        normalizeBlankToNull(runtime.getDescription()),
-                        normalizeBlankToNull(baseline.getDescription()))
-                && Objects.equals(
-                        normalizeJsonCompact(runtime.getGlobalParams()),
-                        normalizeJsonCompact(baseline.getGlobalParams()));
-    }
-
     private boolean isRuntimeAlignedWithPublishedBaseline(PreviewContext context) {
         if (context == null
                 || context.getDefinition() == null
-                || context.getPublishedBaseline() == null) {
+                || context.getPublishedBaseline() == null
+                || context.getPublishedBaseline().getBaselineDefinition() == null) {
             return false;
         }
-        if (!isRuntimeHeaderAlignedWithBaseline(context)) {
-            return false;
-        }
-        PublishedBaseline baseline = context.getPublishedBaseline();
-        Map<Long, PublishedBaselineTask> baselineTasks =
-                baseline.getTasksByCode() != null ? baseline.getTasksByCode() : Collections.emptyMap();
-        List<RuntimeTaskDefinition> runtimeTasks =
-                context.getDefinition().getTasks() != null
-                        ? context.getDefinition().getTasks()
-                        : Collections.emptyList();
-
-        Set<Long> runtimeCodes = new LinkedHashSet<>();
-        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
-            if (runtimeTask == null || runtimeTask.getTaskCode() == null) {
-                return false;
-            }
-            runtimeCodes.add(runtimeTask.getTaskCode());
-        }
-        if (!runtimeCodes.equals(baselineTasks.keySet())) {
-            return false;
-        }
-
-        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
-            PublishedBaselineTask baselineTask = baselineTasks.get(runtimeTask.getTaskCode());
-            if (baselineTask == null || baselineTask.getRuntimeTaskDefinition() == null) {
-                return false;
-            }
-            RuntimeTaskDefinition baseDef = baselineTask.getRuntimeTaskDefinition();
-            if (!equalsIgnoreCaseNormalized(runtimeTask.getNodeType(), baseDef.getNodeType())
-                    || !Objects.equals(
-                            normalizeBlankToNull(runtimeTask.getTaskName()),
-                            normalizeBlankToNull(baseDef.getTaskName()))
-                    || !Objects.equals(
-                            normalizeBlankToNull(runtimeTask.getDescription()),
-                            normalizeBlankToNull(baseDef.getDescription()))
-                    || !equalsIgnoreCaseNormalized(
-                            defaultIfBlank(runtimeTask.getFlag(), "YES"),
-                            defaultIfBlank(baseDef.getFlag(), "YES"))
-                    || !Objects.equals(runtimeTask.getTimeoutSeconds(), baseDef.getTimeoutSeconds())
-                    || !Objects.equals(runtimeTask.getRetryTimes(), baseDef.getRetryTimes())
-                    || !Objects.equals(runtimeTask.getRetryInterval(), baseDef.getRetryInterval())
-                    || !equalsIgnoreCaseNormalized(runtimeTask.getTaskPriority(), baseDef.getTaskPriority())
-                    || !Objects.equals(
-                            normalizeBlankToNull(runtimeTask.getTaskGroupName()),
-                            normalizeBlankToNull(baseDef.getTaskGroupName()))) {
-                return false;
-            }
-            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(runtimeTask.getNodeType())) {
-                if (!Objects.equals(
-                                normalizeBlankToNull(runtimeTask.getSql()),
-                                normalizeBlankToNull(baseDef.getSql()))
-                        || !Objects.equals(
-                                normalizeBlankToNull(runtimeTask.getDatasourceName()),
-                                normalizeBlankToNull(baseDef.getDatasourceName()))
-                        || !equalsIgnoreCaseNormalized(
-                                runtimeTask.getDatasourceType(), baseDef.getDatasourceType())
-                        || !sortedTableIds(runtimeTask.getInputTableIds())
-                                .equals(sortedTableIds(baselineTask.getInputTableIds()))
-                        || !sortedTableIds(runtimeTask.getOutputTableIds())
-                                .equals(sortedTableIds(baselineTask.getOutputTableIds()))) {
-                    return false;
-                }
-            }
-        }
-
-        Set<String> runtimeEdges = toEdgeKeys(context.getSelectedEdges());
-        Set<String> baselineEdges = toEdgeKeys(baseline.getEdges());
-        return runtimeEdges.equals(baselineEdges);
-    }
-
-    private boolean equalsIgnoreCaseNormalized(String left, String right) {
-        String a = normalizeBlankToNull(left);
-        String b = normalizeBlankToNull(right);
-        return a == null ? b == null : a.equalsIgnoreCase(b);
-    }
-
-    private String defaultIfBlank(String value, String fallback) {
-        return StringUtils.hasText(value) ? value.trim() : fallback;
-    }
-
-    private List<Long> sortedTableIds(List<Long> ids) {
-        if (CollectionUtils.isEmpty(ids)) {
-            return Collections.emptyList();
-        }
-        return ids.stream()
-                .filter(Objects::nonNull)
-                .distinct()
-                .sorted()
-                .collect(Collectors.toList());
-    }
-
-    private Set<String> toEdgeKeys(List<RuntimeTaskEdge> edges) {
-        if (CollectionUtils.isEmpty(edges)) {
-            return Collections.emptySet();
-        }
-        return edges.stream()
-                .filter(edge -> edge != null
-                        && edge.getUpstreamTaskCode() != null
-                        && edge.getDownstreamTaskCode() != null)
-                .map(edge -> edge.getUpstreamTaskCode() + "->" + edge.getDownstreamTaskCode())
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+        return runtimeDiffService.isRuntimeAlignedWithPublishedBaseline(
+                context.getPublishedBaseline().getBaselineDefinition(),
+                context.getPublishedBaseline().getEdges(),
+                context.getDefinition(),
+                context.getSelectedEdges());
     }
 
     private void appendUnpublishedDraftTaskBindings(
@@ -2131,14 +2018,6 @@ public class WorkflowRuntimeSyncService {
 
     private String normalizeBlankToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
-    }
-
-    private String normalizeJsonCompact(String value) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        JsonNode node = readJsonTreeSafe(value);
-        return node != null ? node.toString() : value.trim();
     }
 
     private List<RuntimeTaskEdge> inferEdgesFromLineage(List<RuntimeTaskDefinition> tasks) {
@@ -2511,9 +2390,6 @@ public class WorkflowRuntimeSyncService {
 
     @Data
     private static class PublishedBaseline {
-        private String workflowName;
-        private String description;
-        private String globalParams;
         private Map<Long, PublishedBaselineTask> tasksByCode = new LinkedHashMap<>();
         private List<RuntimeTaskEdge> edges = new ArrayList<>();
         private RuntimeWorkflowDefinition baselineDefinition;

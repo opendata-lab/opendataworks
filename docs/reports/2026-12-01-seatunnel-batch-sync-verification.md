@@ -5,11 +5,11 @@
 - **基线版本（`v1.7.0`）**：Docker Hub 已发布镜像 `mikefan2019/opendataworks-backend:1.7.0`、`mikefan2019/opendataworks-frontend:1.7.0`（Flyway `V61`）。
 - **候选版本**：
   - 首轮构建：`a8529a29`（本地构建镜像 `odw-acc-backend:a8529a29`、`odw-acc-frontend:a8529a29`，Flyway `V62–V64`）——完成步骤 1–6，期间暴露 **BUG-1**（门户 UI 补数在 MySQL 8 下报 HTTP 500）。
-  - 最终候选：`fdf96221`（PR #542 修复 BUG-1，新增 Flyway `V65`；本地构建镜像 `odw-acc-backend:fdf96221`、`odw-acc-frontend:fdf96221`）——原地升级运行中门户并核验 `V65`，在门户 UI 复跑全部 3 条工作流的 2 天动态补数与单日重跑全部通过，随后执行真实 Dolphin 集成测试（暴露 **BUG-2**）与步骤 7 回退演练。
-- **总体结论**：**有条件未完全通过（NOT PASSED — 存在 1 个未修复产品缺陷 BUG-2 及 1 项未覆盖场景）**。
-  - 步骤 1–5、步骤 6 门户 UI 检查、Addendum（`fdf96221` / V65 门户动态补数复验）及步骤 7 回退演练均 **PASS**；
-  - `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 在真实 DolphinScheduler 3.2.2 下 **NOT PASSED（BUG-2）**；
-  - Doris **分区表**上的 `overwrite`（`DELETE`）**未覆盖（NOT COVERED / NOT PASSED）**，已记入 [docs/TODO.md](../TODO.md)。
+  - 9b 复测候选：`fdf96221`（PR #542 修复 BUG-1，新增 Flyway `V65`；本地构建镜像 `odw-acc-backend:fdf96221`、`odw-acc-frontend:fdf96221`）——原地升级运行中门户并核验 `V65`，在门户 UI 复跑全部 3 条工作流的 2 天动态补数与单日重跑全部通过，随后执行真实 Dolphin 集成测试（暴露 **BUG-2**）与步骤 7 回退演练。
+  - **9c 修复候选**：基于 `origin/main`（`56895fa2`）的分支 `fix/batch-sync-runtime-baseline-normalize`（[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)，代码提交 `d464f6b0`；本地构建镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`）——统一运行态基线对齐与差异快照规范化修复 **BUG-2**，复跑真实 Dolphin 3.2.2 集成测试通过，并在候选镜像上补齐 Doris `RANGE` 分区表（`DUPLICATE` / `UNIQUE`）覆盖写全链路实测。
+- **总体结论**：**通过（PASSED — 9b 遗留的 BUG-2 已在 9c 修复并经真实 Dolphin 3.2.2 复验通过，Doris 分区表覆盖写已补齐实测通过）**。
+  - 9b 阶段结果：步骤 1–5、步骤 6 门户 UI 检查、Addendum（`fdf96221` / V65 门户动态补数复验）及步骤 7 回退演练均 **PASS**；步骤 6e 命中 BUG-2 且 Doris 分区表覆盖写未覆盖，故 9b 阶段记为 NOT PASSED；
+  - 9c 复验结果：步骤 6e `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 在真实 DolphinScheduler 3.2.2 下 **PASS**（且 `diffSummary.changed == false`）；Doris `RANGE` 分区 `DUPLICATE` / `UNIQUE` 表覆盖写（含切片列≠分区列保存期拒绝、2 天补数、单日重跑、他日分区完好）**PASS**。详见第 7 节。
 
 ---
 
@@ -24,9 +24,9 @@
 | Addendum：升级 `fdf96221`（V65）并复验门户动态补数 | `fdf96221` | **PASS** | Flyway `V65` `success=1`（`trigger_type` 扩为 `varchar(20)`）；门户 UI `biz_date=$[yyyy-MM-dd-1]` 2 天补数 + 单日重跑在 MySQL（`42–44`）、PG（`45–47`）、Doris 覆盖写（`48–50`）全部通过，落库 7 条 `trigger_type='backfill'` |
 | 步骤 5：异常场景与全量分页日志密钥扫描 | `a8529a29` + `fdf96221` | **PASS** | 5a 缺目标表（`33`，不自动建表）、5b 缺密码变量（`34`）、5c 源表改名（`35`）、5d 覆盖写中段失败保他日切片并恢复（`36–39`）均通过；扫描 **77 个任务实例、316 页、42,825 行，0 次明文密码泄露** |
 | 步骤 6a–6d：门户血缘、版本对比、导入拒绝、受控运行态差异 | `a8529a29` | **PASS** | 血缘链路完整；版本对比 0 明文 `rawScript`；JSON 与 From Dolphin 导入均按任务名/code 拒绝全部 3 个 `SEATUNNEL` 节点；远端受控改注释被识别为 `taskModified` 且 0 明文脚本泄露 |
-| 步骤 6e：`WorkflowRuntimeSyncRealIntegrationTest` | `fdf96221` | **NOT PASSED** | `shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 在真实 Dolphin 3.2.2 下于 L424 断言失败（**BUG-2**：未手改 Dolphin 却误报 `PLATFORM_DRAFT_UNPUBLISHED` `ERROR`） |
+| 步骤 6e：`WorkflowRuntimeSyncRealIntegrationTest` | `fdf96221` → 9c 修复分支 | **PASS（9c 复验）** | 9b 在 `fdf96221` 命中 **BUG-2**；9c 统一规范化修复后在真实 Dolphin 3.2.2 下复跑 `shouldComparePublishedSeaTunnelWithoutOverwritingDraft` **1/1 PASS**（`diffSummary.changed == false`，0 报错，未发布草稿保留） |
 | 步骤 7：回退演练（恢复 V61 备份 + 切回 `v1.7.0`） | `v1.7.0` | **PASS** | 恢复发版前 V61 备份（`max_ver=61`，61 条迁移）；切回 `v1.7.0` 镜像后通过 UI 执行 `acc_v170_sql_wf` 实例 `51` `SUCCESS`，Doris 基线表完好 |
-| 覆盖边界：Doris 分区表 `overwrite`（`DELETE`） | `fdf96221` | **NOT COVERED** | 本轮覆盖了非分区 Doris Duplicate/Unique 及 MySQL/PG JDBC 覆盖写，未建真实 Doris `RANGE` 分区表实测 `DELETE`；记为未通过并登记 TODO |
+| 覆盖边界：Doris 分区表 `overwrite`（`DELETE`） | 9c 修复分支 | **PASS（9c 复验）** | 在 Doris 2.0.15 新建 `RANGE(biz_date)` 分区 `DUPLICATE` 与 `UNIQUE`（含 `biz_date` 键）表；验证切片列≠分区列保存期拒绝（`29`），门户 UI 创建任务（`30`）、2 天补数（`31`，`#3/#4`）+ 源改后单日重跑（`32`，`#5`），`p20261129` 完好 `2/200.50`、`p20261130` 更新 `3/621.00` 且 0 重复，10 个任务实例 50 页 6,385 行日志 0 泄露 |
 
 ---
 
@@ -222,10 +222,9 @@ docker compose -p odw-acc-portal \
    - **现象**：在 `a8529a29` 上通过门户 UI 触发工作流补数时，MySQL 8 报 HTTP 500 `SQLException: Data truncated for column 'trigger_type' at row 1`。
    - **根因**：`WorkflowExecutionService.java:83` 写入 `trigger_type = "backfill"`，但 `V1__init.sql` 定义该列为 `ENUM('manual','schedule','api')`。
    - **验证**：升级至 `fdf96221`（Flyway `V65` 将 `task_execution_log.trigger_type` 扩宽为 `VARCHAR(20)`）后，3 条工作流的门户 UI 2 天补数 + 单日重跑全部 PASS。
-2. **BUG-2（OPEN，导致本轮步骤 6e NOT PASSED）**：
-   - **现象**：运行 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 对接隔离 MySQL 8 + 真实 DolphinScheduler `3.2.2` 时，在 `WorkflowRuntimeSyncRealIntegrationTest.java:424` 断言失败：Dolphin 侧未做任何手改，但 `workflowRuntimeSyncService.runtimeDiff(workflowId)` 返回 `ERROR` 级 `PLATFORM_DRAFT_UNPUBLISHED`（`平台存在未发布草稿且 Dolphin 运行态与已发布基线存在差异，请先发布或放弃平台草稿后再执行同步`）。
-   - **代码定位**：该错误由 `backend/core/src/main/java/com/onedata/portal/service/WorkflowRuntimeSyncService.java:1226-1242`（`evaluateUnpublishedDraftConflict`）在 `isRuntimeAlignedWithPublishedBaseline(context)`（L1779–1853）返回 `false` 时触发；同时在步骤 6d 的受控差异响应中也直接观测到 `backend/core/src/main/java/com/onedata/portal/service/WorkflowRuntimeDiffService.java:129`（`buildWorkflowSnapshot`）未归一化 `workflow.description` 的 `null` 与 `""`（产生 `before: null, after: ""`）。修复 PR 需排查 `parsePublishedBaseline`（L1639–1758）、`isRuntimeAlignedWithPublishedBaseline`（L1779–1853）及 `WorkflowRuntimeDiffService` 中平台快照与 Dolphin `3.2.2` 导出定义间的字段归一化差异，并在真实 Dolphin `3.2.2` 上复跑通过。
-   - **复现命令**：对接入隔离 MySQL 8 与 DolphinScheduler `3.2.2` 的环境运行 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft`（启用 `-Dodw.it.runtime-sync.enabled=true` 及对应连接参数）。
+2. **BUG-2（9b 暴露；已在 9c 修复并复验 PASS，见第 7 节）**：
+   - **现象**：在 `fdf96221` 上运行 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 对接隔离 MySQL 8 + 真实 DolphinScheduler `3.2.2` 时，在 `WorkflowRuntimeSyncRealIntegrationTest.java:424` 断言失败：Dolphin 侧未做任何手改，但 `workflowRuntimeSyncService.runtimeDiff(workflowId)` 返回 `ERROR` 级 `PLATFORM_DRAFT_UNPUBLISHED`（`平台存在未发布草稿且 Dolphin 运行态与已发布基线存在差异，请先发布或放弃平台草稿后再执行同步`）。
+   - **根因与修复**：实测导出对比证实两处并行规范化逻辑缺失导致误报（`workflow.globalParams` 基线 `null` vs Dolphin `"[]"`、`task.taskPriority` 平台数字 `"5"` vs Dolphin `"MEDIUM"`、`task.taskGroupId` 基线 `null` vs Dolphin `0`，以及 `workflow.description` / `task.description` 的 `null` vs `""`）。已在 9c 将规范化收口至 `WorkflowRuntimeDiffService` 单一来源并由 `WorkflowRuntimeSyncService` 复用，真实 Dolphin 3.2.2 集成测试复跑通过（见第 7 节）。
 3. **非阻断部署观察（已记入 `docs/TODO.md`）**：
    - `deploy/docker-compose.prod.yml` 的 `frontend` healthcheck 使用 `wget -q -O /dev/null http://localhost/`，在 `nginx:1.30.3-alpine` 仅监听 IPv4 `:80` 而 BusyBox `wget` 优先解析 `localhost` 为 IPv6 `::1` 时会持续显示 `unhealthy`（实际 IPv4 门户访问正常），建议改为 `http://127.0.0.1/`。
 
@@ -237,3 +236,74 @@ docker compose -p odw-acc-portal \
 - 在共享 `odw-doris-fe-1` 上删除专用库 `odw_acc_dw` 及专用用户 `odw_acc_doris_meta`、`odw_acc_doris_sync`；
 - 使用 `docker compose down -v` 完整销毁 `odw-acc-portal` 与 `odw-acc-infra` 栈及匿名/命名卷，删除本地构建的 `odw-acc-backend` / `odw-acc-frontend` 临时镜像，移除工作树内运行期生成的 `deploy/.env`、`deploy/logs`、`deploy/docker/nginx/frontend.conf`、`deploy/docker/backend/application.yml`；
 - 确认宿主机所有原有容器（`odw-doris-*`、`librechat-*`、`dataagent-*`、`ontofoundry-*` 等）均未受影响。
+
+---
+
+## 7. 复验（9c）：BUG-2 修复与 Doris 分区表覆盖写实测
+
+- **日期**：2026-12-07
+- **候选分支 / 提交 / 镜像**：`fix/batch-sync-runtime-baseline-normalize`（[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)，代码提交 `d464f6b0`，基于 `origin/main` `56895fa2`；本地构建候选镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`，Flyway `V1–V65` 全通过 `65/65`）
+- **复验结论**：**PASS（BUG-2 修复验证通过 + Doris `RANGE` 分区 `DUPLICATE` / `UNIQUE` 表覆盖写实测通过）**
+
+### 7.1 BUG-2 逐字段对比与统一规范化修复（PASS）
+
+#### 实测逐字段差异清单（已发布基线快照 vs 真实 DolphinScheduler 3.2.2 导出）
+
+在隔离 MySQL 8 + 真实 DolphinScheduler 3.2.2 上复现 `shouldComparePublishedSeaTunnelWithoutOverwritingDraft`，导出发布快照（`WorkflowVersion.structureSnapshot`）与 Dolphin 3.2.2 真实 `exportDefinitionByCode` 解析后的 `RuntimeWorkflowDefinition`，逐字段对比结果如下：
+
+| 层级与字段 | 已发布基线快照（平台） | 真实 Dolphin 3.2.2 运行态 | 差异原因 | 修复前影响 |
+| --- | --- | --- | --- | --- |
+| `workflow.globalParams` | `null` | `"[]"` | `DolphinOpenApiClient.createOrUpdateProcessDefinition` 在 `globalParams` 为空时向 Dolphin 提交 `"[]"`，Dolphin 导出恒返回 `"[]"`；平台无全局参数时快照存 `null` | `isRuntimeHeaderAlignedWithBaseline` 返回 `false` → 误报 `PLATFORM_DRAFT_UNPUBLISHED` `ERROR`；`buildDiff` 误报 `workflow.globalParams: null -> []` |
+| `workflow.description` / `task.description` | `null`（或 `""`） | `""`（导出解析为 `null`） | `DolphinSchedulerService` 部署时将 `null` 转 `""`，`WorkflowPublishService.buildPlatformDefinition` 透传原值，而 `WorkflowRuntimeDiffService` 未做空白归一 | 9b 步骤 6d 观测到虚假 `workflow.description: null -> ""` |
+| `task.taskPriority` | `"5"`（数字 `5`） | `"MEDIUM"` | `WorkflowDefinitionAssembler` 写入 `DataTask.priority` 原数字（`5`），部署时 `WorkflowDeployService.mapPriority(5)` 转为 `"MEDIUM"`；基线与 diff 均未归一化 | `isRuntimeAlignedWithPublishedBaseline` 返回 `false` → 误报 `PLATFORM_DRAFT_UNPUBLISHED` `ERROR`；`buildDiff` 误报 `task.taskPriority: 5 -> MEDIUM` |
+| `task.taskGroupId` | `null`（缺省） | `0` | `DolphinSchedulerService` 未绑定任务组时提交 `0`，Dolphin 导出恒返回 `0` | `buildDiff` 误报 `task.taskGroupId: null -> 0` |
+| `task.flag` | `null` / `"YES"` | `"YES"` | `DolphinSchedulerService` 默认补 `"YES"`，原 `WorkflowRuntimeDiffService` 未做默认归一 | 差异快照未与对齐检查统一默认值 |
+| `workflowName` / `taskName` / `nodeType` / `timeout` (`300`) / `failRetryTimes` (`1`) / `failRetryInterval` (`1`) / `environmentCode` / SEATUNNEL `taskParams` (`useCustom`/`startupScript`/`deployMode`/`rawScript`/`others`/`localParams`/`resourceList`) / `inputTableIds` / `outputTableIds` / `edges` (`0->taskCode`) / `schedule` | 一致 | 一致 | 无差异 | 正常对齐 |
+
+#### 修复方案（单一规范化来源）
+
+- 将全部字段规范化收口到 `WorkflowRuntimeDiffService` 的 `buildWorkflowSnapshot`、`buildSingleTaskSnapshot`、`buildEdgeSnapshot`：
+  - 空白字符串归一为 `null`（`workflowName`、`description`、`taskName`、`datasourceName`、`taskGroupName`）；枚举文本统一去空白大写（`releaseState`、`nodeType`、`datasourceType`）；
+  - `workflow.globalParams` 将 `null`/空白/`"[]"` 统一为 `"[]"`，非空 JSON 经 `JsonCanonicalizer.canonicalize` 按键排序紧凑序列化；
+  - `task.taskPriority` 按与 `WorkflowDeployService.mapPriority` 一致的映射将平台数字优先级（1–10）与 Dolphin 枚举统一为 `LOWEST/LOW/MEDIUM/HIGH/HIGHEST`；
+  - `task.taskGroupId` 与 `task.datasourceId` 将 `<= 0` 归一为 `null`；`task.flag` 空白默认 `"YES"`；`buildEdgeSnapshot` 去重并排序；`compareFlatFields` 与 `collectChangedTaskFields` 共用 `isSemanticallyEqual`。
+- 在 `WorkflowRuntimeDiffService` 新增 `isRuntimeAlignedWithPublishedBaseline(...)`，直接复用上述 `buildWorkflowSnapshot`/`buildSingleTaskSnapshot`/`buildEdgeSnapshot` 结果做基线对齐；删除 `WorkflowRuntimeSyncService` 中原有 120+ 行平行规范化与手工比对代码，改为单点委托。
+- 在 `WorkflowRuntimeDiffServiceTest` 与 `WorkflowRuntimeSyncServicePreviewTest` 补充基于真实 Dolphin 3.2.2 脱敏载荷的单元测试（含正反回归），并在 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 补充 `diffSummary.changed == false` 断言。
+
+#### 自动化测试与真实 Dolphin 3.2.2 集成测试结果
+
+- 任务 5 定向单测（`DolphinExportDefinitionParserTest,WorkflowRuntimeDiffServiceTest,WorkflowRuntimeSyncServicePreviewTest,WorkflowVersionOperationServiceTest,WorkflowDefinitionLifecycleServiceTest,WorkflowPublishServiceTest`）：**`Tests run: 138, Failures: 0, Errors: 0, Skipped: 0`**（PASS）。
+- 全量后端单测（`backend/mvnw -f backend/pom.xml -o -pl core,api,mcp-server -am test`）：
+  - `opendataworks-core`：`Tests run: 728, Failures: 0, Errors: 0, Skipped: 10`（10 个 skipped 均为既有外部库/环境可选假设用例）
+  - `opendataworks-api`：`Tests run: 21, Failures: 0, Errors: 0, Skipped: 0`
+  - `opendataworks-mcp-server`：`Tests run: 10, Failures: 0, Errors: 0, Skipped: 0`
+  - 合计：**`759 run, 0 failures, 0 errors, 10 skipped`**（PASS）。
+- 真实 DolphinScheduler 3.2.2 + MySQL 8 集成测试（`WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft`）：**`Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`**（`runtimeDiff` 0 报错且 `diffSummary.changed == false`，`preview` 报 `PLATFORM_DRAFT_UNPUBLISHED` `WARNING` 且 `canSync=true`，`sync` 成功保留未发布草稿与待发布差异，不泄露 `ODW_DS_`）。
+
+### 7.2 Doris `RANGE` 分区表覆盖写实测（PASS）
+
+在候选镜像（`odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`）+ `odw-acc-infra` + 共享 `odw-doris-fe-1`（Doris `2.0.15`，专用库 `odw_acc_dw`）上全程经 Playwright 驱动门户 UI 完成：
+
+- **表结构与元数据采集**：
+  - MySQL 源表 `odw_acc_biz.orders_date`（`biz_date DATE NOT NULL`）：`2026-11-29` 2 行金额和 `200.50`，`2026-11-30` 3 行金额和 `561.00`。
+  - Doris `RANGE(biz_date)` 分区 `DUPLICATE KEY(order_id, biz_date)` 表 `odw_acc_dw.ods_mysql_orders_part_dup`（分区 `p20261129`、`p20261130`、`p20261206`）。
+  - Doris `RANGE(biz_date)` 分区 `UNIQUE KEY(order_id, biz_date)` 表 `odw_acc_dw.ods_mysql_orders_part_uq`（`biz_date` 在 Unique Key 内，同分区）。
+  - 门户 UI 元数据采集核实：`ods_mysql_orders_part_dup`（`DUPLICATE` / `partition_column=biz_date` / `key_columns=\`order_id\`, \`biz_date\``）、`ods_mysql_orders_part_uq`（`UNIQUE` / `partition_column=biz_date` / `key_columns=\`order_id\`, \`biz_date\``）。
+- **保存期切片列≠分区列拒绝（PASS）**：
+  - 在门户任务抽屉对 `ods_mysql_orders_part_dup` 选择 `切片覆盖 (overwrite)` 并将切片列设为 `city`（非分区列），点击保存被拦截并明确报错：`Doris 分区目标表 odw_acc_dw.ods_mysql_orders_part_dup 使用 overwrite 模式时，切片列 city 必须与表的分区列一致（当前分区列：biz_date）`。
+  - 对 `ods_mysql_orders_part_uq` 将切片列设为 `city` 同样被拦截，报错：`Doris UNIQUE 模型目标表 odw_acc_dw.ods_mysql_orders_part_uq 使用 overwrite 模式时，切片列 city 必须是该表 Unique Key 列之一（当前 Unique Key 列：order_id, biz_date）`。
+- **任务创建、2 天动态补数与单日重跑（PASS）**：
+  - 工作流 `acc_doris_part_ow_wf`（id=`1`，code=`191741837657024`，全局参数 `biz_date=$[yyyy-MM-dd-1]`），在门户 UI 创建表单任务 `acc_mysql_to_doris_part_dup_ow` 与 YAML 任务 `acc_mysql_to_doris_part_uq_ow`，发布并上线。
+  - **2 天补数**（调度时间列表 `2026-11-30 12:00:00,2026-12-01 12:00:00`，分别求值为 `2026-11-29` 与 `2026-11-30`；Dolphin 实例 `#3, #4` 均 `SUCCESS`）：
+    - `ods_mysql_orders_part_dup`：`2026-11-29` `2` 行金额和 `200.50`；`2026-11-30` `3` 行金额和 `561.00`。
+    - `ods_mysql_orders_part_uq`：`2026-11-29` `2` 行金额和 `200.50`；`2026-11-30` `3` 行金额和 `561.00`。
+  - **修改源数据并单日重跑**（更新 MySQL `order_id=1003` 金额 `200.00 → 260.00`，门户 UI 触发 `2026-12-01 12:00:00` 补数；Dolphin 实例 `#5` `SUCCESS`）：
+    - `ods_mysql_orders_part_dup`：`2026-11-29`（`PARTITION(p20261129)`）**完好未变** `2` 行 `200.50`；`2026-11-30`（`PARTITION(p20261130)`）更新为 `3` 行 `621.00`（`DELETE` 生效，**0 重复行**）。
+    - `ods_mysql_orders_part_uq`：`2026-11-29`（`PARTITION(p20261129)`）**完好未变** `2` 行 `200.50`；`2026-11-30`（`PARTITION(p20261130)`）更新为 `3` 行 `621.00`（`DELETE` 生效，**0 重复行**）。
+- **全量分页日志扫描**：扫描全部 `5` 个工作流实例（`#1–#5`）、`10` 个任务实例（`Task Instance 1–10`）、`50` 页、`6,385` 行日志，明文密码泄露 **`0` 次**。
+- **9c 截图**：
+  - [29-9c-partition-col-mismatch-reject.png](2026-12-01-seatunnel-batch-sync-verification/29-9c-partition-col-mismatch-reject.png)
+  - [30-9c-doris-partition-task-form.png](2026-12-01-seatunnel-batch-sync-verification/30-9c-doris-partition-task-form.png)
+  - [31-9c-doris-partition-backfill.png](2026-12-01-seatunnel-batch-sync-verification/31-9c-doris-partition-backfill.png)
+  - [32-9c-doris-partition-rerun-history.png](2026-12-01-seatunnel-batch-sync-verification/32-9c-doris-partition-rerun-history.png)
+- **9c 清理确认**：已从共享 `odw-doris-fe-1` 删除 `odw_acc_dw` 及 `odw_acc_doris_meta` / `odw_acc_doris_sync`，销毁 `odw-acc-portal` 与 `odw-acc-infra` 栈及卷、删除 `odw-acc-{backend,frontend}:9c-fix` 镜像与工作树临时运行文件；原有容器均未受影响。
