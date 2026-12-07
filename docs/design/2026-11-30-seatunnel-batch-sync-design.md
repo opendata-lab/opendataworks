@@ -108,7 +108,7 @@ settings:                          # 可省略
 
 - **格式**：代码编辑器显示 YAML，也接受粘贴 JSON（同一个数据模型）。保存时解析成对象并校验，YAML 注释不保留。
 - **存储**：`data_task` 新增 `sync_config_json TEXT NULL`，存规范化后的 JSON。源表、目标表存 `data_table.id`；接口读写时与「数据源名称 + 表名」互转。这样数据源或表改名后定义仍然有效，YAML 里也看不到内部 ID。名称解析到多个数据源时拒绝保存并提示。
-- **同一个迁移**删除 V7 的 `target_datasource_name` / `source_table` / `target_table` / `column_mapping`。
+- 配套 Flyway 迁移已按顺序落地：`V62` 为 `dolphin_config` 增加 `seatunnel_environment_code`，`V63` 为 `data_task` 增加 `sync_config_json`，`V64` 删除 V7 的 `target_datasource_name` / `source_table` / `target_table` / `column_mapping` 并将 `data_task.task_sql` 放宽为 `TEXT NULL`（兼容无 SQL 的 `SEATUNNEL` 任务持久化）。
 - **写入模式**：
 
 | `writeMode` | 场景 | 目标是 MySQL / PG（Jdbc Sink） | 目标是 Doris（Doris Sink） |
@@ -198,7 +198,7 @@ Dolphin 3.2.2 会把 `rawScript` 全文打进任务日志，所以 HOCON 里不�
 
 前端代码视图提交的 YAML 由前端解析成对象再发给接口，接口只收 JSON。
 
-迁移：`dolphin_config.seatunnel_environment_code`；`data_task.sync_config_json`；新 Flyway 迁移删除 V7 的四列（V7 本身不改）。用户已确认现网没有 `DATAX` 任务；发版前仍要在生产库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX'` 确认为 0（Flyway 迁移在启动时执行，无法中途询问）。
+迁移（均已落地，V7 本身不改）：`V62` 新增 `dolphin_config.seatunnel_environment_code`；`V63` 新增 `data_task.sync_config_json`；`V64` 删除 V7 的四列并将 `data_task.task_sql` 改为可空。用户已确认现网没有 `DATAX` 任务；发版前仍要在生产库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX'` 确认为 0（Flyway 迁移在启动时执行，无法中途询问）。
 
 DataX 要清理的位置：`TaskEditDrawer.vue`（L78、L220、L501、L1103 附近）、`taskEditForm.js`（L30–34 的四个字段）、`DataIntegration.vue`、`DataTask` 实体和 DTO、`DataTaskService`（DATAX 分支和校验）、`DolphinSchedulerService`（`buildDataxParams` 及相关方法）、`DolphinSchedulerDataxParamsTest` 和其他测试里的 DataX 用例、`scripts/setup-readme-demo.sql`（插入 `source_table` / `target_table` 的列和值）、`backend/mcp-server/src/main/resources/mcp/tools.json`、`deploy/README.md` 的「DataX Sync Prerequisites」一节（改为 SeaTunnel Worker 准备）、`odw-skills/opendataworks-business-knowledge/reference/30-ontology.md` 和 `assets/ontology.json`（约 L471、L1510）的 DataX 说明、`docs/handbook/features/metadata-collection.md` 第 3 行「数据集成只保留 DataX」。
 

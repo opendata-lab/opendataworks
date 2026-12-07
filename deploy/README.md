@@ -263,7 +263,7 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
 
 ### 8. 上线与回退要点
 
-> 迁移说明：`V62` 新增 `dolphin_config.seatunnel_environment_code`，`V63` 新增 `data_task.sync_config_json`；删除 V7 四个 DataX 旧列（`target_datasource_name`、`source_table`、`target_table`、`column_mapping`）的不可逆 `DROP COLUMN` 迁移安排在批同步收口阶段（任务 9，`V64`）。完整清单见[SeaTunnel 批同步实施计划](../docs/plans/2026-12-01-seatunnel-batch-sync-plan.md#上线与回退)。
+> 迁移说明：`V62` 新增 `dolphin_config.seatunnel_environment_code`，`V63` 新增 `data_task.sync_config_json`，`V64` 不可逆删除 V7 四个 DataX 旧列（`target_datasource_name`、`source_table`、`target_table`、`column_mapping`）并将 `data_task.task_sql` 放宽为 `TEXT NULL`（均已就位）。完整清单见[SeaTunnel 批同步实施计划](../docs/plans/2026-12-01-seatunnel-batch-sync-plan.md#上线与回退)。
 
 1. **上线前**：确认候选镜像来自同一通过 CI 的提交；在生产主库执行 `SELECT COUNT(*) FROM data_task WHERE dolphin_node_type = 'DATAX';`（含软删记录）确认结果为 `0`；冻结写入并保留可恢复的平台库完整备份、Flyway 历史、旧镜像及受影响的 Dolphin 工作流定义；使用覆盖写的目标表另备份受影响的业务日期切片。
 2. **部署顺序**：先在全部会接单的 Dolphin Worker 上完成 SeaTunnel、连接器/驱动、`/etc/odw-sync-secrets.env`、Dolphin Environment 与网络验证 → 启动匹配版本的门户后端与前端并核对 Flyway 迁移成功、既有 SQL 工作流读写正常 → 在门户配置数据源 `syncUsername` 与调度引擎 SeaTunnel Environment → 验收后再启用批同步调度。
