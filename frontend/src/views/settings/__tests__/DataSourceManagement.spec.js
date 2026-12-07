@@ -192,4 +192,85 @@ describe('DataSourceManagement PostgreSQL', () => {
       setActivePinia(undefined)
     }
   })
+
+  it('validates Doris feHttpPort bounds, persists trimmed syncUsername, and exposes copyable placeholder template only for saved datasources', async () => {
+    const dorisDef = definition('DORIS', 9030, {
+      connectionFields: [
+        ...definition('DORIS', 9030).connectionFields,
+        { key: 'feHttpPort', label: 'FE HTTP 端口', control: 'number', required: false, defaultValue: 8030 },
+        { key: 'syncUsername', label: '同步用户名', control: 'text', required: false, defaultValue: '' }
+      ],
+      capabilities: {
+        ...definition('DORIS', 9030).capabilities,
+        batchSync: { supported: true, reason: '' }
+      }
+    })
+    api.types.mockResolvedValue([dorisDef])
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.vm.openCreate()
+    await flushPromises()
+
+    // 新建时未分配 ID，不生成带具体 ID 的模板
+    expect(wrapper.vm.syncPasswordEnvTemplate).toBe('')
+
+    // feHttpPort 端口边界校验（1-65535 整数，空值放行）
+    const portValidator = wrapper.vm.rules.feHttpPort[0].validator
+    const runValidator = (val) => new Promise((resolve) => portValidator({}, val, (err) => resolve(err || null)))
+    expect(await runValidator(null)).toBeNull()
+    expect(await runValidator(8030)).toBeNull()
+    expect(await runValidator(1)).toBeNull()
+    expect(await runValidator(65535)).toBeNull()
+    expect(await runValidator(0)).toBeInstanceOf(Error)
+    expect(await runValidator(65536)).toBeInstanceOf(Error)
+    expect(await runValidator(8030.5)).toBeInstanceOf(Error)
+
+    // 表单上的 feHttpPort 数字输入框同样带有 1-65535 边界
+    const numberInputs = wrapper.findAllComponents({ name: 'ElInputNumber' })
+    expect(numberInputs.length).toBe(2)
+    expect(numberInputs[1].props('min')).toBe(1)
+    expect(numberInputs[1].props('max')).toBe(65535)
+
+    // 提交时裁剪 syncUsername 并保存到 connectionOptions
+    wrapper.vm.form.clusterName = 'doris_prod'
+    wrapper.vm.form.feHost = '10.0.0.1'
+    wrapper.vm.form.username = 'admin'
+    wrapper.vm.form.password = 'super_secret_pwd'
+    wrapper.vm.form.feHttpPort = 8031
+    wrapper.vm.form.syncUsername = '  doris_sync_user  '
+    await wrapper.vm.handleSubmit()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
+    }))
+
+    // 编辑已保存数据源 -> 显示带真实 ID 且仅含占位符（不含真实密码）的可复制模板
+    api.getById.mockResolvedValue({
+      id: 42,
+      clusterName: 'doris_prod',
+      sourceType: 'DORIS',
+      feHost: '10.0.0.1',
+      fePort: 9030,
+      username: 'admin',
+      connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
+    })
+    await wrapper.vm.openEdit(42)
+    await flushPromises()
+
+    expect(wrapper.vm.form.feHttpPort).toBe(8031)
+    expect(wrapper.vm.form.syncUsername).toBe('doris_sync_user')
+    expect(wrapper.vm.syncPasswordEnvTemplate).toBe("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
+    expect(wrapper.vm.syncPasswordEnvTemplate).not.toContain('super_secret_pwd')
+
+    await wrapper.vm.copySyncPasswordTemplate()
+    expect(writeText).toHaveBeenCalledWith("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
+    expect(messages.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
 })

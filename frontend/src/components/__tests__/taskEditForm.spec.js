@@ -9,9 +9,55 @@ import {
 } from '../taskEditForm'
 
 describe('taskEditForm', () => {
-  it('defaults dolphinFlag to YES and datasourceType to null for new tasks', () => {
-    expect(createDefaultTaskModel().dolphinFlag).toBe('YES')
-    expect(createDefaultTaskModel().datasourceType).toBeNull()
+  it('defaults dolphinFlag to YES and datasourceType to null for new tasks without legacy DataX fields', () => {
+    const model = createDefaultTaskModel()
+    expect(model.dolphinFlag).toBe('YES')
+    expect(model.datasourceType).toBeNull()
+    expect(model.syncConfig).toBeNull()
+    expect(model).not.toHaveProperty('targetDatasourceName')
+    expect(model).not.toHaveProperty('sourceTable')
+    expect(model).not.toHaveProperty('targetTable')
+    expect(model).not.toHaveProperty('columnMapping')
+  })
+
+  it('builds SEATUNNEL payload with syncConfig and omits legacy DataX fields', () => {
+    const syncConfig = {
+      source: { datasource: 'mysql_order', table: 'shop.orders' },
+      target: { datasource: 'doris_dw', table: 'ods.ods_orders', writeMode: 'append' }
+    }
+    const payload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'batch_sync_demo',
+      dolphinNodeType: 'SEATUNNEL',
+      datasourceName: 'ignored_dolphin_ds',
+      datasourceType: 'MYSQL',
+      taskSql: 'SELECT 1',
+      targetDatasourceName: 'legacy_ds',
+      sourceTable: 'legacy_src',
+      targetTable: 'legacy_tgt',
+      columnMapping: '{}',
+      syncConfig
+    })
+
+    expect(payload.syncConfig).toEqual(syncConfig)
+    expect(payload.datasourceName).toBeNull()
+    expect(payload.datasourceType).toBeNull()
+    expect(payload.taskSql).toBeNull()
+    expect(payload).not.toHaveProperty('targetDatasourceName')
+    expect(payload).not.toHaveProperty('sourceTable')
+    expect(payload).not.toHaveProperty('targetTable')
+    expect(payload).not.toHaveProperty('columnMapping')
+  })
+
+  it('clears syncConfig for non-SEATUNNEL tasks', () => {
+    const payload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'sql_task',
+      dolphinNodeType: 'SQL',
+      syncConfig: { source: { datasource: 'a', table: 'b.c' } }
+    })
+
+    expect(payload.syncConfig).toBeNull()
   })
 
   it('normalizes dolphinFlag and preserves it in save payload', () => {
