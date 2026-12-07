@@ -43,6 +43,8 @@ public class PostgresqlAdapter implements DatasourceAdapter, DatasourceReference
                 .editorDialect("postgresql")
                 .driverClass("org.postgresql.Driver")
                 .connectionDatabaseRequired(true)
+                .connectionField(Descriptors.syncUsernameField())
+                .capability("batchSync", true)
                 .capability("catalog", true)
                 .capability("query", true)
                 .capability("preview", true)

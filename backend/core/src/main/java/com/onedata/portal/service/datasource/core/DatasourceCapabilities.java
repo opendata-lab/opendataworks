@@ -32,6 +32,7 @@ public final class DatasourceCapabilities {
         catalog.put("newPrimaryKeyEdit", "新增字段主键编辑");
         catalog.put("tabletInspection", "Tablet 巡检");
         catalog.put("auditAccess", "Doris 审计访问统计");
+        catalog.put("batchSync", "批同步");
         CATALOG = Collections.unmodifiableMap(catalog);
     }
 
