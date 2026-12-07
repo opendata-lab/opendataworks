@@ -194,6 +194,7 @@ class DataTaskServiceWorkflowMetadataTest {
         updatePayload.setId(1L);
         updatePayload.setWorkflowId(null);
 
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
         when(dataTaskMapper.selectById(1L)).thenReturn(existing);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
         when(dataTaskMapper.updateById(updatePayload)).thenReturn(1);
@@ -510,12 +511,21 @@ class DataTaskServiceWorkflowMetadataTest {
         payload.setSyncConfig(newConfig);
 
         WorkflowTaskRelation wfRel = relation(305L, 88L);
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
         when(dataTaskMapper.selectById(305L)).thenReturn(existing);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(wfRel);
         when(dataTaskMapper.updateById(payload)).thenReturn(1);
         stubExistingLineage(305L, 41L, 42L);
 
         DataTask updated = dataTaskService.update(payload, null, null);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataTask>> lockCaptor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(dataTaskMapper).selectOne(lockCaptor.capture());
+        assertTrue(
+                lockCaptor.getValue().getCustomSqlSegment().contains("FOR UPDATE"),
+                "update 必须使用 FOR UPDATE 锁住任务行，实际 SQL: " + lockCaptor.getValue().getCustomSqlSegment());
 
         assertEquals(newJson, payload.getSyncConfigJson());
         assertEquals("ods.ods_orders_v2", updated.getSyncConfig().getTarget().getTable());
@@ -539,6 +549,7 @@ class DataTaskServiceWorkflowMetadataTest {
         existing.setDolphinNodeType("SEATUNNEL");
         existing.setSyncConfigJson(storedJson);
 
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
         when(dataTaskMapper.selectById(306L)).thenReturn(existing);
         stubExistingLineage(306L, 41L, 42L);
 
@@ -587,7 +598,8 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setDolphinNodeType("SQL");
         persisted.setTaskSql(payload.getTaskSql());
 
-        when(dataTaskMapper.selectById(307L)).thenReturn(existing, persisted, persisted);
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(307L)).thenReturn(persisted, persisted);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
         when(dataTaskMapper.updateById(payload)).thenReturn(1);
         stubExistingLineage(307L, 41L, 42L);
@@ -655,7 +667,8 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setDolphinNodeType("SQL");
         persisted.setTaskSql("insert into dwd.t3 select * from ods.t3");
 
-        when(dataTaskMapper.selectById(301L)).thenReturn(existing, persisted, persisted);
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(301L)).thenReturn(persisted, persisted);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
         when(dataTaskMapper.updateById(updatePayload)).thenReturn(1);
         stubExistingLineage(301L, 31L, 32L);

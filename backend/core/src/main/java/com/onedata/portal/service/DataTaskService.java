@@ -313,7 +313,14 @@ public class DataTaskService {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
-        DataTask exists = dataTaskMapper.selectById(task.getId());
+        // 加排他行锁读取最新已提交的任务行，避免并发更新读取旧 syncConfigJson 写出互相矛盾的定义与血缘。
+        DataTask exists =
+                task.getId() == null
+                        ? null
+                        : dataTaskMapper.selectOne(
+                                Wrappers.<DataTask>lambdaQuery()
+                                        .eq(DataTask::getId, task.getId())
+                                        .last("FOR UPDATE"));
         if (exists == null) {
             throw new BusinessException("任务不存在");
         }

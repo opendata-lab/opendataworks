@@ -65,7 +65,11 @@ public class WorkflowCommandService {
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
-        validateWorkflowGlobalParamsForBatchSync(request.getGlobalParams(), taskIdsInOrder);
+        String effectiveGlobalParams =
+                request.getGlobalParams() != null
+                        ? request.getGlobalParams()
+                        : workflow.getGlobalParams();
+        validateWorkflowGlobalParamsForBatchSync(effectiveGlobalParams, taskIdsInOrder);
         WorkflowTopologyResult topology = workflowTopologyService.buildTopology(taskIdsInOrder);
         workflow.setWorkflowName(request.getWorkflowName());
         workflow.setDescription(request.getDescription());
@@ -111,7 +115,11 @@ public class WorkflowCommandService {
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
-        validateWorkflowGlobalParamsForBatchSync(request.getGlobalParams(), taskIdsInOrder);
+        String effectiveGlobalParams =
+                request.getGlobalParams() != null
+                        ? request.getGlobalParams()
+                        : workflow.getGlobalParams();
+        validateWorkflowGlobalParamsForBatchSync(effectiveGlobalParams, taskIdsInOrder);
         WorkflowTopologyResult topology = workflowTopologyService.buildTopology(taskIdsInOrder);
         workflow.setWorkflowName(request.getWorkflowName());
         workflow.setDescription(request.getDescription());

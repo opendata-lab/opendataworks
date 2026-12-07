@@ -600,6 +600,19 @@ class WorkflowServiceMetadataPersistenceTest {
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalArgumentException.class, () -> workflowCommandService.updateWorkflow(1L, createReq));
         verify(dataWorkflowMapper, never()).updateById(any());
+
+        // 省略 globalParams 时必须按已存储的 workflow.globalParams 复核 ODW_
+        DataWorkflow existingWithOdw = baseWorkflow("{}");
+        existingWithOdw.setGlobalParams("[{\"prop\":\"ODW_DS_1_SYNC_PWD\",\"value\":\"stored_secret\"}]");
+        when(dataWorkflowMapper.selectById(2L)).thenReturn(existingWithOdw);
+        WorkflowDefinitionRequest omitGlobalParamsReq = new WorkflowDefinitionRequest();
+        omitGlobalParamsReq.setWorkflowName("wf_sync_odw_omit");
+        omitGlobalParamsReq.setTasks(Collections.singletonList(binding));
+        omitGlobalParamsReq.setGlobalParams(null);
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> workflowCommandService.updateWorkflow(2L, omitGlobalParamsReq));
+        verify(dataWorkflowMapper, never()).updateById(any());
     }
 
     private JsonNode firstTaskNode(String definitionJson) throws Exception {

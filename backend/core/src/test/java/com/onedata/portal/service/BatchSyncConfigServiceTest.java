@@ -579,9 +579,14 @@ class BatchSyncConfigServiceTest {
             "status = 1",
             "status = 1 AND amount >= 100",
             "(status IN (1, 2) OR flag IS NOT NULL) AND dt = '${biz_date}'",
+            "biz_date = ${biz_date}",
             "NOT (deleted = 1)",
             "remark LIKE '%a;b%'",
-            "created_at BETWEEN '2026-01-01' AND '2026-01-31'"
+            "name LIKE 'a\\_%' ESCAPE '\\'",
+            "note = 'a -- b /* c */ # d'",
+            "created_at BETWEEN '2026-01-01' AND '2026-01-31'",
+            "CAST(amount AS DECIMAL(10, 2)) + 10 > 0 AND CASE WHEN status = 1 THEN 1 ELSE 0 END = 1",
+            "COALESCE(amount, 0) > 0 AND LOWER(TRIM(code)) = 'abc' AND ABS(delta) <= ROUND(1.5, 0) AND DATE(created_at) >= CURRENT_DATE"
     })
     void acceptsValidBooleanWhereClauses(String where) {
         assertDoesNotThrow(() -> service.validateWhereClause(where));
@@ -593,6 +598,16 @@ class BatchSyncConfigServiceTest {
             "status = (SELECT MAX(status) FROM other_table)",
             "EXISTS (SELECT 1 FROM other_table)",
             "COALESCE((SELECT 1 FROM other_table), 0) = 1",
+            "name LIKE 'x%' ESCAPE (SELECT '\\\\' FROM other_table)",
+            "name LIKE 'x%' ESCAPE col_a",
+            "name LIKE 'x%' ESCAPE ${esc}",
+            "evil_read_other_table(id) = 1",
+            "pg_read_file('/etc/passwd') = 'x'",
+            "SLEEP(5) = 0",
+            "pg_catalog.lower(name) = 'a'",
+            "status = 1 /*!50000 OR 1 = 1 */",
+            "status = 1 /* inline comment */",
+            "status = 1 # mysql comment",
             "status = 1 UNION SELECT 1",
             "status = 1; DROP TABLE orders",
             "status = 1;",
@@ -601,6 +616,10 @@ class BatchSyncConfigServiceTest {
             "status = 1 ORDER BY id",
             "status = 1 LIMIT 10",
             "status = 1 -- trailing comment",
+            "token = '${ODW_DS_1_SYNC_PWD}'",
+            "id = ${ODW_SECRET}",
+            "id = :named_param",
+            "note = E'a\\''",
             "1",
             "'abc'",
             "status",
@@ -611,6 +630,98 @@ class BatchSyncConfigServiceTest {
                 IllegalArgumentException.class,
                 () -> service.validateWhereClause(where),
                 "Expected rejection for where=" + where);
+    }
+
+    @Test
+    void rejectsMysqlBackslashQuoteEscapeDesync() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.validateWhereClause("note = 'a\\' OR 1 = 1'", "MYSQL"));
+        assertDoesNotThrow(
+                () -> service.validateWhereClause("name LIKE 'a\\_%' ESCAPE '\\\\'", "MYSQL"));
+        assertDoesNotThrow(
+                () -> service.validateWhereClause("name LIKE 'a\\_%' ESCAPE '\\'", "POSTGRESQL"));
+    }
+
+    @Test
+    void postgresqlTableResolutionIsCaseSensitiveWhileMysqlRemainsCaseInsensitive() {
+        DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
+        DorisCluster pg = cluster(3L, "pg_crm", "POSTGRESQL", "crm_prod_db", "sync_pg");
+        DataTable dorisSrc = table(202L, 2L, "ads", "orders", "UNIQUE");
+        DataTable pgLower = table(301L, 3L, "reporting", "orders", null);
+        DataTable pgUpper = table(302L, 3L, "reporting", "Orders", null);
+
+        // PG: asking for reporting.Orders when only reporting.orders exists -> NOT FOUND
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(pg));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisSrc),
+                Collections.singletonList(pgLower));
+        BatchSyncConfig pgCaseMismatch = new BatchSyncConfig();
+        pgCaseMismatch.setSource(source("doris_dw", "ads.orders", null));
+        pgCaseMismatch.setTarget(target("pg_crm", "reporting.Orders", "append", null, null));
+        IllegalArgumentException notFound = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(pgCaseMismatch));
+        assertTrue(notFound.getMessage().contains("不存在"), "Actual: " + notFound.getMessage());
+
+        // PG: schema case mismatch Reporting.orders vs reporting.orders -> NOT FOUND
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(pg));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisSrc),
+                Collections.singletonList(pgLower));
+        BatchSyncConfig pgSchemaMismatch = new BatchSyncConfig();
+        pgSchemaMismatch.setSource(source("doris_dw", "ads.orders", null));
+        pgSchemaMismatch.setTarget(target("pg_crm", "Reporting.orders", "append", null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(pgSchemaMismatch));
+
+        // PG: when both reporting.orders and reporting.Orders exist, reporting.Orders binds to exact match
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(pg));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisSrc),
+                Arrays.asList(pgLower, pgUpper));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(202L, "id"),
+                fields(302L, "id"));
+        BatchSyncConfigService.ResolvedBatchSyncConfig exactResolved =
+                service.resolveAndValidate(pgCaseMismatch);
+        assertEquals(302L, exactResolved.getTargetTableId());
+        assertEquals("reporting.Orders", exactResolved.getExternalConfig().getTarget().getTable());
+
+        // PG: two exact matches -> AMBIGUOUS
+        DataTable pgUpperDup = table(303L, 3L, "reporting", "Orders", null);
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(pg));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisSrc),
+                Arrays.asList(pgUpper, pgUpperDup));
+        IllegalArgumentException ambiguous = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(pgCaseMismatch));
+        assertTrue(ambiguous.getMessage().contains("歧义"), "Actual: " + ambiguous.getMessage());
+
+        // MySQL: keeps case-insensitive portal DB lookup behavior
+        DorisCluster mysql = cluster(1L, "mysql_app", "MYSQL", null, "sync_mysql");
+        DataTable mysqlLower = table(101L, 1L, "app", "orders", null);
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris),
+                Collections.singletonList(mysql));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisSrc),
+                Collections.singletonList(mysqlLower));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(202L, "id"),
+                fields(101L, "id"));
+        BatchSyncConfig mysqlInput = new BatchSyncConfig();
+        mysqlInput.setSource(source("doris_dw", "ads.orders", null));
+        mysqlInput.setTarget(target("mysql_app", "app.Orders", "append", null, null));
+        BatchSyncConfigService.ResolvedBatchSyncConfig mysqlResolved =
+                service.resolveAndValidate(mysqlInput);
+        assertEquals(101L, mysqlResolved.getTargetTableId());
     }
 
     @Test

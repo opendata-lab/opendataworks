@@ -13,6 +13,7 @@ import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -22,48 +23,58 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 import net.sf.jsqlparser.JSQLParserException;
-import net.sf.jsqlparser.expression.AnyComparisonExpression;
+import net.sf.jsqlparser.expression.CaseExpression;
+import net.sf.jsqlparser.expression.CastExpression;
+import net.sf.jsqlparser.expression.DateValue;
+import net.sf.jsqlparser.expression.DoubleValue;
 import net.sf.jsqlparser.expression.Expression;
-import net.sf.jsqlparser.expression.ExpressionVisitorAdapter;
+import net.sf.jsqlparser.expression.ExtractExpression;
+import net.sf.jsqlparser.expression.Function;
+import net.sf.jsqlparser.expression.HexValue;
+import net.sf.jsqlparser.expression.IntervalExpression;
+import net.sf.jsqlparser.expression.JdbcNamedParameter;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
+import net.sf.jsqlparser.expression.NullValue;
 import net.sf.jsqlparser.expression.Parenthesis;
+import net.sf.jsqlparser.expression.SignedExpression;
+import net.sf.jsqlparser.expression.StringValue;
+import net.sf.jsqlparser.expression.TimeKeyExpression;
+import net.sf.jsqlparser.expression.TimeValue;
+import net.sf.jsqlparser.expression.TimestampValue;
+import net.sf.jsqlparser.expression.WhenClause;
+import net.sf.jsqlparser.expression.operators.arithmetic.Addition;
+import net.sf.jsqlparser.expression.operators.arithmetic.Division;
+import net.sf.jsqlparser.expression.operators.arithmetic.Modulo;
+import net.sf.jsqlparser.expression.operators.arithmetic.Multiplication;
+import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
-import net.sf.jsqlparser.expression.operators.conditional.XorExpression;
 import net.sf.jsqlparser.expression.operators.relational.Between;
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
-import net.sf.jsqlparser.expression.operators.relational.ExistsExpression;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 import net.sf.jsqlparser.expression.operators.relational.GreaterThan;
 import net.sf.jsqlparser.expression.operators.relational.GreaterThanEquals;
 import net.sf.jsqlparser.expression.operators.relational.InExpression;
 import net.sf.jsqlparser.expression.operators.relational.IsBooleanExpression;
-import net.sf.jsqlparser.expression.operators.relational.IsDistinctExpression;
 import net.sf.jsqlparser.expression.operators.relational.IsNullExpression;
-import net.sf.jsqlparser.expression.operators.relational.ItemsList;
 import net.sf.jsqlparser.expression.operators.relational.LikeExpression;
 import net.sf.jsqlparser.expression.operators.relational.MinorThan;
 import net.sf.jsqlparser.expression.operators.relational.MinorThanEquals;
 import net.sf.jsqlparser.expression.operators.relational.NotEqualsTo;
-import net.sf.jsqlparser.expression.operators.relational.RegExpMatchOperator;
-import net.sf.jsqlparser.expression.operators.relational.RegExpMySQLOperator;
-import net.sf.jsqlparser.expression.operators.relational.SimilarToExpression;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.Statements;
 import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.Select;
-import net.sf.jsqlparser.statement.select.SelectVisitorAdapter;
-import net.sf.jsqlparser.statement.select.SetOperationList;
-import net.sf.jsqlparser.statement.select.SubSelect;
-import net.sf.jsqlparser.statement.select.WithItem;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
@@ -86,6 +97,28 @@ public class BatchSyncConfigService {
     public static final int DEFAULT_BATCH_SIZE = 1000;
     private static final String RESERVED_PARAM_PREFIX = "ODW_";
     private static final String SENTINEL_TABLE = "odw_sync_where_guard";
+    private static final Pattern PLACEHOLDER_NAME_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern RESERVED_PLACEHOLDER_PATTERN =
+            Pattern.compile("(?i)\\$\\{\\s*ODW_");
+
+    /** source.where 中允许调用的标量内置函数白名单（MySQL / PostgreSQL / Doris 常用子集）。 */
+    public static final Set<String> ALLOWED_WHERE_FUNCTIONS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList(
+                    // date / time
+                    "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "NOW",
+                    "DATE", "DATE_FORMAT", "TO_DATE", "TO_CHAR", "STR_TO_DATE",
+                    "DATE_ADD", "DATE_SUB", "DATEDIFF", "YEAR", "MONTH", "DAY",
+                    // string
+                    "LOWER", "UPPER", "TRIM", "LTRIM", "RTRIM",
+                    "LENGTH", "CHAR_LENGTH", "SUBSTR", "SUBSTRING",
+                    "CONCAT", "REPLACE", "LEFT", "RIGHT",
+                    // null handling
+                    "COALESCE", "IFNULL", "NULLIF",
+                    // math
+                    "ABS", "ROUND", "FLOOR", "CEIL", "CEILING")));
+
+    private static final Set<String> ALLOWED_TIME_KEYS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList("CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP")));
 
     private final DorisClusterService dorisClusterService;
     private final DataTableMapper dataTableMapper;
@@ -125,8 +158,8 @@ public class BatchSyncConfigService {
         TwoPartTableName sourceName = parseTwoPartTableName(source.getTable(), sourceType, "源表");
         TwoPartTableName targetName = parseTwoPartTableName(target.getTable(), targetType, "目标表");
 
-        DataTable sourceTable = resolvePhysicalTable(sourceCluster, sourceName, "源表");
-        DataTable targetTable = resolvePhysicalTable(targetCluster, targetName, "目标表");
+        DataTable sourceTable = resolvePhysicalTable(sourceCluster, sourceType, sourceName, "源表");
+        DataTable targetTable = resolvePhysicalTable(targetCluster, targetType, targetName, "目标表");
 
         return validateAndBuildResolved(
                 sourceCluster,
@@ -261,19 +294,26 @@ public class BatchSyncConfigService {
         }
     }
 
-    /**
-     * 校验 {@code source.where} 为完整的单个布尔表达式，拒绝子查询、UNION、分号和多语句。
-     */
     public void validateWhereClause(String where) {
+        validateWhereClause(where, null);
+    }
+
+    /**
+     * 校验 {@code source.where} 为完整的单个布尔表达式，按白名单限制 AST 节点与内置函数，
+     * 并拒绝字符串字面量之外的分号与 SQL 注释（{@code --}、{@code #}、{@code /* *\/}）。
+     */
+    public void validateWhereClause(String where, String sourceEngineType) {
         if (!StringUtils.hasText(where)) {
             return;
         }
         String trimmed = where.trim();
-        if (containsUnquotedSemicolon(trimmed)) {
-            throw new IllegalArgumentException("source.where 不允许包含分号或多条语句");
-        }
+        boolean mysqlBackslashStrings =
+                "MYSQL".equalsIgnoreCase(sourceEngineType)
+                        || "DORIS".equalsIgnoreCase(sourceEngineType);
+        SanitizedWhere sanitized = scanAndSanitizeWhere(trimmed, mysqlBackslashStrings);
 
-        String wrappedSql = "SELECT 1 FROM " + SENTINEL_TABLE + " WHERE (" + trimmed + ") AND 1 = 1";
+        String wrappedSql =
+                "SELECT 1 FROM " + SENTINEL_TABLE + " WHERE (" + sanitized.parseSql + ") AND 1 = 1";
         Statements statements;
         try {
             statements = CCJSqlParserUtil.parseStatements(wrappedSql);
@@ -321,7 +361,7 @@ public class BatchSyncConfigService {
         if (inner == null || !isBooleanExpression(inner)) {
             throw new IllegalArgumentException("source.where 必须是完整的单个布尔表达式");
         }
-        rejectSubqueriesAndSetOperations(inner);
+        validateAllowedExpression(inner, sanitized.placeholderNames);
     }
 
     private ResolvedBatchSyncConfig validateAndBuildResolved(
@@ -343,7 +383,7 @@ public class BatchSyncConfigService {
         }
 
         String normalizedWhere = normalizeBlankToNull(rawWhere);
-        validateWhereClause(normalizedWhere);
+        validateWhereClause(normalizedWhere, sourceType);
 
         String writeMode = normalizeWriteMode(rawWriteMode);
         validateEngineWriteMode(targetType, targetTable, writeMode);
@@ -461,7 +501,7 @@ public class BatchSyncConfigService {
     }
 
     private DataTable resolvePhysicalTable(
-            DorisCluster cluster, TwoPartTableName tableName, String sideLabel) {
+            DorisCluster cluster, String engineType, TwoPartTableName tableName, String sideLabel) {
         String qualifiedName = tableName.namespace + "." + tableName.table;
         List<DataTable> candidates = dataTableMapper.selectList(
                 new LambdaQueryWrapper<DataTable>()
@@ -475,6 +515,7 @@ public class BatchSyncConfigService {
             candidates = Collections.emptyList();
         }
 
+        boolean caseSensitive = "POSTGRESQL".equals(engineType);
         List<DataTable> activeCollected = new ArrayList<>();
         boolean sawDeprecated = false;
         boolean sawNotCollected = false;
@@ -487,6 +528,9 @@ public class BatchSyncConfigService {
                 continue;
             }
             if (candidate.getDeleted() != null && candidate.getDeleted() != 0) {
+                continue;
+            }
+            if (caseSensitive && !matchesExactSchemaAndTable(candidate, tableName)) {
                 continue;
             }
             if ("deprecated".equalsIgnoreCase(candidate.getStatus())) {
@@ -515,6 +559,16 @@ public class BatchSyncConfigService {
                     sideLabel + "在数据源 " + cluster.getClusterName() + " 下不存在或未采集: " + qualifiedName);
         }
         return activeCollected.get(0);
+    }
+
+    private static boolean matchesExactSchemaAndTable(DataTable candidate, TwoPartTableName expected) {
+        String actualSchema = normalizeBlankToNull(candidate.getDbName());
+        String rawTable = normalizeBlankToNull(candidate.getTableName());
+        if (actualSchema == null || rawTable == null) {
+            return false;
+        }
+        String actualTable = rawTable.contains(".") ? rawTable.split("\\.", 2)[1].trim() : rawTable;
+        return expected.namespace.equals(actualSchema) && expected.table.equals(actualTable);
     }
 
     private DataTable requireCollectedTableById(Long tableId, String sideLabel) {
@@ -850,47 +904,110 @@ public class BatchSyncConfigService {
         }
     }
 
-    private static boolean containsUnquotedSemicolon(String sql) {
+    private static SanitizedWhere scanAndSanitizeWhere(String sql, boolean mysqlBackslashStrings) {
+        if (RESERVED_PLACEHOLDER_PATTERN.matcher(sql).find()) {
+            throw new IllegalArgumentException("source.where 不允许引用 " + RESERVED_PARAM_PREFIX + " 保留参数");
+        }
+        StringBuilder parseSql = new StringBuilder(sql.length());
+        Set<String> placeholderNames = new LinkedHashSet<>();
         boolean inSingleQuote = false;
         boolean inDoubleQuote = false;
         boolean inBacktick = false;
-        for (int i = 0; i < sql.length(); i++) {
+        int consecutiveBackslashes = 0;
+        int len = sql.length();
+
+        for (int i = 0; i < len; i++) {
             char ch = sql.charAt(i);
             if (inSingleQuote) {
-                if (ch == '\\' && i + 1 < sql.length()) {
-                    i++;
+                if (ch == '\\') {
+                    consecutiveBackslashes++;
+                    parseSql.append(ch);
                 } else if (ch == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
+                    if (mysqlBackslashStrings && (consecutiveBackslashes % 2 == 1)) {
+                        throw new IllegalArgumentException(
+                                "source.where 字符串字面量不允许使用反斜杠转义引号，请改用 ''");
+                    }
+                    consecutiveBackslashes = 0;
+                    parseSql.append(ch);
+                    if (i + 1 < len && sql.charAt(i + 1) == '\'') {
+                        parseSql.append(sql.charAt(++i));
                     } else {
                         inSingleQuote = false;
                     }
+                } else {
+                    consecutiveBackslashes = 0;
+                    parseSql.append(ch);
                 }
             } else if (inDoubleQuote) {
+                parseSql.append(ch);
                 if (ch == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
-                        i++;
+                    if (i + 1 < len && sql.charAt(i + 1) == '"') {
+                        parseSql.append(sql.charAt(++i));
                     } else {
                         inDoubleQuote = false;
                     }
                 }
             } else if (inBacktick) {
+                parseSql.append(ch);
                 if (ch == '`') {
-                    inBacktick = false;
+                    if (i + 1 < len && sql.charAt(i + 1) == '`') {
+                        parseSql.append(sql.charAt(++i));
+                    } else {
+                        inBacktick = false;
+                    }
                 }
             } else {
+                if ((ch == 'E' || ch == 'e')
+                        && i + 1 < len
+                        && sql.charAt(i + 1) == '\''
+                        && (i == 0 || !Character.isLetterOrDigit(sql.charAt(i - 1)) && sql.charAt(i - 1) != '_')) {
+                    throw new IllegalArgumentException("source.where 不支持 E'...' 转义字符串字面量");
+                }
                 if (ch == '\'') {
                     inSingleQuote = true;
+                    consecutiveBackslashes = 0;
+                    parseSql.append(ch);
                 } else if (ch == '"') {
                     inDoubleQuote = true;
+                    parseSql.append(ch);
                 } else if (ch == '`') {
                     inBacktick = true;
+                    parseSql.append(ch);
                 } else if (ch == ';') {
-                    return true;
+                    throw new IllegalArgumentException("source.where 不允许包含分号或多条语句");
+                } else if (ch == '#') {
+                    throw new IllegalArgumentException("source.where 不允许包含 SQL 注释");
+                } else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                    throw new IllegalArgumentException("source.where 不允许包含 SQL 注释");
+                } else if ((ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*')
+                        || (ch == '*' && i + 1 < len && sql.charAt(i + 1) == '/')) {
+                    throw new IllegalArgumentException("source.where 不允许包含 SQL 注释");
+                } else if (ch == '$' && i + 1 < len && sql.charAt(i + 1) == '{') {
+                    int closeIdx = sql.indexOf('}', i + 2);
+                    if (closeIdx < 0) {
+                        throw new IllegalArgumentException("source.where 参数占位符语法不合法");
+                    }
+                    String varName = sql.substring(i + 2, closeIdx).trim();
+                    if (!PLACEHOLDER_NAME_PATTERN.matcher(varName).matches()) {
+                        throw new IllegalArgumentException("source.where 参数占位符名称不合法: " + varName);
+                    }
+                    if (varName.toUpperCase(Locale.ROOT).startsWith(RESERVED_PARAM_PREFIX)) {
+                        throw new IllegalArgumentException(
+                                "source.where 不允许引用 " + RESERVED_PARAM_PREFIX + " 保留参数: " + varName);
+                    }
+                    String sentinel = "__odw_ph_" + placeholderNames.size() + "__";
+                    placeholderNames.add(sentinel);
+                    parseSql.append(':').append(sentinel);
+                    i = closeIdx;
+                } else {
+                    parseSql.append(ch);
                 }
             }
         }
-        return false;
+        if (inSingleQuote || inDoubleQuote || inBacktick) {
+            throw new IllegalArgumentException("source.where 存在未闭合的引号");
+        }
+        return new SanitizedWhere(parseSql.toString(), placeholderNames);
     }
 
     private static boolean isSentinelOneEqualsOne(Expression expr) {
@@ -925,11 +1042,6 @@ public class BatchSyncConfigService {
             return isBooleanExpression(or.getLeftExpression())
                     && isBooleanExpression(or.getRightExpression());
         }
-        if (cursor instanceof XorExpression) {
-            XorExpression xor = (XorExpression) cursor;
-            return isBooleanExpression(xor.getLeftExpression())
-                    && isBooleanExpression(xor.getRightExpression());
-        }
         return cursor instanceof EqualsTo
                 || cursor instanceof NotEqualsTo
                 || cursor instanceof GreaterThan
@@ -940,78 +1052,204 @@ public class BatchSyncConfigService {
                 || cursor instanceof InExpression
                 || cursor instanceof IsNullExpression
                 || cursor instanceof IsBooleanExpression
-                || cursor instanceof LikeExpression
-                || cursor instanceof RegExpMatchOperator
-                || cursor instanceof RegExpMySQLOperator
-                || cursor instanceof SimilarToExpression
-                || cursor instanceof IsDistinctExpression
-                || cursor instanceof ExistsExpression;
+                || cursor instanceof LikeExpression;
     }
 
-    private static void rejectSubqueriesAndSetOperations(Expression root) {
-        ExpressionVisitorAdapter visitor = new ExpressionVisitorAdapter() {
-            @Override
-            public void visit(SubSelect subSelect) {
-                throw new IllegalArgumentException("source.where 不允许包含子查询");
-            }
-
-            @Override
-            public void visit(ExistsExpression expr) {
-                throw new IllegalArgumentException("source.where 不允许包含子查询(EXISTS)");
-            }
-
-            @Override
-            public void visit(AnyComparisonExpression expr) {
-                throw new IllegalArgumentException("source.where 不允许包含子查询(ANY/ALL)");
-            }
-
-            @Override
-            public void visit(InExpression expr) {
-                if (expr.getLeftExpression() != null) {
-                    expr.getLeftExpression().accept(this);
-                }
-                if (expr.getRightExpression() != null) {
-                    expr.getRightExpression().accept(this);
-                }
-                inspectItemsList(expr.getRightItemsList(), this);
-            }
-        };
-        visitor.setSelectVisitor(new SelectVisitorAdapter() {
-            @Override
-            public void visit(PlainSelect plainSelect) {
-                throw new IllegalArgumentException("source.where 不允许包含子查询");
-            }
-
-            @Override
-            public void visit(SetOperationList setOpList) {
-                throw new IllegalArgumentException("source.where 不允许包含 UNION 或集合操作");
-            }
-
-            @Override
-            public void visit(WithItem withItem) {
-                throw new IllegalArgumentException("source.where 不允许包含 CTE 或子查询");
-            }
-        });
-        root.accept(visitor);
-    }
-
-    private static void inspectItemsList(ItemsList itemsList, ExpressionVisitorAdapter visitor) {
-        if (itemsList == null) {
+    private static void validateAllowedExpression(Expression expr, Set<String> placeholderNames) {
+        if (expr == null) {
+            throw new IllegalArgumentException("source.where 包含空表达式");
+        }
+        if (expr instanceof Parenthesis) {
+            validateAllowedExpression(((Parenthesis) expr).getExpression(), placeholderNames);
             return;
         }
-        if (itemsList instanceof SubSelect) {
-            throw new IllegalArgumentException("source.where 不允许包含子查询");
+        if (expr instanceof NotExpression) {
+            validateAllowedExpression(((NotExpression) expr).getExpression(), placeholderNames);
+            return;
         }
-        if (itemsList instanceof ExpressionList) {
-            List<Expression> expressions = ((ExpressionList) itemsList).getExpressions();
-            if (expressions != null) {
-                for (Expression expr : expressions) {
-                    if (expr != null) {
-                        expr.accept(visitor);
-                    }
-                }
+        if (expr instanceof AndExpression) {
+            AndExpression and = (AndExpression) expr;
+            validateAllowedExpression(and.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(and.getRightExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof OrExpression) {
+            OrExpression or = (OrExpression) expr;
+            validateAllowedExpression(or.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(or.getRightExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof EqualsTo
+                || expr instanceof NotEqualsTo
+                || expr instanceof GreaterThan
+                || expr instanceof GreaterThanEquals
+                || expr instanceof MinorThan
+                || expr instanceof MinorThanEquals) {
+            net.sf.jsqlparser.expression.BinaryExpression bin =
+                    (net.sf.jsqlparser.expression.BinaryExpression) expr;
+            validateAllowedExpression(bin.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(bin.getRightExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof Between) {
+            Between between = (Between) expr;
+            validateAllowedExpression(between.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(between.getBetweenExpressionStart(), placeholderNames);
+            validateAllowedExpression(between.getBetweenExpressionEnd(), placeholderNames);
+            return;
+        }
+        if (expr instanceof InExpression) {
+            InExpression in = (InExpression) expr;
+            if (in.getRightExpression() != null) {
+                throw new IllegalArgumentException("source.where 中 IN 仅允许值列表");
+            }
+            validateAllowedExpression(in.getLeftExpression(), placeholderNames);
+            if (!(in.getRightItemsList() instanceof ExpressionList)) {
+                throw new IllegalArgumentException("source.where 中 IN 仅允许值列表，不允许子查询");
+            }
+            List<Expression> items = ((ExpressionList) in.getRightItemsList()).getExpressions();
+            if (CollectionUtils.isEmpty(items)) {
+                throw new IllegalArgumentException("source.where 中 IN 值列表不能为空");
+            }
+            for (Expression item : items) {
+                validateAllowedExpression(item, placeholderNames);
+            }
+            return;
+        }
+        if (expr instanceof IsNullExpression) {
+            validateAllowedExpression(((IsNullExpression) expr).getLeftExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof IsBooleanExpression) {
+            validateAllowedExpression(((IsBooleanExpression) expr).getLeftExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof LikeExpression) {
+            LikeExpression like = (LikeExpression) expr;
+            validateAllowedExpression(like.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(like.getRightExpression(), placeholderNames);
+            if (like.getEscape() != null && !(like.getEscape() instanceof StringValue)) {
+                throw new IllegalArgumentException("source.where 中 LIKE 的 ESCAPE 仅允许字符串字面量");
+            }
+            return;
+        }
+        if (expr instanceof Addition
+                || expr instanceof Subtraction
+                || expr instanceof Multiplication
+                || expr instanceof Division
+                || expr instanceof Modulo) {
+            net.sf.jsqlparser.expression.BinaryExpression bin =
+                    (net.sf.jsqlparser.expression.BinaryExpression) expr;
+            validateAllowedExpression(bin.getLeftExpression(), placeholderNames);
+            validateAllowedExpression(bin.getRightExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof SignedExpression) {
+            validateAllowedExpression(((SignedExpression) expr).getExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof CastExpression) {
+            CastExpression cast = (CastExpression) expr;
+            if (cast.getRowConstructor() != null) {
+                throw new IllegalArgumentException("source.where 不支持行构造器 CAST");
+            }
+            validateAllowedExpression(cast.getLeftExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof CaseExpression) {
+            CaseExpression caseExpr = (CaseExpression) expr;
+            if (caseExpr.getSwitchExpression() != null) {
+                validateAllowedExpression(caseExpr.getSwitchExpression(), placeholderNames);
+            }
+            List<WhenClause> clauses = caseExpr.getWhenClauses();
+            if (CollectionUtils.isEmpty(clauses)) {
+                throw new IllegalArgumentException("source.where 中 CASE 缺少 WHEN 分支");
+            }
+            for (WhenClause clause : clauses) {
+                validateAllowedExpression(clause.getWhenExpression(), placeholderNames);
+                validateAllowedExpression(clause.getThenExpression(), placeholderNames);
+            }
+            if (caseExpr.getElseExpression() != null) {
+                validateAllowedExpression(caseExpr.getElseExpression(), placeholderNames);
+            }
+            return;
+        }
+        if (expr instanceof ExtractExpression) {
+            validateAllowedExpression(((ExtractExpression) expr).getExpression(), placeholderNames);
+            return;
+        }
+        if (expr instanceof IntervalExpression) {
+            IntervalExpression interval = (IntervalExpression) expr;
+            if (interval.getExpression() != null) {
+                validateAllowedExpression(interval.getExpression(), placeholderNames);
+            }
+            return;
+        }
+        if (expr instanceof Function) {
+            validateAllowedFunction((Function) expr, placeholderNames);
+            return;
+        }
+        if (expr instanceof TimeKeyExpression) {
+            String key = normalizeBlankToNull(((TimeKeyExpression) expr).getStringValue());
+            if (key == null || !ALLOWED_TIME_KEYS.contains(key.toUpperCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("source.where 不支持的时间关键字: " + key);
+            }
+            return;
+        }
+        if (expr instanceof Column) {
+            return;
+        }
+        if (expr instanceof NullValue
+                || expr instanceof LongValue
+                || expr instanceof DoubleValue
+                || expr instanceof HexValue
+                || expr instanceof StringValue
+                || expr instanceof DateValue
+                || expr instanceof TimeValue
+                || expr instanceof TimestampValue) {
+            return;
+        }
+        if (expr instanceof JdbcNamedParameter) {
+            String name = ((JdbcNamedParameter) expr).getName();
+            if (placeholderNames.contains(name)) {
+                return;
+            }
+            throw new IllegalArgumentException("source.where 不支持命名参数: " + name);
+        }
+        throw new IllegalArgumentException("source.where 包含不支持的表达式: " + expr.getClass().getSimpleName());
+    }
+
+    private static void validateAllowedFunction(Function func, Set<String> placeholderNames) {
+        if (func.isAllColumns()
+                || func.isDistinct()
+                || func.isUnique()
+                || func.isIgnoreNulls()
+                || func.isEscaped()
+                || func.getAttribute() != null
+                || func.getKeep() != null
+                || func.getNamedParameters() != null
+                || !CollectionUtils.isEmpty(func.getOrderByElements())) {
+            throw new IllegalArgumentException("source.where 包含不支持的函数语法: " + func.getName());
+        }
+        List<String> multipartName = func.getMultipartName();
+        if (multipartName == null || multipartName.size() != 1) {
+            throw new IllegalArgumentException("source.where 不允许调用带限定名的函数: " + func.getName());
+        }
+        String fnName = normalizeBlankToNull(func.getName());
+        if (fnName == null || !ALLOWED_WHERE_FUNCTIONS.contains(fnName.toUpperCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("source.where 不允许调用函数: " + func.getName());
+        }
+        if (func.getParameters() != null && !CollectionUtils.isEmpty(func.getParameters().getExpressions())) {
+            for (Expression arg : func.getParameters().getExpressions()) {
+                validateAllowedExpression(arg, placeholderNames);
             }
         }
+    }
+
+    @Value
+    private static class SanitizedWhere {
+        String parseSql;
+        Set<String> placeholderNames;
     }
 
     @Value

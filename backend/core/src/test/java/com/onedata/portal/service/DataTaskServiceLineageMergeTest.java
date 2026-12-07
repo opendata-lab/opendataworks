@@ -89,6 +89,7 @@ class DataTaskServiceLineageMergeTest {
         existing.setTaskName("task-a");
         existing.setDolphinNodeType("SQL");
         existing.setTaskSql("insert into dws.a select * from ods.b");
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
         when(dataTaskMapper.selectById(TASK_ID)).thenReturn(existing);
         // 库里既有血缘：输入 [1,2]，输出 [9]
         stubExistingLineage(Arrays.asList(1L, 2L), Collections.singletonList(9L));

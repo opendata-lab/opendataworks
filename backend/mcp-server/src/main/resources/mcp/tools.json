@@ -699,7 +699,7 @@
   {
     "name": "odw_create_task",
     "title": "创建任务",
-    "description": "Create a draft data-development task (e.g. a SQL task). Both inputTableIds and outputTableIds must be provided explicitly; pass [] for no inputs, and at least one output id.",
+    "description": "Create a draft data-development task (e.g. a SQL or SEATUNNEL batch-sync task). For non-SEATUNNEL tasks, both inputTableIds and outputTableIds must be provided explicitly (pass [] for no inputs, and at least one output id). For SEATUNNEL tasks, provide task.syncConfig; inputTableIds and outputTableIds may be omitted and are derived from syncConfig.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -730,18 +730,6 @@
               "type": "string"
             },
             "taskGroupName": {
-              "type": "string"
-            },
-            "targetDatasourceName": {
-              "type": "string"
-            },
-            "sourceTable": {
-              "type": "string"
-            },
-            "targetTable": {
-              "type": "string"
-            },
-            "columnMapping": {
               "type": "string"
             },
             "syncConfig": {
@@ -908,10 +896,8 @@
             "type": "object",
             "properties": {
               "dolphinNodeType": {
-                "enum": [
-                  "SEATUNNEL",
-                  "seatunnel"
-                ]
+                "type": "string",
+                "pattern": "^\\s*[Ss][Ee][Aa][Tt][Uu][Nn][Nn][Ee][Ll]\\s*$"
               }
             },
             "required": [
@@ -979,18 +965,6 @@
               "type": "string"
             },
             "taskGroupName": {
-              "type": "string"
-            },
-            "targetDatasourceName": {
-              "type": "string"
-            },
-            "sourceTable": {
-              "type": "string"
-            },
-            "targetTable": {
-              "type": "string"
-            },
-            "columnMapping": {
               "type": "string"
             },
             "syncConfig": {
