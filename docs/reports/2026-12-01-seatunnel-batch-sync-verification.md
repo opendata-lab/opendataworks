@@ -6,7 +6,7 @@
 - **候选版本**：
   - 首轮构建：`a8529a29`（本地构建镜像 `odw-acc-backend:a8529a29`、`odw-acc-frontend:a8529a29`，Flyway `V62–V64`）——完成步骤 1–6，期间暴露 **BUG-1**（门户 UI 补数在 MySQL 8 下报 HTTP 500）。
   - 9b 复测候选：`fdf96221`（PR #542 修复 BUG-1，新增 Flyway `V65`；本地构建镜像 `odw-acc-backend:fdf96221`、`odw-acc-frontend:fdf96221`）——原地升级运行中门户并核验 `V65`，在门户 UI 复跑全部 3 条工作流的 2 天动态补数与单日重跑全部通过，随后执行真实 Dolphin 集成测试（暴露 **BUG-2**）与步骤 7 回退演练。
-  - **9c 修复候选**：基于 `origin/main`（`56895fa2`）的分支 `fix/batch-sync-runtime-baseline-normalize`（本地构建镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`）——统一运行态基线对齐与差异快照规范化修复 **BUG-2**，复跑真实 Dolphin 3.2.2 集成测试通过，并在候选镜像上补齐 Doris `RANGE` 分区表（`DUPLICATE` / `UNIQUE`）覆盖写全链路实测。
+  - **9c 修复候选**：基于 `origin/main`（`56895fa2`）的分支 `fix/batch-sync-runtime-baseline-normalize`（[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)，代码提交 `d464f6b0`；本地构建镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`）——统一运行态基线对齐与差异快照规范化修复 **BUG-2**，复跑真实 Dolphin 3.2.2 集成测试通过，并在候选镜像上补齐 Doris `RANGE` 分区表（`DUPLICATE` / `UNIQUE`）覆盖写全链路实测。
 - **总体结论**：**通过（PASSED — 9b 遗留的 BUG-2 已在 9c 修复并经真实 Dolphin 3.2.2 复验通过，Doris 分区表覆盖写已补齐实测通过）**。
   - 9b 阶段结果：步骤 1–5、步骤 6 门户 UI 检查、Addendum（`fdf96221` / V65 门户动态补数复验）及步骤 7 回退演练均 **PASS**；步骤 6e 命中 BUG-2 且 Doris 分区表覆盖写未覆盖，故 9b 阶段记为 NOT PASSED；
   - 9c 复验结果：步骤 6e `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 在真实 DolphinScheduler 3.2.2 下 **PASS**（且 `diffSummary.changed == false`）；Doris `RANGE` 分区 `DUPLICATE` / `UNIQUE` 表覆盖写（含切片列≠分区列保存期拒绝、2 天补数、单日重跑、他日分区完好）**PASS**。详见第 7 节。
@@ -242,7 +242,7 @@ docker compose -p odw-acc-portal \
 ## 7. 复验（9c）：BUG-2 修复与 Doris 分区表覆盖写实测
 
 - **日期**：2026-12-07
-- **候选分支 / 镜像**：`fix/batch-sync-runtime-baseline-normalize`（基于 `origin/main` `56895fa2`；本地构建候选镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`，Flyway `V1–V65` 全通过 `65/65`）
+- **候选分支 / 提交 / 镜像**：`fix/batch-sync-runtime-baseline-normalize`（[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)，代码提交 `d464f6b0`，基于 `origin/main` `56895fa2`；本地构建候选镜像 `odw-acc-backend:9c-fix`、`odw-acc-frontend:9c-fix`，Flyway `V1–V65` 全通过 `65/65`）
 - **复验结论**：**PASS（BUG-2 修复验证通过 + Doris `RANGE` 分区 `DUPLICATE` / `UNIQUE` 表覆盖写实测通过）**
 
 ### 7.1 BUG-2 逐字段对比与统一规范化修复（PASS）

@@ -154,7 +154,7 @@
 
 ## 已完成
 
-- **批同步 BUG-2 运行态基线规范化修复与 Doris 分区表覆盖写复验（2026-12-07，任务 9c）**：将运行态差异快照与已发布基线对齐收口至 `WorkflowRuntimeDiffService` 单一规范化实现（覆盖 `globalParams`、`description`、`taskPriority`、`taskGroupId`、`flag` 与去重边），删除 `WorkflowRuntimeSyncService` 平行规范化逻辑；真实 DolphinScheduler 3.2.2 集成测试 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 复跑通过（`diffSummary.changed == false`），并在 Doris 2.0.15 `RANGE(biz_date)` 分区 `DUPLICATE` 与 `UNIQUE`（含 `biz_date` 键）表上完成保存期拒绝、门户 UI 2 天补数与单日重跑实测。见[验收报告 §7](reports/2026-12-01-seatunnel-batch-sync-verification.md#7-复验9cbug-2-修复与-doris-分区表覆盖写实测)。
+- **批同步 BUG-2 运行态基线规范化修复与 Doris 分区表覆盖写复验（2026-12-07，任务 9c，[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)）**：将运行态差异快照与已发布基线对齐收口至 `WorkflowRuntimeDiffService` 单一规范化实现（覆盖 `globalParams`、`description`、`taskPriority`、`taskGroupId`、`flag` 与去重边），删除 `WorkflowRuntimeSyncService` 平行规范化逻辑；真实 DolphinScheduler 3.2.2 集成测试 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 复跑通过（`diffSummary.changed == false`），并在 Doris 2.0.15 `RANGE(biz_date)` 分区 `DUPLICATE` 与 `UNIQUE`（含 `biz_date` 键）表上完成保存期拒绝、门户 UI 2 天补数与单日重跑实测。见[验收报告 §7](reports/2026-12-01-seatunnel-batch-sync-verification.md#7-复验9cbug-2-修复与-doris-分区表覆盖写实测)与 [PR #544](https://github.com/opendata-lab/opendataworks/pull/544)。
 - **批同步编码前实测（2026-12-01）**：Doris 密码变量、时间类型、Doris Sink 覆盖写、Sink 默认值四项通过；时间类型要求 Worker `TZ` 与 Doris 一致、MySQL URL 不加 `serverTimezone`，已写入设计。见[报告](reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。
 
 ### MCP 只按服务账号 Token 授权（2026-11-09）
