@@ -120,6 +120,14 @@
 - **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；在同步定义里透传 SeaTunnel 特殊参数、多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
 - **REST 任务更新省略 `workflowId` 会静默解绑工作流（2026-12-07 Codex 评审 PR #533）**：现状：`PUT /v1/tasks/{id}`（`DataTaskController.update` → `DataTaskService.update`）沿用既有语义，请求体 `task` 省略 `workflowId` 时反序列化为 `null` 并被当成解绑工作流，导致对已入工作流的任务（含 `SEATUNNEL`）做部分更新时节点从工作流 DAG 消失（MCP `odw_update_task` 已区分省略与显式 `null`）。要做：在 REST 更新请求中区分 `workflowId` 省略与显式 `null`（省略时保留当前工作流绑定，显式传 `null` 才解绑），核对前端既有 `PUT /v1/tasks/{id}` 调用方并补齐回归测试。来源：2026-12-07 Codex 评审 PR #533，关联[批同步实施计划](plans/2026-12-01-seatunnel-batch-sync-plan.md)。
 
+## Data Studio 右键操作与长字段查看
+
+来源：2026-12-07 用户提出，要求先调研同类产品交互再完善需求。[调研报告](reports/2026-12-07-datastudio-table-actions-research.md)（含官方文档截图直链）。
+
+- **现状**（2026-12-07 核对代码）：目录树无右键菜单；结果网格单元格单行省略号截断，只有浏览器原生 `title`，无法查看或复制完整长值，无选区；`NULL` 与空串显示相同；只有前端「导出 CSV」一个按钮，无导出审计。后端不截断单元格值。
+- **需求**：结果网格加值查看器（单元格 / 整行，双击或 Shift+Enter 打开）、悬浮复制与展开按钮、选区与 Ctrl/Cmd+C 复制完整值、复制为 INSERT / IN 列表 / CSV / JSON / Markdown；表右键加查询前 200 行、复制表名、生成 SELECT / INSERT / DDL、导出表数据；导出改为对话框（格式、范围、上限）并记审计。优先级见报告「建议首版范围」。
+- **待用户决定**：导出格式（CSV + Excel + SQL 还是先两种）、同步导出上限与异步导出时机、导出 / 复制开关粒度、删除和清空表是否进右键、值查看器位置与单元格 64 KB 上限、多表查询复制为 INSERT 的表名策略。决定后按中型变更先写设计和计划。
+
 ## 测试与工程卫生
 
 - **Data Studio浏览器草稿按用户隔离**（2026-11-02服务账号浏览器验收发现）：管理员退出后，同一浏览器登录临时普通用户，编辑器恢复了上一轮测试的连接ID、表标签与SQL草稿（结果未显示，实际查询仍由后端受限账号校验）。需检查本地持久化键和退出清理，按平台用户隔离标签、SQL、详情缓存，避免共用浏览器串出前一账号的编辑上下文；当前服务账号／Token变更不顺带改编辑器持久化。来源：[本轮报告](reports/2026-11-02-service-accounts-verification.md)。
