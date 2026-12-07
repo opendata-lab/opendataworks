@@ -238,6 +238,86 @@ class WorkflowServiceMetadataPersistenceTest {
     }
 
     @Test
+    void normalizeAndPersistMetadataShouldLoadDatasourceCatalogFromBoundDolphinConfig() throws Exception {
+        DataWorkflow workflow = baseWorkflow("{}");
+        workflow.setDolphinConfigId(2L);
+        DataTask task = baseTask();
+        task.setDatasourceName("ds_prod");
+        task.setDatasourceType("MYSQL");
+
+        mockNormalizeContext(workflow, task);
+
+        DolphinDatasourceOption prodDatasource = new DolphinDatasourceOption();
+        prodDatasource.setId(802L);
+        prodDatasource.setName("ds_prod");
+        prodDatasource.setType("DORIS");
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(prodDatasource));
+
+        DolphinTaskGroupOption prodTaskGroup = new DolphinTaskGroupOption();
+        prodTaskGroup.setId(92);
+        prodTaskGroup.setName("tg_default");
+        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+                .thenReturn(Collections.singletonList(prodTaskGroup));
+
+        service.normalizeAndPersistMetadata(1L, "tester");
+
+        verify(dolphinSchedulerService, never()).listDatasources(null, null);
+        verify(dolphinSchedulerService, never()).listTaskGroups(null);
+
+        ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
+        verify(dataTaskMapper).updateById(taskCaptor.capture());
+        assertEquals("DORIS", taskCaptor.getValue().getDatasourceType());
+
+        ArgumentCaptor<DataWorkflow> workflowCaptor = ArgumentCaptor.forClass(DataWorkflow.class);
+        verify(dataWorkflowMapper).updateById(workflowCaptor.capture());
+        JsonNode firstTask = firstTaskNode(workflowCaptor.getValue().getDefinitionJson());
+        assertEquals(92, firstTask.path("taskGroupId").asInt());
+        assertEquals(802L, firstTask.path("taskParams").path("datasourceId").asLong());
+        assertEquals("DORIS", firstTask.path("taskParams").path("datasourceType").asText());
+    }
+
+    @Test
+    void syncCurrentVersionShouldLoadDatasourceCatalogFromBoundDolphinConfig() throws Exception {
+        DataWorkflow workflow = baseWorkflow("{}");
+        workflow.setDolphinConfigId(2L);
+        DataTask task = baseTask();
+        task.setDatasourceName("ds_prod");
+        task.setDatasourceType("MYSQL");
+
+        mockNormalizeContext(workflow, task);
+        when(dataTaskMapper.selectById(10L)).thenReturn(task);
+
+        DolphinDatasourceOption prodDatasource = new DolphinDatasourceOption();
+        prodDatasource.setId(802L);
+        prodDatasource.setName("ds_prod");
+        prodDatasource.setType("DORIS");
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(prodDatasource));
+
+        DolphinTaskGroupOption prodTaskGroup = new DolphinTaskGroupOption();
+        prodTaskGroup.setId(92);
+        prodTaskGroup.setName("tg_default");
+        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+                .thenReturn(Collections.singletonList(prodTaskGroup));
+
+        WorkflowVersion createdVersion = new WorkflowVersion();
+        createdVersion.setId(902L);
+        when(workflowVersionService.createVersion(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(createdVersion);
+
+        DataWorkflow synced = service.syncCurrentVersion(1L, "tester", "publish_auto_save");
+
+        assertEquals(902L, synced.getCurrentVersionId());
+        verify(dolphinSchedulerService, never()).listDatasources(null, null);
+        verify(dolphinSchedulerService, never()).listTaskGroups(null);
+
+        ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
+        verify(dataTaskMapper).updateById(taskCaptor.capture());
+        assertEquals("DORIS", taskCaptor.getValue().getDatasourceType());
+    }
+
+    @Test
     void createWorkflowShouldKeepProjectCodeNullWhenRequestProjectCodeMissing() {
         WorkflowDefinitionRequest request = new WorkflowDefinitionRequest();
         request.setWorkflowName("wf_no_project_code");

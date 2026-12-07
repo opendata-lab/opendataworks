@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +66,7 @@ class WorkflowDeployServiceTest {
     private DataWorkflowMapper workflowMapper;
 
     private WorkflowDeployService service;
+    private DolphinConfig defaultConfig;
 
     @BeforeEach
     void setUp() {
@@ -77,9 +79,10 @@ class WorkflowDeployServiceTest {
                 new ObjectMapper());
 
         // 部署开始前会先定下本次使用的 Dolphin 环境；工作流未绑定时解析当前默认环境
-        DolphinConfig defaultConfig = new DolphinConfig();
+        defaultConfig = new DolphinConfig();
         defaultConfig.setId(1L);
-        when(dolphinSchedulerService.getConfig(null)).thenReturn(defaultConfig);
+        defaultConfig.setWorkerGroup("wg-default");
+        lenient().when(dolphinSchedulerService.getConfig(null)).thenReturn(defaultConfig);
     }
 
     @Test
@@ -186,8 +189,9 @@ class WorkflowDeployServiceTest {
         relReadB.setRelationType("read");
         when(tableTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(relWriteA, relReadB));
 
-        when(dolphinSchedulerService.buildTaskDefinition(anyLong(), anyInt(), anyString(), anyString(), anyString(),
-                anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), anyString(), anyString(), any(), any()))
+        when(dolphinSchedulerService.buildTaskDefinitionAtTarget(eq(defaultConfig), anyLong(), anyInt(), anyString(),
+                anyString(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), anyString(),
+                anyString(), any(), any()))
                 .thenReturn(Collections.singletonMap("ok", true));
         when(dolphinSchedulerService.buildRelation(anyLong(), anyInt(), anyLong(), anyInt()))
                 .thenAnswer(invocation -> dolphinRelation(
@@ -218,7 +222,8 @@ class WorkflowDeployServiceTest {
         ArgumentCaptor<Integer> retryIntervalCaptor = ArgumentCaptor.forClass(Integer.class);
         ArgumentCaptor<Integer> timeoutCaptor = ArgumentCaptor.forClass(Integer.class);
         ArgumentCaptor<String> priorityCaptor = ArgumentCaptor.forClass(String.class);
-        verify(dolphinSchedulerService).buildTaskDefinition(
+        verify(dolphinSchedulerService).buildTaskDefinitionAtTarget(
+                eq(defaultConfig),
                 eq(1001L), eq(3), eq("task_a"), eq("desc-a"), anyString(),
                 priorityCaptor.capture(),
                 retryTimesCaptor.capture(),
@@ -278,8 +283,9 @@ class WorkflowDeployServiceTest {
         when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
 
         when(dolphinSchedulerService.buildShellScript(anyString())).thenReturn("echo ok");
-        when(dolphinSchedulerService.buildTaskDefinition(anyLong(), anyInt(), anyString(), anyString(), anyString(),
-                anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), any(), any(), any(), any()))
+        when(dolphinSchedulerService.buildTaskDefinitionAtTarget(eq(defaultConfig), anyLong(), anyInt(), anyString(),
+                anyString(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), any(), any(),
+                any(), any()))
                 .thenReturn(Collections.singletonMap("ok", true));
         when(dolphinSchedulerService.buildRelation(anyLong(), anyInt(), anyLong(), anyInt()))
                 .thenAnswer(invocation -> dolphinRelation(
@@ -358,6 +364,117 @@ class WorkflowDeployServiceTest {
                 anyList(),
                 anyList(),
                 any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deployShouldBuildTaskDefinitionsAgainstBoundNonDefaultDolphinConfig() {
+        DolphinConfig boundConfig = new DolphinConfig();
+        boundConfig.setId(2L);
+        boundConfig.setWorkerGroup("wg-prod");
+        when(dolphinSchedulerService.getConfig(2L)).thenReturn(boundConfig);
+
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(1L);
+        workflow.setWorkflowName("wf_bound_prod");
+        workflow.setDolphinConfigId(2L);
+        workflow.setProjectCode(30002L);
+        workflow.setDescription("prod deploy");
+        workflow.setGlobalParams("[]");
+        workflow.setDefinitionJson("{\"taskDefinitionList\":["
+                + "{\"taskCode\":1001,\"taskGroupId\":88,\"taskParams\":{\"datasourceId\":902,\"datasourceType\":\"DORIS\"}}]}");
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setWorkflowId(1L);
+        relation.setTaskId(10L);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(relation));
+
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskName("task_prod");
+        task.setTaskDesc("desc-prod");
+        task.setTaskSql("INSERT INTO dwd_a SELECT 1");
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SQL");
+        task.setDolphinTaskCode(1001L);
+        task.setDolphinTaskVersion(2);
+        task.setDatasourceName("ds_prod");
+        task.setDatasourceType("DORIS");
+        task.setTaskGroupName("tg_prod");
+        task.setDolphinFlag("YES");
+        task.setPriority(5);
+        task.setRetryTimes(1);
+        task.setRetryInterval(2);
+        task.setTimeoutSeconds(120);
+        when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        DolphinSchedulerService realTaskBuilder = new DolphinSchedulerService(null, new ObjectMapper(), null);
+        when(dolphinSchedulerService.buildTaskDefinitionAtTarget(
+                any(DolphinConfig.class), anyLong(), anyInt(), anyString(), anyString(), anyString(),
+                anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), anyString(), anyString(), any(), any()))
+                .thenAnswer(invocation -> realTaskBuilder.buildTaskDefinitionAtTarget(
+                        invocation.getArgument(0),
+                        invocation.getArgument(1),
+                        invocation.getArgument(2),
+                        invocation.getArgument(3),
+                        invocation.getArgument(4),
+                        invocation.getArgument(5),
+                        invocation.getArgument(6),
+                        invocation.getArgument(7),
+                        invocation.getArgument(8),
+                        invocation.getArgument(9),
+                        invocation.getArgument(10),
+                        invocation.getArgument(11),
+                        invocation.getArgument(12),
+                        invocation.getArgument(13),
+                        invocation.getArgument(14),
+                        invocation.getArgument(15)));
+        when(dolphinSchedulerService.buildRelation(anyLong(), anyInt(), anyLong(), anyInt()))
+                .thenAnswer(invocation -> dolphinRelation(
+                        invocation.getArgument(0),
+                        invocation.getArgument(1),
+                        invocation.getArgument(2),
+                        invocation.getArgument(3)));
+        when(dolphinSchedulerService.buildLocation(anyLong(), anyInt(), anyInt()))
+                .thenAnswer(invocation -> dolphinLocation(invocation.getArgument(0)));
+        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(30002L);
+        when(dolphinSchedulerService.syncWorkflow(
+                eq(2L),
+                anyLong(),
+                anyString(),
+                anyString(),
+                anyList(),
+                anyList(),
+                anyList(),
+                any()))
+                .thenReturn(90009L);
+
+        WorkflowDeployService.DeploymentResult result = service.deploy(workflow);
+
+        assertEquals(90009L, result.getWorkflowCode());
+        assertEquals(30002L, result.getProjectCode());
+        verify(dolphinSchedulerService).getConfig(2L);
+        verify(dolphinSchedulerService, never()).getConfig(null);
+        verify(dolphinSchedulerService, never()).buildTaskDefinition(
+                anyLong(), anyInt(), anyString(), anyString(), anyString(),
+                anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), any(), any(), any(), any());
+
+        ArgumentCaptor<DolphinConfig> configCaptor = ArgumentCaptor.forClass(DolphinConfig.class);
+        verify(dolphinSchedulerService).buildTaskDefinitionAtTarget(
+                configCaptor.capture(),
+                eq(1001L), eq(2), eq("task_prod"), eq("desc-prod"), anyString(),
+                eq("MEDIUM"), eq(1), eq(2), eq(120),
+                eq("SQL"), eq(902L), eq("DORIS"), eq("YES"), eq(88), eq(null));
+        assertEquals(2L, configCaptor.getValue().getId());
+        assertEquals("wg-prod", configCaptor.getValue().getWorkerGroup());
+
+        ArgumentCaptor<List<Map<String, Object>>> defsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(dolphinSchedulerService).syncWorkflow(
+                eq(2L), eq(0L), eq("wf_bound_prod"), eq("prod deploy"),
+                defsCaptor.capture(), anyList(), anyList(), eq("[]"));
+        assertEquals(1, defsCaptor.getValue().size());
+        assertEquals("wg-prod", defsCaptor.getValue().get(0).get("workerGroup"));
     }
 
     private DataTask taskWithDolphinIdentity(long id, String name, long dolphinTaskCode) {
