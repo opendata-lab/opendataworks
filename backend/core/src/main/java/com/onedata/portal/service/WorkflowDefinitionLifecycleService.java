@@ -321,7 +321,8 @@ public class WorkflowDefinitionLifecycleService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
-        String content = workflowService.buildDefinitionJsonForExport(workflowId);
+        String content = WorkflowDefinitionAssembler.redactBatchSyncSnapshotForApi(
+                workflowService.buildDefinitionJsonForExport(workflowId));
 
         WorkflowExportJsonResponse response = new WorkflowExportJsonResponse();
         response.setFileName(buildExportFileName(workflow));

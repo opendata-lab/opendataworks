@@ -285,19 +285,23 @@ public class WorkflowPublishService {
         }
 
         List<RuntimeTaskEdge> platformEdges = normalizePublishEdges(inferEdgesFromLineage(platformDefinition.getTasks()));
-        WorkflowRuntimeDiffService.RuntimeSnapshot platformSnapshot = runtimeDiffService.buildSnapshot(
-                platformDefinition,
-                platformEdges);
+        WorkflowRuntimeDiffService.RuntimeSnapshot platformSnapshot =
+                runtimeDiffService.buildSnapshot(platformDefinition, platformEdges);
         String baselineSnapshotJson = null;
         if (runtimeDefinition != null) {
             List<RuntimeTaskEdge> runtimeEdges = CollectionUtils.isEmpty(runtimeDefinition.getExplicitEdges())
                     ? inferEdgesFromLineage(runtimeDefinition.getTasks())
                     : runtimeDefinition.getExplicitEdges();
             runtimeEdges = normalizePublishEdges(runtimeEdges);
-            WorkflowRuntimeDiffService.RuntimeSnapshot runtimeSnapshot = runtimeDiffService.buildSnapshot(
-                    runtimeDefinition,
-                    runtimeEdges);
-            baselineSnapshotJson = runtimeSnapshot.getSnapshotJson();
+            Set<Long> protectedSeatunnelTaskCodes = collectProtectedSeatunnelTaskCodes(workflow, platformDefinition);
+            boolean hasTypeChangedSeatunnel =
+                    hasTypeChangedProtectedTask(runtimeDefinition, protectedSeatunnelTaskCodes);
+            WorkflowRuntimeDiffService.RuntimeSnapshot runtimeSnapshot =
+                    hasTypeChangedSeatunnel
+                            ? runtimeDiffService.buildSnapshot(
+                                    runtimeDefinition, runtimeEdges, protectedSeatunnelTaskCodes)
+                            : runtimeDiffService.buildSnapshot(runtimeDefinition, runtimeEdges);
+            baselineSnapshotJson = runtimeSnapshot != null ? runtimeSnapshot.getSnapshotJson() : null;
         }
         RuntimeDiffSummary rawDiffSummary = runtimeDiffService.buildDiff(baselineSnapshotJson, platformSnapshot);
         if (!hasRuntimeSchedule(runtimeDefinition) && rawDiffSummary != null) {
@@ -660,13 +664,20 @@ public class WorkflowPublishService {
             }
             return currentVersionId;
         }
+        if ("online".equals(normalized) || "offline".equals(normalized)) {
+            Long lastPublishedVersionId = workflow != null ? workflow.getLastPublishedVersionId() : null;
+            if (request != null
+                    && request.getVersionId() != null
+                    && !Objects.equals(request.getVersionId(), lastPublishedVersionId)) {
+                throw new IllegalArgumentException("上线/下线只能操作当前已发布版本；要发布新版本或历史版本请先执行部署");
+            }
+            if (lastPublishedVersionId != null) {
+                return lastPublishedVersionId;
+            }
+            return workflow != null ? workflow.getCurrentVersionId() : null;
+        }
         if (request != null && request.getVersionId() != null) {
             return request.getVersionId();
-        }
-        if (("online".equals(normalized) || "offline".equals(normalized))
-                && workflow != null
-                && workflow.getLastPublishedVersionId() != null) {
-            return workflow.getLastPublishedVersionId();
         }
         return workflow != null ? workflow.getCurrentVersionId() : null;
     }
@@ -1756,6 +1767,13 @@ public class WorkflowPublishService {
         if (result.getProjectCode() != null) {
             workflow.setProjectCode(result.getProjectCode());
         }
+        if (workflowDefinitionAssembler != null && StringUtils.hasText(workflow.getDefinitionJson())) {
+            workflow.setDefinitionJson(
+                    workflowDefinitionAssembler.applyPostDeployWorkflowCodes(
+                            workflow.getDefinitionJson(),
+                            workflow.getWorkflowCode(),
+                            workflow.getProjectCode()));
+        }
         record.setDolphinConfigId(workflow.getDolphinConfigId());
         WorkflowVersion effectivePublishedVersion = persistPublishedBatchSyncSnapshot(
                 workflow, version, record, result.getBatchSyncPayloadsByTaskCode());
@@ -1768,10 +1786,72 @@ public class WorkflowPublishService {
         record.setLog(toJson(Collections.singletonMap("taskCount", result.getTaskCount())));
     }
 
+    private boolean hasTypeChangedProtectedTask(
+            RuntimeWorkflowDefinition runtimeDefinition, Set<Long> protectedSeatunnelTaskCodes) {
+        if (runtimeDefinition == null
+                || CollectionUtils.isEmpty(runtimeDefinition.getTasks())
+                || CollectionUtils.isEmpty(protectedSeatunnelTaskCodes)) {
+            return false;
+        }
+        for (RuntimeTaskDefinition task : runtimeDefinition.getTasks()) {
+            if (task != null
+                    && task.getTaskCode() != null
+                    && protectedSeatunnelTaskCodes.contains(task.getTaskCode())
+                    && !BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Set<Long> collectProtectedSeatunnelTaskCodes(
+            DataWorkflow workflow, RuntimeWorkflowDefinition platformDefinition) {
+        Set<Long> codes = new LinkedHashSet<>();
+        if (platformDefinition != null && !CollectionUtils.isEmpty(platformDefinition.getTasks())) {
+            for (RuntimeTaskDefinition task : platformDefinition.getTasks()) {
+                if (task != null
+                        && task.getTaskCode() != null
+                        && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType())) {
+                    codes.add(task.getTaskCode());
+                }
+            }
+        }
+        if (workflow != null && workflow.getLastPublishedVersionId() != null) {
+            WorkflowVersion published = workflowVersionMapper.selectById(workflow.getLastPublishedVersionId());
+            if (published != null && StringUtils.hasText(published.getStructureSnapshot())) {
+                try {
+                    JsonNode root = objectMapper.readTree(published.getStructureSnapshot());
+                    JsonNode taskList = root != null ? root.get("taskDefinitionList") : null;
+                    if (taskList != null && taskList.isArray()) {
+                        for (JsonNode taskNode : taskList) {
+                            if (taskNode == null || !taskNode.isObject()) {
+                                continue;
+                            }
+                            String nodeType = readText(taskNode, "nodeType", "taskType");
+                            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
+                                continue;
+                            }
+                            Long code = readLong(taskNode, "taskCode", "code");
+                            if (code == null || code <= 0) {
+                                code = readLong(taskNode.get("xPlatformTaskMeta"), "dolphinTaskCode");
+                            }
+                            if (code != null && code > 0) {
+                                codes.add(code);
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    log.debug("Skip scanning published snapshot for SEATUNNEL taskCodes: {}", ex.getMessage());
+                }
+            }
+        }
+        return codes;
+    }
+
     /**
-     * 将 deploy 实际下发的批同步载荷持久化到发布版本快照。
+     * 将 deploy 后的真实工作流编码、项目编码以及批同步实际下发载荷持久化到发布版本快照。
      *
-     * <p>未发布过的当前版本原地补齐实际下发载荷；已有成功发布基线或历史版本在载荷因环境/数据源变化
+     * <p>未发布过的当前版本原地补齐发布后编码与实际下发载荷；已有成功发布基线或历史版本在载荷因环境/数据源变化
      * 而不同时生成新版本并保留历史快照，绝不覆写历史已发布版本。
      */
     private WorkflowVersion persistPublishedBatchSyncSnapshot(
@@ -1779,9 +1859,7 @@ public class WorkflowPublishService {
             WorkflowVersion version,
             WorkflowPublishRecord record,
             Map<Long, WorkflowDeployService.DeployedBatchSyncPayload> payloadsByTaskCode) {
-        if (CollectionUtils.isEmpty(payloadsByTaskCode)
-                || workflowDefinitionAssembler == null
-                || workflowVersionService == null) {
+        if (workflowDefinitionAssembler == null || workflowVersionService == null) {
             return version;
         }
         String baseSnapshot = version != null && StringUtils.hasText(version.getStructureSnapshot())
@@ -1790,8 +1868,12 @@ public class WorkflowPublishService {
         if (!StringUtils.hasText(baseSnapshot)) {
             return version;
         }
-        String publishedSnapshot = workflowDefinitionAssembler.applyDeployedBatchSyncPayloads(
-                baseSnapshot, payloadsByTaskCode);
+        String publishedSnapshot = workflowDefinitionAssembler.applyPostDeployWorkflowCodes(
+                baseSnapshot, workflow.getWorkflowCode(), workflow.getProjectCode());
+        if (!CollectionUtils.isEmpty(payloadsByTaskCode)) {
+            publishedSnapshot = workflowDefinitionAssembler.applyDeployedBatchSyncPayloads(
+                    publishedSnapshot, payloadsByTaskCode);
+        }
         if (version != null && snapshotContentEquals(version.getStructureSnapshot(), publishedSnapshot)) {
             return version;
         }
@@ -1878,6 +1960,12 @@ public class WorkflowPublishService {
             record.setLog(toJson(Collections.singletonMap("comment", request.getComment())));
             publishRecordMapper.updateById(record);
             return record;
+        }
+        if (workflow == null) {
+            throw new IllegalArgumentException("Workflow not found: " + workflowId);
+        }
+        if (!Objects.equals(record.getVersionId(), workflow.getCurrentVersionId())) {
+            throw new IllegalStateException("工作流定义自提交审批后已变更，请重新提交发布审批");
         }
 
         record.setOperator(request.getApprover());

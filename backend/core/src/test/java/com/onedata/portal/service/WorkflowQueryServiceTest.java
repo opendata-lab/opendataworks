@@ -168,4 +168,47 @@ class WorkflowQueryServiceTest {
         verify(workflowInstanceCacheService).replaceCache(eq(workflow), eq(summaries));
         verify(workflowInstanceCacheService, never()).listRecent(eq(2L), anyInt());
     }
+
+    @Test
+    void getDetailShouldRedactSeatunnelRawScriptIntoHashWithoutMutatingStoredVersion() throws Exception {
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(2L);
+        workflow.setWorkflowName("sync_wf");
+        workflow.setCurrentVersionId(9L);
+        when(dataWorkflowMapper.selectById(2L)).thenReturn(workflow);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(workflowPublishRecordMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(workflowInstanceCacheService.listRecent(2L, 10)).thenReturn(Collections.emptyList());
+
+        String rawSnapshot = "{\"schemaVersion\":3,\"processDefinition\":{\"name\":\"sync_wf\"},"
+                + "\"taskDefinitionList\":[{\"code\":5001,\"taskCode\":5001,\"name\":\"sync_orders\","
+                + "\"taskType\":\"SEATUNNEL\",\"nodeType\":\"SEATUNNEL\",\"environmentCode\":9001,"
+                + "\"taskParams\":{\"useCustom\":true,\"startupScript\":\"seatunnel.sh\",\"deployMode\":\"local\","
+                + "\"rawScript\":\"env { password = \\\"TopSecretHoconPwd\\\" }\",\"others\":\"--secret=abc\","
+                + "\"localParams\":[{\"prop\":\"k\",\"value\":\"LeakLocalVal\"}]},"
+                + "\"xPlatformTaskMeta\":{\"taskId\":10,\"syncConfig\":{\"source\":{\"tableId\":101}}}}]}";
+        WorkflowVersion storedVersion = new WorkflowVersion();
+        storedVersion.setId(9L);
+        storedVersion.setWorkflowId(2L);
+        storedVersion.setVersionNo(1);
+        storedVersion.setStructureSnapshot(rawSnapshot);
+        when(workflowVersionService.listByWorkflow(2L)).thenReturn(Collections.singletonList(storedVersion));
+
+        WorkflowDetailResponse detail = service.getDetail(2L);
+
+        assertEquals(1, detail.getVersions().size());
+        String apiSnapshot = detail.getVersions().get(0).getStructureSnapshot();
+        assertNotNull(apiSnapshot);
+        org.junit.jupiter.api.Assertions.assertFalse(apiSnapshot.contains("TopSecretHoconPwd"));
+        org.junit.jupiter.api.Assertions.assertFalse(apiSnapshot.contains("--secret=abc"));
+        org.junit.jupiter.api.Assertions.assertFalse(apiSnapshot.contains("LeakLocalVal"));
+        com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(apiSnapshot);
+        com.fasterxml.jackson.databind.JsonNode params = root.path("taskDefinitionList").get(0).path("taskParams");
+        org.junit.jupiter.api.Assertions.assertFalse(params.has("rawScript"));
+        org.junit.jupiter.api.Assertions.assertTrue(params.path("rawScriptHash").asText().startsWith("sha256:"));
+        assertEquals("local", params.path("deployMode").asText());
+        assertEquals("seatunnel.sh", params.path("startupScript").asText());
+        // 原始实体（DB 内容）不被原地改写
+        org.junit.jupiter.api.Assertions.assertTrue(storedVersion.getStructureSnapshot().contains("TopSecretHoconPwd"));
+    }
 }

@@ -77,9 +77,20 @@ public class WorkflowRuntimeDiffService {
     }
 
     public RuntimeSnapshot buildSnapshot(RuntimeWorkflowDefinition definition, Collection<RuntimeTaskEdge> edges) {
+        return buildSnapshot(definition, edges, Collections.emptySet());
+    }
+
+    public RuntimeSnapshot buildSnapshot(
+            RuntimeWorkflowDefinition definition,
+            Collection<RuntimeTaskEdge> edges,
+            Set<Long> protectedSeatunnelTaskCodes) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("workflow", buildWorkflowSnapshot(definition));
-        root.put("tasks", buildTaskSnapshot(definition != null ? definition.getTasks() : Collections.emptyList()));
+        root.put(
+                "tasks",
+                buildTaskSnapshot(
+                        definition != null ? definition.getTasks() : Collections.emptyList(),
+                        protectedSeatunnelTaskCodes));
         root.put("edges", buildEdgeSnapshot(edges));
         root.put("schedule", buildScheduleSnapshot(definition != null ? definition.getSchedule() : null));
 
@@ -121,7 +132,8 @@ public class WorkflowRuntimeDiffService {
         return workflow;
     }
 
-    private List<Map<String, Object>> buildTaskSnapshot(List<RuntimeTaskDefinition> tasks) {
+    private List<Map<String, Object>> buildTaskSnapshot(
+            List<RuntimeTaskDefinition> tasks, Set<Long> protectedSeatunnelTaskCodes) {
         if (tasks == null || tasks.isEmpty()) {
             return Collections.emptyList();
         }
@@ -129,13 +141,22 @@ public class WorkflowRuntimeDiffService {
                 .filter(Objects::nonNull)
                 .sorted(Comparator.comparing(RuntimeTaskDefinition::getTaskCode, Comparator.nullsLast(Long::compareTo))
                         .thenComparing(RuntimeTaskDefinition::getTaskName, Comparator.nullsLast(String::compareTo)))
-                .map(this::buildSingleTaskSnapshot)
+                .map(task -> buildSingleTaskSnapshot(task, protectedSeatunnelTaskCodes))
                 .collect(Collectors.toList());
     }
 
     private Map<String, Object> buildSingleTaskSnapshot(RuntimeTaskDefinition task) {
+        return buildSingleTaskSnapshot(task, Collections.emptySet());
+    }
+
+    private Map<String, Object> buildSingleTaskSnapshot(
+            RuntimeTaskDefinition task, Set<Long> protectedSeatunnelTaskCodes) {
         Map<String, Object> item = new LinkedHashMap<>();
         boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType());
+        boolean protectScript = isSeatunnel
+                || (task.getTaskCode() != null
+                        && protectedSeatunnelTaskCodes != null
+                        && protectedSeatunnelTaskCodes.contains(task.getTaskCode()));
         item.put("taskCode", task.getTaskCode());
         item.put("taskVersion", task.getTaskVersion());
         item.put("taskName", task.getTaskName());
@@ -151,7 +172,7 @@ public class WorkflowRuntimeDiffService {
         item.put("retryTimes", task.getRetryTimes());
         item.put("retryInterval", task.getRetryInterval());
         item.put("timeoutSeconds", task.getTimeoutSeconds());
-        item.put("sql", isSeatunnel ? null : normalizeSql(task.getSql()));
+        item.put("sql", protectScript ? null : normalizeSql(task.getSql()));
         if (isSeatunnel) {
             item.put("environmentCode", normalizeEnvironmentCode(task.getEnvironmentCode()));
             Map<String, Object> params = task.getTaskParams();
@@ -164,6 +185,20 @@ public class WorkflowRuntimeDiffService {
             item.put("othersHash", hashNormalizedText(readRawStringParam(params, "others")));
             item.put("localParamsHash", hashStructuredParam(params, "localParams"));
             item.put("resourceListHash", hashStructuredParam(params, "resourceList"));
+        } else if (protectScript) {
+            // 基线为 SEATUNNEL 但运行态被换型（如 SHELL/SQL）：永不落明文脚本，仅保留摘要供差异比对。
+            Map<String, Object> params = task.getTaskParams();
+            String runtimeScript = readRawStringParam(params, "rawScript");
+            if (!StringUtils.hasText(runtimeScript)) {
+                runtimeScript = task.getSql();
+            }
+            item.put("rawScriptHash", hashNormalizedText(runtimeScript));
+            item.put("othersHash", hashNormalizedText(readRawStringParam(params, "others")));
+            item.put("localParamsHash", hashStructuredParam(params, "localParams"));
+            item.put("resourceListHash", hashStructuredParam(params, "resourceList"));
+            if (task.getEnvironmentCode() != null && task.getEnvironmentCode() > 0) {
+                item.put("environmentCode", task.getEnvironmentCode());
+            }
         } else if (task.getEnvironmentCode() != null && task.getEnvironmentCode() > 0) {
             item.put("environmentCode", task.getEnvironmentCode());
         }
@@ -376,6 +411,9 @@ public class WorkflowRuntimeDiffService {
         List<RuntimeDiffFieldChange> changed = new ArrayList<>();
         List<String> ordered = new ArrayList<>(keys);
         Collections.sort(ordered);
+        boolean involvesSeatunnel =
+                (beforeTask != null && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(beforeTask.path("nodeType").asText(null)))
+                        || (afterTask != null && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(afterTask.path("nodeType").asText(null)));
         for (String field : ordered) {
             JsonNode beforeValue = beforeTask != null ? beforeTask.get(field) : null;
             JsonNode afterValue = afterTask != null ? afterTask.get(field) : null;
@@ -388,6 +426,11 @@ public class WorkflowRuntimeDiffService {
             if (REDACTED_HASH_FIELD_NAMES.containsKey(field)) {
                 change.setBefore(formatRedactedHash(beforeValue));
                 change.setAfter(formatRedactedHash(afterValue));
+            } else if (involvesSeatunnel && "sql".equals(field)) {
+                // 兜底保护：一旦任一侧为 SEATUNNEL，绝不直接回传 sql/rawScript 明文
+                change.setField("task.rawScript");
+                change.setBefore(formatRedactedText(beforeValue));
+                change.setAfter(formatRedactedText(afterValue));
             } else if ("startupScript".equals(field) || "deployMode".equals(field)) {
                 change.setBefore(formatSafeShortParam(beforeValue));
                 change.setAfter(formatSafeShortParam(afterValue));
@@ -419,6 +462,19 @@ public class WorkflowRuntimeDiffService {
         }
         String trimmed = digest.trim();
         String shortDigest = trimmed.length() > 8 ? trimmed.substring(0, 8) : trimmed;
+        return "已配置(sha256:" + shortDigest + ")";
+    }
+
+    private String formatRedactedText(JsonNode textNode) {
+        String text = toText(textNode);
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        String digest = hashNormalizedText(text);
+        if (!StringUtils.hasText(digest)) {
+            return null;
+        }
+        String shortDigest = digest.length() > 8 ? digest.substring(0, 8) : digest;
         return "已配置(sha256:" + shortDigest + ")";
     }
 

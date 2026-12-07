@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Dolphin 运行态定义提取服务 */
@@ -705,15 +706,274 @@ public class DolphinRuntimeDefinitionService {
         return schedule;
     }
 
+    public static final String[] TASK_LIST_KEYS = {
+            "taskDefinitionJson", "taskDefinitionList", "taskList", "tasks"
+    };
+    public static final String[] WORKFLOW_CONTAINER_KEYS = {
+            "workflowDefinition", "processDefinition", "workflow", "data"
+    };
+
     private List<RuntimeTaskDefinition> parseTaskDefinitions(JsonNode definition) {
-        JsonNode taskNode =
-                firstPresentNode(
-                        definition,
-                        "taskDefinitionJson",
-                        "taskDefinitionList",
-                        "taskList",
-                        "tasks");
+        JsonNode taskNode = firstPresentNode(definition, TASK_LIST_KEYS);
         return parseTaskDefinitionsFromNode(taskNode);
+    }
+
+    /**
+     * 按解析器完全一致的任务列表形态（数组、JSON 字符串数组、嵌套对象包装）对原始运行态定义 JSON 脱敏，
+     * 防止手工修改的 SEATUNNEL 节点（以及基线为 SEATUNNEL 但运行态被换型的节点）脚本/凭据写入同步记录。
+     */
+    public static String redactRuntimeDefinitionTasks(
+            ObjectMapper mapper, String rawDefinitionJson, Set<Long> protectedSeatunnelTaskCodes) {
+        if (!StringUtils.hasText(rawDefinitionJson)) {
+            return rawDefinitionJson;
+        }
+        ObjectMapper effectiveMapper = mapper != null ? mapper : new ObjectMapper();
+        JsonNode root;
+        try {
+            root = effectiveMapper.readTree(rawDefinitionJson);
+        } catch (Exception ex) {
+            return rawDefinitionJson;
+        }
+        if (!(root instanceof com.fasterxml.jackson.databind.node.ObjectNode)) {
+            return rawDefinitionJson;
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode rootObj =
+                (com.fasterxml.jackson.databind.node.ObjectNode) root;
+        boolean modified =
+                redactContainerTaskLists(
+                        effectiveMapper, rootObj, protectedSeatunnelTaskCodes, 0);
+        if (!modified) {
+            return rawDefinitionJson;
+        }
+        try {
+            return effectiveMapper.writeValueAsString(rootObj);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static boolean redactContainerTaskLists(
+            ObjectMapper mapper,
+            com.fasterxml.jackson.databind.node.ObjectNode container,
+            Set<Long> protectedTaskCodes,
+            int depth) {
+        if (container == null || depth > 4) {
+            return false;
+        }
+        boolean modified = false;
+        for (String taskKey : TASK_LIST_KEYS) {
+            if (!container.has(taskKey)) {
+                continue;
+            }
+            JsonNode rawNode = container.get(taskKey);
+            if (rawNode == null || rawNode.isNull()) {
+                continue;
+            }
+            boolean wasTextual = rawNode.isTextual();
+            JsonNode parsed = rawNode;
+            if (wasTextual) {
+                String text = rawNode.asText(null);
+                if (!StringUtils.hasText(text)) {
+                    continue;
+                }
+                try {
+                    parsed = mapper.readTree(text);
+                } catch (Exception ex) {
+                    continue;
+                }
+            }
+            boolean entryModified = false;
+            if (parsed instanceof com.fasterxml.jackson.databind.node.ArrayNode) {
+                entryModified =
+                        redactTaskArray(
+                                mapper,
+                                (com.fasterxml.jackson.databind.node.ArrayNode) parsed,
+                                protectedTaskCodes);
+            } else if (parsed instanceof com.fasterxml.jackson.databind.node.ObjectNode) {
+                entryModified =
+                        redactContainerTaskLists(
+                                mapper,
+                                (com.fasterxml.jackson.databind.node.ObjectNode) parsed,
+                                protectedTaskCodes,
+                                depth + 1);
+            }
+            if (entryModified) {
+                if (wasTextual) {
+                    try {
+                        container.put(taskKey, mapper.writeValueAsString(parsed));
+                    } catch (Exception ex) {
+                        container.set(taskKey, parsed);
+                    }
+                } else {
+                    container.set(taskKey, parsed);
+                }
+                modified = true;
+            }
+        }
+        for (String containerKey : WORKFLOW_CONTAINER_KEYS) {
+            if (!container.has(containerKey)) {
+                continue;
+            }
+            JsonNode nestedRaw = container.get(containerKey);
+            if (nestedRaw == null || nestedRaw.isNull()) {
+                continue;
+            }
+            boolean wasTextual = nestedRaw.isTextual();
+            JsonNode nested = nestedRaw;
+            if (wasTextual) {
+                String text = nestedRaw.asText(null);
+                if (!StringUtils.hasText(text)) {
+                    continue;
+                }
+                try {
+                    nested = mapper.readTree(text);
+                } catch (Exception ex) {
+                    continue;
+                }
+            }
+            if (nested instanceof com.fasterxml.jackson.databind.node.ObjectNode) {
+                boolean nestedModified =
+                        redactContainerTaskLists(
+                                mapper,
+                                (com.fasterxml.jackson.databind.node.ObjectNode) nested,
+                                protectedTaskCodes,
+                                depth + 1);
+                if (nestedModified) {
+                    if (wasTextual) {
+                        try {
+                            container.put(containerKey, mapper.writeValueAsString(nested));
+                        } catch (Exception ex) {
+                            container.set(containerKey, nested);
+                        }
+                    } else {
+                        container.set(containerKey, nested);
+                    }
+                    modified = true;
+                }
+            }
+        }
+        return modified;
+    }
+
+    private static boolean redactTaskArray(
+            ObjectMapper mapper,
+            com.fasterxml.jackson.databind.node.ArrayNode array,
+            Set<Long> protectedTaskCodes) {
+        boolean modified = false;
+        for (JsonNode item : array) {
+            if (!(item instanceof com.fasterxml.jackson.databind.node.ObjectNode)) {
+                continue;
+            }
+            com.fasterxml.jackson.databind.node.ObjectNode taskObj =
+                    (com.fasterxml.jackson.databind.node.ObjectNode) item;
+            String nodeType = readStaticText(taskObj, "taskType", "nodeType", "type");
+            Long taskCode = readStaticLong(taskObj, "code", "taskCode");
+            boolean isProtected =
+                    BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)
+                            || (taskCode != null
+                                    && protectedTaskCodes != null
+                                    && protectedTaskCodes.contains(taskCode));
+            if (!isProtected) {
+                continue;
+            }
+            if (taskObj.has("rawScript")
+                    && StringUtils.hasText(taskObj.get("rawScript").asText(null))) {
+                taskObj.put("rawScript", "<redacted>");
+                modified = true;
+            }
+            if (taskObj.has("sql") && StringUtils.hasText(taskObj.get("sql").asText(null))) {
+                taskObj.put("sql", "<redacted>");
+                modified = true;
+            }
+            if (taskObj.has("taskParams") && !taskObj.get("taskParams").isNull()) {
+                JsonNode rawParams = taskObj.get("taskParams");
+                boolean paramsWasTextual = rawParams.isTextual();
+                JsonNode parsedParams = rawParams;
+                if (paramsWasTextual) {
+                    try {
+                        parsedParams = mapper.readTree(rawParams.asText());
+                    } catch (Exception ex) {
+                        taskObj.put("taskParams", "<redacted>");
+                        modified = true;
+                        continue;
+                    }
+                }
+                if (parsedParams instanceof com.fasterxml.jackson.databind.node.ObjectNode) {
+                    com.fasterxml.jackson.databind.node.ObjectNode paramsObj =
+                            (com.fasterxml.jackson.databind.node.ObjectNode) parsedParams;
+                    boolean paramsChanged = false;
+                    if (paramsObj.has("rawScript")) {
+                        paramsObj.put("rawScript", "<redacted>");
+                        paramsChanged = true;
+                    }
+                    if (paramsObj.has("sql")
+                            && StringUtils.hasText(paramsObj.get("sql").asText(null))) {
+                        paramsObj.put("sql", "<redacted>");
+                        paramsChanged = true;
+                    }
+                    if (paramsObj.has("others")
+                            && StringUtils.hasText(paramsObj.get("others").asText(null))) {
+                        paramsObj.put("others", "<redacted>");
+                        paramsChanged = true;
+                    }
+                    if (paramsObj.has("localParams")) {
+                        paramsObj.putArray("localParams");
+                        paramsChanged = true;
+                    }
+                    if (paramsChanged) {
+                        if (paramsWasTextual) {
+                            try {
+                                taskObj.put("taskParams", mapper.writeValueAsString(paramsObj));
+                            } catch (Exception ex) {
+                                taskObj.set("taskParams", paramsObj);
+                            }
+                        } else {
+                            taskObj.set("taskParams", paramsObj);
+                        }
+                        modified = true;
+                    }
+                }
+            }
+        }
+        return modified;
+    }
+
+    private static String readStaticText(JsonNode node, String... fields) {
+        if (node == null || !node.isObject() || fields == null) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode val = node.get(field);
+            if (val != null && !val.isNull() && !val.isMissingNode()) {
+                String text = val.isTextual() ? val.asText() : val.asText(null);
+                if (StringUtils.hasText(text)) {
+                    return text.trim();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Long readStaticLong(JsonNode node, String... fields) {
+        if (node == null || !node.isObject() || fields == null) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode val = node.get(field);
+            if (val == null || val.isNull() || val.isMissingNode()) {
+                continue;
+            }
+            if (val.isNumber()) {
+                return val.asLong();
+            }
+            if (val.isTextual() && StringUtils.hasText(val.asText())) {
+                try {
+                    return Long.parseLong(val.asText().trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
     }
 
     private void enrichTaskGroupNamesAtTarget(
@@ -769,13 +1029,7 @@ public class DolphinRuntimeDefinitionService {
     private List<RuntimeTaskDefinition> parseTaskDefinitionsFromNode(JsonNode taskNode) {
         JsonNode normalized = normalizeNode(taskNode);
         if (normalized != null && normalized.isObject()) {
-            JsonNode inner =
-                    firstPresentNode(
-                            normalized,
-                            "taskDefinitionJson",
-                            "taskDefinitionList",
-                            "taskList",
-                            "tasks");
+            JsonNode inner = firstPresentNode(normalized, TASK_LIST_KEYS);
             if (inner != null && !inner.isMissingNode() && !inner.isNull()) {
                 normalized = normalizeNode(inner);
             }

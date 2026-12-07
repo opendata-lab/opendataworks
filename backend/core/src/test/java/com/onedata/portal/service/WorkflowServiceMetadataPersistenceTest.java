@@ -615,6 +615,123 @@ class WorkflowServiceMetadataPersistenceTest {
         verify(dataWorkflowMapper, never()).updateById(any());
     }
 
+    @Test
+    void normalizeAndPersistMetadataShouldCreatePendingPublishVersionWhenPublishedWorkflowTaskChanges() throws Exception {
+        DataWorkflow workflow = baseWorkflow("{}");
+        workflow.setCurrentVersionId(101L);
+        workflow.setLastPublishedVersionId(101L);
+        workflow.setPublishStatus("published");
+        workflow.setWorkflowCode(9001L);
+        workflow.setProjectCode(11L);
+
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskCode("sync_orders");
+        task.setTaskName("sync_orders");
+        task.setTaskType("batch");
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SEATUNNEL");
+        task.setSyncConfigJson("{\"source\":{\"tableId\":101,\"where\":\"status = 2\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
+        task.setDolphinTaskCode(1001L);
+        task.setDolphinTaskVersion(1);
+        task.setDolphinFlag("YES");
+        task.setPriority(5);
+        task.setRetryTimes(1);
+        task.setRetryInterval(1);
+        task.setTimeoutSeconds(60);
+
+        mockNormalizeContext(workflow, task);
+
+        String v1Snapshot = "{\"schemaVersion\":3,\"processDefinition\":{\"code\":9001,\"workflowCode\":9001,\"projectCode\":11,\"name\":\"wf_test\",\"publishStatus\":\"published\"},"
+                + "\"taskDefinitionList\":[{\"code\":1001,\"taskCode\":1001,\"name\":\"sync_orders\",\"taskName\":\"sync_orders\",\"taskType\":\"SEATUNNEL\",\"nodeType\":\"SEATUNNEL\","
+                + "\"environmentCode\":9001,\"taskParams\":{\"rawScript\":\"env {}\"},\"xPlatformTaskMeta\":{\"taskId\":10,\"dolphinTaskCode\":1001,"
+                + "\"syncConfig\":{\"source\":{\"tableId\":101,\"where\":\"status = 1\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}}}],"
+                + "\"processTaskRelationList\":[{\"preTaskCode\":0,\"postTaskCode\":1001}],\"schedule\":{}}";
+        WorkflowVersion v1 = new WorkflowVersion();
+        v1.setId(101L);
+        v1.setWorkflowId(1L);
+        v1.setVersionNo(1);
+        v1.setSnapshotSchemaVersion(3);
+        v1.setStructureSnapshot(v1Snapshot);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(v1);
+
+        WorkflowVersion v2 = new WorkflowVersion();
+        v2.setId(102L);
+        v2.setWorkflowId(1L);
+        v2.setVersionNo(2);
+        when(workflowVersionService.createVersion(
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(),
+                any(),
+                any(),
+                org.mockito.ArgumentMatchers.eq("tester"),
+                org.mockito.ArgumentMatchers.eq(3),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(v2);
+
+        DataWorkflow updated = service.normalizeAndPersistMetadata(1L, "tester");
+
+        assertEquals(102L, updated.getCurrentVersionId(), "修改单任务后应生成待发布新版本");
+        assertEquals(101L, updated.getLastPublishedVersionId(), "lastPublishedVersionId 应仍指向已发布版本");
+    }
+
+    @Test
+    void noOpSaveAfterFirstPublishShouldNotCreateEmptyDraftWhenOnlyPublishStatusChanged() throws Exception {
+        DataWorkflow workflow = baseWorkflow("{}");
+        workflow.setWorkflowCode(9001L);
+        workflow.setProjectCode(11L);
+        workflow.setStatus("offline");
+        workflow.setPublishStatus("published");
+        workflow.setCurrentVersionId(101L);
+        workflow.setLastPublishedVersionId(101L);
+
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskCode("sync_orders");
+        task.setTaskName("sync_orders");
+        task.setTaskType("batch");
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SEATUNNEL");
+        task.setSyncConfigJson("{\"source\":{\"tableId\":101},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
+        task.setDolphinTaskCode(1001L);
+        task.setDolphinTaskVersion(1);
+        task.setDolphinFlag("YES");
+        task.setTaskGroupName("tg_default");
+        task.setPriority(5);
+        task.setRetryTimes(1);
+        task.setRetryInterval(1);
+        task.setTimeoutSeconds(60);
+
+        mockNormalizeContext(workflow, task);
+        when(dataTaskMapper.selectById(10L)).thenReturn(task);
+
+        workflow.setPublishStatus("never");
+        WorkflowTaskBinding binding = new WorkflowTaskBinding();
+        binding.setTaskId(10L);
+        binding.setEntry(true);
+        binding.setExit(true);
+        String v1Snapshot = workflowDefinitionAssembler.resolveDefinitionJson(
+                workflow, null, Collections.singletonList(binding),
+                WorkflowTopologyResult.builder()
+                        .entryTaskIds(Collections.singleton(10L))
+                        .exitTaskIds(Collections.singleton(10L))
+                        .build());
+
+        workflow.setPublishStatus("published");
+        WorkflowVersion v1 = new WorkflowVersion();
+        v1.setId(101L);
+        v1.setWorkflowId(1L);
+        v1.setVersionNo(1);
+        v1.setSnapshotSchemaVersion(3);
+        v1.setStructureSnapshot(v1Snapshot);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(v1);
+
+        DataWorkflow synced = service.syncCurrentVersion(1L, "tester", "publish_auto_save");
+
+        assertEquals(101L, synced.getCurrentVersionId(), "仅 publishStatus 变化时的空操作保存不得生成新草稿版本");
+        verify(workflowVersionService, never()).createVersion(any(), any(), any(), any(), any(), any(), any());
+    }
+
     private JsonNode firstTaskNode(String definitionJson) throws Exception {
         JsonNode root = objectMapper.readTree(definitionJson);
         JsonNode taskList = root.path("taskDefinitionList");

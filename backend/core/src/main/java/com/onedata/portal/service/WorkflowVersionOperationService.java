@@ -321,7 +321,6 @@ public class WorkflowVersionOperationService {
                 null,
                 Wrappers.<DataWorkflow>lambdaUpdate()
                         .eq(DataWorkflow::getId, workflowId)
-                        .set(DataWorkflow::getPublishStatus, readText(workflowNode, "publishStatus", null))
                         .set(DataWorkflow::getDolphinScheduleId, readLong(scheduleNode, "dolphinScheduleId", null))
                         .set(DataWorkflow::getScheduleState, readText(scheduleNode, "scheduleState", null))
                         .set(DataWorkflow::getScheduleCron, readText(scheduleNode, "scheduleCron", null))

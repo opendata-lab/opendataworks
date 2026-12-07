@@ -1445,4 +1445,61 @@ class WorkflowVersionOperationServiceTest {
         root.put("schedule", Collections.emptyMap());
         return objectMapper.writeValueAsString(root);
     }
+
+    @Test
+    void rollbackShouldNotRestorePublishStatusToNever() throws Exception {
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(5L);
+        workflow.setWorkflowName("wf_pub");
+        workflow.setPublishStatus("published");
+        workflow.setStatus("online");
+        workflow.setCurrentVersionId(202L);
+        workflow.setLastPublishedVersionId(201L);
+
+        WorkflowVersion targetVersion = new WorkflowVersion();
+        targetVersion.setId(201L);
+        targetVersion.setWorkflowId(5L);
+        targetVersion.setVersionNo(1);
+        targetVersion.setSnapshotSchemaVersion(3);
+        targetVersion.setStructureSnapshot(
+                "{\"schemaVersion\":3,\"processDefinition\":{\"code\":9001,\"workflowCode\":9001,\"projectCode\":11,\"name\":\"wf_pub\",\"publishStatus\":\"never\"},"
+                        + "\"taskDefinitionList\":[{\"code\":1001,\"taskCode\":1001,\"name\":\"t1\",\"taskName\":\"t1\",\"taskType\":\"SQL\",\"nodeType\":\"SQL\","
+                        + "\"taskParams\":{\"sql\":\"SELECT 1\",\"datasourceName\":\"ds\",\"datasourceType\":\"DORIS\"},"
+                        + "\"inputTableIds\":[1],\"outputTableIds\":[2],"
+                        + "\"xPlatformTaskMeta\":{\"taskId\":10,\"platformTaskCode\":\"t1\",\"dolphinTaskCode\":1001,\"dolphinTaskVersion\":1,\"engine\":\"dolphin\",\"platformTaskType\":\"batch\"}}],"
+                        + "\"processTaskRelationList\":[{\"preTaskCode\":0,\"postTaskCode\":1001}],\"schedule\":{}}");
+
+        DataTask existingTask = new DataTask();
+        existingTask.setId(10L);
+        existingTask.setTaskCode("t1");
+        existingTask.setTaskName("t1");
+        existingTask.setTaskType("batch");
+        existingTask.setEngine("dolphin");
+        existingTask.setDolphinNodeType("SQL");
+        existingTask.setOwner("tester");
+
+        when(dataWorkflowMapper.selectById(5L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(targetVersion);
+        when(dataTaskMapper.selectBatchIds(Collections.singletonList(10L)))
+                .thenReturn(Collections.singletonList(existingTask));
+        DataWorkflow updatedWorkflow = new DataWorkflow();
+        updatedWorkflow.setId(5L);
+        updatedWorkflow.setCurrentVersionId(203L);
+        when(workflowService.updateWorkflow(eq(5L), any())).thenReturn(updatedWorkflow);
+        WorkflowVersion v3 = new WorkflowVersion();
+        v3.setId(203L);
+        v3.setVersionNo(3);
+        when(workflowVersionMapper.selectById(203L)).thenReturn(v3);
+
+        WorkflowVersionRollbackRequest req = new WorkflowVersionRollbackRequest();
+        req.setOperator("tester");
+        service.rollback(5L, 201L, req);
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<DataWorkflow>> updateCaptor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(dataWorkflowMapper).update(org.mockito.ArgumentMatchers.isNull(), updateCaptor.capture());
+        String sqlSet = updateCaptor.getValue().getSqlSet();
+        assertFalse(sqlSet != null && sqlSet.contains("publish_status"),
+                "回滚不得覆盖 publish_status，当前 sqlSet=" + sqlSet);
+    }
 }

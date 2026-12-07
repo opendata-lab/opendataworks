@@ -362,26 +362,36 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
-    void publishOnlineShouldStillHonorExplicitVersionId() {
+    void publishOnlineAndOfflineShouldRejectVersionIdDifferentFromLastPublishedVersion() {
         DataWorkflow workflow = workflow(1L, 90001L, 101L);
         workflow.setLastPublishedVersionId(88L);
         workflow.setStatus("offline");
-        WorkflowVersion explicitVersion = version(77L, 2);
-
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(workflowVersionMapper.selectById(77L)).thenReturn(explicitVersion);
 
-        WorkflowPublishRequest request = new WorkflowPublishRequest();
-        request.setOperation("online");
-        request.setVersionId(77L);
-        request.setRequireApproval(false);
-        request.setOperator("tester");
+        for (String op : Arrays.asList("online", "offline")) {
+            WorkflowPublishRequest mismatch = new WorkflowPublishRequest();
+            mismatch.setOperation(op);
+            mismatch.setVersionId(101L);
+            mismatch.setOperator("tester");
 
-        WorkflowPublishRecord record = service.publish(1L, request);
+            IllegalArgumentException ex =
+                    assertThrows(IllegalArgumentException.class, () -> service.publish(1L, mismatch));
+            assertEquals("上线/下线只能操作当前已发布版本；要发布新版本或历史版本请先执行部署", ex.getMessage());
+        }
+        assertEquals(88L, workflow.getLastPublishedVersionId());
+        verify(publishRecordMapper, never()).insert(any());
 
+        // 传入与 lastPublishedVersionId 一致的 versionId 时允许上线
+        WorkflowVersion publishedVersion = version(88L, 3);
+        when(workflowVersionMapper.selectById(88L)).thenReturn(publishedVersion);
+        WorkflowPublishRequest matching = new WorkflowPublishRequest();
+        matching.setOperation("online");
+        matching.setVersionId(88L);
+        matching.setOperator("tester");
+        WorkflowPublishRecord record = service.publish(1L, matching);
         assertEquals("success", record.getStatus());
-        assertEquals(77L, record.getVersionId());
-        verify(workflowVersionMapper, times(1)).selectById(77L);
+        assertEquals(88L, record.getVersionId());
+        assertEquals(88L, workflow.getLastPublishedVersionId());
     }
 
     @Test
@@ -1678,12 +1688,14 @@ class WorkflowPublishServiceTest {
         WorkflowPublishRecord pending = new WorkflowPublishRecord();
         pending.setId(99L);
         pending.setWorkflowId(1L);
-        pending.setVersionId(101L); // historical version, while currentVersionId is already 102L
+        pending.setVersionId(101L);
         pending.setOperation("deploy");
         pending.setStatus("pending_approval");
         when(publishRecordMapper.selectById(99L)).thenReturn(pending);
 
-        DataWorkflow workflow = workflow(1L, 90010L, 102L);
+        // 当前版本与审批版本一致（101L），但 101L 已有历史发布基线，再次部署载荷变化时新建 v2 保留历史快照
+        DataWorkflow workflow = workflow(1L, 90010L, 101L);
+        workflow.setLastPublishedVersionId(101L);
         String historicalSnapshot = seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
         WorkflowVersion historicalVersion = version(101L, 1);
         historicalVersion.setStructureSnapshot(historicalSnapshot);
@@ -1720,6 +1732,131 @@ class WorkflowPublishServiceTest {
         verify(workflowVersionService, never()).replaceSnapshot(eq(101L), any());
         assertEquals(historicalSnapshot, historicalVersion.getStructureSnapshot(), "历史版本快照不得被覆写");
         assertTrue(v3.getStructureSnapshot().contains("\"environmentCode\":9009"));
+    }
+
+    @Test
+    void approveShouldRejectWhenCurrentVersionChangedSinceApprovalRequest() {
+        WorkflowPublishRecord pending = new WorkflowPublishRecord();
+        pending.setId(99L);
+        pending.setWorkflowId(1L);
+        pending.setVersionId(101L);
+        pending.setOperation("deploy");
+        pending.setStatus("pending_approval");
+        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
+
+        DataWorkflow workflow = workflow(1L, 90010L, 102L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(version(101L, 1));
+
+        WorkflowApprovalRequest approval = new WorkflowApprovalRequest();
+        approval.setApproved(true);
+        approval.setApprover("reviewer");
+
+        assertThrows(IllegalStateException.class, () -> service.approve(1L, 99L, approval));
+        verify(workflowDeployService, never()).deploy(any());
+    }
+
+    @Test
+    void firstPublishShouldPersistPostDeployCodesIntoPublishedSnapshot() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
+                realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+                publishRecordMapper,
+                workflowVersionMapper,
+                dataWorkflowMapper,
+                dataTaskMapper,
+                workflowTaskRelationMapper,
+                tableTaskRelationMapper,
+                runtimeDefinitionService,
+                runtimeDiffService,
+                workflowDeployService,
+                dolphinSchedulerService,
+                workflowService,
+                realAssembler,
+                workflowVersionService,
+                lineageConsistencyChecker,
+                runtimeBindingLock,
+                realMapper);
+
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        workflow.setProjectCode(null);
+        workflow.setPublishStatus("never");
+        WorkflowVersion v1 = version(101L, 1);
+        v1.setStructureSnapshot("{\"schemaVersion\":3,\"processDefinition\":{\"code\":null,\"workflowCode\":null,\"projectCode\":null,\"name\":\"wf_test\",\"publishStatus\":\"never\"},"
+                + "\"taskDefinitionList\":[{\"code\":10001,\"taskCode\":10001,\"name\":\"sync_orders\",\"taskName\":\"sync_orders\",\"taskType\":\"SEATUNNEL\",\"nodeType\":\"SEATUNNEL\","
+                + "\"taskParams\":{},\"inputTableIds\":[101],\"outputTableIds\":[202],"
+                + "\"xPlatformTaskMeta\":{\"taskId\":10,\"dolphinTaskCode\":10001,\"syncConfig\":{\"source\":{\"tableId\":101},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}}}],"
+                + "\"processTaskRelationList\":[{\"preTaskCode\":0,\"postTaskCode\":10001}],\"schedule\":{},"
+                + "\"xPlatformWorkflowMeta\":{\"workflowId\":1,\"workflowCode\":null,\"projectCode\":null,\"workflowName\":\"wf_test\",\"publishStatus\":\"never\"}}");
+
+        mockSeatunnelPreviewInputs(workflow, 10001L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(v1);
+        when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
+        when(workflowDeployService.deploy(eq(workflow))).thenReturn(
+                WorkflowDeployService.DeploymentResult.builder()
+                        .workflowCode(90010L)
+                        .projectCode(11L)
+                        .taskCount(1)
+                        .existingWorkflow(false)
+                        .batchSyncPayloadsByTaskCode(Collections.singletonMap(
+                                10001L, deployedBatchSyncPayload(10001L, 9001L, "env { parallelism = 1 }")))
+                        .build());
+        when(workflowVersionService.replaceSnapshot(eq(101L), any())).thenAnswer(inv -> {
+            v1.setStructureSnapshot(inv.getArgument(1));
+            return v1;
+        });
+
+        WorkflowPublishRequest req = new WorkflowPublishRequest();
+        req.setOperation("deploy");
+        req.setOperator("tester");
+        req.setConfirmDiff(true);
+        realSnapshotPublishService.publish(1L, req);
+
+        com.fasterxml.jackson.databind.JsonNode snap = realMapper.readTree(v1.getStructureSnapshot());
+        assertEquals(90010L, snap.path("processDefinition").path("workflowCode").asLong());
+        assertEquals(90010L, snap.path("processDefinition").path("code").asLong());
+        assertEquals(11L, snap.path("processDefinition").path("projectCode").asLong());
+        assertEquals(90010L, snap.path("xPlatformWorkflowMeta").path("workflowCode").asLong());
+        assertEquals(11L, snap.path("xPlatformWorkflowMeta").path("projectCode").asLong());
+    }
+
+    @Test
+    void previewPublishShouldNotLeakRawScriptWhenSeatunnelChangedToShellInDolphin() throws Exception {
+        WorkflowPublishService previewService = buildPreviewServiceWithRealDiff();
+
+        DataWorkflow workflow = workflow(1L, 90010L, 101L);
+        workflow.setLastPublishedVersionId(101L);
+        workflow.setPublishStatus("published");
+        mockSeatunnelPreviewInputs(workflow, 10001L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowDeployService.previewBatchSyncPayloads(eq(workflow), any()))
+                .thenReturn(Collections.singletonMap(
+                        10001L, deployedBatchSyncPayload(10001L, 9001L, "env { parallelism = 1 }")));
+
+        String leakedShellScript = "env { password = \"PreviewShellSecret77\" }";
+        RuntimeWorkflowDefinition runtimeDef = new RuntimeWorkflowDefinition();
+        runtimeDef.setProjectCode(11L);
+        runtimeDef.setWorkflowCode(90010L);
+        runtimeDef.setWorkflowName("wf_test");
+        RuntimeTaskDefinition shellTask = new RuntimeTaskDefinition();
+        shellTask.setTaskCode(10001L);
+        shellTask.setTaskName("sync_orders");
+        shellTask.setNodeType("SHELL");
+        shellTask.setSql(leakedShellScript);
+        shellTask.setTaskParams(Collections.singletonMap("rawScript", leakedShellScript));
+        runtimeDef.setTasks(Collections.singletonList(shellTask));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 10001L)));
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 90010L)).thenReturn(runtimeDef);
+
+        WorkflowPublishPreviewResponse preview = previewService.previewPublish(1L);
+
+        String serialized = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(preview);
+        assertFalse(serialized.contains("PreviewShellSecret77"), "发布预检差异不得泄露被换型节点的脚本明文: " + serialized);
+        assertTrue(serialized.contains("task.nodeType"), "发布预检差异应显示节点类型变更");
+        assertTrue(serialized.contains("sha256:"), "发布预检差异应仅显示脚本摘要哈希");
     }
 
     private String seatunnelDraftSnapshot(Long taskCode, String canonicalSyncJson) {
