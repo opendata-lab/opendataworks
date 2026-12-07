@@ -306,11 +306,11 @@
           <el-form-item label="过滤条件">
             <el-input
               v-model="batchSync.source.where"
-              placeholder="可选，单个 SQL 布尔表达式，例如 status = 1"
+              placeholder="可选，例如 status = 1"
               clearable
               data-test="batch-sync-source-where"
             />
-            <div class="hint-text">支持调度参数如 <code>${biz_date}</code>，禁止分号、注释、子查询及 <code>ODW_</code> 保留参数</div>
+            <div class="hint-text">支持 <code>${biz_date}</code>；条件按源库语法原样执行；禁止 <code>ODW_</code> 保留参数；Doris 源用单引号</div>
           </el-form-item>
 
           <div class="batch-sync-section-title">目标端配置</div>

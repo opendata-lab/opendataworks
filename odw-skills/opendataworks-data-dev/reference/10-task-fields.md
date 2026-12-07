@@ -32,7 +32,7 @@
 source:
   datasource: mysql_order          # 门户数据源名称（须支持 batchSync 且已配置 syncUsername）
   table: shop.orders               # 已采集的两段表名：MySQL/Doris 为 库.表，PG 为 schema.表
-  where: "status = 1 AND biz_date = '${biz_date}'"   # 可选，单个布尔表达式
+  where: "status = 1 AND biz_date = '${biz_date}'"   # 可选，按源库语法原样透传
 target:
   datasource: doris_dw
   table: ods.ods_orders            # 已采集的两段表名，须先建好物理表
@@ -55,10 +55,10 @@ settings:                          # 可省略
   - `upsert`：必填非空且无重复的 `target.primaryKeys`，所有主键列必须包含在目标映射列中；不可填写 `partitionColumn`。
   - `overwrite`：必填 `target.partitionColumn`，不可填写 `primaryKeys`。切片列必须存在于源表与目标表的**同名列映射**中，且两端字段类型必须同属 `DATE` 类型族（`DATE`/`DATEV1`/`DATEV2`）或同属字符类型族（`CHAR`/`VARCHAR`/`STRING`/`TEXT`/`CHARACTER`/`CHARACTER VARYING`/`BPCHAR` 等），**不支持** `DATETIME`/`TIMESTAMP` 或跨类型族。
   - `append`：不可填写 `partitionColumn` 与 `primaryKeys`。
-- **`source.where` 过滤条件**：须为完整的单个布尔表达式，拒绝子查询、`UNION`/CTE、分号、多语句、SQL 注释及保留参数 `${ODW_*}`；参数引用仅允许 `${biz_date}`，禁止直接使用 Dolphin `$[...]` 时间表达式；Doris 源禁止双引号（字符串字面量用单引号）。
+- **`source.where` 过滤条件**：按源库语法原样透传执行，不做 SQL 语法校验；保存时拒绝 `${ODW_*}` 保留参数引用及 Doris 源双引号（字符串字面量用单引号）；渲染/发布时参数引用仅允许 `${biz_date}`，拒绝其他 `${...}` 与 Dolphin `$[...]` 时间表达式。
 - **`biz_date` 与保留参数约束**：
-  - 使用 `overwrite` 模式，或在 `source.where` 等任意位置引用 `${biz_date}` 时，所属工作流必须在 `globalParams` 中定义 `biz_date`（Dolphin 3.2.2 Property 数组格式，如 `[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`），否则发布预检拒绝。
-  - 工作流全局参数与任务本地参数（`localParams`）均禁止使用以 `ODW_`（不区分大小写）开头的参数名。
+  - 使用 `overwrite` 模式，或在 `source.where` 等任意位置引用 `${biz_date}` 时，所属工作流必须在 `globalParams` 中定义 `biz_date`，否则发布预检拒绝。MCP `odw_create_workflow` / `odw_update_workflow` 中 `workflow.globalParams` 为序列化后的 **JSON 字符串**（Dolphin 3.2.2 Property 数组格式），例如 `"globalParams": "[{\"prop\":\"biz_date\",\"direct\":\"IN\",\"type\":\"VARCHAR\",\"value\":\"$[yyyy-MM-dd-1]\"}]"`。
+  - 工作流全局参数名（保存与发布预检）与任务本地参数名 `localParams`（发布预检）均禁止使用以 `ODW_`（不区分大小写）开头的参数名。
 
 ## 血缘字段（与 task 平级）
 

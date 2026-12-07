@@ -115,22 +115,48 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
     assert parsed_yaml['settings']['parallelism'] >= 1
     assert parsed_yaml['settings']['batchSize'] >= 1
 
-    # Parse JSON SEATUNNEL recipes from 30-tool-recipes.md
+    # Parse JSON SEATUNNEL task & workflow recipes from 30-tool-recipes.md
     json_blocks = re.findall(r'```json\n(.*?)```', recipes_md, flags=re.DOTALL)
-    assert len(json_blocks) >= 2, 'expected at least 2 JSON batch-sync examples in 30-tool-recipes.md'
+    assert len(json_blocks) >= 3, 'expected at least 2 task JSON examples and 1 workflow JSON example in 30-tool-recipes.md'
     parsed_examples = []
     for raw in json_blocks:
         cleaned = '\n'.join(line for line in raw.splitlines() if not line.lstrip().startswith('//'))
         parsed_examples.append(json.loads(cleaned))
-    for example in parsed_examples:
+
+    task_examples = [ex for ex in parsed_examples if 'task' in ex]
+    assert len(task_examples) >= 2, 'expected at least 2 JSON batch-sync task examples in 30-tool-recipes.md'
+    for example in task_examples:
         task = example['task']
         assert task['dolphinNodeType'] == 'SEATUNNEL'
         assert 'syncConfig' in task
         assert 'inputTableIds' not in example
         assert 'outputTableIds' not in example
         assert 'tableId' not in json.dumps(task['syncConfig'])
-    modes = {ex['task']['syncConfig']['target']['writeMode'] for ex in parsed_examples}
+    modes = {ex['task']['syncConfig']['target']['writeMode'] for ex in task_examples}
     assert {'append', 'overwrite'}.issubset(modes)
+
+    # Verify workflow.globalParams recipe example matches tools.json schema type ("string")
+    tools = {
+        t['name']: t
+        for t in json.loads((ROOT / 'backend/mcp-server/src/main/resources/mcp/tools.json').read_text())
+    }
+    for wf_tool in ('odw_create_workflow', 'odw_update_workflow'):
+        gp_schema = tools[wf_tool]['inputSchema']['properties']['workflow']['properties']['globalParams']
+        assert gp_schema['type'] == 'string', (wf_tool, gp_schema)
+
+    workflow_examples = [ex for ex in parsed_examples if 'workflow' in ex and 'globalParams' in ex['workflow']]
+    assert workflow_examples, 'expected a workflow JSON example with globalParams in 30-tool-recipes.md'
+    for wf_ex in workflow_examples:
+        global_params = wf_ex['workflow']['globalParams']
+        assert isinstance(global_params, str), (
+            'workflow.globalParams in 30-tool-recipes.md must be a JSON string matching tools.json schema'
+        )
+        parsed_gp = json.loads(global_params)
+        assert isinstance(parsed_gp, list) and parsed_gp
+        assert any(
+            item.get('prop') == 'biz_date' and item.get('direct') == 'IN' and item.get('type') == 'VARCHAR'
+            for item in parsed_gp
+        ), parsed_gp
 
 
 def test_business_knowledge_ontology_replaces_datax_with_sync_config():

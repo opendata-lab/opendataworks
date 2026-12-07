@@ -345,13 +345,18 @@ class McpContractTest {
                                         "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append"),
                                         "columns", List.of(Map.of("source", "id"))))))));
 
-        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+        IllegalArgumentException syncConfigJsonEx = assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
                 mapper.valueToTree(Map.of(
                         "task", Map.of(
                                 "taskName", "raw_json_rejected",
                                 "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                                        "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append")),
                                 "syncConfigJson", "{}")))));
+        assertTrue(syncConfigJsonEx.getMessage().contains("syncConfigJson"),
+                () -> "Expected rejection about syncConfigJson, got: " + syncConfigJsonEx.getMessage());
     }
 
     @Test

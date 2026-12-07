@@ -150,9 +150,23 @@ odw_update_task { taskId, task: { taskDesc: "..." } }
 odw_create_workflow { workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
 odw_update_workflow { workflowId, workflow: {...} }
 ```
-含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `globalParams` 中按 Dolphin 3.2.2 Property 数组格式定义 `biz_date`，例如：
-`[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`。
-全局参数名与任务本地参数名均禁止以 `ODW_` 开头。
+含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `workflow.globalParams` 中定义 `biz_date`。注意：MCP schema 中 `workflow.globalParams` 的类型是 **JSON 字符串**（序列化后的 Dolphin 3.2.2 Property 数组字符串，而非 JSON 数组）：
+
+```json
+// odw_create_workflow（带 biz_date 全局参数的批同步工作流示例）
+{
+  "workflow": {
+    "workflowName": "wf_orders_batch_sync",
+    "tasks": [
+      { "taskId": 101 }
+    ],
+    "definitionJson": "{\"nodes\":[],\"edges\":[]}",
+    "globalParams": "[{\"prop\":\"biz_date\",\"direct\":\"IN\",\"type\":\"VARCHAR\",\"value\":\"$[yyyy-MM-dd-1]\"}]"
+  }
+}
+```
+
+工作流全局参数名（保存及发布预检）与任务本地参数名（发布预检）均禁止以 `ODW_` 开头。
 绑定后向用户复述 DAG，确认后进入发布。
 
 ## 5. 发布与上线（强制顺序）

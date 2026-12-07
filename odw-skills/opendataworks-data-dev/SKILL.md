@@ -66,7 +66,7 @@ tools: [Bash, Read]
    - **SeaTunnel 批同步任务（`dolphinNodeType: SEATUNNEL`）**：
      - 通过 `task.syncConfig` 描述同步定义（门户代码视图支持 YAML / JSON 同一模型，MCP 传 JSON 对象），统一使用门户数据源名称与已采集两段表名（MySQL/Doris 为 `库.表`，PG 为 `schema.表`），不使用内部表 ID；仅支持 `MySQL / PostgreSQL → Doris` 与 `Doris → MySQL / PostgreSQL`，两端数据源须支持 `batchSync` 且已配置 `syncUsername`。
      - 写入模式按现行实现约束：**Doris 目标当前仅开放 `append`，且目标表采集模型必须为 `UNIQUE`**（拒绝 `upsert`；Doris `overwrite` 暂未开放）；**MySQL / PostgreSQL 目标**支持 `append`、`upsert`（必填 `target.primaryKeys`）、`overwrite`（必填 `target.partitionColumn`）。
-     - `overwrite` 切片列必须在源/目标同名列映射中，且两端同为 `DATE` 族或同为字符族（不支持 `DATETIME`/`TIMESTAMP` 或跨类型族）；使用 `overwrite` 或在 `source.where` 等处引用 `${biz_date}` 时，工作流 `globalParams` 必须定义 `biz_date`（Dolphin Property 数组格式）。全局参数与任务本地参数禁止以 `ODW_` 开头。
+     - `overwrite` 切片列必须在源/目标同名列映射中，且两端同为 `DATE` 族或同为字符族（不支持 `DATETIME`/`TIMESTAMP` 或跨类型族）；使用 `overwrite` 或在 `source.where` 等处引用 `${biz_date}` 时，工作流 `globalParams` 必须定义 `biz_date`（MCP 传序列化后的 Dolphin Property 数组 JSON 字符串）。全局参数（保存/预检）与任务本地参数（预检）禁止以 `ODW_` 开头。
      - 血缘由 `syncConfig` 自动推导（源表 `read`、目标表 `write`）并刷新工作流 DAG 边；创建/更新时可省略 `inputTableIds` / `outputTableIds`，显式传入与定义冲突的表 ID 会被拒绝。
    - 一律以 draft 创建（`status: draft`）；字段契约见 `reference/10-task-fields.md`，命名遵循 `assets/dev-policies.json`。
 
