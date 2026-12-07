@@ -140,6 +140,41 @@ describe('batchSyncDefinition', () => {
     const badColumns = parseBatchSyncDefinition('columns:\n  - { source: id }\n')
     expect(badColumns.ok).toBe(false)
     expect(badColumns.error.line).toBe(2)
+
+    // 拒绝 !!set / !!omap / 自定义 YAML 标签并报告行列位置
+    const yamlSet = parseBatchSyncDefinition('source:\n  datasource: a\nsettings: !!set {batchSize: null}\n')
+    expect(yamlSet.ok).toBe(false)
+    expect(yamlSet.error.line).toBe(3)
+    expect(yamlSet.error.col).toBeGreaterThanOrEqual(1)
+    expect(yamlSet.error.message).toContain('标签')
+
+    const yamlOmap = parseBatchSyncDefinition('source:\n  datasource: a\nsettings: !!omap\n  - parallelism: 1\n')
+    expect(yamlOmap.ok).toBe(false)
+    expect(yamlOmap.error.line).toBe(3)
+
+    const yamlCustomTag = parseBatchSyncDefinition('source:\n  datasource: !custom foo\n')
+    expect(yamlCustomTag.ok).toBe(false)
+    expect(yamlCustomTag.error.line).toBe(2)
+  })
+
+  it('preserves omitted writeMode and incompatible fields across toBatchSyncFormState and buildBatchSyncConfigFromForm', () => {
+    const missingModeWithPk = {
+      source: { datasource: 'doris_dw', table: 'ads.sales_daily' },
+      target: {
+        datasource: 'pg_crm',
+        table: 'analytics.sales_daily',
+        primaryKeys: ['id']
+      }
+    }
+    const formState = toBatchSyncFormState(missingModeWithPk)
+    expect(formState.target.writeMode).toBe('')
+    expect(formState.target.primaryKeys).toEqual(['id'])
+
+    const rebuilt = buildBatchSyncConfigFromForm(formState)
+    expect(rebuilt.target.writeMode).toBeUndefined()
+    expect(rebuilt.target.primaryKeys).toEqual(['id'])
+    expect(validateBatchSyncConfigForSubmit(rebuilt, { sourceType: 'DORIS', targetType: 'POSTGRESQL' }))
+      .toContain('写入模式')
   })
 
   it('filters datasources by batchSync capability and syncUsername and checks allowed directions', () => {

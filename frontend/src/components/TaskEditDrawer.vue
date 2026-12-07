@@ -288,9 +288,14 @@
                 :key="option.value"
                 :label="option.label"
                 :value="option.value"
+                :disabled="option.disabled"
               />
             </el-select>
-            <div v-if="sourceMetaLoading" class="hint-text">正在加载源表字段元数据...</div>
+            <div v-if="sourceMetaLoading" class="hint-text" data-test="batch-sync-source-loading">正在加载源表字段元数据...</div>
+            <div v-else-if="sourceMetaError" class="error-text" data-test="batch-sync-source-meta-error">
+              {{ sourceMetaError }}
+              <el-button link type="primary" size="small" @click="hydrateBatchSyncSideByName('source')">重试</el-button>
+            </div>
             <div v-else-if="sourceTableInfo" class="hint-text" data-test="batch-sync-source-meta">
               已加载 {{ sourceFields.length }} 列
               <span v-if="sourceTableInfo.tableModel"> · 表模型：{{ sourceTableInfo.tableModel }}</span>
@@ -355,9 +360,14 @@
                 :key="option.value"
                 :label="option.label"
                 :value="option.value"
+                :disabled="option.disabled"
               />
             </el-select>
-            <div v-if="targetMetaLoading" class="hint-text">正在加载目标表详情与字段...</div>
+            <div v-if="targetMetaLoading" class="hint-text" data-test="batch-sync-target-loading">正在加载目标表详情与字段...</div>
+            <div v-else-if="targetMetaError" class="error-text" data-test="batch-sync-target-meta-error">
+              {{ targetMetaError }}
+              <el-button link type="primary" size="small" @click="hydrateBatchSyncSideByName('target')">重试</el-button>
+            </div>
             <div v-else-if="targetTableInfo" class="hint-text" data-test="batch-sync-target-meta">
               已加载 {{ targetFields.length }} 列
               <span v-if="targetTableInfo.tableModel"> · 表模型：{{ targetTableInfo.tableModel }}</span>
@@ -390,10 +400,10 @@
           </el-form-item>
 
           <el-form-item
-            v-if="batchSync.target.writeMode === 'overwrite'"
+            v-if="batchSync.target.writeMode === 'overwrite' || Boolean(batchSync.target.partitionColumn)"
             label="切片列"
             prop="batchSync.target.partitionColumn"
-            required
+            :required="batchSync.target.writeMode === 'overwrite'"
           >
             <el-select
               v-model="batchSync.target.partitionColumn"
@@ -412,14 +422,17 @@
                 :value="col"
               />
             </el-select>
-            <div class="hint-text">须同时存在于源表和目标表的同名列映射中；运行时使用工作流全局参数 <code>${biz_date}</code></div>
+            <div v-if="batchSync.target.writeMode !== 'overwrite' && batchSync.target.partitionColumn" class="error-text">
+              partitionColumn 仅用于 overwrite 写入模式
+            </div>
+            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中；运行时使用工作流全局参数 <code>${biz_date}</code></div>
           </el-form-item>
 
           <el-form-item
-            v-if="batchSync.target.writeMode === 'upsert'"
+            v-if="batchSync.target.writeMode === 'upsert' || batchSync.target.primaryKeys.length > 0"
             label="主键列"
             prop="batchSync.target.primaryKeys"
-            required
+            :required="batchSync.target.writeMode === 'upsert'"
           >
             <el-select
               v-model="batchSync.target.primaryKeys"
@@ -438,7 +451,10 @@
                 :value="col"
               />
             </el-select>
-            <div class="hint-text">主键列必须包含在目标表的映射列中</div>
+            <div v-if="batchSync.target.writeMode !== 'upsert' && batchSync.target.primaryKeys.length > 0" class="error-text">
+              primaryKeys 仅用于 upsert 写入模式
+            </div>
+            <div v-else class="hint-text">主键列必须包含在目标表的映射列中</div>
           </el-form-item>
 
           <div class="batch-sync-section-title">列映射</div>
@@ -537,28 +553,30 @@
           <div class="batch-sync-section-title">同步设置</div>
 
           <el-form-item label="运行参数">
-            <div class="batch-sync-settings-grid">
-              <div class="batch-sync-setting-field">
-                <span class="setting-label">并行度</span>
-                <el-input-number
-                  v-model="batchSync.settings.parallelism"
-                  :min="1"
-                  :step="1"
-                  :precision="0"
-                  controls-position="right"
-                  data-test="batch-sync-parallelism"
-                />
-              </div>
-              <div class="batch-sync-setting-field">
-                <span class="setting-label">批大小</span>
-                <el-input-number
-                  v-model="batchSync.settings.batchSize"
-                  :min="1"
-                  :step="100"
-                  :precision="0"
-                  controls-position="right"
-                  data-test="batch-sync-batch-size"
-                />
+            <div class="batch-sync-settings-wrap">
+              <div class="batch-sync-settings-grid">
+                <div class="batch-sync-setting-field">
+                  <span class="setting-label">并行度</span>
+                  <el-input-number
+                    v-model="batchSync.settings.parallelism"
+                    :min="1"
+                    :step="1"
+                    :precision="0"
+                    controls-position="right"
+                    data-test="batch-sync-parallelism"
+                  />
+                </div>
+                <div class="batch-sync-setting-field">
+                  <span class="setting-label">批大小</span>
+                  <el-input-number
+                    v-model="batchSync.settings.batchSize"
+                    :min="1"
+                    :step="100"
+                    :precision="0"
+                    controls-position="right"
+                    data-test="batch-sync-batch-size"
+                  />
+                </div>
               </div>
             </div>
           </el-form-item>
@@ -809,6 +827,7 @@ const sourceTableLoading = ref(false)
 const sourceTableInfo = ref(null)
 const sourceFields = ref([])
 const sourceMetaLoading = ref(false)
+const sourceMetaError = ref('')
 let sourceTableSearchSeq = 0
 let sourceTableMetaSeq = 0
 let sourceTableSearchTimer = null
@@ -818,6 +837,7 @@ const targetTableLoading = ref(false)
 const targetTableInfo = ref(null)
 const targetFields = ref([])
 const targetMetaLoading = ref(false)
+const targetMetaError = ref('')
 let targetTableSearchSeq = 0
 let targetTableMetaSeq = 0
 let targetTableSearchTimer = null
@@ -905,6 +925,10 @@ const mappedTargetColumnOptions = computed(() => {
   return [...names]
 })
 
+const isCollectedTableRecord = (record) => (
+  record?.isSynced === 1 || record?.isSynced === true
+)
+
 const buildBatchSyncSelectTableOptions = (rawOptions, selectedValue, tableInfo) => {
   const seen = new Set()
   const result = []
@@ -912,18 +936,21 @@ const buildBatchSyncSelectTableOptions = (rawOptions, selectedValue, tableInfo) 
     const value = formatTwoPartTableName(option)
     if (!value || seen.has(value)) return
     seen.add(value)
+    const collected = isCollectedTableRecord(option)
     const comment = option?.tableComment ? ` (${option.tableComment})` : ''
+    const disabledSuffix = collected ? '' : '（未采集物理元数据，不可用于批同步）'
     result.push({
       id: option?.id ?? null,
       value,
-      label: `${value}${comment}`,
+      label: `${value}${comment}${disabledSuffix}`,
+      disabled: !collected,
       raw: option
     })
   }
   ;(rawOptions || []).forEach(pushOption)
   if (tableInfo) pushOption(tableInfo)
   if (selectedValue && !seen.has(selectedValue)) {
-    result.push({ id: null, value: selectedValue, label: selectedValue, raw: null })
+    result.push({ id: null, value: selectedValue, label: selectedValue, disabled: false, raw: null })
   }
   return result
 }
@@ -978,6 +1005,7 @@ const clearBatchSyncSide = (side) => {
     sourceTableInfo.value = null
     sourceFields.value = []
     sourceMetaLoading.value = false
+    sourceMetaError.value = ''
   } else {
     targetTableSearchSeq += 1
     targetTableMetaSeq += 1
@@ -990,6 +1018,7 @@ const clearBatchSyncSide = (side) => {
     targetTableInfo.value = null
     targetFields.value = []
     targetMetaLoading.value = false
+    targetMetaError.value = ''
   }
 }
 
@@ -1023,14 +1052,16 @@ const fetchPortalDatasources = async () => {
   }
 }
 
-const loadBatchSyncTableMetadata = async (side, tableId) => {
+const loadBatchSyncTableMetadata = async (side, tableId, expectedTableName = '') => {
   if (!tableId) return
   const isSource = side === 'source'
   const seq = isSource ? ++sourceTableMetaSeq : ++targetTableMetaSeq
   if (isSource) {
     sourceMetaLoading.value = true
+    sourceMetaError.value = ''
   } else {
     targetMetaLoading.value = true
+    targetMetaError.value = ''
   }
 
   try {
@@ -1048,14 +1079,26 @@ const loadBatchSyncTableMetadata = async (side, tableId) => {
     if (isSource) {
       sourceTableInfo.value = detail || null
       sourceFields.value = activeFields
+      sourceMetaError.value = ''
     } else {
       targetTableInfo.value = detail || null
       targetFields.value = activeFields
+      targetMetaError.value = ''
     }
   } catch (error) {
     const currentSeq = isSource ? sourceTableMetaSeq : targetTableMetaSeq
     if (seq !== currentSeq || !visible.value) return
     console.error(`加载${isSource ? '源' : '目标'}表元数据失败:`, error)
+    const tableLabel = expectedTableName || (isSource ? batchSync.source.table : batchSync.target.table) || String(tableId)
+    if (isSource) {
+      sourceTableInfo.value = null
+      sourceFields.value = []
+      sourceMetaError.value = `加载源表 ${tableLabel} 元数据失败，请重试`
+    } else {
+      targetTableInfo.value = null
+      targetFields.value = []
+      targetMetaError.value = `加载目标表 ${tableLabel} 元数据失败，请重试`
+    }
   } finally {
     const currentSeq = isSource ? sourceTableMetaSeq : targetTableMetaSeq
     if (seq === currentSeq) {
@@ -1173,10 +1216,16 @@ const handleSourceTableChange = (tableValue) => {
   sourceTableMetaSeq += 1
   sourceTableInfo.value = null
   sourceFields.value = []
+  sourceMetaError.value = ''
   if (!tableValue) return
   const matched = availableSourceTableOptions.value.find((opt) => opt.value === tableValue)
+  if (matched?.disabled) {
+    batchSync.source.table = ''
+    ElMessage.warning('该源表尚未采集物理元数据，不可用于批同步')
+    return
+  }
   if (matched?.id) {
-    loadBatchSyncTableMetadata('source', matched.id)
+    loadBatchSyncTableMetadata('source', matched.id, tableValue)
   }
 }
 
@@ -1184,10 +1233,16 @@ const handleTargetTableChange = (tableValue) => {
   targetTableMetaSeq += 1
   targetTableInfo.value = null
   targetFields.value = []
+  targetMetaError.value = ''
   if (!tableValue) return
   const matched = availableTargetTableOptions.value.find((opt) => opt.value === tableValue)
+  if (matched?.disabled) {
+    batchSync.target.table = ''
+    ElMessage.warning('该目标表尚未采集物理元数据，不可用于批同步')
+    return
+  }
   if (matched?.id) {
-    loadBatchSyncTableMetadata('target', matched.id)
+    loadBatchSyncTableMetadata('target', matched.id, tableValue)
   }
 }
 
@@ -1216,26 +1271,63 @@ const clearColumnMappings = () => {
   batchSync.columns = []
 }
 
+const doesLoadedSideMatchSelection = (side) => {
+  const isSource = side === 'source'
+  const cluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
+  const qualifiedTable = isSource ? batchSync.source.table : batchSync.target.table
+  const info = isSource ? sourceTableInfo.value : targetTableInfo.value
+  if (!cluster?.id || !qualifiedTable || !info) return false
+  return Number(info.clusterId) === Number(cluster.id) && formatTwoPartTableName(info) === qualifiedTable
+}
+
 const hydrateBatchSyncSideByName = async (side) => {
   const isSource = side === 'source'
   const cluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
   const qualifiedTable = isSource ? batchSync.source.table : batchSync.target.table
+
+  // 立即清理旧表详情、字段与旧错误，防止异步完成前由旧元数据参与校验或展示
+  if (isSource) {
+    sourceTableMetaSeq += 1
+    sourceTableInfo.value = null
+    sourceFields.value = []
+    sourceMetaError.value = ''
+  } else {
+    targetTableMetaSeq += 1
+    targetTableInfo.value = null
+    targetFields.value = []
+    targetMetaError.value = ''
+  }
+
   if (!cluster?.id || !qualifiedTable) {
     clearBatchSyncSide(side)
     return
   }
 
   const { dbName, tableName } = splitTwoPartTableName(qualifiedTable)
-  if (!tableName) return
+  if (!tableName) {
+    if (isSource) sourceMetaLoading.value = false
+    else targetMetaLoading.value = false
+    return
+  }
 
   const searchSeq = isSource ? ++sourceTableSearchSeq : ++targetTableSearchSeq
+  if (isSource) sourceMetaLoading.value = true
+  else targetMetaLoading.value = true
+
   try {
     const params = { clusterId: cluster.id, keyword: tableName, limit: 30 }
     if (dbName) params.dbName = dbName
     const res = await tableApi.searchOptions(params)
     const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
     const activeCluster = isSource ? selectedSourceCluster.value : selectedTargetCluster.value
-    if (searchSeq !== currentSeq || !visible.value || !isBatchSyncNode.value || activeCluster?.id !== cluster.id) {
+    const activeTable = isSource ? batchSync.source.table : batchSync.target.table
+    if (
+      searchSeq !== currentSeq
+      || !visible.value
+      || !isBatchSyncNode.value
+      || activeCluster?.id !== cluster.id
+      || activeTable !== qualifiedTable
+    ) {
       return
     }
     const list = Array.isArray(res) ? res : []
@@ -1244,10 +1336,46 @@ const hydrateBatchSyncSideByName = async (side) => {
 
     const exact = list.find((item) => formatTwoPartTableName(item) === qualifiedTable)
     if (exact?.id) {
-      await loadBatchSyncTableMetadata(side, exact.id)
+      await loadBatchSyncTableMetadata(side, exact.id, qualifiedTable)
+    } else {
+      if (isSource) {
+        sourceMetaError.value = `未在数据源 ${cluster.clusterName} 下找到表 ${qualifiedTable}`
+        sourceMetaLoading.value = false
+      } else {
+        targetMetaError.value = `未在数据源 ${cluster.clusterName} 下找到表 ${qualifiedTable}`
+        targetMetaLoading.value = false
+      }
     }
   } catch (error) {
+    const currentSeq = isSource ? sourceTableSearchSeq : targetTableSearchSeq
+    if (searchSeq !== currentSeq || !visible.value) return
     console.error(`解析${isSource ? '源' : '目标'}表元数据失败:`, error)
+    if (isSource) {
+      sourceTableInfo.value = null
+      sourceFields.value = []
+      sourceMetaError.value = `加载源表 ${qualifiedTable} 元数据失败，请重试`
+      sourceMetaLoading.value = false
+    } else {
+      targetTableInfo.value = null
+      targetFields.value = []
+      targetMetaError.value = `加载目标表 ${qualifiedTable} 元数据失败，请重试`
+      targetMetaLoading.value = false
+    }
+  }
+}
+
+const syncChangedSidesOnCodeUpdate = (prevSource, prevTarget) => {
+  if (
+    batchSync.source.datasource !== prevSource.datasource
+    || batchSync.source.table !== prevSource.table
+  ) {
+    clearBatchSyncSide('source')
+  }
+  if (
+    batchSync.target.datasource !== prevTarget.datasource
+    || batchSync.target.table !== prevTarget.table
+  ) {
+    clearBatchSyncSide('target')
   }
 }
 
@@ -1255,8 +1383,11 @@ const handleBatchSyncCodeInput = (nextText) => {
   batchSyncCodeText.value = nextText
   const parsed = parseBatchSyncDefinition(nextText)
   if (parsed.ok) {
+    const prevSource = { datasource: batchSync.source.datasource, table: batchSync.source.table }
+    const prevTarget = { datasource: batchSync.target.datasource, table: batchSync.target.table }
     batchSyncCodeError.value = null
     applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+    syncChangedSidesOnCodeUpdate(prevSource, prevTarget)
   } else {
     batchSyncCodeError.value = parsed.error
   }
@@ -1279,13 +1410,21 @@ const handleBatchSyncModeSwitch = async (nextMode) => {
     return
   }
 
+  const prevSource = { datasource: batchSync.source.datasource, table: batchSync.source.table }
+  const prevTarget = { datasource: batchSync.target.datasource, table: batchSync.target.table }
   batchSyncCodeError.value = null
   applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+  syncChangedSidesOnCodeUpdate(prevSource, prevTarget)
   batchSyncEditorMode.value = 'form'
-  await Promise.all([
-    hydrateBatchSyncSideByName('source'),
-    hydrateBatchSyncSideByName('target')
-  ])
+
+  const tasks = []
+  if (!doesLoadedSideMatchSelection('source') || sourceMetaError.value) {
+    tasks.push(hydrateBatchSyncSideByName('source'))
+  }
+  if (!doesLoadedSideMatchSelection('target') || targetMetaError.value) {
+    tasks.push(hydrateBatchSyncSideByName('target'))
+  }
+  await Promise.all(tasks)
 }
 
 const fetchWorkflowOptions = async () => {
@@ -1970,6 +2109,16 @@ const handleSave = async () => {
   }
 
   if (isBatchSyncNode.value) {
+    if (batchSyncEditorMode.value === 'form') {
+      if (sourceMetaLoading.value || targetMetaLoading.value) {
+        ElMessage.warning('表元数据正在加载中，请等待加载完成后再保存')
+        return
+      }
+      if (sourceMetaError.value || targetMetaError.value) {
+        ElMessage.error(sourceMetaError.value || targetMetaError.value)
+        return
+      }
+    }
     const sourceCluster = batchSyncDatasourceOptions.value.find(
       (item) => item.clusterName === syncConfigToSubmit?.source?.datasource
     )
@@ -1979,7 +2128,9 @@ const handleSave = async () => {
     const validationError = validateBatchSyncConfigForSubmit(syncConfigToSubmit, {
       sourceType: sourceCluster?.sourceType || '',
       targetType: targetCluster?.sourceType || '',
-      targetTableModel: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.tableModel : ''
+      targetTableModel: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.tableModel : '',
+      sourceIsSynced: batchSyncEditorMode.value === 'form' ? sourceTableInfo.value?.isSynced : undefined,
+      targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
     })
     if (validationError) {
       ElMessage.error(validationError)
@@ -2140,7 +2291,9 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
-  open
+  open,
+  batchSync,
+  batchSyncCodeText
 })
 </script>
 
@@ -2445,17 +2598,29 @@ defineExpose({
   font-size: 12px;
 }
 
+.batch-sync-settings-wrap {
+  width: 100%;
+  container-type: inline-size;
+}
+
 .batch-sync-settings-grid {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px 16px;
 }
 
 .batch-sync-setting-field {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+@container (max-width: 420px) {
+  .batch-sync-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .setting-label {

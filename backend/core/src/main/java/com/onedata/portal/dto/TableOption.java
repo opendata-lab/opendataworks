@@ -18,4 +18,5 @@ public class TableOption {
     private String layer;
     private String dbName;
     private String qualifiedName;
+    private Integer isSynced;
 }

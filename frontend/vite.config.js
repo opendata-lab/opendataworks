@@ -76,7 +76,12 @@ export default defineConfig(() => {
     test: {
       environment: 'jsdom',
       globals: true,
-      css: true
+      css: true,
+      server: {
+        deps: {
+          inline: ['element-plus']
+        }
+      }
     },
     server: {
       port: 3000,

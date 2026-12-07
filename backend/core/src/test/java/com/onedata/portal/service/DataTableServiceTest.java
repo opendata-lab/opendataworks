@@ -1,5 +1,6 @@
 package com.onedata.portal.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
@@ -10,7 +11,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.config.DatasourceJdbcProperties;
+import com.onedata.portal.dto.TableOption;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
@@ -34,7 +37,9 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 @ExtendWith(MockitoExtension.class)
@@ -275,6 +280,28 @@ class DataTableServiceTest {
         inOrder.verify(taskLineageWriteService).findTaskIdsByTableId(5L);
         inOrder.verify(dataTableMapper).deleteById(5L);
         inOrder.verify(taskLineageWriteService).refreshWorkflowDefinitions(workflowIds, null);
+    }
+
+    @Test
+    void searchTableOptionsPopulatesIsSyncedFlag() {
+        DataTable synced = table(1L, 8L, 1);
+        synced.setDbName("shop");
+        synced.setTableName("orders");
+        DataTable draft = table(2L, 8L, 0);
+        draft.setDbName("shop");
+        draft.setTableName("orders_draft");
+
+        Page<DataTable> page = new Page<>(1, 30);
+        page.setRecords(Arrays.asList(synced, draft));
+        when(dataTableMapper.selectPage(any(), any())).thenReturn(page);
+        when(dorisClusterMapper.selectBatchIds(any()))
+                .thenReturn(Collections.singletonList(cluster(8L, "MYSQL")));
+
+        List<TableOption> options = service.searchTableOptions("orders", 30, null, "shop", 8L);
+
+        assertEquals(2, options.size());
+        assertEquals(Integer.valueOf(1), options.get(0).getIsSynced());
+        assertEquals(Integer.valueOf(0), options.get(1).getIsSynced());
     }
 
     private DorisCluster cluster(Long id, String sourceType) {

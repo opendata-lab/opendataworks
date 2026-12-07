@@ -1,4 +1,4 @@
-import { parseDocument, stringify } from 'yaml'
+import { isMap, isPair, isSeq, parseDocument, stringify } from 'yaml'
 
 export const BATCH_SYNC_NODE_TYPE = 'SEATUNNEL'
 export const DEFAULT_PARALLELISM = 1
@@ -11,9 +11,11 @@ const TARGET_KEYS = new Set(['datasource', 'table', 'writeMode', 'partitionColum
 const COLUMN_KEYS = new Set(['source', 'target'])
 const SETTINGS_KEYS = new Set(['parallelism', 'batchSize'])
 
-const isPlainObject = (value) => (
-  value !== null && typeof value === 'object' && !Array.isArray(value)
-)
+const isPlainObject = (value) => {
+  if (value === null || typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
 
 const normalizeTrimmedString = (value) => {
   if (typeof value !== 'string') return ''
@@ -192,9 +194,39 @@ const ensurePositiveInt = (value, fieldPath, doc, path) => {
   return { ok: true, value }
 }
 
+const findTagStartOffset = (rawText, node) => {
+  const startOffset = Array.isArray(node.range) && typeof node.range[0] === 'number' ? node.range[0] : 0
+  if (typeof rawText !== 'string' || !rawText) return startOffset
+  const tagIdx = rawText.lastIndexOf('!', startOffset)
+  if (tagIdx < 0) return startOffset
+  let cursor = tagIdx
+  while (cursor > 0 && rawText[cursor - 1] === '!') {
+    cursor -= 1
+  }
+  return cursor
+}
+
+const findUnsupportedTag = (node, rawText) => {
+  if (!node || typeof node !== 'object') return null
+  if (node.tag) {
+    const pos = offsetToLineCol(rawText, findTagStartOffset(rawText, node))
+    return makeError(`不支持的 YAML 标签 ${node.tag}，请使用普通对象、数组或标量`, pos.line, pos.col)
+  }
+  if (isPair(node)) {
+    return findUnsupportedTag(node.key, rawText) || findUnsupportedTag(node.value, rawText)
+  }
+  if (isMap(node) || isSeq(node)) {
+    for (const item of node.items || []) {
+      const found = findUnsupportedTag(item, rawText)
+      if (found) return found
+    }
+  }
+  return null
+}
+
 /**
  * 解析 YAML 或 JSON 格式的批同步定义。
- * 拒绝语法错误、重复键、多文档及非法结构，并给出 1-based 行列位置。
+ * 拒绝语法错误、重复键、多文档、显式/自定义标签及非法结构，并给出 1-based 行列位置。
  */
 export const parseBatchSyncDefinition = (rawText) => {
   if (typeof rawText !== 'string' || !rawText.trim()) {
@@ -215,6 +247,16 @@ export const parseBatchSyncDefinition = (rawText) => {
       ? `存在重复键：${headline}`
       : headline
     return makeError(message, pos.line || 1, pos.col || 1)
+  }
+
+  const tagErr = findUnsupportedTag(doc.contents, rawText)
+  if (tagErr) return tagErr
+
+  if (doc.warnings && doc.warnings.length > 0) {
+    const firstWarning = doc.warnings[0]
+    const pos = firstWarning.linePos?.[0] || { line: 1, col: 1 }
+    const headline = String(firstWarning.message || '不支持的 YAML 语法').split('\n')[0]
+    return makeError(headline, pos.line || 1, pos.col || 1)
   }
 
   let raw
@@ -375,6 +417,7 @@ export const parseBatchSyncDefinition = (rawText) => {
 
 /**
  * 将外部 BatchSyncConfig 模型转为表单可编辑状态。
+ * 严格保留原始语义：不静默补写缺失的 writeMode，也不丢弃与模式不匹配的字段。
  */
 export const toBatchSyncFormState = (config) => {
   const base = createEmptyBatchSyncFormState()
@@ -390,11 +433,13 @@ export const toBatchSyncFormState = (config) => {
     base.target.datasource = normalizeTrimmedString(config.target.datasource)
     base.target.table = normalizeTrimmedString(config.target.table)
     const writeMode = normalizeTrimmedString(config.target.writeMode).toLowerCase()
-    base.target.writeMode = WRITE_MODES.includes(writeMode) ? writeMode : 'append'
+    base.target.writeMode = writeMode
     base.target.partitionColumn = normalizeTrimmedString(config.target.partitionColumn)
     base.target.primaryKeys = Array.isArray(config.target.primaryKeys)
       ? config.target.primaryKeys.map((item) => normalizeTrimmedString(item)).filter(Boolean)
       : []
+  } else {
+    base.target.writeMode = ''
   }
 
   if (Array.isArray(config.columns)) {
@@ -422,6 +467,7 @@ export const toBatchSyncFormState = (config) => {
 
 /**
  * 从表单状态构造规范的外部 BatchSyncConfig 对象（仅名称，无内部 ID）。
+ * 不静默补写缺失的 writeMode，也不静默丢弃 partitionColumn / primaryKeys。
  */
 export const buildBatchSyncConfigFromForm = (state) => {
   const source = {
@@ -431,21 +477,23 @@ export const buildBatchSyncConfigFromForm = (state) => {
   const where = normalizeTrimmedString(state?.source?.where)
   if (where) source.where = where
 
-  const writeMode = normalizeTrimmedString(state?.target?.writeMode).toLowerCase() || 'append'
+  const writeMode = normalizeTrimmedString(state?.target?.writeMode).toLowerCase()
   const target = {
     datasource: normalizeTrimmedString(state?.target?.datasource),
-    table: normalizeTrimmedString(state?.target?.table),
-    writeMode
+    table: normalizeTrimmedString(state?.target?.table)
   }
-  if (writeMode === 'overwrite') {
-    const partitionColumn = normalizeTrimmedString(state?.target?.partitionColumn)
-    if (partitionColumn) target.partitionColumn = partitionColumn
+  if (writeMode) {
+    target.writeMode = writeMode
   }
-  if (writeMode === 'upsert') {
-    const primaryKeys = Array.isArray(state?.target?.primaryKeys)
-      ? state.target.primaryKeys.map((k) => normalizeTrimmedString(k)).filter(Boolean)
-      : []
-    if (primaryKeys.length > 0) target.primaryKeys = primaryKeys
+  const partitionColumn = normalizeTrimmedString(state?.target?.partitionColumn)
+  if (partitionColumn) {
+    target.partitionColumn = partitionColumn
+  }
+  const primaryKeys = Array.isArray(state?.target?.primaryKeys)
+    ? state.target.primaryKeys.map((k) => normalizeTrimmedString(k)).filter(Boolean)
+    : []
+  if (primaryKeys.length > 0) {
+    target.primaryKeys = primaryKeys
   }
 
   const config = { source, target }
@@ -492,6 +540,13 @@ export const validateBatchSyncConfigForSubmit = (config, options = {}) => {
   if (!normalizeTrimmedString(source.table)) return '请选择源表'
   if (!normalizeTrimmedString(target.datasource)) return '请选择目标数据源'
   if (!normalizeTrimmedString(target.table)) return '请选择目标表'
+
+  if (options.sourceIsSynced !== undefined && options.sourceIsSynced !== null && Number(options.sourceIsSynced) !== 1) {
+    return '源表尚未采集物理元数据，不可用于批同步'
+  }
+  if (options.targetIsSynced !== undefined && options.targetIsSynced !== null && Number(options.targetIsSynced) !== 1) {
+    return '目标表尚未采集物理元数据，不可用于批同步'
+  }
 
   const writeMode = normalizeTrimmedString(target.writeMode).toLowerCase()
   if (!WRITE_MODES.includes(writeMode)) {

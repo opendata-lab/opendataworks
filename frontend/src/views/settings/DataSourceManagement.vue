@@ -110,10 +110,9 @@
           <el-input-number
             v-if="field.control === 'number'"
             v-model="form[field.key]"
-            :min="isPortField(field.key) ? 1 : undefined"
-            :max="isPortField(field.key) ? 65535 : undefined"
-            :step="isPortField(field.key) ? 1 : undefined"
-            :precision="isPortField(field.key) ? 0 : undefined"
+            :min="field.key === 'fePort' ? 1 : undefined"
+            :max="field.key === 'fePort' ? 65535 : undefined"
+            :data-testid="`field-${field.key}`"
           />
           <el-select v-else-if="field.control === 'select'" v-model="form[field.key]">
             <el-option v-for="option in field.options || []" :key="option.value" :label="option.label" :value="option.value" />
@@ -235,7 +234,6 @@ const form = reactive({
 const typeDefinitions = ref([])
 const typeError = ref('')
 const selectedDefinition = computed(() => typeDefinitions.value.find(d => d.type === form.sourceType))
-const isPortField = key => key === 'fePort' || key === 'feHttpPort'
 const supportsBatchSync = computed(() => selectedDefinition.value?.capabilities?.batchSync?.supported === true)
 const syncPasswordEnvTemplate = computed(() => (
   supportsBatchSync.value && isEdit.value && currentId.value
@@ -276,7 +274,7 @@ const rules = computed(() => {
   for (const field of portFields) {
     dynamicRules[field.key] = [
       ...(dynamicRules[field.key] || []),
-      { validator: validateOptionalPort(field.label || 'FE HTTP 端口'), trigger: 'change' }
+      { validator: validateOptionalPort(field.label || 'FE HTTP 端口'), trigger: ['change', 'blur'] }
     ]
   }
   return {
@@ -336,7 +334,13 @@ function handleTypeChange(val) {
   previousSourceType = val
 }
 
+let editRequestSeq = 0
+watch(dialogVisible, visible => {
+  if (!visible) editRequestSeq += 1
+})
+
 function openCreate() {
+  editRequestSeq += 1
   resetForm()
   isEdit.value = false
   currentId.value = null
@@ -344,11 +348,13 @@ function openCreate() {
 }
 
 async function openEdit(id) {
-  isEdit.value = true
-  currentId.value = id
+  const reqSeq = ++editRequestSeq
   try {
     const data = await dorisClusterApi.getById(id)
+    if (reqSeq !== editRequestSeq) return
     resetForm()
+    isEdit.value = true
+    currentId.value = data?.id ?? id
     form.clusterName = data.clusterName
     form.sourceType = data.sourceType || ''
     previousSourceType = form.sourceType
@@ -363,6 +369,7 @@ async function openEdit(id) {
     form.password = ''
     dialogVisible.value = true
   } catch (error) {
+    if (reqSeq !== editRequestSeq) return
     console.error(error)
   }
 }
@@ -381,6 +388,9 @@ async function handleSubmit() {
     .filter(field => !baseConnectionKeys.has(field.key))
     .map(field => {
       const value = form[field.key]
+      if (field.control === 'number' && (value === '' || value === undefined)) {
+        return [field.key, null]
+      }
       const normalized = field.control === 'text' && typeof value === 'string' ? value.trim() : value
       return [field.key, normalized]
     }))

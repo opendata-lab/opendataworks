@@ -156,7 +156,7 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
 
     // 按 clusterId 搜索源表并选中
     tableApi.searchOptions.mockResolvedValueOnce([
-      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', qualifiedName: 'shop.orders' }
+      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', qualifiedName: 'shop.orders', isSynced: 1 }
     ])
     const sourceTableSelect = wrapper.find('[data-test="batch-sync-source-table"]').findComponent({ name: 'ElSelect' })
     sourceTableSelect.props('remoteMethod')('shop.ord')
@@ -184,7 +184,7 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     await flushPromises()
 
     tableApi.searchOptions.mockResolvedValueOnce([
-      { id: 301, clusterId: 103, dbName: 'ods', tableName: 'ods_orders', qualifiedName: 'ods.ods_orders' }
+      { id: 301, clusterId: 103, dbName: 'ods', tableName: 'ods_orders', qualifiedName: 'ods.ods_orders', isSynced: 1 }
     ])
     const targetTableSelect = wrapper.find('[data-test="batch-sync-target-table"]').findComponent({ name: 'ElSelect' })
     targetTableSelect.props('remoteMethod')('ods_orders')
@@ -310,8 +310,8 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     expect(wrapper.find('[data-test="batch-sync-code-error"]').exists()).toBe(false)
 
     tableApi.searchOptions
-      .mockResolvedValueOnce([{ id: 401, clusterId: 103, dbName: 'ads', tableName: 'sales_daily' }])
-      .mockResolvedValueOnce([{ id: 402, clusterId: 102, dbName: 'analytics', tableName: 'sales_daily' }])
+      .mockResolvedValueOnce([{ id: 401, clusterId: 103, dbName: 'ads', tableName: 'sales_daily', isSynced: 1 }])
+      .mockResolvedValueOnce([{ id: 402, clusterId: 102, dbName: 'analytics', tableName: 'sales_daily', isSynced: 1 }])
     tableApi.getById
       .mockResolvedValueOnce({ id: 401, clusterId: 103, dbName: 'ads', tableName: 'sales_daily', isSynced: 1 })
       .mockResolvedValueOnce({ id: 402, clusterId: 102, dbName: 'analytics', tableName: 'sales_daily', isSynced: 1 })
@@ -397,7 +397,7 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
 
     // 3. 在 pg_crm 选一张表触发慢速元数据请求，然后切换源到 doris_dw
     tableApi.searchOptions.mockResolvedValueOnce([
-      { id: 501, clusterId: 102, dbName: 'public', tableName: 'pg_customers' }
+      { id: 501, clusterId: 102, dbName: 'public', tableName: 'pg_customers', isSynced: 1 }
     ])
     sourceTableSelect.props('remoteMethod')('pg_customers')
     await new Promise((r) => setTimeout(r, 250))
@@ -473,6 +473,8 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     expect(taskApi.update).toHaveBeenCalledTimes(1)
     expect(taskApi.update.mock.calls[0][0]).toBe(77)
     expect(taskApi.update.mock.calls[0][1].task.syncConfig.source.datasource).toBe('mysql_order')
+    expect(wrapper.vm.batchSync.source.datasource).toBe('mysql_order_renamed')
+    expect(wrapper.vm.batchSyncCodeText).toContain('datasource: mysql_order_renamed')
     expect(messages.success).toHaveBeenCalled()
 
     wrapper.unmount()
@@ -489,7 +491,7 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     await flushPromises()
 
     tableApi.searchOptions.mockResolvedValueOnce([
-      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders' }
+      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 }
     ])
     const sourceTableSelect = wrapper.find('[data-test="batch-sync-source-table"]').findComponent({ name: 'ElSelect' })
     sourceTableSelect.props('remoteMethod')('orders')
@@ -508,7 +510,7 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     await flushPromises()
 
     tableApi.searchOptions.mockResolvedValueOnce([
-      { id: 302, clusterId: 103, dbName: 'ods', tableName: 'ods_events_dup' }
+      { id: 302, clusterId: 103, dbName: 'ods', tableName: 'ods_events_dup', isSynced: 1 }
     ])
     const targetTableSelect = wrapper.find('[data-test="batch-sync-target-table"]').findComponent({ name: 'ElSelect' })
     targetTableSelect.props('remoteMethod')('ods_events_dup')
@@ -537,6 +539,214 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
 
     expect(taskApi.create).not.toHaveBeenCalled()
     expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('UNIQUE'))
+    wrapper.unmount()
+  })
+
+  it('does not silently default writeMode or drop primaryKeys when switching code -> form', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, { dolphinNodeType: 'SEATUNNEL', taskName: 'sync_missing_write_mode' })
+    await flushPromises()
+
+    const batchModeToggle = wrapper.find('[data-test="batch-sync-mode-toggle"]').findComponent({ name: 'ElRadioGroup' })
+    batchModeToggle.vm.$emit('update:modelValue', 'code')
+    await flushPromises()
+
+    const yamlWithoutWriteMode = [
+      'source:',
+      '  datasource: doris_dw',
+      '  table: ads.sales_daily',
+      'target:',
+      '  datasource: pg_crm',
+      '  table: analytics.sales_daily',
+      '  primaryKeys:',
+      '    - id'
+    ].join('\n')
+    await wrapper.find('.code-stub').setValue(yamlWithoutWriteMode)
+    await flushPromises()
+
+    // 在代码视图直接保存 -> 拒绝
+    const saveBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    tableApi.searchOptions
+      .mockResolvedValueOnce([{ id: 401, clusterId: 103, dbName: 'ads', tableName: 'sales_daily', isSynced: 1 }])
+      .mockResolvedValueOnce([{ id: 402, clusterId: 102, dbName: 'analytics', tableName: 'sales_daily', isSynced: 1 }])
+    tableApi.getById
+      .mockResolvedValueOnce({ id: 401, clusterId: 103, dbName: 'ads', tableName: 'sales_daily', isSynced: 1 })
+      .mockResolvedValueOnce({ id: 402, clusterId: 102, dbName: 'analytics', tableName: 'sales_daily', isSynced: 1 })
+    tableApi.getFields
+      .mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+      .mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+
+    // 切回表单 -> 不应补写 append，也不应丢弃 primaryKeys
+    batchModeToggle.vm.$emit('update:modelValue', 'form')
+    await flushPromises()
+
+    expect(wrapper.vm.batchSync.target.writeMode).toBe('')
+    expect(wrapper.vm.batchSync.target.primaryKeys).toEqual(['id'])
+    expect(wrapper.find('[data-test="batch-sync-primary-keys"]').exists()).toBe(true)
+
+    // 表单视图点击保存 -> 依然被拒绝，不会变成可保存的 append 任务
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    // 切回代码 -> writeMode 依然为空，primaryKeys 保留
+    batchModeToggle.vm.$emit('update:modelValue', 'code')
+    await flushPromises()
+    expect(wrapper.vm.batchSyncCodeText).not.toContain('writeMode: append')
+    expect(wrapper.vm.batchSyncCodeText).toContain('primaryKeys:')
+    expect(wrapper.vm.batchSyncCodeText).toContain('- id')
+
+    wrapper.unmount()
+  })
+
+  it('clears stale Doris model on code table change, blocks save until new metadata loads, and reports/clears load errors', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, { dolphinNodeType: 'SEATUNNEL', taskName: 'sync_table_switch_code' })
+    await flushPromises()
+
+    // 先在表单选 MySQL -> Doris DUPLICATE 表
+    const sourceSelect = wrapper.find('[data-test="batch-sync-source-ds"]').findComponent({ name: 'ElSelect' })
+    sourceSelect.vm.$emit('update:modelValue', 'mysql_order')
+    sourceSelect.vm.$emit('change', 'mysql_order')
+    await flushPromises()
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 }
+    ])
+    const sourceTableSelect = wrapper.find('[data-test="batch-sync-source-table"]').findComponent({ name: 'ElSelect' })
+    sourceTableSelect.props('remoteMethod')('orders')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    tableApi.getById.mockResolvedValueOnce({ id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+    sourceTableSelect.vm.$emit('update:modelValue', 'shop.orders')
+    sourceTableSelect.vm.$emit('change', 'shop.orders')
+    await flushPromises()
+
+    const targetSelect = wrapper.find('[data-test="batch-sync-target-ds"]').findComponent({ name: 'ElSelect' })
+    targetSelect.vm.$emit('update:modelValue', 'doris_dw')
+    targetSelect.vm.$emit('change', 'doris_dw')
+    await flushPromises()
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 302, clusterId: 103, dbName: 'ods', tableName: 'ods_dup', isSynced: 1 }
+    ])
+    const targetTableSelect = wrapper.find('[data-test="batch-sync-target-table"]').findComponent({ name: 'ElSelect' })
+    targetTableSelect.props('remoteMethod')('ods_dup')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    tableApi.getById.mockResolvedValueOnce({ id: 302, clusterId: 103, dbName: 'ods', tableName: 'ods_dup', tableModel: 'DUPLICATE', isSynced: 1 })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+    targetTableSelect.vm.$emit('update:modelValue', 'ods.ods_dup')
+    targetTableSelect.vm.$emit('change', 'ods.ods_dup')
+    await flushPromises()
+    expect(wrapper.find('[data-test="batch-sync-doris-model-warning"]').exists()).toBe(true)
+
+    // 切到代码视图把目标表改为同集群 UNIQUE 表 ods.ods_unique
+    const batchModeToggle = wrapper.find('[data-test="batch-sync-mode-toggle"]').findComponent({ name: 'ElRadioGroup' })
+    batchModeToggle.vm.$emit('update:modelValue', 'code')
+    await flushPromises()
+
+    const updatedYaml = wrapper.vm.batchSyncCodeText.replace('ods.ods_dup', 'ods.ods_unique')
+    await wrapper.find('.code-stub').setValue(updatedYaml)
+    await flushPromises()
+
+    // 切回表单：模拟目标表元数据查询挂起
+    const pendingTargetSearch = createDeferred()
+    tableApi.searchOptions.mockReturnValueOnce(pendingTargetSearch.promise)
+
+    const switchPromise = batchModeToggle.vm.$emit('update:modelValue', 'form')
+    await flushPromises()
+
+    // 旧 DUPLICATE 警告已立即清除，显示加载中，点击保存被阻断（不能用旧 DUPLICATE 报错）
+    expect(wrapper.find('[data-test="batch-sync-doris-model-warning"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="batch-sync-target-loading"]').exists()).toBe(true)
+
+    messages.error.mockClear()
+    const saveBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('元数据正在加载中'))
+    expect(messages.error).not.toHaveBeenCalledWith(expect.stringContaining('DUPLICATE'))
+
+    // 查询失败 -> 显示绑定到新表 ods.ods_unique 的错误，且阻止保存
+    pendingTargetSearch.reject(new Error('network down'))
+    await switchPromise
+    await flushPromises()
+
+    const errEl = wrapper.find('[data-test="batch-sync-target-meta-error"]')
+    expect(errEl.exists()).toBe(true)
+    expect(errEl.text()).toContain('ods.ods_unique')
+
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    // 重试加载成功（返回 UNIQUE 表） -> 清除旧错误状态，可正常保存
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 303, clusterId: 103, dbName: 'ods', tableName: 'ods_unique', isSynced: 1 }
+    ])
+    tableApi.getById.mockResolvedValueOnce({
+      id: 303,
+      clusterId: 103,
+      dbName: 'ods',
+      tableName: 'ods_unique',
+      tableModel: 'UNIQUE',
+      isSynced: 1
+    })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+
+    await errEl.find('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="batch-sync-target-meta-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="batch-sync-target-meta"]').text()).toContain('UNIQUE')
+
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).toHaveBeenCalledTimes(1)
+    expect(taskApi.create.mock.calls[0][0].task.syncConfig.target.table).toBe('ods.ods_unique')
+
+    wrapper.unmount()
+  })
+
+  it('disables uncollected tables (isSynced !== 1) in table pickers and blocks selecting them', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, { dolphinNodeType: 'SEATUNNEL', taskName: 'sync_synced_guard' })
+    await flushPromises()
+
+    const sourceSelect = wrapper.find('[data-test="batch-sync-source-ds"]').findComponent({ name: 'ElSelect' })
+    sourceSelect.vm.$emit('update:modelValue', 'mysql_order')
+    sourceSelect.vm.$emit('change', 'mysql_order')
+    await flushPromises()
+
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 },
+      { id: 202, clusterId: 101, dbName: 'shop', tableName: 'orders_draft', isSynced: 0 }
+    ])
+    const sourceTableSelect = wrapper.find('[data-test="batch-sync-source-table"]').findComponent({ name: 'ElSelect' })
+    sourceTableSelect.props('remoteMethod')('orders')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+
+    const options = sourceTableSelect.findAllComponents({ name: 'ElOption' })
+    const collectedOpt = options.find((opt) => opt.props('value') === 'shop.orders')
+    const uncollectedOpt = options.find((opt) => opt.props('value') === 'shop.orders_draft')
+
+    expect(collectedOpt.props('disabled')).toBe(false)
+    expect(uncollectedOpt.props('disabled')).toBe(true)
+    expect(uncollectedOpt.props('label')).toContain('未采集物理元数据')
+
+    // 即使强行触发 change，也不允许选中未采集表
+    sourceTableSelect.vm.$emit('update:modelValue', 'shop.orders_draft')
+    sourceTableSelect.vm.$emit('change', 'shop.orders_draft')
+    await flushPromises()
+    expect(wrapper.vm.batchSync.source.table).toBe('')
+    expect(messages.warning).toHaveBeenCalledWith(expect.stringContaining('未采集物理元数据'))
+
     wrapper.unmount()
   })
 })

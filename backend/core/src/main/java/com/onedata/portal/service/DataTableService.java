@@ -855,6 +855,7 @@ public class DataTableService {
                 StringUtils.hasText(table.getDbName())
                         ? table.getDbName() + "." + table.getTableName()
                         : table.getTableName());
+        option.setIsSynced(table.getIsSynced());
         return option;
     }
 
