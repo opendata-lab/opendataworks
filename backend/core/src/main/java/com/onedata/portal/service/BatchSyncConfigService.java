@@ -50,6 +50,7 @@ public class BatchSyncConfigService {
     private static final String RESERVED_PARAM_PREFIX = "ODW_";
     private static final Pattern RESERVED_PLACEHOLDER_PATTERN =
             Pattern.compile("(?i)\\$\\{\\s*ODW_");
+    private static final Pattern ESCAPED_BACKTICK_PATTERN = Pattern.compile("\\\\+`");
 
     private static final Set<String> PARTITION_DATE_TYPES = Collections.unmodifiableSet(
             new LinkedHashSet<>(Arrays.asList("DATE", "DATEV1", "DATEV2")));
@@ -281,6 +282,7 @@ public class BatchSyncConfigService {
         if (WRITE_MODE_OVERWRITE.equals(writeMode)) {
             validatePartitionColumnInMappings(
                     partitionColumn, columnResolution.effectiveColumns, sourceFields, targetFields);
+            validateDorisOverwriteTargetMetadata(targetType, targetTable, partitionColumn);
         }
         if (WRITE_MODE_UPSERT.equals(writeMode)) {
             validatePrimaryKeysInMappings(primaryKeys, columnResolution.effectiveColumns);
@@ -696,6 +698,114 @@ public class BatchSyncConfigService {
                             + " 在源表和目标表的类型族不一致，必须同为 DATE 或同为字符类型"
                             + "（源列类型: " + sourceDisplay + "，目标列类型: " + targetDisplay + "）");
         }
+    }
+
+    private void validateDorisOverwriteTargetMetadata(
+            String targetType, DataTable targetTable, String partitionColumn) {
+        if (!"DORIS".equals(targetType)) {
+            return;
+        }
+        String tableFullName = formatTwoPartTableName(targetTable);
+        String tableModel = normalizeBlankToNull(targetTable.getTableModel());
+        if ("UNIQUE".equalsIgnoreCase(tableModel)) {
+            List<String> keyCols = parseDorisKeyColumns(targetTable.getKeyColumns());
+            if (keyCols.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Doris UNIQUE 模型目标表 " + tableFullName
+                                + " 缺少 Unique Key 列元数据（keyColumns），无法校验 overwrite 切片列，请重新采集该表元数据后再保存");
+            }
+            boolean inUniqueKey = false;
+            for (String keyCol : keyCols) {
+                if (partitionColumn.equalsIgnoreCase(keyCol)) {
+                    inUniqueKey = true;
+                    break;
+                }
+            }
+            if (!inUniqueKey) {
+                throw new IllegalArgumentException(
+                        "Doris UNIQUE 模型目标表 " + tableFullName
+                                + " 使用 overwrite 模式时，切片列 " + partitionColumn
+                                + " 必须是该表 Unique Key 列之一（当前 Unique Key 列: "
+                                + String.join(", ", keyCols)
+                                + "），否则同主键写入会覆盖其他业务日期的数据");
+            }
+        }
+
+        String rawTablePartition = normalizeBlankToNull(targetTable.getPartitionColumn());
+        if (rawTablePartition != null) {
+            String singlePartitionCol = extractSingleDorisPartitionColumn(rawTablePartition);
+            if (singlePartitionCol == null) {
+                throw new IllegalArgumentException(
+                        "Doris 分区目标表 " + tableFullName
+                                + " 的分区定义为多列或表达式（" + rawTablePartition
+                                + "），不支持通过单切片列 overwrite 自动删除分区数据");
+            }
+            if (!singlePartitionCol.equalsIgnoreCase(partitionColumn)) {
+                throw new IllegalArgumentException(
+                        "Doris 分区目标表 " + tableFullName
+                                + " 使用 overwrite 模式时，切片列 " + partitionColumn
+                                + " 必须与表的分区列一致（当前分区列: " + singlePartitionCol
+                                + "），否则 Doris 删除操作无法裁剪分区并会在运行期失败");
+            }
+        }
+    }
+
+    static List<String> parseDorisKeyColumns(String rawKeyColumns) {
+        if (!StringUtils.hasText(rawKeyColumns)) {
+            return Collections.emptyList();
+        }
+        String normalized = ESCAPED_BACKTICK_PATTERN.matcher(rawKeyColumns.trim()).replaceAll("`");
+        String[] parts = normalized.split(",");
+        List<String> result = new ArrayList<>(parts.length);
+        Set<String> seen = new LinkedHashSet<>();
+        for (String part : parts) {
+            String token = unwrapSingleBacktickIdentifier(part);
+            if (token != null && seen.add(token.toLowerCase(Locale.ROOT))) {
+                result.add(token);
+            }
+        }
+        return result;
+    }
+
+    static String extractSingleDorisPartitionColumn(String rawPartitionColumn) {
+        if (!StringUtils.hasText(rawPartitionColumn)) {
+            return null;
+        }
+        String normalized = ESCAPED_BACKTICK_PATTERN.matcher(rawPartitionColumn.trim()).replaceAll("`");
+        if (normalized.indexOf(',') >= 0 || normalized.indexOf('(') >= 0 || normalized.indexOf(')') >= 0) {
+            return null;
+        }
+        return unwrapSingleBacktickIdentifier(normalized);
+    }
+
+    private static String unwrapSingleBacktickIdentifier(String rawToken) {
+        if (!StringUtils.hasText(rawToken)) {
+            return null;
+        }
+        String token = rawToken.trim();
+        if (token.startsWith("`") && token.endsWith("`") && token.length() >= 2) {
+            String inner = token.substring(1, token.length() - 1);
+            for (int i = 0; i < inner.length(); i++) {
+                if (inner.charAt(i) == '`') {
+                    if (i + 1 < inner.length() && inner.charAt(i + 1) == '`') {
+                        i++;
+                    } else {
+                        return null;
+                    }
+                }
+            }
+            String unescaped = inner.replace("``", "`").trim();
+            return unescaped.isEmpty() ? null : unescaped;
+        }
+        if (token.indexOf('`') >= 0) {
+            return null;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            if (Character.isWhitespace(token.charAt(i))) {
+                return null;
+            }
+        }
+        return token;
     }
 
     private static DataField findFieldByName(List<DataField> fields, String name) {

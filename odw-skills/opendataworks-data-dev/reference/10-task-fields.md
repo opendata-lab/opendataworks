@@ -52,7 +52,7 @@ settings:                          # 可省略
 - **允许方向**：仅支持 `MySQL / PostgreSQL → Doris` 与 `Doris → MySQL / PostgreSQL`；源表与目标表不能是同一张表，且均须已在平台元数据中采集（`is_synced = 1`、未废弃、未删除），两端数据源均须支持 `batchSync` 且已填 `syncUsername`（PostgreSQL 另须已配置连接库 `databaseName`）。
 - **Doris 目标**：支持 `append` 与 `overwrite`，拒绝 `upsert`（请用 Unique Key 表配合 `append`），拒绝 `AGGREGATE` 及未知表模型：
   - `append`：目标表采集模型必须为 `UNIQUE`；不可填写 `partitionColumn` 与 `primaryKeys`。
-  - `overwrite`：目标表采集模型必须为 `UNIQUE` 或 `DUPLICATE`（`DUPLICATE` 模型表仅支持 `overwrite`）；必填 `target.partitionColumn`，不可填写 `primaryKeys`；切片列规则与下方 MySQL / PostgreSQL 目标一致（须在源/目标同名列映射中且两端同为 `DATE` 族或同为字符族）。
+  - `overwrite`：目标表采集模型必须为 `UNIQUE` 或 `DUPLICATE`（`DUPLICATE` 模型表仅支持 `overwrite`）；必填 `target.partitionColumn`，不可填写 `primaryKeys`；切片列须满足下方通用规则（源/目标同名列映射且两端同为 `DATE` 族或同为字符族），并额外满足：① `UNIQUE` 模型表要求 `partitionColumn` 是该表 Unique Key 列之一（缺少 `keyColumns` 元数据时拒绝并提示重新采集）；② 分区表要求 `partitionColumn` 等于表的单分区列（多列/表达式分区拒绝，非分区表不受限）。
 - **MySQL / PostgreSQL 目标**：支持 `append`、`upsert`、`overwrite`：
   - `upsert`：必填非空且无重复的 `target.primaryKeys`，所有主键列必须包含在目标映射列中；不可填写 `partitionColumn`。
   - `overwrite`：必填 `target.partitionColumn`，不可填写 `primaryKeys`。切片列必须存在于源表与目标表的**同名列映射**中，且两端字段类型必须同属 `DATE` 类型族（`DATE`/`DATEV1`/`DATEV2`）或同属字符类型族（`CHAR`/`VARCHAR`/`STRING`/`TEXT`/`CHARACTER`/`CHARACTER VARYING`/`BPCHAR` 等），**不支持** `DATETIME`/`TIMESTAMP` 或跨类型族。

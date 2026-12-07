@@ -96,10 +96,10 @@ target:
   datasource: doris_dw
   table: ods.ods_orders            # 已采集的表；先用 DDL 建好
   writeMode: overwrite             # append | upsert | overwrite
-  partitionColumn: biz_date        # overwrite 必填
-  primaryKeys: [id]                # upsert 必填
+  partitionColumn: biz_date        # overwrite 必填（不可与 upsert 的 primaryKeys 同用）
 columns:                           # 可省略：省略时按同名列映射
   - { source: id, target: id }
+  - { source: biz_date, target: biz_date }
   - { source: amt, target: amount }
 settings:                          # 可省略
   parallelism: 1
@@ -128,7 +128,7 @@ settings:                          # 可省略
 - 源、目标数据源支持 `batchSync`、配了 `syncUsername`，组合在 4.1 的范围内；两张表都已采集且属于对应数据源。
 - 按 2026-12-07 的用户决定，`source.where` 去除首尾空白后透传，空白值视为未填写。后端不校验 SQL 表达式，由源端使用同步账号的权限执行。Doris 源拒绝双引号，以免发送给 Doris FE 的过滤条件生成无效 JSON。保留 `${ODW_...}` 参数引用限制。
 - 列映射里的列都存在于对应表；省略时两表同名列至少一列。`partitionColumn`、`primaryKeys` 必须在目标表的映射列里，`partitionColumn` 也必须在源表的映射列里。
-- Doris 目标：`append` 只允许 Unique Key 表；`overwrite` 允许 Unique Key 与 Duplicate Key 表（Duplicate Key 表仅允许 `overwrite`，`AGGREGATE` 及未知模型表拒绝）；不允许 `upsert`。
+- Doris 目标：`append` 只允许 Unique Key 表；`overwrite` 允许 Unique Key 与 Duplicate Key 表（Duplicate Key 表仅允许 `overwrite`，`AGGREGATE` 及未知模型表拒绝）；不允许 `upsert`。Doris `UNIQUE` 表使用 `overwrite` 时，`partitionColumn` 必须是该表的 Unique Key 列之一（缺 `keyColumns` 元数据时拒绝并提示重新采集），防止同主键写入覆盖其他业务日期；Doris 分区表使用 `overwrite` 时，`partitionColumn` 必须与表的单分区列一致（多列/表达式分区拒绝，非分区表不受限）。
 
 ### 4.5 翻译成 HOCON
 

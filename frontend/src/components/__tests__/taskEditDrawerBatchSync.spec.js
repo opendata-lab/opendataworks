@@ -197,6 +197,8 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
       dbName: 'ods',
       tableName: 'ods_orders',
       tableModel: 'UNIQUE',
+      keyColumns: '`biz_date`, `order_id`',
+      partitionColumn: 'biz_date',
       isSynced: 1
     })
     tableApi.getFields.mockResolvedValueOnce([
@@ -678,6 +680,8 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
       dbName: 'ods',
       tableName: 'ods_orders',
       tableModel: 'UNIQUE',
+      keyColumns: '`biz_date`, `order_id`',
+      partitionColumn: 'biz_date',
       isSynced: 1
     })
     tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'biz_date', fieldType: 'DATEV2', deleted: 0 }])
@@ -756,6 +760,110 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     writeModeRadios.forEach((radio) => {
       expect(radio.props('disabled')).toBe(true)
     })
+    wrapper.unmount()
+  })
+
+  it('disables all modes and blocks submit when loaded Doris table has empty tableModel, and checks Unique Key / partition constraints', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, { dolphinNodeType: 'SEATUNNEL', taskName: 'sync_doris_unknown_model' })
+    await flushPromises()
+
+    const sourceSelect = wrapper.find('[data-test="batch-sync-source-ds"]').findComponent({ name: 'ElSelect' })
+    sourceSelect.vm.$emit('update:modelValue', 'mysql_order')
+    sourceSelect.vm.$emit('change', 'mysql_order')
+    await flushPromises()
+
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 }
+    ])
+    const sourceTableSelect = wrapper.find('[data-test="batch-sync-source-table"]').findComponent({ name: 'ElSelect' })
+    sourceTableSelect.props('remoteMethod')('orders')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    tableApi.getById.mockResolvedValueOnce({ id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'biz_date', fieldType: 'DATE', deleted: 0 }])
+    sourceTableSelect.vm.$emit('update:modelValue', 'shop.orders')
+    sourceTableSelect.vm.$emit('change', 'shop.orders')
+    await flushPromises()
+
+    const targetSelect = wrapper.find('[data-test="batch-sync-target-ds"]').findComponent({ name: 'ElSelect' })
+    targetSelect.vm.$emit('update:modelValue', 'doris_dw')
+    targetSelect.vm.$emit('change', 'doris_dw')
+    await flushPromises()
+
+    // 元数据尚未加载时，append/overwrite 可选
+    let radios = wrapper.find('[data-test="batch-sync-write-mode"]').findAllComponents({ name: 'ElRadio' })
+    expect(radios.find((r) => r.props('value') === 'overwrite').props('disabled')).toBe(false)
+
+    // 选中已加载但 tableModel 为空的 Doris 表 -> 禁用所有写入模式、提示重新采集并阻断提交
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 305, clusterId: 103, dbName: 'ods', tableName: 'ods_unknown', isSynced: 1 }
+    ])
+    const targetTableSelect = wrapper.find('[data-test="batch-sync-target-table"]').findComponent({ name: 'ElSelect' })
+    targetTableSelect.props('remoteMethod')('ods_unknown')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    tableApi.getById.mockResolvedValueOnce({
+      id: 305,
+      clusterId: 103,
+      dbName: 'ods',
+      tableName: 'ods_unknown',
+      tableModel: '',
+      isSynced: 1
+    })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'biz_date', fieldType: 'DATE', deleted: 0 }])
+    targetTableSelect.vm.$emit('update:modelValue', 'ods.ods_unknown')
+    targetTableSelect.vm.$emit('change', 'ods.ods_unknown')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="batch-sync-doris-model-warning"]').text()).toContain('重新采集')
+    radios = wrapper.find('[data-test="batch-sync-write-mode"]').findAllComponents({ name: 'ElRadio' })
+    radios.forEach((radio) => {
+      expect(radio.props('disabled')).toBe(true)
+    })
+
+    const saveBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('tableModel'))
+
+    // 切换为 UNIQUE 表但 keyColumns 不含 biz_date -> overwrite 时告警并阻断保存
+    messages.error.mockClear()
+    tableApi.searchOptions.mockResolvedValueOnce([
+      { id: 306, clusterId: 103, dbName: 'ods', tableName: 'ods_uniq_id', isSynced: 1 }
+    ])
+    targetTableSelect.props('remoteMethod')('ods_uniq_id')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    tableApi.getById.mockResolvedValueOnce({
+      id: 306,
+      clusterId: 103,
+      dbName: 'ods',
+      tableName: 'ods_uniq_id',
+      tableModel: 'UNIQUE',
+      keyColumns: '`order_id`',
+      partitionColumn: null,
+      isSynced: 1
+    })
+    tableApi.getFields.mockResolvedValueOnce([{ fieldName: 'biz_date', fieldType: 'DATE', deleted: 0 }])
+    targetTableSelect.vm.$emit('update:modelValue', 'ods.ods_uniq_id')
+    targetTableSelect.vm.$emit('change', 'ods.ods_uniq_id')
+    await flushPromises()
+
+    const writeModeGroup = wrapper.find('[data-test="batch-sync-write-mode"]').findComponent({ name: 'ElRadioGroup' })
+    writeModeGroup.vm.$emit('update:modelValue', 'overwrite')
+    writeModeGroup.vm.$emit('change', 'overwrite')
+    await flushPromises()
+    const partitionSelect = wrapper.find('[data-test="batch-sync-partition-column"]').findComponent({ name: 'ElSelect' })
+    partitionSelect.vm.$emit('update:modelValue', 'biz_date')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="batch-sync-doris-model-warning"]').text()).toContain('order_id')
+    await saveBtn.trigger('click')
+    await flushPromises()
+    expect(taskApi.create).not.toHaveBeenCalled()
+    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('order_id'))
     wrapper.unmount()
   })
 

@@ -101,6 +101,8 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         assert 'biz_date' in text, doc_name
         assert 'ODW_' in text, doc_name
         assert 'DUPLICATE' in text, doc_name
+        assert 'Unique Key' in text, doc_name
+        assert '分区列' in text, doc_name
         assert '暂未开放' not in text, doc_name
         assert '仅开放 `append`' not in text, doc_name
         for legacy in LEGACY_DATAX_FIELDS:
@@ -135,6 +137,23 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         assert 'inputTableIds' not in example
         assert 'outputTableIds' not in example
         assert 'tableId' not in json.dumps(task['syncConfig'])
+        target = task['syncConfig']['target']
+        mode = target['writeMode']
+        if mode == 'overwrite':
+            assert 'primaryKeys' not in target, example
+            part_col = target.get('partitionColumn')
+            assert isinstance(part_col, str) and part_col.strip(), example
+            if 'columns' in task['syncConfig']:
+                assert any(
+                    col.get('source') == part_col and col.get('target') == part_col
+                    for col in task['syncConfig']['columns']
+                ), example
+        elif mode == 'append':
+            assert 'partitionColumn' not in target, example
+            assert 'primaryKeys' not in target, example
+        elif mode == 'upsert':
+            assert 'partitionColumn' not in target, example
+            assert target.get('primaryKeys'), example
     modes = {ex['task']['syncConfig']['target']['writeMode'] for ex in task_examples}
     assert {'append', 'overwrite'}.issubset(modes)
     doris_overwrite_examples = [
@@ -144,6 +163,23 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         and ex['task']['syncConfig']['target'].get('partitionColumn')
     ]
     assert doris_overwrite_examples, 'expected a Doris target overwrite example in 30-tool-recipes.md'
+    assert any('columns' in ex['task']['syncConfig'] for ex in doris_overwrite_examples), (
+        'expected explicit columns mapping partitionColumn in Doris overwrite example'
+    )
+
+    # Verify design doc YAML overwrite example is also valid (no primaryKeys, maps partitionColumn)
+    design_md = (ROOT / 'docs/design/2026-11-30-seatunnel-batch-sync-design.md').read_text()
+    design_yaml_blocks = re.findall(r'```yaml\n(.*?)```', design_md, flags=re.DOTALL)
+    assert design_yaml_blocks, 'expected YAML syncConfig example in design doc'
+    design_example = yaml.safe_load(design_yaml_blocks[0])
+    assert design_example['target']['writeMode'] == 'overwrite'
+    assert 'primaryKeys' not in design_example['target']
+    design_part_col = design_example['target']['partitionColumn']
+    assert design_part_col == 'biz_date'
+    assert any(
+        col.get('source') == design_part_col and col.get('target') == design_part_col
+        for col in design_example['columns']
+    ), design_example
 
     # Verify workflow.globalParams recipe example matches tools.json schema type ("string")
     tools = {

@@ -110,7 +110,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 
 ```json
 // 示例 2：入仓按业务日期覆盖（MySQL -> Doris DUPLICATE / UNIQUE 表，overwrite；DUPLICATE 表仅支持 overwrite）
-// partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族，工作流须定义 biz_date
+// partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族；UNIQUE 表要求其在 Unique Key 列中，分区表要求其等于单分区列；工作流须定义 biz_date
 {
   "task": {
     "taskName": "ods_events_sync_di",
@@ -130,7 +130,12 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
         "table": "ods.ods_events_dup",
         "writeMode": "overwrite",
         "partitionColumn": "biz_date"
-      }
+      },
+      "columns": [
+        { "source": "id", "target": "id" },
+        { "source": "biz_date", "target": "biz_date" },
+        { "source": "event_type", "target": "event_type" }
+      ]
     }
   }
 }
@@ -170,7 +175,7 @@ odw_update_task { taskId, task: { syncConfig: {...} } }
 odw_update_task { taskId, task: { taskDesc: "..." } }
 ```
 
-> 注：Doris 目标支持 `UNIQUE` 表 `append` / `overwrite` 与 `DUPLICATE` 表 `overwrite`（不支持 `upsert` 及 `AGGREGATE` 表）；MySQL / PostgreSQL 目标支持 `append`、`upsert`（必填 `target.primaryKeys`，且主键列须在目标映射列中）与 `overwrite`；`columns` 省略时按源/目标同名列交集映射。
+> 注：Doris 目标支持 `UNIQUE` 表 `append` / `overwrite`（`overwrite` 切片列须在 Unique Key 列中）与 `DUPLICATE` 表 `overwrite`（分区表切片列须等于单分区列；不支持 `upsert` 及 `AGGREGATE` 表）；MySQL / PostgreSQL 目标支持 `append`、`upsert`（必填 `target.primaryKeys`，且主键列须在目标映射列中）与 `overwrite`；`columns` 省略时按源/目标同名列交集映射。
 
 ## 4. 组装工作流（draft）
 
