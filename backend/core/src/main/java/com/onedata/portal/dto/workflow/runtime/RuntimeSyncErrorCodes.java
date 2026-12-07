@@ -23,4 +23,10 @@ public final class RuntimeSyncErrorCodes {
     public static final String RUNTIME_SYNC_DISABLED = "RUNTIME_SYNC_DISABLED";
     public static final String RUNTIME_WORKFLOW_NOT_FOUND = "RUNTIME_WORKFLOW_NOT_FOUND";
     public static final String SYNC_FAILED = "SYNC_FAILED";
+    public static final String BATCH_SYNC_TASK_UNKNOWN = "BATCH_SYNC_TASK_UNKNOWN";
+    public static final String BATCH_SYNC_BASELINE_MISSING = "BATCH_SYNC_BASELINE_MISSING";
+    public static final String BATCH_SYNC_MANUAL_MODIFIED = "BATCH_SYNC_MANUAL_MODIFIED";
+    public static final String BATCH_SYNC_TASK_DELETED = "BATCH_SYNC_TASK_DELETED";
+    public static final String BATCH_SYNC_NODE_TYPE_CHANGED = "BATCH_SYNC_NODE_TYPE_CHANGED";
+    public static final String PLATFORM_DRAFT_UNPUBLISHED = "PLATFORM_DRAFT_UNPUBLISHED";
 }

@@ -3,7 +3,11 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.PageResult;
@@ -11,6 +15,7 @@ import com.onedata.portal.dto.SqlTableAnalyzeResponse;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
 import com.onedata.portal.dto.workflow.runtime.DolphinRuntimeWorkflowOption;
+import com.onedata.portal.dto.workflow.runtime.RuntimeDiffFieldChange;
 import com.onedata.portal.dto.workflow.runtime.RuntimeDiffSummary;
 import com.onedata.portal.dto.workflow.runtime.RuntimeRelationChange;
 import com.onedata.portal.dto.workflow.runtime.RuntimeRelationCompareDetail;
@@ -30,6 +35,7 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDiffResponse;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowSchedule;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowRuntimeSyncRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.entity.WorkflowVersion;
@@ -178,7 +184,11 @@ public class WorkflowRuntimeSyncService {
             return disabled;
         }
         PreviewContext context =
-                buildPreviewContext(request.getProjectCode(), request.getWorkflowCode(), false);
+                buildPreviewContext(
+                        request.getDolphinConfigId(),
+                        request.getProjectCode(),
+                        request.getWorkflowCode(),
+                        false);
         RuntimeSyncPreviewResponse response = new RuntimeSyncPreviewResponse();
         response.setIngestMode(context.getIngestMode());
         response.setCanSync(context.getErrors().isEmpty());
@@ -204,7 +214,11 @@ public class WorkflowRuntimeSyncService {
 
         String operator = resolveOperator(request.getOperator());
         PreviewContext context =
-                buildPreviewContext(request.getProjectCode(), request.getWorkflowCode(), true);
+                buildPreviewContext(
+                        request.getDolphinConfigId(),
+                        request.getProjectCode(),
+                        request.getWorkflowCode(),
+                        true);
         response.setIngestMode(context.getIngestMode());
         response.setWarnings(context.getWarnings());
         response.setErrors(context.getErrors());
@@ -239,7 +253,20 @@ public class WorkflowRuntimeSyncService {
         }
         applyRelationDecision(context, request.getRelationDecision());
         buildPreviewArtifacts(context);
+        evaluateUnpublishedDraftConflict(context);
+        response.setWarnings(context.getWarnings());
+        response.setErrors(context.getErrors());
         response.setDiffSummary(context.getDiffSummary());
+        if (!context.getErrors().isEmpty()) {
+            Long recordId =
+                    saveFailedSyncRecord(
+                            context,
+                            firstIssueCode(context.getErrors()),
+                            firstIssueMessage(context.getErrors()),
+                            operator);
+            response.setSyncRecordId(recordId);
+            return response;
+        }
 
         try {
             SyncTransactionResult txResult =
@@ -402,13 +429,19 @@ public class WorkflowRuntimeSyncService {
             return context;
         }
 
+        Long effectiveDolphinConfigId = resolveEffectiveDolphinConfigId(dolphinConfigId);
+        context.setDolphinConfigId(effectiveDolphinConfigId);
         context.setDefinition(definition);
         context.setProjectCode(definition.getProjectCode());
         context.setWorkflowCode(definition.getWorkflowCode());
 
         DataWorkflow localWorkflow =
-                findLocalWorkflow(definition.getProjectCode(), definition.getWorkflowCode());
+                findLocalWorkflow(
+                        effectiveDolphinConfigId,
+                        definition.getProjectCode(),
+                        definition.getWorkflowCode());
         context.setLocalWorkflow(localWorkflow);
+        loadPublishedBaseline(context);
 
         if (CollectionUtils.isEmpty(definition.getTasks())) {
             context.getErrors()
@@ -420,26 +453,37 @@ public class WorkflowRuntimeSyncService {
             return context;
         }
 
-        Map<Long, DolphinDatasourceOption> datasourceById =
-                (dolphinConfigId == null
-                                ? dolphinSchedulerService.listDatasources(null, null)
-                                : dolphinSchedulerService.listDatasources(
-                                        null, null, dolphinConfigId))
-                        .stream()
-                                .filter(option -> option != null && option.getId() != null)
-                                .collect(
-                                        Collectors.toMap(
-                                                DolphinDatasourceOption::getId,
-                                                option -> option,
-                                                (left, right) -> left));
-        context.setDatasourceById(datasourceById);
+        boolean hasNonSeatunnelTask =
+                definition.getTasks().stream()
+                        .filter(Objects::nonNull)
+                        .anyMatch(
+                                task ->
+                                        !BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                                task.getNodeType()));
+        if (hasNonSeatunnelTask) {
+            List<DolphinDatasourceOption> datasourceOptions =
+                    dolphinConfigId == null
+                            ? dolphinSchedulerService.listDatasources(null, null)
+                            : dolphinSchedulerService.listDatasources(null, null, dolphinConfigId);
+            Map<Long, DolphinDatasourceOption> datasourceById =
+                    (datasourceOptions == null ? Collections.<DolphinDatasourceOption>emptyList() : datasourceOptions)
+                            .stream()
+                            .filter(option -> option != null && option.getId() != null)
+                            .collect(
+                                    Collectors.toMap(
+                                            DolphinDatasourceOption::getId,
+                                            option -> option,
+                                            (left, right) -> left));
+            context.setDatasourceById(datasourceById);
+        }
 
-        normalizeAndValidateTasks(context);
         validateTaskCodeMapping(context);
         validateWorkflowBindingConflict(context);
+        normalizeAndValidateTasks(context);
         buildRenamePlan(context);
         buildRelationCompare(context);
         buildPreviewArtifacts(context);
+        evaluateUnpublishedDraftConflict(context);
         return context;
     }
 
@@ -455,6 +499,41 @@ public class WorkflowRuntimeSyncService {
 
     private void normalizeAndValidateTasks(PreviewContext context) {
         List<RuntimeTaskDefinition> tasks = context.getDefinition().getTasks();
+        PublishedBaseline publishedBaseline = context.getPublishedBaseline();
+        Set<Long> runtimeTaskCodes =
+                tasks.stream()
+                        .filter(Objects::nonNull)
+                        .map(RuntimeTaskDefinition::getTaskCode)
+                        .filter(code -> code != null && code > 0)
+                        .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        // 检测已发布的批同步节点是否在 Dolphin 运行态中被删除
+        if (publishedBaseline != null) {
+            for (PublishedBaselineTask baselineTask : publishedBaseline.getTasksByCode().values()) {
+                if (baselineTask == null
+                        || baselineTask.getTaskCode() == null
+                        || !BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                baselineTask.getNodeType())) {
+                    continue;
+                }
+                if (!runtimeTaskCodes.contains(baselineTask.getTaskCode())) {
+                    RuntimeSyncIssue issue =
+                            RuntimeSyncIssue.error(
+                                    RuntimeSyncErrorCodes.BATCH_SYNC_TASK_DELETED,
+                                    String.format(
+                                            "已发布的批同步节点[%s(taskCode=%s)] 在 Dolphin 运行态中已被删除",
+                                            safeTaskName(baselineTask.getTaskName(), baselineTask.getTaskCode()),
+                                            baselineTask.getTaskCode()));
+                    issue.setWorkflowCode(context.getDefinition().getWorkflowCode());
+                    issue.setWorkflowName(context.getDefinition().getWorkflowName());
+                    issue.setTaskCode(baselineTask.getTaskCode());
+                    issue.setTaskName(baselineTask.getTaskName());
+                    issue.setNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+                    context.getErrors().add(issue);
+                }
+            }
+        }
+
         for (RuntimeTaskDefinition task : tasks) {
             if (task == null) {
                 continue;
@@ -470,6 +549,41 @@ public class WorkflowRuntimeSyncService {
             }
 
             String nodeType = task.getNodeType();
+            boolean runtimeIsSeatunnel =
+                    BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
+            DataTask existingTask = context.getExistingTaskByRuntimeCode().get(task.getTaskCode());
+            PublishedBaselineTask baselineTask =
+                    publishedBaseline != null
+                            ? publishedBaseline.getTasksByCode().get(task.getTaskCode())
+                            : null;
+            boolean localIsSeatunnel =
+                    existingTask != null
+                            && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                    existingTask.getDolphinNodeType());
+            boolean baselineIsSeatunnel =
+                    baselineTask != null
+                            && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                    baselineTask.getNodeType());
+
+            if (runtimeIsSeatunnel) {
+                reconcileSeatunnelRuntimeTask(context, task, existingTask, baselineTask);
+                continue;
+            }
+
+            if (baselineIsSeatunnel || localIsSeatunnel) {
+                RuntimeSyncIssue issue =
+                        RuntimeSyncIssue.error(
+                                RuntimeSyncErrorCodes.BATCH_SYNC_NODE_TYPE_CHANGED,
+                                String.format(
+                                        "批同步节点[%s(taskCode=%s)] 在 Dolphin 侧被更改节点类型(基线=SEATUNNEL, 运行态=%s)",
+                                        safeTaskName(task.getTaskName(), task.getTaskCode()),
+                                        task.getTaskCode(),
+                                        nodeType));
+                fillTaskIssue(issue, context.getDefinition(), task);
+                context.getErrors().add(issue);
+                continue;
+            }
+
             if (!"SQL".equalsIgnoreCase(nodeType)) {
                 RuntimeSyncIssue issue =
                         RuntimeSyncIssue.error(
@@ -557,11 +671,103 @@ public class WorkflowRuntimeSyncService {
         }
     }
 
+    private void reconcileSeatunnelRuntimeTask(
+            PreviewContext context,
+            RuntimeTaskDefinition runtimeTask,
+            DataTask existingTask,
+            PublishedBaselineTask baselineTask) {
+        Long taskCode = runtimeTask.getTaskCode();
+        String taskLabel = safeTaskName(runtimeTask.getTaskName(), taskCode);
+        DataWorkflow localWorkflow = context.getLocalWorkflow();
+
+        if (localWorkflow == null || existingTask == null) {
+            RuntimeSyncIssue issue =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.BATCH_SYNC_TASK_UNKNOWN,
+                            String.format(
+                                    "Dolphin 侧存在平台未知的批同步节点[%s(taskCode=%s)]，不支持从 HOCON 反解析，请在平台内维护",
+                                    taskLabel, taskCode));
+            fillTaskIssue(issue, context.getDefinition(), runtimeTask);
+            context.getErrors().add(issue);
+            return;
+        }
+
+        WorkflowTaskRelation binding =
+                existingTask.getId() != null
+                        ? context.getExistingTaskRelationByTaskId().get(existingTask.getId())
+                        : null;
+        if (binding != null
+                && binding.getWorkflowId() != null
+                && !Objects.equals(localWorkflow.getId(), binding.getWorkflowId())) {
+            // 归属冲突已由 validateWorkflowBindingConflict 登记，此处不再重复报错
+            return;
+        }
+
+        boolean localIsSeatunnel =
+                BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                        existingTask.getDolphinNodeType());
+        if (!localIsSeatunnel
+                || (baselineTask != null
+                        && !BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                baselineTask.getNodeType()))) {
+            String baselineType =
+                    baselineTask != null && StringUtils.hasText(baselineTask.getNodeType())
+                            ? baselineTask.getNodeType()
+                            : existingTask.getDolphinNodeType();
+            RuntimeSyncIssue issue =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.BATCH_SYNC_NODE_TYPE_CHANGED,
+                            String.format(
+                                    "节点[%s(taskCode=%s)] 在 Dolphin 侧被换型为 SEATUNNEL(平台/基线=%s)",
+                                    taskLabel, taskCode, baselineType));
+            fillTaskIssue(issue, context.getDefinition(), runtimeTask);
+            context.getErrors().add(issue);
+            return;
+        }
+
+        if (context.getPublishedBaseline() == null
+                || baselineTask == null
+                || !baselineTask.isHasDeployedPayload()) {
+            RuntimeSyncIssue issue =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.BATCH_SYNC_BASELINE_MISSING,
+                            String.format(
+                                    "批同步节点[%s(taskCode=%s)] 缺少已发布版本基线，无法与 Dolphin 运行态比对，请先通过平台发布建立基线",
+                                    taskLabel, taskCode));
+            fillTaskIssue(issue, context.getDefinition(), runtimeTask);
+            context.getErrors().add(issue);
+            return;
+        }
+
+        List<RuntimeDiffFieldChange> paramChanges =
+                runtimeDiffService.compareSeatunnelTaskParams(
+                        baselineTask.getRuntimeTaskDefinition(), runtimeTask);
+        if (!CollectionUtils.isEmpty(paramChanges)) {
+            String safeSummary = formatSafeFieldChangeSummary(paramChanges);
+            RuntimeSyncIssue issue =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.BATCH_SYNC_MANUAL_MODIFIED,
+                            String.format(
+                                    "批同步节点[%s(taskCode=%s)] 在 Dolphin 侧被手工修改（%s），门户不反解析 HOCON，请在平台核对后重新发布",
+                                    taskLabel, taskCode, safeSummary));
+            fillTaskIssue(issue, context.getDefinition(), runtimeTask);
+            context.getErrors().add(issue);
+            return;
+        }
+
+        // 已匹配且与已发布快照一致：沿用已发布血缘参与运行态边比对，同步时跳过创建/更新/血缘写入
+        context.getMatchedSeatunnelTaskCodes().add(taskCode);
+        runtimeTask.setInputTableIds(new ArrayList<>(baselineTask.getInputTableIds()));
+        runtimeTask.setOutputTableIds(new ArrayList<>(baselineTask.getOutputTableIds()));
+    }
+
     private void validateTaskCodeMapping(PreviewContext context) {
         List<Long> taskCodes =
                 context.getDefinition().getTasks().stream()
-                        .map(RuntimeTaskDefinition::getTaskCode)
                         .filter(Objects::nonNull)
+                        .map(RuntimeTaskDefinition::getTaskCode)
+                        .filter(code -> code != null && code > 0)
+                        .distinct()
                         .collect(Collectors.toList());
         if (taskCodes.isEmpty()) {
             return;
@@ -572,6 +778,11 @@ public class WorkflowRuntimeSyncService {
                         Wrappers.<DataTask>lambdaQuery()
                                 .eq(DataTask::getEngine, ENGINE_DOLPHIN)
                                 .in(DataTask::getDolphinTaskCode, taskCodes));
+        if (CollectionUtils.isEmpty(matchedTasks)) {
+            return;
+        }
+
+        matchedTasks = filterTasksByTargetDolphinConfig(matchedTasks, context);
 
         Map<Long, List<DataTask>> grouped =
                 matchedTasks.stream()
@@ -592,6 +803,78 @@ public class WorkflowRuntimeSyncService {
         }
     }
 
+    /**
+     * 按目标 Dolphin 环境过滤按 {@code dolphin_task_code} 查出的本地任务，避免不同 Dolphin 环境之间的重号误匹配或误报重复。
+     */
+    private List<DataTask> filterTasksByTargetDolphinConfig(
+            List<DataTask> candidates, PreviewContext context) {
+        if (CollectionUtils.isEmpty(candidates) || context.getDolphinConfigId() == null) {
+            return candidates;
+        }
+        List<Long> candidateIds =
+                candidates.stream()
+                        .map(DataTask::getId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .collect(Collectors.toList());
+        if (candidateIds.isEmpty()) {
+            return candidates;
+        }
+        List<WorkflowTaskRelation> relations =
+                workflowTaskRelationMapper.selectList(
+                        Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                                .in(WorkflowTaskRelation::getTaskId, candidateIds));
+        if (CollectionUtils.isEmpty(relations)) {
+            return candidates;
+        }
+        Map<Long, WorkflowTaskRelation> relationByTaskId = new LinkedHashMap<>();
+        Set<Long> workflowIds = new LinkedHashSet<>();
+        for (WorkflowTaskRelation relation : relations) {
+            if (relation == null || relation.getTaskId() == null) {
+                continue;
+            }
+            relationByTaskId.putIfAbsent(relation.getTaskId(), relation);
+            if (relation.getWorkflowId() != null) {
+                workflowIds.add(relation.getWorkflowId());
+            }
+        }
+        context.setExistingTaskRelationByTaskId(relationByTaskId);
+        if (workflowIds.isEmpty()) {
+            return candidates;
+        }
+
+        List<DataWorkflow> relatedWorkflows = dataWorkflowMapper.selectBatchIds(workflowIds);
+        Map<Long, DataWorkflow> workflowById = new LinkedHashMap<>();
+        if (!CollectionUtils.isEmpty(relatedWorkflows)) {
+            for (DataWorkflow wf : relatedWorkflows) {
+                if (wf != null && wf.getId() != null) {
+                    workflowById.put(wf.getId(), wf);
+                }
+            }
+        }
+
+        Long targetConfigId = context.getDolphinConfigId();
+        List<DataTask> filtered = new ArrayList<>();
+        for (DataTask task : candidates) {
+            if (task == null) {
+                continue;
+            }
+            WorkflowTaskRelation relation =
+                    task.getId() != null ? relationByTaskId.get(task.getId()) : null;
+            if (relation == null || relation.getWorkflowId() == null) {
+                filtered.add(task);
+                continue;
+            }
+            DataWorkflow ownerWorkflow = workflowById.get(relation.getWorkflowId());
+            if (ownerWorkflow == null
+                    || ownerWorkflow.getDolphinConfigId() == null
+                    || Objects.equals(ownerWorkflow.getDolphinConfigId(), targetConfigId)) {
+                filtered.add(task);
+            }
+        }
+        return filtered;
+    }
+
     private void validateWorkflowBindingConflict(PreviewContext context) {
         if (context.getExistingTaskByRuntimeCode().isEmpty()) {
             return;
@@ -605,20 +888,27 @@ public class WorkflowRuntimeSyncService {
             return;
         }
 
-        List<WorkflowTaskRelation> relations =
-                workflowTaskRelationMapper.selectList(
-                        Wrappers.<WorkflowTaskRelation>lambdaQuery()
-                                .in(WorkflowTaskRelation::getTaskId, taskIds));
-        Map<Long, WorkflowTaskRelation> relationByTaskId = new LinkedHashMap<>();
-        for (WorkflowTaskRelation relation : relations) {
-            relationByTaskId.putIfAbsent(relation.getTaskId(), relation);
+        Map<Long, WorkflowTaskRelation> relationByTaskId = context.getExistingTaskRelationByTaskId();
+        if (relationByTaskId == null || relationByTaskId.isEmpty()) {
+            List<WorkflowTaskRelation> relations =
+                    workflowTaskRelationMapper.selectList(
+                            Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                                    .in(WorkflowTaskRelation::getTaskId, taskIds));
+            relationByTaskId = new LinkedHashMap<>();
+            if (!CollectionUtils.isEmpty(relations)) {
+                for (WorkflowTaskRelation relation : relations) {
+                    if (relation != null && relation.getTaskId() != null) {
+                        relationByTaskId.putIfAbsent(relation.getTaskId(), relation);
+                    }
+                }
+            }
+            context.setExistingTaskRelationByTaskId(relationByTaskId);
         }
-        context.setExistingTaskRelationByTaskId(relationByTaskId);
 
         Long targetWorkflowId =
                 context.getLocalWorkflow() != null ? context.getLocalWorkflow().getId() : null;
         for (RuntimeTaskDefinition runtimeTask : context.getDefinition().getTasks()) {
-            if (runtimeTask.getTaskCode() == null) {
+            if (runtimeTask == null || runtimeTask.getTaskCode() == null) {
                 continue;
             }
             DataTask localTask =
@@ -675,6 +965,20 @@ public class WorkflowRuntimeSyncService {
                         .collect(Collectors.toCollection(LinkedHashSet::new));
 
         for (RuntimeTaskDefinition task : tasks) {
+            if (task.getTaskCode() != null
+                    && context.getMatchedSeatunnelTaskCodes().contains(task.getTaskCode())) {
+                DataTask existingTask = context.getExistingTaskByRuntimeCode().get(task.getTaskCode());
+                String keptName =
+                        existingTask != null && StringUtils.hasText(existingTask.getTaskName())
+                                ? existingTask.getTaskName().trim()
+                                : task.getTaskName();
+                if (StringUtils.hasText(keptName)) {
+                    reservedNames.add(keptName);
+                    task.setTaskName(keptName);
+                    context.getResolvedTaskNameByCode().put(task.getTaskCode(), keptName);
+                }
+                continue;
+            }
             String originalName =
                     StringUtils.hasText(task.getTaskName())
                             ? task.getTaskName().trim()
@@ -861,87 +1165,174 @@ public class WorkflowRuntimeSyncService {
     }
 
     private void buildPreviewArtifacts(PreviewContext context) {
+        Set<Long> protectedSeatunnelCodes = collectProtectedSeatunnelTaskCodes(context);
         WorkflowRuntimeDiffService.RuntimeSnapshot snapshot =
-                runtimeDiffService.buildSnapshot(
-                        context.getDefinition(), context.getSelectedEdges());
+                protectedSeatunnelCodes.isEmpty()
+                        ? runtimeDiffService.buildSnapshot(
+                                context.getDefinition(), context.getSelectedEdges())
+                        : runtimeDiffService.buildSnapshot(
+                                context.getDefinition(),
+                                context.getSelectedEdges(),
+                                protectedSeatunnelCodes);
         context.setSnapshot(snapshot);
 
-        WorkflowRuntimeSyncRecord baselineRecord =
-                findLatestSyncRecord(
-                        context.getLocalWorkflow(),
-                        context.getDefinition() != null
-                                ? context.getDefinition().getProjectCode()
-                                : context.getProjectCode(),
-                        context.getDefinition() != null
-                                ? context.getDefinition().getWorkflowCode()
-                                : context.getWorkflowCode());
-        String baselineSnapshot = baselineRecord != null ? baselineRecord.getSnapshotJson() : null;
+        String baselineSnapshot = null;
+        if (context.getPublishedBaseline() != null
+                && context.getPublishedBaseline().getBaselineDefinition() != null) {
+            WorkflowRuntimeDiffService.RuntimeSnapshot publishedSnapshot =
+                    protectedSeatunnelCodes.isEmpty()
+                            ? runtimeDiffService.buildSnapshot(
+                                    context.getPublishedBaseline().getBaselineDefinition(),
+                                    context.getPublishedBaseline().getEdges())
+                            : runtimeDiffService.buildSnapshot(
+                                    context.getPublishedBaseline().getBaselineDefinition(),
+                                    context.getPublishedBaseline().getEdges(),
+                                    protectedSeatunnelCodes);
+            if (publishedSnapshot != null) {
+                baselineSnapshot = publishedSnapshot.getSnapshotJson();
+            }
+        }
+        if (!StringUtils.hasText(baselineSnapshot)) {
+            WorkflowRuntimeSyncRecord baselineRecord =
+                    findLatestSyncRecord(
+                            context.getLocalWorkflow(),
+                            context.getDolphinConfigId(),
+                            context.getDefinition() != null
+                                    ? context.getDefinition().getProjectCode()
+                                    : context.getProjectCode(),
+                            context.getDefinition() != null
+                                    ? context.getDefinition().getWorkflowCode()
+                                    : context.getWorkflowCode());
+            baselineSnapshot = baselineRecord != null ? baselineRecord.getSnapshotJson() : null;
+        }
         RuntimeDiffSummary diffSummary = runtimeDiffService.buildDiff(baselineSnapshot, snapshot);
         context.setDiffSummary(diffSummary);
     }
 
+    private void evaluateUnpublishedDraftConflict(PreviewContext context) {
+        if (context == null || context.getDefinition() == null) {
+            return;
+        }
+        context.getWarnings()
+                .removeIf(issue -> issue != null
+                        && RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(issue.getCode()));
+        context.getErrors()
+                .removeIf(issue -> issue != null
+                        && RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(issue.getCode()));
+        if (!context.isHasUnpublishedPlatformDraft()
+                || context.getMatchedSeatunnelTaskCodes().isEmpty()) {
+            return;
+        }
+        if (isRuntimeAlignedWithPublishedBaseline(context)) {
+            RuntimeSyncIssue warning =
+                    RuntimeSyncIssue.warning(
+                            RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
+                            "平台存在尚未发布的新版本草稿，运行态同步将保留批同步任务、血缘与待发布差异");
+            warning.setWorkflowCode(context.getDefinition().getWorkflowCode());
+            warning.setWorkflowName(context.getDefinition().getWorkflowName());
+            context.getWarnings().add(warning);
+        } else {
+            RuntimeSyncIssue error =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
+                            "平台存在未发布草稿且 Dolphin 运行态与已发布基线存在差异，请先发布或放弃平台草稿后再执行同步");
+            error.setWorkflowCode(context.getDefinition().getWorkflowCode());
+            error.setWorkflowName(context.getDefinition().getWorkflowName());
+            context.getErrors().add(error);
+        }
+    }
+
     private SyncTransactionResult doSyncInTransaction(PreviewContext context, String operator) {
         DataWorkflow existingWorkflow = context.getLocalWorkflow();
-        Map<Long, Long> persistedTaskIdByRuntimeCode = new LinkedHashMap<>();
-        Set<String> generatedTaskCodes = new HashSet<>();
+        boolean preserveUnpublishedDraft =
+                existingWorkflow != null
+                        && context.isHasUnpublishedPlatformDraft()
+                        && !context.getMatchedSeatunnelTaskCodes().isEmpty()
+                        && isRuntimeAlignedWithPublishedBaseline(context);
 
-        List<RuntimeTaskDefinition> tasksInOrder =
-                context.getDefinition().getTasks().stream()
-                        .sorted(Comparator.comparing(RuntimeTaskDefinition::getTaskCode))
-                        .collect(Collectors.toList());
+        DataWorkflow workflow;
+        if (preserveUnpublishedDraft) {
+            // 在任何任务写入前拦截：平台存在未发布草稿且批同步节点与已发布基线一致时，
+            // 保留平台全部草稿任务（含混排 SQL/SEATUNNEL）、血缘、定义与待发布版本差异，仅刷新运行态同步状态。
+            workflow = existingWorkflow;
+            applyWorkflowRuntimeFields(workflow, context, operator, true);
+            dataWorkflowMapper.updateById(workflow);
+        } else {
+            Map<Long, Long> persistedTaskIdByRuntimeCode = new LinkedHashMap<>();
+            Set<String> generatedTaskCodes = new HashSet<>();
 
-        for (RuntimeTaskDefinition runtimeTask : tasksInOrder) {
-            DataTask existingTask =
-                    context.getExistingTaskByRuntimeCode().get(runtimeTask.getTaskCode());
-            DataTask payload =
-                    buildTaskPayload(runtimeTask, context.getDefinition(), existingTask, operator);
+            List<RuntimeTaskDefinition> tasksInOrder =
+                    context.getDefinition().getTasks().stream()
+                            .sorted(Comparator.comparing(RuntimeTaskDefinition::getTaskCode))
+                            .collect(Collectors.toList());
 
-            DataTask persisted;
-            if (existingTask != null) {
-                payload.setId(existingTask.getId());
-                payload.setTaskCode(existingTask.getTaskCode());
-                payload.setWorkflowId(
-                        resolveExistingWorkflowBinding(existingTask.getId(), context));
-                persisted =
-                        dataTaskService.update(
-                                payload,
-                                runtimeTask.getInputTableIds(),
-                                runtimeTask.getOutputTableIds());
-            } else {
-                payload.setTaskCode(
-                        generateTaskCode(
-                                context.getDefinition().getWorkflowCode(),
-                                runtimeTask.getTaskCode(),
-                                generatedTaskCodes));
-                payload.setWorkflowId(null);
-                persisted =
-                        dataTaskService.create(
-                                payload,
-                                runtimeTask.getInputTableIds(),
-                                runtimeTask.getOutputTableIds());
+            for (RuntimeTaskDefinition runtimeTask : tasksInOrder) {
+                DataTask existingTask =
+                        context.getExistingTaskByRuntimeCode().get(runtimeTask.getTaskCode());
+                if (runtimeTask.getTaskCode() != null
+                        && context.getMatchedSeatunnelTaskCodes().contains(runtimeTask.getTaskCode())) {
+                    // 已匹配且一致的批同步任务跳过创建、更新和血缘写入，仅保留任务绑定
+                    if (existingTask != null && existingTask.getId() != null) {
+                        persistedTaskIdByRuntimeCode.put(
+                                runtimeTask.getTaskCode(), existingTask.getId());
+                    }
+                    continue;
+                }
+                DataTask payload =
+                        buildTaskPayload(runtimeTask, context.getDefinition(), existingTask, operator);
+
+                DataTask persisted;
+                if (existingTask != null) {
+                    payload.setId(existingTask.getId());
+                    payload.setTaskCode(existingTask.getTaskCode());
+                    payload.setWorkflowId(
+                            resolveExistingWorkflowBinding(existingTask.getId(), context));
+                    persisted =
+                            dataTaskService.update(
+                                    payload,
+                                    runtimeTask.getInputTableIds(),
+                                    runtimeTask.getOutputTableIds());
+                } else {
+                    payload.setTaskCode(
+                            generateTaskCode(
+                                    context.getDefinition().getWorkflowCode(),
+                                    runtimeTask.getTaskCode(),
+                                    generatedTaskCodes));
+                    payload.setWorkflowId(null);
+                    persisted =
+                            dataTaskService.create(
+                                    payload,
+                                    runtimeTask.getInputTableIds(),
+                                    runtimeTask.getOutputTableIds());
+                }
+                persistedTaskIdByRuntimeCode.put(runtimeTask.getTaskCode(), persisted.getId());
             }
-            persistedTaskIdByRuntimeCode.put(runtimeTask.getTaskCode(), persisted.getId());
+
+            List<WorkflowTaskBinding> bindings =
+                    buildWorkflowTaskBindings(tasksInOrder, persistedTaskIdByRuntimeCode);
+            WorkflowDefinitionRequest workflowRequest = new WorkflowDefinitionRequest();
+            workflowRequest.setWorkflowName(resolveWorkflowName(context.getDefinition()));
+            workflowRequest.setDescription(context.getDefinition().getDescription());
+            workflowRequest.setGlobalParams(context.getDefinition().getGlobalParams());
+            workflowRequest.setTaskGroupName(
+                    existingWorkflow != null ? existingWorkflow.getTaskGroupName() : null);
+            workflowRequest.setTasks(bindings);
+            workflowRequest.setOperator(operator);
+            workflowRequest.setTriggerSource("runtime_sync");
+            workflowRequest.setProjectCode(context.getDefinition().getProjectCode());
+            if (context.getDolphinConfigId() != null) {
+                workflowRequest.setDolphinConfigId(context.getDolphinConfigId());
+            }
+
+            workflow =
+                    existingWorkflow == null
+                            ? workflowService.createWorkflow(workflowRequest)
+                            : workflowService.updateWorkflow(
+                                    existingWorkflow.getId(), workflowRequest);
+
+            applyWorkflowRuntimeFields(workflow, context, operator, false);
+            dataWorkflowMapper.updateById(workflow);
         }
-
-        WorkflowDefinitionRequest workflowRequest = new WorkflowDefinitionRequest();
-        workflowRequest.setWorkflowName(resolveWorkflowName(context.getDefinition()));
-        workflowRequest.setDescription(context.getDefinition().getDescription());
-        workflowRequest.setGlobalParams(context.getDefinition().getGlobalParams());
-        workflowRequest.setTaskGroupName(
-                existingWorkflow != null ? existingWorkflow.getTaskGroupName() : null);
-        workflowRequest.setTasks(
-                buildWorkflowTaskBindings(tasksInOrder, persistedTaskIdByRuntimeCode));
-        workflowRequest.setOperator(operator);
-        workflowRequest.setTriggerSource("runtime_sync");
-        workflowRequest.setProjectCode(context.getDefinition().getProjectCode());
-
-        DataWorkflow workflow =
-                existingWorkflow == null
-                        ? workflowService.createWorkflow(workflowRequest)
-                        : workflowService.updateWorkflow(existingWorkflow.getId(), workflowRequest);
-
-        applyWorkflowRuntimeFields(workflow, context, operator);
-        dataWorkflowMapper.updateById(workflow);
 
         WorkflowRuntimeSyncRecord syncRecord = new WorkflowRuntimeSyncRecord();
         syncRecord.setWorkflowId(workflow.getId());
@@ -953,9 +1344,11 @@ public class WorkflowRuntimeSyncService {
         syncRecord.setVersionId(workflow.getCurrentVersionId());
         syncRecord.setIngestMode(context.getIngestMode());
         syncRecord.setRawDefinitionJson(
-                context.getDefinition() != null
-                        ? context.getDefinition().getRawDefinitionJson()
-                        : null);
+                sanitizeRawDefinitionJsonForStorage(
+                        context.getDefinition() != null
+                                ? context.getDefinition().getRawDefinitionJson()
+                                : null,
+                        collectProtectedSeatunnelTaskCodes(context)));
         syncRecord.setStatus("success");
         syncRecord.setOperator(operator);
         workflowRuntimeSyncRecordMapper.insert(syncRecord);
@@ -1020,16 +1413,24 @@ public class WorkflowRuntimeSyncService {
     }
 
     private void applyWorkflowRuntimeFields(
-            DataWorkflow workflow, PreviewContext context, String operator) {
+            DataWorkflow workflow,
+            PreviewContext context,
+            String operator,
+            boolean preserveDraftHeader) {
         RuntimeWorkflowDefinition definition = context.getDefinition();
         RuntimeWorkflowSchedule schedule = definition.getSchedule();
         LocalDateTime now = LocalDateTime.now();
 
         workflow.setWorkflowCode(definition.getWorkflowCode());
         workflow.setProjectCode(definition.getProjectCode());
+        if (workflow.getDolphinConfigId() == null && context.getDolphinConfigId() != null) {
+            workflow.setDolphinConfigId(context.getDolphinConfigId());
+        }
         workflow.setStatus(mapWorkflowStatus(definition.getReleaseState()));
-        workflow.setPublishStatus("published");
-        workflow.setGlobalParams(definition.getGlobalParams());
+        if (!preserveDraftHeader) {
+            workflow.setPublishStatus("published");
+            workflow.setGlobalParams(definition.getGlobalParams());
+        }
         workflow.setSyncSource("runtime");
         workflow.setRuntimeSyncHash(context.getSnapshot().getSnapshotHash());
         workflow.setRuntimeSyncStatus("success");
@@ -1095,9 +1496,11 @@ public class WorkflowRuntimeSyncService {
         }
         record.setIngestMode(context != null ? context.getIngestMode() : resolveIngestMode());
         record.setRawDefinitionJson(
-                context != null && context.getDefinition() != null
-                        ? context.getDefinition().getRawDefinitionJson()
-                        : null);
+                sanitizeRawDefinitionJsonForStorage(
+                        context != null && context.getDefinition() != null
+                                ? context.getDefinition().getRawDefinitionJson()
+                                : null,
+                        collectProtectedSeatunnelTaskCodes(context)));
         record.setStatus("failed");
         record.setErrorCode(errorCode);
         record.setErrorMessage(errorMessage);
@@ -1117,43 +1520,625 @@ public class WorkflowRuntimeSyncService {
     }
 
     private WorkflowRuntimeSyncRecord findLatestSyncRecord(
-            DataWorkflow workflow, Long projectCode, Long workflowCode) {
+            DataWorkflow workflow, Long dolphinConfigId, Long projectCode, Long workflowCode) {
         if (workflow != null && workflow.getId() != null) {
             WorkflowRuntimeSyncRecord byWorkflow =
                     workflowRuntimeSyncRecordMapper.selectOne(
                             Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
                                     .eq(WorkflowRuntimeSyncRecord::getWorkflowId, workflow.getId())
+                                    .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
                                     .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
                                     .orderByDesc(WorkflowRuntimeSyncRecord::getId)
                                     .last("LIMIT 1"));
-            if (byWorkflow != null) {
+            if (byWorkflow != null && "success".equalsIgnoreCase(byWorkflow.getStatus())) {
                 return byWorkflow;
             }
+            // 本地工作流已按 dolphinConfigId 定位但暂无成功同步记录时，绝不回落到跨环境的 projectCode/workflowCode 记录
+            return null;
         }
         if (projectCode == null || workflowCode == null) {
             return null;
         }
-        return workflowRuntimeSyncRecordMapper.selectOne(
-                Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
-                        .eq(WorkflowRuntimeSyncRecord::getProjectCode, projectCode)
-                        .eq(WorkflowRuntimeSyncRecord::getWorkflowCode, workflowCode)
-                        .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
-                        .orderByDesc(WorkflowRuntimeSyncRecord::getId)
-                        .last("LIMIT 1"));
+        if (dolphinConfigId != null) {
+            List<WorkflowRuntimeSyncRecord> candidates =
+                    workflowRuntimeSyncRecordMapper.selectList(
+                            Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
+                                    .eq(WorkflowRuntimeSyncRecord::getProjectCode, projectCode)
+                                    .eq(WorkflowRuntimeSyncRecord::getWorkflowCode, workflowCode)
+                                    .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
+                                    .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
+                                    .orderByDesc(WorkflowRuntimeSyncRecord::getId)
+                                    .last("LIMIT 10"));
+            if (CollectionUtils.isEmpty(candidates)) {
+                return null;
+            }
+            for (WorkflowRuntimeSyncRecord candidate : candidates) {
+                if (candidate == null
+                        || !"success".equalsIgnoreCase(candidate.getStatus())
+                        || candidate.getWorkflowId() == null) {
+                    continue;
+                }
+                DataWorkflow linked = dataWorkflowMapper.selectById(candidate.getWorkflowId());
+                if (linked != null && Objects.equals(dolphinConfigId, linked.getDolphinConfigId())) {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+        WorkflowRuntimeSyncRecord fallback =
+                workflowRuntimeSyncRecordMapper.selectOne(
+                        Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
+                                .eq(WorkflowRuntimeSyncRecord::getProjectCode, projectCode)
+                                .eq(WorkflowRuntimeSyncRecord::getWorkflowCode, workflowCode)
+                                .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
+                                .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
+                                .orderByDesc(WorkflowRuntimeSyncRecord::getId)
+                                .last("LIMIT 1"));
+        return fallback != null && "success".equalsIgnoreCase(fallback.getStatus()) ? fallback : null;
     }
 
-    private DataWorkflow findLocalWorkflow(Long projectCode, Long workflowCode) {
+    private DataWorkflow findLocalWorkflow(
+            Long dolphinConfigId, Long projectCode, Long workflowCode) {
         if (projectCode == null || workflowCode == null) {
             return null;
         }
         return dataWorkflowMapper.selectOne(
                 Wrappers.<DataWorkflow>lambdaQuery()
+                        .eq(
+                                dolphinConfigId != null,
+                                DataWorkflow::getDolphinConfigId,
+                                dolphinConfigId)
                         .eq(DataWorkflow::getProjectCode, projectCode)
                         .eq(DataWorkflow::getWorkflowCode, workflowCode)
                         .orderByDesc(DataWorkflow::getRuntimeSyncAt)
                         .orderByDesc(DataWorkflow::getUpdatedAt)
                         .orderByDesc(DataWorkflow::getId)
                         .last("LIMIT 1"));
+    }
+
+    private Long resolveEffectiveDolphinConfigId(Long dolphinConfigId) {
+        if (dolphinConfigId != null && dolphinConfigId > 0) {
+            return dolphinConfigId;
+        }
+        try {
+            DolphinConfig defaultConfig = dolphinSchedulerService.getConfig(null);
+            if (defaultConfig != null
+                    && defaultConfig.getId() != null
+                    && defaultConfig.getId() > 0) {
+                return defaultConfig.getId();
+            }
+        } catch (Exception ex) {
+            log.debug("Resolve default Dolphin config failed during runtime sync: {}", ex.getMessage());
+        }
+        return null;
+    }
+
+    private void loadPublishedBaseline(PreviewContext context) {
+        DataWorkflow localWorkflow = context.getLocalWorkflow();
+        if (localWorkflow == null) {
+            return;
+        }
+        Long currentVersionId = localWorkflow.getCurrentVersionId();
+        Long lastPublishedVersionId = localWorkflow.getLastPublishedVersionId();
+        if (currentVersionId != null
+                && lastPublishedVersionId != null
+                && !Objects.equals(currentVersionId, lastPublishedVersionId)) {
+            context.setHasUnpublishedPlatformDraft(true);
+        }
+        if (lastPublishedVersionId == null) {
+            return;
+        }
+        WorkflowVersion publishedVersion = workflowVersionMapper.selectById(lastPublishedVersionId);
+        if (publishedVersion == null || !StringUtils.hasText(publishedVersion.getStructureSnapshot())) {
+            return;
+        }
+        PublishedBaseline baseline = parsePublishedBaseline(publishedVersion.getStructureSnapshot(), localWorkflow);
+        context.setPublishedBaseline(baseline);
+    }
+
+    private PublishedBaseline parsePublishedBaseline(String snapshotJson, DataWorkflow workflow) {
+        JsonNode root = readJsonTreeSafe(snapshotJson);
+        if (root == null || !root.isObject()) {
+            return null;
+        }
+        PublishedBaseline baseline = new PublishedBaseline();
+        JsonNode processNode = firstPresentJson(root, "processDefinition", "workflowDefinition", "workflow");
+        baseline.setWorkflowName(readJsonText(processNode, "name", "workflowName"));
+        baseline.setDescription(readJsonText(processNode, "description", "desc"));
+        baseline.setGlobalParams(readJsonRawOrText(processNode != null ? processNode.get("globalParams") : null));
+
+        RuntimeWorkflowDefinition baselineDef = new RuntimeWorkflowDefinition();
+        baselineDef.setProjectCode(
+                readJsonLong(processNode, "projectCode") != null
+                        ? readJsonLong(processNode, "projectCode")
+                        : workflow.getProjectCode());
+        baselineDef.setWorkflowCode(
+                readJsonLong(processNode, "code", "workflowCode", "processDefinitionCode") != null
+                        ? readJsonLong(processNode, "code", "workflowCode", "processDefinitionCode")
+                        : workflow.getWorkflowCode());
+        baselineDef.setWorkflowName(baseline.getWorkflowName());
+        baselineDef.setDescription(baseline.getDescription());
+        baselineDef.setGlobalParams(baseline.getGlobalParams());
+        baselineDef.setReleaseState(
+                "online".equalsIgnoreCase(workflow.getStatus())
+                        ? "ONLINE"
+                        : ("offline".equalsIgnoreCase(workflow.getStatus()) ? "OFFLINE" : null));
+
+        List<RuntimeTaskDefinition> baselineTasks = new ArrayList<>();
+        JsonNode taskListNode = firstPresentJson(root, "taskDefinitionList", "tasks");
+        if (taskListNode != null && taskListNode.isArray()) {
+            for (JsonNode taskNode : taskListNode) {
+                if (taskNode == null || !taskNode.isObject()) {
+                    continue;
+                }
+                JsonNode metaNode = firstPresentJson(taskNode, "xPlatformTaskMeta", "platformTaskMeta");
+                Long taskCode = readJsonLong(taskNode, "taskCode", "code");
+                if (taskCode == null || taskCode <= 0) {
+                    taskCode = readJsonLong(metaNode, "dolphinTaskCode", "taskCode", "code");
+                }
+                if (taskCode == null || taskCode <= 0) {
+                    continue;
+                }
+                String nodeType = readJsonText(taskNode, "nodeType", "taskType");
+                boolean isSeatunnel =
+                        BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
+
+                RuntimeTaskDefinition runtimeTask = new RuntimeTaskDefinition();
+                runtimeTask.setTaskCode(taskCode);
+                runtimeTask.setTaskVersion(readJsonInt(taskNode, "version", "taskVersion"));
+                runtimeTask.setTaskName(readJsonText(taskNode, "taskName", "name"));
+                runtimeTask.setDescription(readJsonText(taskNode, "description", "taskDesc"));
+                runtimeTask.setNodeType(nodeType);
+                runtimeTask.setTimeoutSeconds(readJsonInt(taskNode, "timeout", "timeoutSeconds"));
+                runtimeTask.setRetryTimes(readJsonInt(taskNode, "failRetryTimes", "retryTimes"));
+                runtimeTask.setRetryInterval(readJsonInt(taskNode, "failRetryInterval", "retryInterval"));
+                runtimeTask.setTaskPriority(readJsonText(taskNode, "taskPriority", "priority"));
+                runtimeTask.setTaskGroupId(readJsonInt(taskNode, "taskGroupId"));
+                runtimeTask.setTaskGroupName(readJsonText(taskNode, "taskGroupName"));
+                runtimeTask.setFlag(readJsonText(taskNode, "flag", "dolphinFlag"));
+                Long envCode = readJsonLong(taskNode, "environmentCode");
+                runtimeTask.setEnvironmentCode(envCode);
+
+                JsonNode taskParamsNode = normalizeJsonNode(taskNode.get("taskParams"));
+                boolean hasDeployedPayload = false;
+                if (taskParamsNode != null && taskParamsNode.isObject()) {
+                    Map<String, Object> paramsMap = convertJsonToMap(taskParamsNode);
+                    runtimeTask.setTaskParams(paramsMap);
+                    if (!isSeatunnel) {
+                        runtimeTask.setSql(readJsonText(taskParamsNode, "sql", "rawScript"));
+                        runtimeTask.setDatasourceId(readJsonLong(taskParamsNode, "datasourceId", "datasource"));
+                        runtimeTask.setDatasourceName(readJsonText(taskParamsNode, "datasourceName"));
+                        runtimeTask.setDatasourceType(readJsonText(taskParamsNode, "datasourceType", "type"));
+                    } else {
+                        String rawScript = readJsonText(taskParamsNode, "rawScript");
+                        hasDeployedPayload =
+                                StringUtils.hasText(rawScript) && envCode != null && envCode > 0;
+                    }
+                }
+                List<Long> inputTableIds = readJsonLongList(taskNode.get("inputTableIds"));
+                List<Long> outputTableIds = readJsonLongList(taskNode.get("outputTableIds"));
+                runtimeTask.setInputTableIds(inputTableIds);
+                runtimeTask.setOutputTableIds(outputTableIds);
+
+                PublishedBaselineTask baselineTask = new PublishedBaselineTask();
+                baselineTask.setTaskCode(taskCode);
+                baselineTask.setPlatformTaskId(readJsonLong(metaNode, "taskId", "id"));
+                baselineTask.setTaskName(runtimeTask.getTaskName());
+                baselineTask.setNodeType(nodeType);
+                baselineTask.setHasDeployedPayload(hasDeployedPayload);
+                baselineTask.setInputTableIds(inputTableIds);
+                baselineTask.setOutputTableIds(outputTableIds);
+                baselineTask.setRuntimeTaskDefinition(runtimeTask);
+
+                baseline.getTasksByCode().put(taskCode, baselineTask);
+                baselineTasks.add(runtimeTask);
+            }
+        }
+        baselineDef.setTasks(baselineTasks);
+
+        List<RuntimeTaskEdge> edges = new ArrayList<>();
+        JsonNode relationList =
+                firstPresentJson(
+                        root,
+                        "processTaskRelationList",
+                        "workflowTaskRelationList",
+                        "taskRelationList");
+        if (relationList != null && relationList.isArray()) {
+            for (JsonNode rel : relationList) {
+                Long pre = readJsonLong(rel, "preTaskCode", "upstreamTaskCode");
+                Long post = readJsonLong(rel, "postTaskCode", "downstreamTaskCode");
+                if (pre != null && post != null && post > 0) {
+                    edges.add(new RuntimeTaskEdge(pre, post));
+                }
+            }
+        }
+        baseline.setEdges(normalizeEdges(edges));
+        baseline.setBaselineDefinition(baselineDef);
+        return baseline;
+    }
+
+    private boolean isRuntimeHeaderAlignedWithBaseline(PreviewContext context) {
+        if (context == null
+                || context.getDefinition() == null
+                || context.getPublishedBaseline() == null) {
+            return false;
+        }
+        RuntimeWorkflowDefinition runtime = context.getDefinition();
+        PublishedBaseline baseline = context.getPublishedBaseline();
+        return Objects.equals(
+                        normalizeBlankToNull(runtime.getWorkflowName()),
+                        normalizeBlankToNull(baseline.getWorkflowName()))
+                && Objects.equals(
+                        normalizeBlankToNull(runtime.getDescription()),
+                        normalizeBlankToNull(baseline.getDescription()))
+                && Objects.equals(
+                        normalizeJsonCompact(runtime.getGlobalParams()),
+                        normalizeJsonCompact(baseline.getGlobalParams()));
+    }
+
+    private boolean isRuntimeAlignedWithPublishedBaseline(PreviewContext context) {
+        if (context == null
+                || context.getDefinition() == null
+                || context.getPublishedBaseline() == null) {
+            return false;
+        }
+        if (!isRuntimeHeaderAlignedWithBaseline(context)) {
+            return false;
+        }
+        PublishedBaseline baseline = context.getPublishedBaseline();
+        Map<Long, PublishedBaselineTask> baselineTasks =
+                baseline.getTasksByCode() != null ? baseline.getTasksByCode() : Collections.emptyMap();
+        List<RuntimeTaskDefinition> runtimeTasks =
+                context.getDefinition().getTasks() != null
+                        ? context.getDefinition().getTasks()
+                        : Collections.emptyList();
+
+        Set<Long> runtimeCodes = new LinkedHashSet<>();
+        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
+            if (runtimeTask == null || runtimeTask.getTaskCode() == null) {
+                return false;
+            }
+            runtimeCodes.add(runtimeTask.getTaskCode());
+        }
+        if (!runtimeCodes.equals(baselineTasks.keySet())) {
+            return false;
+        }
+
+        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
+            PublishedBaselineTask baselineTask = baselineTasks.get(runtimeTask.getTaskCode());
+            if (baselineTask == null || baselineTask.getRuntimeTaskDefinition() == null) {
+                return false;
+            }
+            RuntimeTaskDefinition baseDef = baselineTask.getRuntimeTaskDefinition();
+            if (!equalsIgnoreCaseNormalized(runtimeTask.getNodeType(), baseDef.getNodeType())
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getTaskName()),
+                            normalizeBlankToNull(baseDef.getTaskName()))
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getDescription()),
+                            normalizeBlankToNull(baseDef.getDescription()))
+                    || !equalsIgnoreCaseNormalized(
+                            defaultIfBlank(runtimeTask.getFlag(), "YES"),
+                            defaultIfBlank(baseDef.getFlag(), "YES"))
+                    || !Objects.equals(runtimeTask.getTimeoutSeconds(), baseDef.getTimeoutSeconds())
+                    || !Objects.equals(runtimeTask.getRetryTimes(), baseDef.getRetryTimes())
+                    || !Objects.equals(runtimeTask.getRetryInterval(), baseDef.getRetryInterval())
+                    || !equalsIgnoreCaseNormalized(runtimeTask.getTaskPriority(), baseDef.getTaskPriority())
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getTaskGroupName()),
+                            normalizeBlankToNull(baseDef.getTaskGroupName()))) {
+                return false;
+            }
+            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(runtimeTask.getNodeType())) {
+                if (!Objects.equals(
+                                normalizeBlankToNull(runtimeTask.getSql()),
+                                normalizeBlankToNull(baseDef.getSql()))
+                        || !Objects.equals(
+                                normalizeBlankToNull(runtimeTask.getDatasourceName()),
+                                normalizeBlankToNull(baseDef.getDatasourceName()))
+                        || !equalsIgnoreCaseNormalized(
+                                runtimeTask.getDatasourceType(), baseDef.getDatasourceType())
+                        || !sortedTableIds(runtimeTask.getInputTableIds())
+                                .equals(sortedTableIds(baselineTask.getInputTableIds()))
+                        || !sortedTableIds(runtimeTask.getOutputTableIds())
+                                .equals(sortedTableIds(baselineTask.getOutputTableIds()))) {
+                    return false;
+                }
+            }
+        }
+
+        Set<String> runtimeEdges = toEdgeKeys(context.getSelectedEdges());
+        Set<String> baselineEdges = toEdgeKeys(baseline.getEdges());
+        return runtimeEdges.equals(baselineEdges);
+    }
+
+    private boolean equalsIgnoreCaseNormalized(String left, String right) {
+        String a = normalizeBlankToNull(left);
+        String b = normalizeBlankToNull(right);
+        return a == null ? b == null : a.equalsIgnoreCase(b);
+    }
+
+    private String defaultIfBlank(String value, String fallback) {
+        return StringUtils.hasText(value) ? value.trim() : fallback;
+    }
+
+    private List<Long> sortedTableIds(List<Long> ids) {
+        if (CollectionUtils.isEmpty(ids)) {
+            return Collections.emptyList();
+        }
+        return ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
+    }
+
+    private Set<String> toEdgeKeys(List<RuntimeTaskEdge> edges) {
+        if (CollectionUtils.isEmpty(edges)) {
+            return Collections.emptySet();
+        }
+        return edges.stream()
+                .filter(edge -> edge != null
+                        && edge.getUpstreamTaskCode() != null
+                        && edge.getDownstreamTaskCode() != null)
+                .map(edge -> edge.getUpstreamTaskCode() + "->" + edge.getDownstreamTaskCode())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private void appendUnpublishedDraftTaskBindings(
+            Long workflowId, PreviewContext context, List<WorkflowTaskBinding> bindings) {
+        if (workflowId == null) {
+            return;
+        }
+        Set<Long> includedTaskIds =
+                bindings.stream()
+                        .map(WorkflowTaskBinding::getTaskId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<Long> publishedTaskIds = new LinkedHashSet<>();
+        if (context.getPublishedBaseline() != null) {
+            for (PublishedBaselineTask bt : context.getPublishedBaseline().getTasksByCode().values()) {
+                if (bt != null && bt.getPlatformTaskId() != null) {
+                    publishedTaskIds.add(bt.getPlatformTaskId());
+                }
+            }
+        }
+        List<WorkflowTaskRelation> existingRelations =
+                workflowTaskRelationMapper.selectList(
+                        Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                                .eq(WorkflowTaskRelation::getWorkflowId, workflowId)
+                                .orderByAsc(WorkflowTaskRelation::getId));
+        if (CollectionUtils.isEmpty(existingRelations)) {
+            return;
+        }
+        for (WorkflowTaskRelation relation : existingRelations) {
+            if (relation == null || relation.getTaskId() == null) {
+                continue;
+            }
+            Long taskId = relation.getTaskId();
+            if (includedTaskIds.contains(taskId) || publishedTaskIds.contains(taskId)) {
+                continue;
+            }
+            WorkflowTaskBinding draftBinding = new WorkflowTaskBinding();
+            draftBinding.setTaskId(taskId);
+            draftBinding.setEntry(relation.getIsEntry());
+            draftBinding.setExit(relation.getIsExit());
+            bindings.add(draftBinding);
+            includedTaskIds.add(taskId);
+        }
+    }
+
+    private Set<Long> collectProtectedSeatunnelTaskCodes(PreviewContext context) {
+        if (context == null) {
+            return Collections.emptySet();
+        }
+        Set<Long> codes = new LinkedHashSet<>();
+        if (context.getPublishedBaseline() != null && context.getPublishedBaseline().getTasksByCode() != null) {
+            for (PublishedBaselineTask bt : context.getPublishedBaseline().getTasksByCode().values()) {
+                if (bt != null
+                        && bt.getTaskCode() != null
+                        && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(bt.getNodeType())) {
+                    codes.add(bt.getTaskCode());
+                }
+            }
+        }
+        if (context.getExistingTaskByRuntimeCode() != null) {
+            for (Map.Entry<Long, DataTask> entry : context.getExistingTaskByRuntimeCode().entrySet()) {
+                if (entry.getKey() != null
+                        && entry.getValue() != null
+                        && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(
+                                entry.getValue().getDolphinNodeType())) {
+                    codes.add(entry.getKey());
+                }
+            }
+        }
+        return codes;
+    }
+
+    /**
+     * 持久化同步记录前对 SEATUNNEL 任务（及基线为 SEATUNNEL 但运行态被换型的任务）脱敏，
+     * 共用 {@link DolphinRuntimeDefinitionService#redactRuntimeDefinitionTasks} 与解析器保持完全一致的形态支持。
+     */
+    private String sanitizeRawDefinitionJsonForStorage(
+            String rawDefinitionJson, Set<Long> protectedSeatunnelTaskCodes) {
+        return DolphinRuntimeDefinitionService.redactRuntimeDefinitionTasks(
+                effectiveObjectMapper(), rawDefinitionJson, protectedSeatunnelTaskCodes);
+    }
+
+    private String formatSafeFieldChangeSummary(List<RuntimeDiffFieldChange> changes) {
+        return changes.stream()
+                .filter(Objects::nonNull)
+                .map(
+                        change -> {
+                            String field =
+                                    StringUtils.hasText(change.getField())
+                                            ? change.getField().replaceFirst("^task\\.", "")
+                                            : "unknown";
+                            if ("rawScript".equals(field)
+                                    || "others".equals(field)
+                                    || "localParams".equals(field)
+                                    || "resourceList".equals(field)) {
+                                return field + "(内容已变更)";
+                            }
+                            return String.format(
+                                    "%s: %s -> %s", field, change.getBefore(), change.getAfter());
+                        })
+                .collect(Collectors.joining("; "));
+    }
+
+    private String safeTaskName(String taskName, Long taskCode) {
+        if (StringUtils.hasText(taskName)) {
+            return taskName.trim();
+        }
+        return taskCode != null ? "task_" + taskCode : "unknown";
+    }
+
+    private ObjectMapper effectiveObjectMapper() {
+        return objectMapper != null ? objectMapper : new ObjectMapper();
+    }
+
+    private JsonNode readJsonTreeSafe(String json) {
+        if (!StringUtils.hasText(json)) {
+            return null;
+        }
+        try {
+            JsonNode node = effectiveObjectMapper().readTree(json);
+            if (node != null) {
+                return node;
+            }
+            // Mockito mock ObjectMapper 未 stub readTree 时回退标准 ObjectMapper，避免快照解析为空
+            return new ObjectMapper().readTree(json);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private JsonNode normalizeJsonNode(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isTextual()) {
+            return readJsonTreeSafe(node.asText());
+        }
+        return node;
+    }
+
+    private Map<String, Object> convertJsonToMap(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return Collections.emptyMap();
+        }
+        try {
+            Map<String, Object> converted =
+                    effectiveObjectMapper()
+                            .convertValue(node, new TypeReference<LinkedHashMap<String, Object>>() {});
+            if (converted != null) {
+                return converted;
+            }
+            return new ObjectMapper()
+                    .convertValue(node, new TypeReference<LinkedHashMap<String, Object>>() {});
+        } catch (Exception ex) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private JsonNode firstPresentJson(JsonNode root, String... fields) {
+        if (root == null || root.isNull() || fields == null) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode value = root.get(field);
+            if (value != null && !value.isNull() && !value.isMissingNode()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private String readJsonText(JsonNode node, String... fields) {
+        if (node == null || node.isNull() || fields == null) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode value = node.get(field);
+            if (value == null || value.isNull() || value.isMissingNode()) {
+                continue;
+            }
+            String text = value.isTextual() ? value.asText() : value.asText(null);
+            if (StringUtils.hasText(text)) {
+                return text.trim();
+            }
+        }
+        return null;
+    }
+
+    private String readJsonRawOrText(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isTextual()) {
+            return normalizeBlankToNull(node.asText());
+        }
+        return node.toString();
+    }
+
+    private Long readJsonLong(JsonNode node, String... fields) {
+        if (node == null || node.isNull() || fields == null) {
+            return null;
+        }
+        for (String field : fields) {
+            JsonNode value = node.get(field);
+            if (value == null || value.isNull() || value.isMissingNode()) {
+                continue;
+            }
+            if (value.isNumber()) {
+                return value.asLong();
+            }
+            if (value.isTextual() && StringUtils.hasText(value.asText())) {
+                try {
+                    return Long.parseLong(value.asText().trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private Integer readJsonInt(JsonNode node, String... fields) {
+        Long value = readJsonLong(node, fields);
+        return value == null ? null : value.intValue();
+    }
+
+    private List<Long> readJsonLongList(JsonNode arrayNode) {
+        if (arrayNode == null || !arrayNode.isArray()) {
+            return Collections.emptyList();
+        }
+        List<Long> list = new ArrayList<>();
+        for (JsonNode item : arrayNode) {
+            if (item == null || item.isNull()) {
+                continue;
+            }
+            if (item.isNumber()) {
+                list.add(item.asLong());
+            } else if (item.isTextual() && StringUtils.hasText(item.asText())) {
+                try {
+                    list.add(Long.parseLong(item.asText().trim()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return list;
+    }
+
+    private String normalizeBlankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private String normalizeJsonCompact(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        JsonNode node = readJsonTreeSafe(value);
+        return node != null ? node.toString() : value.trim();
     }
 
     private List<RuntimeTaskEdge> inferEdgesFromLineage(List<RuntimeTaskDefinition> tasks) {
@@ -1498,11 +2483,15 @@ public class WorkflowRuntimeSyncService {
 
     @Data
     private static class PreviewContext {
+        private Long dolphinConfigId;
         private Long projectCode;
         private Long workflowCode;
         private String ingestMode = INGEST_MODE_EXPORT_ONLY;
         private RuntimeWorkflowDefinition definition;
         private DataWorkflow localWorkflow;
+        private PublishedBaseline publishedBaseline;
+        private boolean hasUnpublishedPlatformDraft;
+        private Set<Long> matchedSeatunnelTaskCodes = new LinkedHashSet<>();
         private WorkflowRuntimeDiffService.RuntimeSnapshot snapshot;
         private RuntimeDiffSummary diffSummary;
         private List<RuntimeSyncIssue> errors = new ArrayList<>();
@@ -1518,6 +2507,28 @@ public class WorkflowRuntimeSyncService {
         private List<RuntimeTaskEdge> declaredEdges = new ArrayList<>();
         private List<RuntimeTaskEdge> inferredEdges = new ArrayList<>();
         private List<RuntimeTaskEdge> selectedEdges = new ArrayList<>();
+    }
+
+    @Data
+    private static class PublishedBaseline {
+        private String workflowName;
+        private String description;
+        private String globalParams;
+        private Map<Long, PublishedBaselineTask> tasksByCode = new LinkedHashMap<>();
+        private List<RuntimeTaskEdge> edges = new ArrayList<>();
+        private RuntimeWorkflowDefinition baselineDefinition;
+    }
+
+    @Data
+    private static class PublishedBaselineTask {
+        private Long taskCode;
+        private Long platformTaskId;
+        private String taskName;
+        private String nodeType;
+        private boolean hasDeployedPayload;
+        private List<Long> inputTableIds = new ArrayList<>();
+        private List<Long> outputTableIds = new ArrayList<>();
+        private RuntimeTaskDefinition runtimeTaskDefinition;
     }
 
     @Data

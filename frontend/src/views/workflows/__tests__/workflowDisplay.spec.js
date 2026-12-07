@@ -8,6 +8,7 @@ import {
   formatDateTime,
   formatLog,
   getErrorMessage,
+  hasUnpublishedWorkflowDraft,
 } from '../workflowDisplay'
 
 describe('getErrorMessage', () => {
@@ -50,5 +51,15 @@ describe('formatLog', () => {
     expect(formatLog('{"a":1,"b":2}')).toBe('a: 1, b: 2')
     expect(formatLog('plain message')).toBe('plain message')
     expect(formatLog('{bad json')).toBe('{bad json')
+  })
+})
+
+describe('hasUnpublishedWorkflowDraft', () => {
+  it('returns true only when currentVersionId differs from lastPublishedVersionId', () => {
+    expect(hasUnpublishedWorkflowDraft({ currentVersionId: 12, lastPublishedVersionId: 10 })).toBe(true)
+    expect(hasUnpublishedWorkflowDraft({ currentVersionId: 10, lastPublishedVersionId: 10 })).toBe(false)
+    expect(hasUnpublishedWorkflowDraft({ currentVersionId: 10, lastPublishedVersionId: null })).toBe(false)
+    expect(hasUnpublishedWorkflowDraft({ currentVersionId: null, lastPublishedVersionId: 10 })).toBe(false)
+    expect(hasUnpublishedWorkflowDraft(null)).toBe(false)
   })
 })

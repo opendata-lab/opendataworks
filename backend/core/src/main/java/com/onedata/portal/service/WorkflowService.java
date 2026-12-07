@@ -15,6 +15,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -115,6 +116,12 @@ public class WorkflowService {
 
     @Transactional
     public DataWorkflow normalizeAndPersistMetadata(Long workflowId, String operator) {
+        return normalizeAndPersistMetadata(workflowId, operator, true);
+    }
+
+    @Transactional
+    public DataWorkflow normalizeAndPersistMetadata(
+            Long workflowId, String operator, boolean createPendingVersionIfChanged) {
         if (workflowId == null) {
             throw new IllegalArgumentException("workflowId 不能为空");
         }
@@ -136,11 +143,28 @@ public class WorkflowService {
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
         workflowDefinitionAssembler.normalizeTaskMetadata(
                 taskIdsInOrder, workflow.getTaskGroupName(), workflow.getDolphinConfigId());
-        workflow.setDefinitionJson(workflowDefinitionAssembler.resolveDefinitionJson(workflow, null, taskBindings, topology));
+        String resolvedDefinitionJson =
+                workflowDefinitionAssembler.resolveDefinitionJson(workflow, null, taskBindings, topology);
+        workflow.setDefinitionJson(resolvedDefinitionJson);
         if (StringUtils.hasText(operator)) {
             workflow.setUpdatedBy(operator.trim());
         }
         workflow.setUpdatedAt(LocalDateTime.now());
+        if (createPendingVersionIfChanged
+                && workflow.getCurrentVersionId() != null
+                && workflow.getLastPublishedVersionId() != null
+                && Objects.equals(workflow.getCurrentVersionId(), workflow.getLastPublishedVersionId())) {
+            com.onedata.portal.entity.WorkflowVersion draftVersion =
+                    workflowCommandService.createVersionIfChanged(
+                            workflow,
+                            resolvedDefinitionJson,
+                            "updated task definition",
+                            "task_save",
+                            resolveWorkflowOperator(workflow, operator));
+            if (draftVersion != null && draftVersion.getId() != null) {
+                workflow.setCurrentVersionId(draftVersion.getId());
+            }
+        }
         dataWorkflowMapper.updateById(workflow);
         return workflow;
     }

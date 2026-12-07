@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
@@ -241,6 +242,32 @@ public class WorkflowCommandService {
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId));
     }
 
+    /**
+     * 当外部路径（如单任务保存刷新工作流定义）改变了已发布工作流的平台定义内容时，
+     * 创建新的待发布草稿版本，确保 {@code currentVersionId != lastPublishedVersionId}。
+     */
+    public WorkflowVersion createVersionIfChanged(
+            DataWorkflow workflow,
+            String incomingSnapshotJson,
+            String changeSummary,
+            String triggerSource,
+            String operator) {
+        if (workflow == null || workflow.getId() == null || !StringUtils.hasText(incomingSnapshotJson)) {
+            return null;
+        }
+        if (!shouldCreateNewVersion(workflow, incomingSnapshotJson)) {
+            return null;
+        }
+        return workflowVersionService.createVersion(
+                workflow.getId(),
+                incomingSnapshotJson,
+                StringUtils.hasText(changeSummary) ? changeSummary : "updated workflow definition",
+                StringUtils.hasText(triggerSource) ? triggerSource : "task_save",
+                StringUtils.hasText(operator) ? operator : "system",
+                SNAPSHOT_SCHEMA_VERSION_DEFINITION,
+                null);
+    }
+
     private WorkflowVersion snapshotWorkflow(DataWorkflow workflow,
             WorkflowDefinitionRequest request,
             String snapshotJson) {
@@ -279,13 +306,21 @@ public class WorkflowCommandService {
     }
 
     private String snapshotContentHash(String snapshotJson) {
+        return snapshotContentHash(objectMapper, snapshotJson);
+    }
+
+    public static String snapshotContentHash(ObjectMapper mapper, String snapshotJson) {
         if (!StringUtils.hasText(snapshotJson)) {
             return null;
         }
         try {
-            JsonNode node = objectMapper.readTree(snapshotJson);
+            ObjectMapper effectiveMapper = mapper != null ? mapper : new ObjectMapper();
+            JsonNode node = effectiveMapper.readTree(snapshotJson);
             if (node != null && node.isObject()) {
-                ((ObjectNode) node).remove("meta");
+                ObjectNode root = (ObjectNode) node;
+                root.remove("meta");
+                stripVolatileWorkflowStatusFields(root);
+                stripDeployedBatchSyncPayloadFields(effectiveMapper, root);
             }
             String normalized = node != null ? JsonCanonicalizer.canonicalize(node) : snapshotJson.trim();
             return JsonCanonicalizer.sha256(normalized);
@@ -293,6 +328,47 @@ public class WorkflowCommandService {
             // 非法 JSON 时退化为对原始文本取哈希
             log.trace("规范化快照 JSON 失败，回退原始文本哈希", e);
             return JsonCanonicalizer.sha256(snapshotJson.trim());
+        }
+    }
+
+    private static void stripVolatileWorkflowStatusFields(ObjectNode root) {
+        for (String key : new String[] {"processDefinition", "workflowDefinition", "workflow", "xPlatformWorkflowMeta"}) {
+            JsonNode section = root.get(key);
+            if (section instanceof ObjectNode) {
+                ObjectNode sectionObj = (ObjectNode) section;
+                sectionObj.remove("publishStatus");
+                sectionObj.remove("status");
+                sectionObj.remove("releaseState");
+            }
+        }
+    }
+
+    /**
+     * 平台版本去重比较只看平台定义本身（{@code xPlatformTaskMeta.syncConfig} 等），忽略发布后写入
+     * SEATUNNEL 节点的运行态下发载荷（{@code environmentCode} 与渲染后的 {@code taskParams}），
+     * 避免已发布工作流在无定义改动时执行 {@code syncCurrentVersion} 误生成新草稿版本。
+     */
+    private static void stripDeployedBatchSyncPayloadFields(ObjectMapper mapper, ObjectNode root) {
+        JsonNode taskList = root.get("taskDefinitionList");
+        if (!(taskList instanceof ArrayNode)) {
+            return;
+        }
+        for (JsonNode taskNode : (ArrayNode) taskList) {
+            if (!(taskNode instanceof ObjectNode)) {
+                continue;
+            }
+            ObjectNode taskObject = (ObjectNode) taskNode;
+            String nodeType = null;
+            if (taskObject.hasNonNull("nodeType")) {
+                nodeType = taskObject.get("nodeType").asText(null);
+            } else if (taskObject.hasNonNull("taskType")) {
+                nodeType = taskObject.get("taskType").asText(null);
+            }
+            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
+                continue;
+            }
+            taskObject.remove("environmentCode");
+            taskObject.set("taskParams", mapper.createObjectNode());
         }
     }
 

@@ -299,7 +299,7 @@ public class WorkflowDefinitionLifecycleService {
                 operator,
                 runtimeBinding);
         dataWorkflowMapper.updateById(workflow);
-        DataWorkflow normalized = workflowService.normalizeAndPersistMetadata(workflow.getId(), operator);
+        DataWorkflow normalized = workflowService.normalizeAndPersistMetadata(workflow.getId(), operator, false);
         alignInitialVersionSnapshot(workflow, normalized);
 
         WorkflowImportCommitResponse response = new WorkflowImportCommitResponse();
@@ -321,7 +321,8 @@ public class WorkflowDefinitionLifecycleService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
-        String content = workflowService.buildDefinitionJsonForExport(workflowId);
+        String content = WorkflowDefinitionAssembler.redactBatchSyncSnapshotForApi(
+                workflowService.buildDefinitionJsonForExport(workflowId));
 
         WorkflowExportJsonResponse response = new WorkflowExportJsonResponse();
         response.setFileName(buildExportFileName(workflow));
@@ -564,8 +565,17 @@ public class WorkflowDefinitionLifecycleService {
             }
 
             if (!"SQL".equalsIgnoreCase(task.getNodeType())) {
-                context.getErrors().add(String.format("仅支持 SQL 节点导入: taskCode=%s, nodeType=%s",
-                        taskCode, task.getNodeType()));
+                if (BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType())) {
+                    String taskLabel = StringUtils.hasText(task.getTaskName())
+                            ? String.format("%s(taskCode=%s)", task.getTaskName().trim(), taskCode)
+                            : "taskCode=" + taskCode;
+                    context.getErrors().add(String.format(
+                            "不支持导入批同步节点[%s] (nodeType=SEATUNNEL)：工作流导入仅支持 SQL 节点，不反解析 HOCON，请在平台内创建批同步节点",
+                            taskLabel));
+                } else {
+                    context.getErrors().add(String.format("仅支持 SQL 节点导入: taskCode=%s, nodeType=%s",
+                            taskCode, task.getNodeType()));
+                }
                 continue;
             }
             if (!StringUtils.hasText(task.getSql())) {
@@ -1157,6 +1167,7 @@ public class WorkflowDefinitionLifecycleService {
             workflow.setWorkflowCode(binding.getWorkflowCode());
             workflow.setStatus(mapWorkflowStatus(binding.getReleaseState()));
             workflow.setPublishStatus("published");
+            workflow.setLastPublishedVersionId(workflow.getCurrentVersionId());
             // 调度标识取自目标运行态，不是导入文件
             workflow.setDolphinScheduleId(binding.getScheduleId());
             workflow.setScheduleState(binding.getScheduleReleaseState());
@@ -1167,6 +1178,7 @@ public class WorkflowDefinitionLifecycleService {
             workflow.setScheduleState(null);
             workflow.setStatus("draft");
             workflow.setPublishStatus("never");
+            workflow.setLastPublishedVersionId(null);
         }
 
         // 调度表达式等属于定义内容，两种归属都保留；运行态标识已在上面按归属处理

@@ -92,13 +92,48 @@ public class WorkflowQueryService {
                 .findFirst()
                 .orElse(null));
         List<WorkflowInstanceCache> recentInstances = resolveRecentInstances(workflow, 10);
+        List<WorkflowVersion> safeVersions = redactVersionsForApi(versions);
         return WorkflowDetailResponse.builder()
                 .workflow(workflow)
                 .taskRelations(relations)
-                .versions(versions)
+                .versions(safeVersions)
                 .publishRecords(publishRecords)
                 .recentInstances(recentInstances)
                 .build();
+    }
+
+    private List<WorkflowVersion> redactVersionsForApi(List<WorkflowVersion> versions) {
+        if (CollectionUtils.isEmpty(versions)) {
+            return versions;
+        }
+        boolean anyRedacted = false;
+        List<WorkflowVersion> result = new java.util.ArrayList<>(versions.size());
+        for (WorkflowVersion version : versions) {
+            if (version == null || !StringUtils.hasText(version.getStructureSnapshot())) {
+                result.add(version);
+                continue;
+            }
+            String original = version.getStructureSnapshot();
+            String redacted = WorkflowDefinitionAssembler.redactBatchSyncSnapshotForApi(original);
+            if (Objects.equals(original, redacted)) {
+                result.add(version);
+                continue;
+            }
+            anyRedacted = true;
+            WorkflowVersion copy = new WorkflowVersion();
+            copy.setId(version.getId());
+            copy.setWorkflowId(version.getWorkflowId());
+            copy.setVersionNo(version.getVersionNo());
+            copy.setStructureSnapshot(redacted);
+            copy.setSnapshotSchemaVersion(version.getSnapshotSchemaVersion());
+            copy.setRollbackFromVersionId(version.getRollbackFromVersionId());
+            copy.setChangeSummary(version.getChangeSummary());
+            copy.setTriggerSource(version.getTriggerSource());
+            copy.setCreatedBy(version.getCreatedBy());
+            copy.setCreatedAt(version.getCreatedAt());
+            result.add(copy);
+        }
+        return anyRedacted ? result : versions;
     }
 
     private List<WorkflowInstanceCache> resolveRecentInstances(DataWorkflow workflow, int limit) {

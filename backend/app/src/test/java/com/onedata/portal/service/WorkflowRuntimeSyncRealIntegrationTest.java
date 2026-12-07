@@ -32,9 +32,11 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeSyncExecuteRequest;
 import com.onedata.portal.dto.workflow.runtime.RuntimeSyncExecuteResponse;
 import com.onedata.portal.dto.workflow.runtime.RuntimeSyncPreviewRequest;
 import com.onedata.portal.dto.workflow.runtime.RuntimeSyncPreviewResponse;
+import com.onedata.portal.dto.task.BatchSyncConfig;
 import com.onedata.portal.dto.workflow.runtime.RuntimeTaskDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDiffResponse;
+import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
@@ -46,6 +48,7 @@ import com.onedata.portal.entity.WorkflowPublishRecord;
 import com.onedata.portal.entity.WorkflowRuntimeSyncRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.entity.WorkflowVersion;
+import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
@@ -58,6 +61,7 @@ import com.onedata.portal.mapper.WorkflowVersionMapper;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -145,6 +149,8 @@ class WorkflowRuntimeSyncRealIntegrationTest {
 
     @Autowired private DataTableMapper dataTableMapper;
 
+    @Autowired private DataFieldMapper dataFieldMapper;
+
     @Autowired private DataLineageMapper dataLineageMapper;
 
     @Autowired private TableTaskRelationMapper tableTaskRelationMapper;
@@ -227,6 +233,243 @@ class WorkflowRuntimeSyncRealIntegrationTest {
             }
         }
         createdPhysicalTables.clear();
+    }
+
+    @Test
+    @DisplayName("批同步发布快照对账：平台未发布草稿不被覆盖，Dolphin 侧手改被识别且不泄露 rawScript")
+    void shouldComparePublishedSeaTunnelWithoutOverwritingDraft() throws Exception {
+        bootstrapOrSkip();
+        cleanupHistoricalITData();
+
+        DolphinConfig activeConfig = dolphinConfigService.getActiveConfig();
+        Assumptions.assumeTrue(
+                activeConfig != null
+                        && activeConfig.getId() != null
+                        && activeConfig.getSeatunnelEnvironmentCode() != null
+                        && activeConfig.getSeatunnelEnvironmentCode() > 0,
+                "需要为当前 Dolphin 环境配置 seatunnelEnvironmentCode 后在任务 9 真实环境执行");
+
+        List<DorisCluster> clusters = dorisClusterMapper.selectList(null);
+        DorisCluster mysqlCluster =
+                clusters.stream()
+                        .filter(
+                                c ->
+                                        c != null
+                                                && "MYSQL".equalsIgnoreCase(c.getSourceType())
+                                                && c.getConnectionOptions() != null
+                                                && c.getConnectionOptions()
+                                                                .get(BatchSyncConfigService.OPTION_SYNC_USERNAME)
+                                                        instanceof String
+                                                && StringUtils.hasText(
+                                                        (String)
+                                                                c.getConnectionOptions()
+                                                                        .get(BatchSyncConfigService.OPTION_SYNC_USERNAME)))
+                        .findFirst()
+                        .orElse(null);
+        DorisCluster dorisCluster =
+                clusters.stream()
+                        .filter(
+                                c ->
+                                        c != null
+                                                && "DORIS".equalsIgnoreCase(c.getSourceType())
+                                                && c.getConnectionOptions() != null
+                                                && c.getConnectionOptions()
+                                                                .get(BatchSyncConfigService.OPTION_SYNC_USERNAME)
+                                                        instanceof String
+                                                && StringUtils.hasText(
+                                                        (String)
+                                                                c.getConnectionOptions()
+                                                                        .get(BatchSyncConfigService.OPTION_SYNC_USERNAME)))
+                        .findFirst()
+                        .orElse(null);
+        Assumptions.assumeTrue(
+                mysqlCluster != null && dorisCluster != null,
+                "需要同时具备配置了 syncUsername 的 MySQL 与 Doris 数据源后在任务 9 真实环境执行");
+
+        DataTable sourceTable =
+                dataTableMapper.selectOne(
+                        Wrappers.<DataTable>lambdaQuery()
+                                .eq(DataTable::getClusterId, mysqlCluster.getId())
+                                .eq(DataTable::getStatus, "active")
+                                .last("LIMIT 1"));
+        DataTable targetTable =
+                dataTableMapper.selectOne(
+                        Wrappers.<DataTable>lambdaQuery()
+                                .eq(DataTable::getClusterId, dorisCluster.getId())
+                                .eq(DataTable::getStatus, "active")
+                                .eq(DataTable::getTableModel, "UNIQUE")
+                                .last("LIMIT 1"));
+        Assumptions.assumeTrue(
+                sourceTable != null && targetTable != null,
+                "需要已采集的 MySQL 源表与 Doris UNIQUE 目标表后在任务 9 真实环境执行");
+
+        List<DataField> sourceFields =
+                dataFieldMapper.selectList(
+                        Wrappers.<DataField>lambdaQuery()
+                                .eq(DataField::getTableId, sourceTable.getId()));
+        List<DataField> targetFields =
+                dataFieldMapper.selectList(
+                        Wrappers.<DataField>lambdaQuery()
+                                .eq(DataField::getTableId, targetTable.getId()));
+        Set<String> targetColNames =
+                targetFields.stream()
+                        .map(DataField::getFieldName)
+                        .filter(StringUtils::hasText)
+                        .collect(Collectors.toSet());
+        String commonColumn =
+                sourceFields.stream()
+                        .map(DataField::getFieldName)
+                        .filter(StringUtils::hasText)
+                        .filter(targetColNames::contains)
+                        .findFirst()
+                        .orElse(null);
+        Assumptions.assumeTrue(
+                StringUtils.hasText(commonColumn),
+                "源表与目标表需要至少一个同名已采集字段");
+
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        BatchSyncConfig v1Config = new BatchSyncConfig();
+        BatchSyncConfig.Source src = new BatchSyncConfig.Source();
+        src.setDatasource(mysqlCluster.getClusterName());
+        src.setTable(sourceTable.getDbName() + "." + sourceTable.getTableName());
+        v1Config.setSource(src);
+        BatchSyncConfig.Target tgt = new BatchSyncConfig.Target();
+        tgt.setDatasource(dorisCluster.getClusterName());
+        tgt.setTable(targetTable.getDbName() + "." + targetTable.getTableName());
+        tgt.setWriteMode(BatchSyncConfigService.WRITE_MODE_APPEND);
+        v1Config.setTarget(tgt);
+        v1Config.setColumns(
+                Collections.singletonList(
+                        new BatchSyncConfig.ColumnMapping(commonColumn, commonColumn)));
+        BatchSyncConfig.Settings v1Settings = new BatchSyncConfig.Settings();
+        v1Settings.setParallelism(1);
+        v1Settings.setBatchSize(1000);
+        v1Config.setSettings(v1Settings);
+
+        DataTask syncTask = new DataTask();
+        syncTask.setTaskName(IT_PREFIX + "seatunnel_sync_" + suffix);
+        syncTask.setTaskCode(IT_PREFIX + "seatunnel_sync_" + suffix);
+        syncTask.setTaskType("batch");
+        syncTask.setEngine("dolphin");
+        syncTask.setDolphinNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+        syncTask.setSyncConfig(v1Config);
+        syncTask.setTaskDesc("seatunnel runtime sync integration test");
+        syncTask.setPriority(5);
+        syncTask.setTimeoutSeconds(300);
+        syncTask.setRetryTimes(1);
+        syncTask.setRetryInterval(1);
+        syncTask.setOwner("it-runtime-sync");
+        DataTask createdTask = dataTaskService.create(syncTask, null, null);
+        createdTaskIds.add(createdTask.getId());
+
+        DataWorkflow workflow =
+                createWorkflow(
+                        IT_PREFIX + "wf_seatunnel_" + suffix,
+                        Collections.singletonList(createdTask.getId()),
+                        effectiveProjectCode);
+        createdWorkflowIds.add(workflow.getId());
+
+        // 1) 发布工作流建立 v1 发布快照基线
+        WorkflowPublishRequest deployReq = new WorkflowPublishRequest();
+        deployReq.setOperation("deploy");
+        deployReq.setRequireApproval(false);
+        deployReq.setConfirmDiff(true);
+        deployReq.setOperator("it-runtime-sync");
+        WorkflowPublishRecord deployRecord =
+                workflowPublishService.publish(workflow.getId(), deployReq);
+        assertEquals("success", deployRecord.getStatus());
+
+        DataWorkflow publishedWorkflow = dataWorkflowMapper.selectById(workflow.getId());
+        assertNotNull(publishedWorkflow);
+        Long runtimeWorkflowCode = publishedWorkflow.getWorkflowCode();
+        Long publishedVersionId = publishedWorkflow.getLastPublishedVersionId();
+        assertNotNull(runtimeWorkflowCode);
+        assertNotNull(publishedVersionId);
+        createdRuntimeWorkflowCodes.add(runtimeWorkflowCode);
+
+        WorkflowVersion publishedVersion = workflowVersionMapper.selectById(publishedVersionId);
+        assertNotNull(publishedVersion);
+        assertTrue(
+                publishedVersion.getStructureSnapshot().contains("\"rawScript\""),
+                "发布快照应持久化实际下发的 rawScript");
+
+        // 2) 仅在平台侧修改批同步配置（不发布），形成未发布草稿 v2
+        BatchSyncConfig v2Config = new BatchSyncConfig();
+        v2Config.setSource(src);
+        v2Config.setTarget(tgt);
+        v2Config.setColumns(v1Config.getColumns());
+        BatchSyncConfig.Settings v2Settings = new BatchSyncConfig.Settings();
+        v2Settings.setParallelism(2);
+        v2Settings.setBatchSize(2000);
+        v2Config.setSettings(v2Settings);
+
+        DataTask draftUpdate = new DataTask();
+        draftUpdate.setId(createdTask.getId());
+        draftUpdate.setDolphinNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+        draftUpdate.setSyncConfig(v2Config);
+        draftUpdate.setWorkflowId(workflow.getId());
+        dataTaskService.update(draftUpdate, null, null);
+
+        DataWorkflow draftWorkflow =
+                workflowService.syncCurrentVersion(
+                        workflow.getId(), "it-runtime-sync", "draft_edit");
+        Long draftVersionId = draftWorkflow.getCurrentVersionId();
+        assertNotEquals(publishedVersionId, draftVersionId, "平台编辑后应产生新的未发布草稿版本");
+        String draftSyncConfigJson =
+                dataTaskMapper.selectById(createdTask.getId()).getSyncConfigJson();
+
+        // 3) 运行态比对与同步：Dolphin 仍与已发布 v1 一致，不应报手工修改，也不得覆盖平台草稿
+        RuntimeWorkflowDiffResponse diffResp =
+                workflowRuntimeSyncService.runtimeDiff(workflow.getId());
+        assertTrue(
+                diffResp.getErrors().isEmpty(),
+                "Dolphin 未手改时 runtimeDiff 不应报错: " + safeJson(diffResp.getErrors()));
+
+        RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
+        previewReq.setDolphinConfigId(activeConfig.getId());
+        previewReq.setProjectCode(effectiveProjectCode);
+        previewReq.setWorkflowCode(runtimeWorkflowCode);
+        previewReq.setOperator("it-runtime-sync");
+        RuntimeSyncPreviewResponse previewResp = workflowRuntimeSyncService.preview(previewReq);
+        assertTrue(
+                Boolean.TRUE.equals(previewResp.getCanSync()),
+                "Dolphin 与已发布基线一致时预检应通过: " + safeJson(previewResp.getErrors()));
+        assertTrue(
+                previewResp.getWarnings().stream()
+                        .anyMatch(
+                                w ->
+                                        RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(
+                                                w.getCode())),
+                "应提示平台存在未发布草稿");
+
+        RuntimeSyncExecuteRequest syncReq = new RuntimeSyncExecuteRequest();
+        syncReq.setDolphinConfigId(activeConfig.getId());
+        syncReq.setProjectCode(effectiveProjectCode);
+        syncReq.setWorkflowCode(runtimeWorkflowCode);
+        syncReq.setOperator("it-runtime-sync");
+        RuntimeSyncExecuteResponse syncResp = workflowRuntimeSyncService.sync(syncReq);
+        assertTrue(
+                Boolean.TRUE.equals(syncResp.getSuccess()),
+                "同步应成功并保留草稿: " + safeJson(syncResp.getErrors()));
+
+        DataWorkflow afterSyncWorkflow = dataWorkflowMapper.selectById(workflow.getId());
+        assertEquals(draftVersionId, afterSyncWorkflow.getCurrentVersionId(), "未发布草稿版本不得被覆盖");
+        assertEquals(
+                publishedVersionId,
+                afterSyncWorkflow.getLastPublishedVersionId(),
+                "已发布基线版本不得被修改");
+        assertEquals(
+                draftSyncConfigJson,
+                dataTaskMapper.selectById(createdTask.getId()).getSyncConfigJson(),
+                "批同步草稿定义不得被运行态同步覆写");
+
+        // 4) 发布预检仍能看到未发布的待发布差异，且响应中不泄露 rawScript 正文
+        WorkflowPublishPreviewResponse publishPreview =
+                workflowPublishService.previewPublish(workflow.getId());
+        assertTrue(Boolean.TRUE.equals(publishPreview.getRequireConfirm()), "未发布草稿在发布预检中仍应可见差异");
+        assertFalse(
+                safeJson(publishPreview.getDiffSummary()).contains("ODW_DS_"),
+                "发布预检差异摘要不得泄露 rawScript 正文");
     }
 
     @Test

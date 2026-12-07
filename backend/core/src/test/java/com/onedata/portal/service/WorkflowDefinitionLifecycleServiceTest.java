@@ -193,6 +193,84 @@ class WorkflowDefinitionLifecycleServiceTest {
     }
 
     @Test
+    void previewAndCommitShouldRejectSeatunnelNodeInJsonImportAndReportNodeDetails() {
+        RuntimeWorkflowDefinition definition = baseDefinition();
+        RuntimeTaskDefinition syncTask = new RuntimeTaskDefinition();
+        syncTask.setTaskCode(8801L);
+        syncTask.setTaskName("sync_mysql_orders");
+        syncTask.setNodeType("SEATUNNEL");
+        definition.setTasks(Collections.singletonList(syncTask));
+        definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 8801L)));
+
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        stubTargetProject();
+
+        WorkflowImportPreviewRequest previewReq = new WorkflowImportPreviewRequest();
+        previewReq.setDefinitionJson("{\"dummy\":true}");
+        previewReq.setDolphinConfigId(TARGET_DOLPHIN_CONFIG_ID);
+        WorkflowImportPreviewResponse preview = service.preview(previewReq);
+
+        assertFalse(Boolean.TRUE.equals(preview.getCanImport()));
+        assertTrue(preview.getErrors().stream()
+                .anyMatch(msg -> msg.contains("sync_mysql_orders")
+                        && msg.contains("8801")
+                        && msg.contains("SEATUNNEL")));
+
+        WorkflowImportCommitRequest commitReq = new WorkflowImportCommitRequest();
+        commitReq.setDefinitionJson("{\"dummy\":true}");
+        commitReq.setDolphinConfigId(TARGET_DOLPHIN_CONFIG_ID);
+        commitReq.setOperator("tester");
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.commit(commitReq));
+        assertTrue(ex.getMessage().contains("sync_mysql_orders"));
+        assertTrue(ex.getMessage().contains("8801"));
+        assertTrue(ex.getMessage().contains("SEATUNNEL"));
+        verify(dataTaskService, never()).create(any(), any(), any());
+        verify(workflowService, never()).createWorkflow(any());
+    }
+
+    @Test
+    void previewAndCommitShouldRejectSeatunnelNodeInDolphinImport() {
+        RuntimeWorkflowDefinition definition = baseDefinition();
+        RuntimeTaskDefinition syncTask = new RuntimeTaskDefinition();
+        syncTask.setTaskCode(9902L);
+        syncTask.setTaskName("sync_doris_out");
+        syncTask.setNodeType("SEATUNNEL");
+        definition.setTasks(Collections.singletonList(syncTask));
+        definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 9902L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(TARGET_DOLPHIN_CONFIG_ID, 1L, 4001L))
+                .thenReturn(definition);
+        stubTargetProject();
+
+        WorkflowImportPreviewRequest previewReq = new WorkflowImportPreviewRequest();
+        previewReq.setSourceType("dolphin");
+        previewReq.setDolphinConfigId(TARGET_DOLPHIN_CONFIG_ID);
+        previewReq.setProjectCode(1L);
+        previewReq.setWorkflowCode(4001L);
+        WorkflowImportPreviewResponse preview = service.preview(previewReq);
+
+        assertFalse(Boolean.TRUE.equals(preview.getCanImport()));
+        assertTrue(preview.getErrors().stream()
+                .anyMatch(msg -> msg.contains("sync_doris_out")
+                        && msg.contains("9902")
+                        && msg.contains("SEATUNNEL")));
+
+        WorkflowImportCommitRequest commitReq = new WorkflowImportCommitRequest();
+        commitReq.setSourceType("dolphin");
+        commitReq.setDolphinConfigId(TARGET_DOLPHIN_CONFIG_ID);
+        commitReq.setProjectCode(1L);
+        commitReq.setWorkflowCode(4001L);
+        commitReq.setOperator("tester");
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.commit(commitReq));
+        assertTrue(ex.getMessage().contains("sync_doris_out"));
+        assertTrue(ex.getMessage().contains("SEATUNNEL"));
+        verify(dataTaskService, never()).create(any(), any(), any());
+        verify(workflowService, never()).createWorkflow(any());
+    }
+
+    @Test
     void commitShouldFailWhenRelationDecisionMissingUnderMismatch() {
         RuntimeWorkflowDefinition definition = baseDefinition();
         RuntimeTaskDefinition task1 = sqlTask(1L, "t_extract", "SQL_A");
@@ -381,7 +459,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         assertNull(capturedTask.getDolphinTaskVersion(), "导入阶段不应在 create 之前补 dolphinTaskVersion 默认值");
         assertEquals("NO", capturedTask.getDolphinFlag(), "导入阶段应保留 Dolphin flag");
 
-        verify(workflowService).normalizeAndPersistMetadata(77L, "tester");
+        verify(workflowService).normalizeAndPersistMetadata(77L, "tester", false);
     }
 
     @Test
@@ -669,6 +747,18 @@ class WorkflowDefinitionLifecycleServiceTest {
     }
 
     @Test
+    void commitAdoptShouldSetLastPublishedVersionIdToImportedVersion() {
+        stubTargetConfigUsable();
+        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+                .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
+
+        DataWorkflow updated = commitSingleTaskImport(8888L, 97L);
+
+        assertEquals(555L, updated.getLastPublishedVersionId(),
+                "关联导入（ADOPT）应将 lastPublishedVersionId 设为导入版本 ID");
+    }
+
+    @Test
     void previewShouldTreatLegacyRowWithoutConfigAsOccupying() {
         RuntimeWorkflowDefinition definition = baseDefinition();
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
@@ -888,7 +978,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         DataWorkflow normalizedWorkflow = new DataWorkflow();
         normalizedWorkflow.setId(workflowId);
         normalizedWorkflow.setDefinitionJson("{\"final\":true}");
-        when(workflowService.normalizeAndPersistMetadata(workflowId, "tester")).thenReturn(normalizedWorkflow);
+        when(workflowService.normalizeAndPersistMetadata(workflowId, "tester", false)).thenReturn(normalizedWorkflow);
 
         WorkflowImportCommitRequest request = new WorkflowImportCommitRequest();
         request.setDefinitionJson("{\"dummy\":true}");

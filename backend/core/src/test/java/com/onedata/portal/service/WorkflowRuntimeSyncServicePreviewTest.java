@@ -367,6 +367,909 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertEquals(setOfEdges("0->1", "1->2"), toEdgeSet(snapshotEdges.get(snapshotEdges.size() - 1)));
     }
 
+    @Test
+    void previewAndSyncShouldReconcileMatchedSeatunnelAndSkipTaskUpdateAndLineageWrite() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        DataTask sqlTaskEntity = sqlDataTask(20L, 5002L, "agg_orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+        WorkflowTaskRelation rel2 = taskRelation(50L, 20L);
+
+        String rawScript = "env { parallelism = 1 }\nsource { Jdbc { password = ${ODW_DS_10_SYNC_PWD} } }";
+        com.onedata.portal.entity.WorkflowVersion publishedVersion =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, rawScript, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        RuntimeTaskDefinition rtSync = seatunnelRuntimeTask(5001L, "sync_orders", 9001L, rawScript, "local", "seatunnel.sh", true);
+        RuntimeTaskDefinition rtSql = sqlTask(5002L, "agg_orders", "INSERT INTO dws.t2 SELECT * FROM ods.ods_orders", 10L);
+        runtimeDef.setTasks(Arrays.asList(rtSync, rtSql));
+        runtimeDef.setExplicitEdges(Arrays.asList(
+                new RuntimeTaskEdge(0L, 5001L),
+                new RuntimeTaskEdge(5001L, 5002L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(publishedVersion);
+        when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(syncTask, sqlTaskEntity));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(rel1, rel2));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+        when(sqlTableMatcherService.analyze(eq(rtSql.getSql()), eq("SQL")))
+                .thenReturn(matchedAnalyze(202L, 303L));
+
+        RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
+        previewReq.setDolphinConfigId(2L);
+        previewReq.setProjectCode(1L);
+        previewReq.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse preview = realDiffSyncService.preview(previewReq);
+
+        assertTrue(Boolean.TRUE.equals(preview.getCanSync()), "已匹配且一致的批同步应通过预检: " + preview.getErrors());
+        assertFalse(Boolean.TRUE.equals(preview.getRelationDecisionRequired()), "已发布血缘参与推导应与声明边一致");
+        assertEquals(Collections.singletonList(101L), rtSync.getInputTableIds());
+        assertEquals(Collections.singletonList(202L), rtSync.getOutputTableIds());
+
+        // 执行同步：跳过 SEATUNNEL 任务的 create/update/血缘写入，仅更新 SQL 任务并保留绑定
+        when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        DataTask updatedSql = new DataTask();
+        updatedSql.setId(20L);
+        when(dataTaskService.update(any(), any(), any())).thenReturn(updatedSql);
+        when(workflowService.updateWorkflow(eq(50L), any())).thenReturn(localWorkflow);
+
+        RuntimeSyncExecuteRequest execReq = new RuntimeSyncExecuteRequest();
+        execReq.setDolphinConfigId(2L);
+        execReq.setProjectCode(1L);
+        execReq.setWorkflowCode(1001L);
+        execReq.setOperator("tester");
+        RuntimeSyncExecuteResponse execResp = realDiffSyncService.sync(execReq);
+
+        assertTrue(Boolean.TRUE.equals(execResp.getSuccess()), "同步应成功: " + execResp.getErrors());
+        verify(dataTaskService, never()).create(any(), any(), any());
+        org.mockito.ArgumentCaptor<DataTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(DataTask.class);
+        verify(dataTaskService, org.mockito.Mockito.times(1)).update(taskCaptor.capture(), any(), any());
+        assertEquals(20L, taskCaptor.getValue().getId(), "只应更新 SQL 任务，跳过批同步任务");
+        org.mockito.ArgumentCaptor<com.onedata.portal.dto.workflow.WorkflowDefinitionRequest> wfCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.onedata.portal.dto.workflow.WorkflowDefinitionRequest.class);
+        verify(workflowService).updateWorkflow(eq(50L), wfCaptor.capture());
+        List<Long> boundIds = wfCaptor.getValue().getTasks().stream()
+                .map(com.onedata.portal.dto.workflow.WorkflowTaskBinding::getTaskId)
+                .collect(java.util.stream.Collectors.toList());
+        assertEquals(Arrays.asList(10L, 20L), boundIds, "工作流绑定应保留批同步任务");
+    }
+
+    @Test
+    void previewAndSyncShouldDetectManualSeatunnelParamChangesWithoutLeakingRawScriptOrPassword() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+
+        String baselineScript = "env { parallelism = 1 }\nsource { Jdbc { password = ${ODW_DS_10_SYNC_PWD} } }";
+        String hackedScript = "env { parallelism = 1 }\nsource { Jdbc { password = \"ManualPlaintextPwd#88\" } }";
+        com.onedata.portal.entity.WorkflowVersion publishedVersion =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, baselineScript, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        RuntimeTaskDefinition rtSync = seatunnelRuntimeTask(5001L, "sync_orders", 9002L, hackedScript, "cluster", "custom.sh", false);
+        runtimeDef.setTasks(Collections.singletonList(rtSync));
+        runtimeDef.setRawDefinitionJson(
+                "{\"taskDefinitionList\":[{\"code\":5001,\"taskType\":\"SEATUNNEL\","
+                        + "\"taskParams\":{\"rawScript\":\"password=ManualPlaintextPwd#88\",\"others\":\"--secret=XYZ\"}}]}");
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(publishedVersion);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+
+        RuntimeSyncExecuteRequest req = new RuntimeSyncExecuteRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        req.setOperator("tester");
+        RuntimeSyncExecuteResponse resp = realDiffSyncService.sync(req);
+
+        assertFalse(Boolean.TRUE.equals(resp.getSuccess()));
+        assertTrue(resp.getErrors().stream()
+                .anyMatch(issue -> RuntimeSyncErrorCodes.BATCH_SYNC_MANUAL_MODIFIED.equals(issue.getCode())));
+        String errMsg = resp.getErrors().get(0).getMessage();
+        assertTrue(errMsg.contains("rawScript"));
+        assertTrue(errMsg.contains("deployMode"));
+        assertTrue(errMsg.contains("environmentCode"));
+        assertTrue(errMsg.contains("startupScript"));
+        assertTrue(errMsg.contains("useCustom"));
+        assertFalse(errMsg.contains("ManualPlaintextPwd#88"), "错误信息不得包含手工编辑写入的明文密码");
+
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> recordCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(recordCaptor.capture());
+        String savedRaw = recordCaptor.getValue().getRawDefinitionJson();
+        assertNotNull(savedRaw);
+        assertFalse(savedRaw.contains("ManualPlaintextPwd#88"), "落库 rawDefinitionJson 必须对 SEATUNNEL rawScript 脱敏");
+        assertFalse(savedRaw.contains("XYZ"), "落库 rawDefinitionJson 必须对 SEATUNNEL others 脱敏");
+    }
+
+    @Test
+    void previewShouldDetectDeletedAndTypeChangedAndUnknownAndMissingBaselineSeatunnelNodes() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 1) Unknown SEATUNNEL node
+        RuntimeWorkflowDefinition unknownDef = baseDefinition();
+        unknownDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(7001L, "unknown_sync", 9001L, "env {}", "local", "seatunnel.sh", true)));
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(unknownDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
+
+        RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse unknownResp = realDiffSyncService.preview(req);
+        assertFalse(unknownResp.getCanSync());
+        assertTrue(unknownResp.getErrors().stream()
+                .anyMatch(i -> RuntimeSyncErrorCodes.BATCH_SYNC_TASK_UNKNOWN.equals(i.getCode())));
+
+        // 2) Missing published baseline
+        DataWorkflow wfNoBaseline = localWorkflow(50L, 2L, 1L, 1001L, 201L, null);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+        RuntimeWorkflowDefinition missingBaseDef = baseDefinition();
+        missingBaseDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, "env {}", "local", "seatunnel.sh", true)));
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(missingBaseDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(wfNoBaseline);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(wfNoBaseline));
+
+        RuntimeSyncPreviewResponse missingBaseResp = realDiffSyncService.preview(req);
+        assertFalse(missingBaseResp.getCanSync());
+        assertTrue(missingBaseResp.getErrors().stream()
+                .anyMatch(i -> RuntimeSyncErrorCodes.BATCH_SYNC_BASELINE_MISSING.equals(i.getCode())));
+
+        // 3) Published SEATUNNEL deleted & another SEATUNNEL changed to SQL
+        DataWorkflow wfPublished = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
+        com.onedata.portal.entity.WorkflowVersion pubVer =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, "env {}", "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+        RuntimeWorkflowDefinition typeChangedDef = baseDefinition();
+        typeChangedDef.setTasks(Collections.singletonList(
+                sqlTask(5001L, "sync_orders", "SELECT 1", 10L)));
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(typeChangedDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(wfPublished);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(pubVer);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(wfPublished));
+
+        RuntimeSyncPreviewResponse typeChangedResp = realDiffSyncService.preview(req);
+        assertFalse(typeChangedResp.getCanSync());
+        assertTrue(typeChangedResp.getErrors().stream()
+                .anyMatch(i -> RuntimeSyncErrorCodes.BATCH_SYNC_NODE_TYPE_CHANGED.equals(i.getCode())));
+
+        // 4) Published SEATUNNEL deleted from Dolphin (only a SQL task remains)
+        RuntimeWorkflowDefinition deletedDef = baseDefinition();
+        deletedDef.setTasks(Collections.singletonList(sqlTask(9999L, "other_sql", "INSERT INTO dws.t1 SELECT 1", 10L)));
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(deletedDef);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(sqlTableMatcherService.analyze(eq("INSERT INTO dws.t1 SELECT 1"), eq("SQL")))
+                .thenReturn(outputOnlyAnalyze(303L));
+
+        RuntimeSyncPreviewResponse deletedResp = realDiffSyncService.preview(req);
+        assertFalse(deletedResp.getCanSync());
+        assertTrue(deletedResp.getErrors().stream()
+                .anyMatch(i -> RuntimeSyncErrorCodes.BATCH_SYNC_TASK_DELETED.equals(i.getCode())));
+    }
+
+    @Test
+    void previewShouldIsolateCrossEnvironmentTaskCodeCollisionsByDolphinConfigId() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 环境 1 和环境 2 都存在相同 taskCode=5001
+        DataWorkflow wfEnv1 = localWorkflow(51L, 1L, 1L, 1001L, 201L, 201L);
+        DataWorkflow wfEnv2 = localWorkflow(52L, 2L, 1L, 1001L, 202L, 202L);
+        DataTask taskEnv1 = seatunnelDataTask(11L, 5001L, "sync_env1");
+        DataTask taskEnv2 = seatunnelDataTask(12L, 5001L, "sync_env2");
+        WorkflowTaskRelation rel1 = taskRelation(51L, 11L);
+        WorkflowTaskRelation rel2 = taskRelation(52L, 12L);
+
+        String env2Script = "env { parallelism = 2 }";
+        com.onedata.portal.entity.WorkflowVersion env2Published =
+                publishedSeatunnelVersion(202L, 52L, 5001L, "sync_env2", 9002L, env2Script, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(5001L, "sync_env2", 9002L, env2Script, "local", "seatunnel.sh", true)));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(wfEnv2);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(env2Published);
+        when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(taskEnv1, taskEnv2));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(rel1, rel2));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Arrays.asList(wfEnv1, wfEnv2));
+
+        RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse resp = realDiffSyncService.preview(req);
+
+        assertTrue(Boolean.TRUE.equals(resp.getCanSync()),
+                "跨环境重号应按 dolphinConfigId 隔离，不应误报 TASK_CODE_DUPLICATE: " + resp.getErrors());
+        assertTrue(resp.getErrors().stream()
+                .noneMatch(i -> RuntimeSyncErrorCodes.TASK_CODE_DUPLICATE.equals(i.getCode())));
+    }
+
+    @Test
+    void syncShouldPreserveUnpublishedPlatformDraftAndPendingDiffWhenRuntimeMatchesPublishedBaseline() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 已发布 v1(201L)，平台已有未发布草稿 v2(202L)
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 202L, 201L);
+        localWorkflow.setGlobalParams("[{\"prop\":\"biz_date\",\"direct\":\"IN\",\"type\":\"VARCHAR\",\"value\":\"$[yyyy-MM-dd-1]\"}]");
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        syncTask.setSyncConfigJson("{\"source\":{\"tableId\":101,\"where\":\"status = 2\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+
+        String v1Script = "env { parallelism = 1 }";
+        com.onedata.portal.entity.WorkflowVersion v1Published =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_runtime");
+        runtimeDef.setGlobalParams("[]");
+        runtimeDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true)));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(version(202L, 2));
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+        when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+
+        RuntimeSyncExecuteRequest req = new RuntimeSyncExecuteRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        req.setOperator("tester");
+        RuntimeSyncExecuteResponse resp = realDiffSyncService.sync(req);
+
+        assertTrue(Boolean.TRUE.equals(resp.getSuccess()), "平台有未发布草稿但运行态与已发布基线一致时应通过: " + resp.getErrors());
+        assertTrue(resp.getWarnings().stream()
+                .anyMatch(w -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(w.getCode())));
+        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(dataTaskService, never()).create(any(), any(), any());
+        verify(workflowService, never()).updateWorkflow(any(), any());
+        assertEquals(202L, localWorkflow.getCurrentVersionId(), "应保留未发布草稿 currentVersionId");
+        assertEquals(201L, localWorkflow.getLastPublishedVersionId(), "应保留已发布基线 lastPublishedVersionId");
+        assertTrue(localWorkflow.getGlobalParams().contains("biz_date"), "应保留未发布草稿的全局参数");
+    }
+
+    @Test
+    void syncShouldPreserveMixedWorkflowUnpublishedSqlAndLineageDraftWhenRuntimeMatchesPublishedBaseline() throws Exception {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 混合工作流：SEATUNNEL(5001, taskId=10) + SQL(5002, taskId=11)，已发布 v1(201L)，平台有未发布草稿 v2(202L)
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 202L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        DataTask sqlTaskLocal = sqlDataTask(11L, 5002L, "dwd_orders");
+        sqlTaskLocal.setTaskSql("INSERT INTO dwd.orders_v2 SELECT * FROM ods.orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+        WorkflowTaskRelation rel2 = taskRelation(50L, 11L);
+
+        String v1Script = "env { parallelism = 1 }";
+        String v1Sql = "INSERT INTO dwd.orders_v1 SELECT * FROM ods.orders";
+        com.onedata.portal.entity.WorkflowVersion v1Published =
+                publishedMixedVersion(201L, 50L, 5001L, "sync_orders", 9001L, v1Script, 5002L, "dwd_orders", v1Sql);
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_runtime");
+        runtimeDef.setGlobalParams("[]");
+        RuntimeTaskDefinition rtSeatunnel =
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true);
+        RuntimeTaskDefinition rtSql = sqlTask(5002L, "dwd_orders", v1Sql, 10L);
+        rtSql.setDatasourceName("doris_ds");
+        runtimeDef.setTasks(Arrays.asList(rtSeatunnel, rtSql));
+        runtimeDef.setExplicitEdges(Arrays.asList(
+                new RuntimeTaskEdge(0L, 5001L),
+                new RuntimeTaskEdge(5001L, 5002L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(sqlTableMatcherService.analyze(v1Sql, "SQL")).thenReturn(matchedAnalyze(202L, 303L));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(version(202L, 2));
+        when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(syncTask, sqlTaskLocal));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(rel1, rel2));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+        when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+
+        RuntimeSyncExecuteRequest req = new RuntimeSyncExecuteRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        req.setOperator("tester");
+        RuntimeSyncExecuteResponse resp = realDiffSyncService.sync(req);
+
+        assertTrue(Boolean.TRUE.equals(resp.getSuccess()), "混合工作流草稿同步应成功: " + resp.getErrors());
+        assertTrue(resp.getWarnings().stream()
+                .anyMatch(w -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(w.getCode())));
+        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(dataTaskService, never()).create(any(), any(), any());
+        verify(workflowService, never()).updateWorkflow(any(), any());
+        assertEquals(202L, localWorkflow.getCurrentVersionId(), "不应覆写未发布草稿 currentVersionId");
+    }
+
+    @Test
+    void previewShouldIgnoreFailedSyncRecordAndCrossDolphinConfigSyncRecordAsDiffBaseline() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 环境 2 的新工作流（本地不存在），但环境 1 有相同 projectCode/workflowCode 的同步记录（甚至失败记录）
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_env2");
+        RuntimeTaskDefinition rtSql = sqlTask(5002L, "dwd_orders", "INSERT INTO dwd.orders SELECT * FROM ods.orders", 10L);
+        runtimeDef.setTasks(Collections.singletonList(rtSql));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5002L)));
+
+        WorkflowRuntimeSyncRecord failedRecord = new WorkflowRuntimeSyncRecord();
+        failedRecord.setId(999L);
+        failedRecord.setWorkflowId(88L);
+        failedRecord.setProjectCode(1L);
+        failedRecord.setWorkflowCode(1001L);
+        failedRecord.setStatus("failed");
+        failedRecord.setSnapshotHash("hash_foreign_failed");
+        failedRecord.setSnapshotJson(
+                "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_env1_failed\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
+
+        WorkflowRuntimeSyncRecord foreignSuccessRecord = new WorkflowRuntimeSyncRecord();
+        foreignSuccessRecord.setId(998L);
+        foreignSuccessRecord.setWorkflowId(88L);
+        foreignSuccessRecord.setProjectCode(1L);
+        foreignSuccessRecord.setWorkflowCode(1001L);
+        foreignSuccessRecord.setStatus("success");
+        foreignSuccessRecord.setSnapshotHash("hash_foreign_success");
+        foreignSuccessRecord.setSnapshotJson(
+                "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_env1_success\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
+
+        DataWorkflow foreignWorkflow = localWorkflow(88L, 1L, 1L, 1001L, 101L, 101L);
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
+        when(dataWorkflowMapper.selectById(88L)).thenReturn(foreignWorkflow);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(workflowRuntimeSyncRecordMapper.selectList(any()))
+                .thenReturn(Arrays.asList(failedRecord, foreignSuccessRecord));
+
+        RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse resp = realDiffSyncService.preview(req);
+
+        assertTrue(Boolean.TRUE.equals(resp.getCanSync()), "预览应通过: " + resp.getErrors());
+        org.junit.jupiter.api.Assertions.assertNull(resp.getDiffSummary().getBaselineHash(),
+                "失败记录或其他 Dolphin 环境的同步记录不得作为运行态差异基线");
+    }
+
+    @Test
+    void syncFailureShouldRedactSeatunnelRawScriptInsideProcessDefinitionTaskDefinitionJsonString() throws Exception {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        String secretHocon = "env { parallelism = 2 }\nsource { Jdbc { password = \"SuperSecretTaskDefJsonPwd\" } }";
+        com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.Map<String, Object> taskObj = new java.util.LinkedHashMap<>();
+        taskObj.put("code", 5001L);
+        taskObj.put("name", "sync_orders");
+        taskObj.put("taskType", "SEATUNNEL");
+        java.util.Map<String, Object> params = new java.util.LinkedHashMap<>();
+        params.put("rawScript", secretHocon);
+        params.put("others", "--token=SecretOthersToken");
+        params.put("localParams", Collections.singletonList(Collections.singletonMap("prop", "SecretLocalParam")));
+        taskObj.put("taskParams", params);
+        String taskDefJsonString = om.writeValueAsString(Collections.singletonList(taskObj));
+
+        java.util.Map<String, Object> procDef = new java.util.LinkedHashMap<>();
+        procDef.put("code", 1001L);
+        procDef.put("name", "wf_runtime");
+        procDef.put("taskDefinitionJson", taskDefJsonString);
+        String rawExportJson = om.writeValueAsString(Collections.singletonMap("processDefinition", procDef));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setRawDefinitionJson(rawExportJson);
+        runtimeDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, secretHocon, "local", "seatunnel.sh", true)));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        RuntimeSyncExecuteRequest req = new RuntimeSyncExecuteRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        req.setOperator("tester");
+        RuntimeSyncExecuteResponse resp = realDiffSyncService.sync(req);
+
+        assertFalse(Boolean.TRUE.equals(resp.getSuccess()));
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> recordCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(recordCaptor.capture());
+        WorkflowRuntimeSyncRecord saved = recordCaptor.getValue();
+        assertFalse(saved.getRawDefinitionJson().contains("SuperSecretTaskDefJsonPwd"),
+                "processDefinition.taskDefinitionJson 字符串形态中的 rawScript 必须脱敏");
+        assertFalse(saved.getRawDefinitionJson().contains("SecretOthersToken"));
+        assertFalse(saved.getRawDefinitionJson().contains("SecretLocalParam"));
+        assertTrue(saved.getRawDefinitionJson().contains("<redacted>"));
+    }
+
+    @Test
+    void nodeTypeChangedFromSeatunnelToShellShouldRedactDiffAndFailureSnapshot() throws Exception {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+
+        String v1Script = "env { parallelism = 1 }";
+        com.onedata.portal.entity.WorkflowVersion v1Published =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        String shellLeakedScript = "env { parallelism = 1 }\nsource { Jdbc { password = \"LeakedShellSecret99\" } }";
+        com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.Map<String, Object> rtTaskJson = new java.util.LinkedHashMap<>();
+        rtTaskJson.put("code", 5001L);
+        rtTaskJson.put("name", "sync_orders");
+        rtTaskJson.put("taskType", "SHELL");
+        java.util.Map<String, Object> rtParams = new java.util.LinkedHashMap<>();
+        rtParams.put("rawScript", shellLeakedScript);
+        rtTaskJson.put("taskParams", rtParams);
+        String rawExportJson = om.writeValueAsString(
+                Collections.singletonMap("taskDefinitionList", Collections.singletonList(rtTaskJson)));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setRawDefinitionJson(rawExportJson);
+        RuntimeTaskDefinition changedToShell = new RuntimeTaskDefinition();
+        changedToShell.setTaskCode(5001L);
+        changedToShell.setTaskName("sync_orders");
+        changedToShell.setNodeType("SHELL");
+        // 模拟 DolphinRuntimeDefinitionService:818 将非 SEATUNNEL 的 rawScript 写入 sql
+        changedToShell.setSql(shellLeakedScript);
+        changedToShell.setTaskParams(rtParams);
+        runtimeDef.setTasks(Collections.singletonList(changedToShell));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L)).thenReturn(Collections.emptyList());
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+
+        RuntimeSyncExecuteRequest req = new RuntimeSyncExecuteRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        req.setOperator("tester");
+        RuntimeSyncExecuteResponse resp = realDiffSyncService.sync(req);
+
+        assertFalse(Boolean.TRUE.equals(resp.getSuccess()));
+        assertTrue(resp.getErrors().stream()
+                .anyMatch(e -> RuntimeSyncErrorCodes.BATCH_SYNC_NODE_TYPE_CHANGED.equals(e.getCode())));
+
+        String diffJson = om.writeValueAsString(resp.getDiffSummary());
+        assertFalse(diffJson.contains("LeakedShellSecret99"), "换型差异响应不得泄露明文脚本: " + diffJson);
+        assertTrue(diffJson.contains("task.nodeType"), "差异应包含节点类型变更");
+        assertTrue(diffJson.contains("sha256:"), "差异应仅包含脚本摘要哈希");
+
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> recordCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(recordCaptor.capture());
+        WorkflowRuntimeSyncRecord saved = recordCaptor.getValue();
+        assertFalse(saved.getSnapshotJson().contains("LeakedShellSecret99"), "失败快照 snapshotJson 不得含明文脚本");
+        assertFalse(saved.getDiffJson().contains("LeakedShellSecret99"), "失败快照 diffJson 不得含明文脚本");
+        assertFalse(saved.getRawDefinitionJson().contains("LeakedShellSecret99"), "失败快照 rawDefinitionJson 不得含明文脚本");
+    }
+
+    @Test
+    void previewAndSyncShouldFailWithPlatformDraftUnpublishedWhenRuntimeDiffersFromPublishedBaseline() throws Exception {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 混合工作流：已发布 v1(201L)，平台有未发布草稿 v2(202L)，且 Dolphin 运行态 SQL 与 v1 基线不同
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 202L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        DataTask sqlTaskLocal = sqlDataTask(11L, 5002L, "dwd_orders");
+        sqlTaskLocal.setTaskSql("INSERT INTO dwd.orders_v2 SELECT * FROM ods.orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+        WorkflowTaskRelation rel2 = taskRelation(50L, 11L);
+
+        String v1Script = "env { parallelism = 1 }";
+        String v1Sql = "INSERT INTO dwd.orders_v1 SELECT * FROM ods.orders";
+        String dolphinEditedSql = "INSERT INTO dwd.orders_dolphin_edit SELECT * FROM ods.orders";
+        com.onedata.portal.entity.WorkflowVersion v1Published =
+                publishedMixedVersion(201L, 50L, 5001L, "sync_orders", 9001L, v1Script, 5002L, "dwd_orders", v1Sql);
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_runtime");
+        runtimeDef.setGlobalParams("[]");
+        RuntimeTaskDefinition rtSeatunnel =
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true);
+        RuntimeTaskDefinition rtSql = sqlTask(5002L, "dwd_orders", dolphinEditedSql, 10L);
+        rtSql.setDatasourceName("doris_ds");
+        runtimeDef.setTasks(Arrays.asList(rtSeatunnel, rtSql));
+        runtimeDef.setExplicitEdges(Arrays.asList(
+                new RuntimeTaskEdge(0L, 5001L),
+                new RuntimeTaskEdge(5001L, 5002L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(sqlTableMatcherService.analyze(dolphinEditedSql, "SQL")).thenReturn(matchedAnalyze(202L, 303L));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
+        when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(syncTask, sqlTaskLocal));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(rel1, rel2));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+
+        RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
+        previewReq.setDolphinConfigId(2L);
+        previewReq.setProjectCode(1L);
+        previewReq.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse previewResp = realDiffSyncService.preview(previewReq);
+        assertFalse(Boolean.TRUE.equals(previewResp.getCanSync()), "存在平台草稿且运行态偏离发布基线时预览应阻断");
+        assertTrue(previewResp.getErrors().stream()
+                .anyMatch(e -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(e.getCode())));
+
+        RuntimeSyncExecuteRequest execReq = new RuntimeSyncExecuteRequest();
+        execReq.setDolphinConfigId(2L);
+        execReq.setProjectCode(1L);
+        execReq.setWorkflowCode(1001L);
+        execReq.setOperator("tester");
+        RuntimeSyncExecuteResponse execResp = realDiffSyncService.sync(execReq);
+        assertFalse(Boolean.TRUE.equals(execResp.getSuccess()), "存在平台草稿且运行态偏离发布基线时同步不得成功");
+        assertTrue(execResp.getErrors().stream()
+                .anyMatch(e -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(e.getCode())));
+        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(workflowService, never()).updateWorkflow(any(), any());
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> recCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(recCaptor.capture());
+        assertEquals("failed", recCaptor.getValue().getStatus(), "阻断同步不得写入 success 记录污染后续基线");
+    }
+
+    @Test
+    void previewShouldPreferPublishedBaselineOverStaleSyncRecordFromPreviousEnvironment() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
+        DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
+        WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
+
+        String v1Script = "env { parallelism = 1 }";
+        com.onedata.portal.entity.WorkflowVersion v1Published =
+                publishedSeatunnelVersion(201L, 50L, 5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true,
+                        Collections.singletonList(101L), Collections.singletonList(202L));
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_runtime");
+        runtimeDef.setGlobalParams("[]");
+        runtimeDef.setReleaseState("OFFLINE");
+        runtimeDef.setTasks(Collections.singletonList(
+                seatunnelRuntimeTask(5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true)));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
+
+        // 旧环境留下的成功同步记录，workflowName 与当前发布基线不同
+        WorkflowRuntimeSyncRecord staleRecordFromOldEnv = new WorkflowRuntimeSyncRecord();
+        staleRecordFromOldEnv.setId(77L);
+        staleRecordFromOldEnv.setWorkflowId(50L);
+        staleRecordFromOldEnv.setStatus("success");
+        staleRecordFromOldEnv.setSnapshotJson(
+                "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_old_env\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
+        when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
+        org.mockito.Mockito.lenient()
+                .when(workflowRuntimeSyncRecordMapper.selectOne(any()))
+                .thenReturn(staleRecordFromOldEnv);
+
+        RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
+        req.setDolphinConfigId(2L);
+        req.setProjectCode(1L);
+        req.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse resp = realDiffSyncService.preview(req);
+
+        assertTrue(Boolean.TRUE.equals(resp.getCanSync()), "预览应通过: " + resp.getErrors());
+        assertFalse(Boolean.TRUE.equals(resp.getDiffSummary().getChanged()),
+                "存在 lastPublishedVersionId 时应优先使用已发布基线而非旧环境同步记录: " + resp.getDiffSummary());
+    }
+
+    private com.onedata.portal.entity.WorkflowVersion publishedMixedVersion(
+            Long versionId,
+            Long workflowId,
+            Long seatunnelCode,
+            String seatunnelName,
+            Long envCode,
+            String rawScript,
+            Long sqlCode,
+            String sqlName,
+            String sqlText) throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.Map<String, Object> root = new java.util.LinkedHashMap<>();
+        root.put("schemaVersion", 3);
+        java.util.Map<String, Object> proc = new java.util.LinkedHashMap<>();
+        proc.put("name", "wf_runtime");
+        proc.put("globalParams", "[]");
+        root.put("processDefinition", proc);
+
+        java.util.Map<String, Object> stParams = new java.util.LinkedHashMap<>();
+        stParams.put("localParams", Collections.emptyList());
+        stParams.put("resourceList", Collections.emptyList());
+        stParams.put("startupScript", "seatunnel.sh");
+        stParams.put("useCustom", true);
+        stParams.put("rawScript", rawScript);
+        stParams.put("deployMode", "local");
+        stParams.put("others", "");
+
+        java.util.Map<String, Object> stTask = new java.util.LinkedHashMap<>();
+        stTask.put("code", seatunnelCode);
+        stTask.put("taskCode", seatunnelCode);
+        stTask.put("name", seatunnelName);
+        stTask.put("taskName", seatunnelName);
+        stTask.put("taskType", "SEATUNNEL");
+        stTask.put("nodeType", "SEATUNNEL");
+        stTask.put("environmentCode", envCode);
+        stTask.put("flag", "YES");
+        stTask.put("taskParams", stParams);
+        stTask.put("inputTableIds", Collections.singletonList(101L));
+        stTask.put("outputTableIds", Collections.singletonList(202L));
+        java.util.Map<String, Object> stMeta = new java.util.LinkedHashMap<>();
+        stMeta.put("taskId", 10L);
+        stMeta.put("dolphinTaskCode", seatunnelCode);
+        stTask.put("xPlatformTaskMeta", stMeta);
+
+        java.util.Map<String, Object> sqlParams = new java.util.LinkedHashMap<>();
+        sqlParams.put("sql", sqlText);
+        sqlParams.put("datasourceId", 10L);
+        sqlParams.put("datasourceName", "doris_ds");
+        sqlParams.put("datasourceType", "DORIS");
+
+        java.util.Map<String, Object> sqlTask = new java.util.LinkedHashMap<>();
+        sqlTask.put("code", sqlCode);
+        sqlTask.put("taskCode", sqlCode);
+        sqlTask.put("name", sqlName);
+        sqlTask.put("taskName", sqlName);
+        sqlTask.put("taskType", "SQL");
+        sqlTask.put("nodeType", "SQL");
+        sqlTask.put("taskParams", sqlParams);
+        sqlTask.put("inputTableIds", Collections.singletonList(202L));
+        sqlTask.put("outputTableIds", Collections.singletonList(303L));
+        java.util.Map<String, Object> sqlMeta = new java.util.LinkedHashMap<>();
+        sqlMeta.put("taskId", 11L);
+        sqlMeta.put("dolphinTaskCode", sqlCode);
+        sqlTask.put("xPlatformTaskMeta", sqlMeta);
+
+        root.put("taskDefinitionList", Arrays.asList(stTask, sqlTask));
+        java.util.Map<String, Object> r1 = new java.util.LinkedHashMap<>();
+        r1.put("preTaskCode", 0L);
+        r1.put("postTaskCode", seatunnelCode);
+        java.util.Map<String, Object> r2 = new java.util.LinkedHashMap<>();
+        r2.put("preTaskCode", seatunnelCode);
+        r2.put("postTaskCode", sqlCode);
+        root.put("processTaskRelationList", Arrays.asList(r1, r2));
+        root.put("schedule", Collections.emptyMap());
+
+        com.onedata.portal.entity.WorkflowVersion version = new com.onedata.portal.entity.WorkflowVersion();
+        version.setId(versionId);
+        version.setWorkflowId(workflowId);
+        version.setVersionNo(1);
+        version.setSnapshotSchemaVersion(3);
+        version.setStructureSnapshot(mapper.writeValueAsString(root));
+        return version;
+    }
+
+    private WorkflowRuntimeSyncService buildServiceWithRealDiff() {
+        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        WorkflowRuntimeSyncService realService = new WorkflowRuntimeSyncService(
+                runtimeDefinitionService,
+                new WorkflowRuntimeDiffService(realMapper),
+                sqlTableMatcherService,
+                dolphinSchedulerService,
+                dataTaskMapper,
+                dataWorkflowMapper,
+                workflowTaskRelationMapper,
+                workflowVersionMapper,
+                workflowRuntimeSyncRecordMapper,
+                dataTaskService,
+                workflowService,
+                transactionTemplate,
+                realMapper);
+        ReflectionTestUtils.setField(realService, "runtimeSyncEnabled", true);
+        ReflectionTestUtils.setField(realService, "runtimeSyncIngestMode", "export_only");
+        return realService;
+    }
+
+    private DataWorkflow localWorkflow(
+            Long id, Long dolphinConfigId, Long projectCode, Long workflowCode, Long currentVersionId, Long lastPublishedVersionId) {
+        DataWorkflow wf = new DataWorkflow();
+        wf.setId(id);
+        wf.setDolphinConfigId(dolphinConfigId);
+        wf.setProjectCode(projectCode);
+        wf.setWorkflowCode(workflowCode);
+        wf.setWorkflowName("wf_runtime");
+        wf.setGlobalParams("[]");
+        wf.setStatus("offline");
+        wf.setPublishStatus("published");
+        wf.setCurrentVersionId(currentVersionId);
+        wf.setLastPublishedVersionId(lastPublishedVersionId);
+        return wf;
+    }
+
+    private DataTask seatunnelDataTask(Long id, Long dolphinTaskCode, String name) {
+        DataTask task = new DataTask();
+        task.setId(id);
+        task.setTaskCode(name);
+        task.setTaskName(name);
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SEATUNNEL");
+        task.setDolphinTaskCode(dolphinTaskCode);
+        task.setDolphinTaskVersion(1);
+        task.setSyncConfigJson("{\"source\":{\"tableId\":101},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
+        return task;
+    }
+
+    private DataTask sqlDataTask(Long id, Long dolphinTaskCode, String name) {
+        DataTask task = new DataTask();
+        task.setId(id);
+        task.setTaskCode(name);
+        task.setTaskName(name);
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SQL");
+        task.setDolphinTaskCode(dolphinTaskCode);
+        task.setDolphinTaskVersion(1);
+        return task;
+    }
+
+    private WorkflowTaskRelation taskRelation(Long workflowId, Long taskId) {
+        WorkflowTaskRelation rel = new WorkflowTaskRelation();
+        rel.setWorkflowId(workflowId);
+        rel.setTaskId(taskId);
+        return rel;
+    }
+
+    private RuntimeTaskDefinition seatunnelRuntimeTask(
+            Long taskCode,
+            String taskName,
+            Long environmentCode,
+            String rawScript,
+            String deployMode,
+            String startupScript,
+            Boolean useCustom) {
+        RuntimeTaskDefinition task = new RuntimeTaskDefinition();
+        task.setTaskCode(taskCode);
+        task.setTaskName(taskName);
+        task.setNodeType("SEATUNNEL");
+        task.setFlag("YES");
+        task.setEnvironmentCode(environmentCode);
+        java.util.Map<String, Object> params = new java.util.LinkedHashMap<>();
+        params.put("localParams", Collections.emptyList());
+        params.put("resourceList", Collections.emptyList());
+        params.put("startupScript", startupScript);
+        params.put("useCustom", useCustom);
+        params.put("rawScript", rawScript);
+        params.put("deployMode", deployMode);
+        params.put("others", "");
+        task.setTaskParams(params);
+        return task;
+    }
+
+    private com.onedata.portal.entity.WorkflowVersion version(Long id, int versionNo) {
+        com.onedata.portal.entity.WorkflowVersion v = new com.onedata.portal.entity.WorkflowVersion();
+        v.setId(id);
+        v.setVersionNo(versionNo);
+        return v;
+    }
+
+    private com.onedata.portal.entity.WorkflowVersion publishedSeatunnelVersion(
+            Long versionId,
+            Long workflowId,
+            Long taskCode,
+            String taskName,
+            Long envCode,
+            String rawScript,
+            String deployMode,
+            String startupScript,
+            boolean useCustom,
+            List<Long> inputTableIds,
+            List<Long> outputTableIds) {
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            java.util.Map<String, Object> root = new java.util.LinkedHashMap<>();
+            root.put("schemaVersion", 3);
+            java.util.Map<String, Object> proc = new java.util.LinkedHashMap<>();
+            proc.put("name", "wf_runtime");
+            proc.put("globalParams", "[]");
+            root.put("processDefinition", proc);
+
+            java.util.Map<String, Object> taskParams = new java.util.LinkedHashMap<>();
+            taskParams.put("localParams", Collections.emptyList());
+            taskParams.put("resourceList", Collections.emptyList());
+            taskParams.put("startupScript", startupScript);
+            taskParams.put("useCustom", useCustom);
+            taskParams.put("rawScript", rawScript);
+            taskParams.put("deployMode", deployMode);
+            taskParams.put("others", "");
+
+            java.util.Map<String, Object> task = new java.util.LinkedHashMap<>();
+            task.put("code", taskCode);
+            task.put("taskCode", taskCode);
+            task.put("name", taskName);
+            task.put("taskName", taskName);
+            task.put("taskType", "SEATUNNEL");
+            task.put("nodeType", "SEATUNNEL");
+            task.put("environmentCode", envCode);
+            task.put("flag", "YES");
+            task.put("taskParams", taskParams);
+            task.put("inputTableIds", inputTableIds);
+            task.put("outputTableIds", outputTableIds);
+            java.util.Map<String, Object> meta = new java.util.LinkedHashMap<>();
+            meta.put("taskId", 10L);
+            meta.put("dolphinTaskCode", taskCode);
+            task.put("xPlatformTaskMeta", meta);
+
+            root.put("taskDefinitionList", Collections.singletonList(task));
+            java.util.Map<String, Object> rel = new java.util.LinkedHashMap<>();
+            rel.put("preTaskCode", 0L);
+            rel.put("postTaskCode", taskCode);
+            root.put("processTaskRelationList", Collections.singletonList(rel));
+            root.put("schedule", Collections.emptyMap());
+
+            com.onedata.portal.entity.WorkflowVersion version = new com.onedata.portal.entity.WorkflowVersion();
+            version.setId(versionId);
+            version.setWorkflowId(workflowId);
+            version.setVersionNo(1);
+            version.setSnapshotSchemaVersion(3);
+            version.setStructureSnapshot(mapper.writeValueAsString(root));
+            return version;
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     private RuntimeWorkflowDefinition baseDefinition() {
         RuntimeWorkflowDefinition definition = new RuntimeWorkflowDefinition();
         definition.setProjectCode(1L);

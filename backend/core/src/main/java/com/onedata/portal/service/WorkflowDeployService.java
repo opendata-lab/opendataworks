@@ -84,6 +84,81 @@ public class WorkflowDeployService {
         return prepared.issues;
     }
 
+    /**
+     * 仅用于发布前预览差异比对：按当前目标 Dolphin 配置与任务定义生成将要下发的批同步载荷（不触达 Dolphin）。
+     * 实际发布基线必须来自 {@link #deploy(DataWorkflow)} 返回的 {@link DeploymentResult#getBatchSyncPayloadsByTaskCode()}。
+     */
+    public Map<Long, DeployedBatchSyncPayload> previewBatchSyncPayloads(
+            DataWorkflow workflow, List<DataTask> tasks) {
+        if (workflow == null || CollectionUtils.isEmpty(tasks)) {
+            return Collections.emptyMap();
+        }
+        Map<Long, WorkflowTaskRelation> bindingByTaskId = loadBindingMap(workflow.getId());
+        List<DataTask> seatunnelTasks = new ArrayList<>();
+        for (DataTask task : tasks) {
+            if (task == null) {
+                continue;
+            }
+            NodeAttr attr = parseNodeAttr(bindingByTaskId.get(task.getId()));
+            String nodeType = resolveEffectiveNodeType(task, attr);
+            if (BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
+                seatunnelTasks.add(task);
+            }
+        }
+        if (seatunnelTasks.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Long seatunnelEnvCode = null;
+        try {
+            DolphinConfig targetConfig = resolveDeployConfig(workflow);
+            if (targetConfig.getSeatunnelEnvironmentCode() != null
+                    && targetConfig.getSeatunnelEnvironmentCode() > 0) {
+                seatunnelEnvCode = targetConfig.getSeatunnelEnvironmentCode();
+            }
+        } catch (RuntimeException ex) {
+            log.debug("Skip resolving SeaTunnel environment during publish preview: {}", ex.getMessage());
+        }
+
+        Map<Long, DeployedBatchSyncPayload> result = new LinkedHashMap<>();
+        for (DataTask task : seatunnelTasks) {
+            Long taskCode =
+                    task.getDolphinTaskCode() != null && task.getDolphinTaskCode() > 0
+                            ? task.getDolphinTaskCode()
+                            : task.getId();
+            if (taskCode == null || taskCode <= 0) {
+                continue;
+            }
+            try {
+                BatchSyncConfigService.ResolvedBatchSyncConfig resolved =
+                        batchSyncConfigService.resolveAndValidateStored(task.getSyncConfigJson());
+                String rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved);
+                Map<String, Object> taskParams = new LinkedHashMap<>();
+                taskParams.put("localParams", Collections.emptyList());
+                taskParams.put("resourceList", Collections.emptyList());
+                taskParams.put("startupScript", "seatunnel.sh");
+                taskParams.put("useCustom", true);
+                taskParams.put("rawScript", rawScript);
+                taskParams.put("deployMode", "local");
+                taskParams.put("others", "");
+                result.put(
+                        taskCode,
+                        DeployedBatchSyncPayload.builder()
+                                .taskCode(taskCode)
+                                .environmentCode(seatunnelEnvCode)
+                                .taskParams(Collections.unmodifiableMap(taskParams))
+                                .rawScript(rawScript)
+                                .canonicalSyncConfigJson(resolved.getCanonicalJson())
+                                .build());
+            } catch (RuntimeException ex) {
+                log.debug(
+                        "Skip preview batch sync payload for task {} due to validation/render error: {}",
+                        task.getId(),
+                        ex.getMessage());
+            }
+        }
+        return result;
+    }
+
     @Transactional
     public DeploymentResult deploy(DataWorkflow workflow) {
         // 外层 WorkflowPublishService 已在发布事务第一次读库前取得运行态绑定锁。锁不能留在这里：
