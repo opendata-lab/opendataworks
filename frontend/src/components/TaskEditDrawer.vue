@@ -374,8 +374,8 @@
               <span v-if="targetTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
             </div>
             <el-alert
-              v-if="dorisAppendModelWarning"
-              :title="dorisAppendModelWarning"
+              v-if="dorisTargetModelWarning"
+              :title="dorisTargetModelWarning"
               type="warning"
               show-icon
               :closable="false"
@@ -394,8 +394,8 @@
               <el-radio value="upsert" :disabled="!availableWriteModes.includes('upsert')">主键更新（upsert）</el-radio>
               <el-radio value="overwrite" :disabled="!availableWriteModes.includes('overwrite')">切片覆盖（overwrite）</el-radio>
             </el-radio-group>
-            <div v-if="selectedTargetEngineType === 'DORIS'" class="hint-text">
-              Doris 目标当前仅支持 Unique Key 表的追加写入（append）；覆盖写将在后续步骤开放
+            <div v-if="dorisWriteModeHint" class="hint-text" data-test="batch-sync-doris-write-mode-hint">
+              {{ dorisWriteModeHint }}
             </div>
           </el-form-item>
 
@@ -425,7 +425,7 @@
             <div v-if="batchSync.target.writeMode !== 'overwrite' && batchSync.target.partitionColumn" class="error-text">
               partitionColumn 仅用于 overwrite 写入模式
             </div>
-            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中；运行时使用工作流全局参数 <code>${biz_date}</code></div>
+            <div v-else class="hint-text">须同时存在于源表和目标表的同名列映射中（两端同为 DATE 或字符类型）；运行时按工作流全局参数 <code>${biz_date}</code> 先删后写</div>
           </el-form-item>
 
           <el-form-item
@@ -713,6 +713,7 @@ import {
   buildBatchSyncConfigFromForm,
   buildTableSearchParams,
   createEmptyBatchSyncFormState,
+  extractSingleDorisPartitionColumn,
   formatBatchSyncYaml,
   formatTwoPartTableName,
   getAllowedTargetTypes,
@@ -720,6 +721,7 @@ import {
   isAllowedSyncDirection,
   isBatchSyncSupportedDatasource,
   parseBatchSyncDefinition,
+  parseDorisKeyColumns,
   splitTwoPartTableName,
   toBatchSyncFormState,
   validateBatchSyncConfigForSubmit
@@ -871,17 +873,101 @@ const batchSyncTargetDatasourceOptions = computed(() => {
   ))
 })
 
-const availableWriteModes = computed(() => (
-  getAvailableWriteModes(selectedTargetEngineType.value)
+const isTargetMetaLoaded = computed(() => {
+  const cluster = selectedTargetCluster.value
+  const qualifiedTable = batchSync.target.table
+  const info = targetTableInfo.value
+  if (!cluster?.id || !qualifiedTable || !info) return false
+  return Number(info.clusterId) === Number(cluster.id) && formatTwoPartTableName(info) === qualifiedTable
+})
+
+const selectedTargetTableModel = computed(() => (
+  String(targetTableInfo.value?.tableModel || '').trim().toUpperCase()
 ))
 
-const dorisAppendModelWarning = computed(() => {
-  if (selectedTargetEngineType.value !== 'DORIS' || batchSync.target.writeMode !== 'append') {
+const selectedTargetKeyColumns = computed(() => (
+  parseDorisKeyColumns(targetTableInfo.value?.keyColumns)
+))
+
+const selectedTargetPartitionInfo = computed(() => (
+  extractSingleDorisPartitionColumn(targetTableInfo.value?.partitionColumn)
+))
+
+const availableWriteModes = computed(() => (
+  getAvailableWriteModes(selectedTargetEngineType.value, selectedTargetTableModel.value, {
+    targetMetaLoaded: isTargetMetaLoaded.value
+  })
+))
+
+const dorisTargetModelWarning = computed(() => {
+  if (selectedTargetEngineType.value !== 'DORIS') {
     return ''
   }
-  const model = String(targetTableInfo.value?.tableModel || '').trim().toUpperCase()
-  if (!model || model === 'UNIQUE') return ''
-  return `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${model}`
+  const model = selectedTargetTableModel.value
+  if (!model) {
+    return isTargetMetaLoaded.value
+      ? `当前 Doris 目标表 ${batchSync.target.table} 缺少表模型元数据（tableModel），暂不支持选择写入模式，请先重新采集该表元数据`
+      : ''
+  }
+  if (model === 'DUPLICATE') {
+    if (batchSync.target.writeMode !== 'overwrite') {
+      return 'Doris DUPLICATE 模型表仅支持切片覆盖（overwrite）写入模式（append 仅支持 UNIQUE 模型表），请切换为 overwrite 并指定切片列'
+    }
+  } else if (model !== 'UNIQUE') {
+    return `Doris 目标仅支持 UNIQUE（append / overwrite）与 DUPLICATE（仅 overwrite）模型表，当前表模型为 ${model}`
+  }
+
+  if (isTargetMetaLoaded.value && batchSync.target.writeMode === 'overwrite') {
+    const sliceCol = String(batchSync.target.partitionColumn || '').trim()
+    if (model === 'UNIQUE') {
+      const keyCols = selectedTargetKeyColumns.value
+      if (keyCols.length === 0) {
+        return `Doris UNIQUE 模型目标表 ${batchSync.target.table} 缺少 Unique Key 列元数据（keyColumns），请先重新采集该表元数据后再使用 overwrite`
+      }
+      if (sliceCol && !keyCols.some((col) => col.toLowerCase() === sliceCol.toLowerCase())) {
+        return `Doris UNIQUE 模型目标表 ${batchSync.target.table} 使用 overwrite 模式时，切片列 ${sliceCol} 必须是该表 Unique Key 列之一（当前 Unique Key 列：${keyCols.join(', ')}）`
+      }
+    }
+    const partInfo = selectedTargetPartitionInfo.value
+    if (partInfo.partitioned) {
+      if (!partInfo.singleColumn) {
+        return `Doris 分区目标表 ${batchSync.target.table} 的分区定义为多列或表达式（${partInfo.raw}），不支持通过单切片列 overwrite 自动删除分区数据`
+      }
+      if (sliceCol && partInfo.singleColumn.toLowerCase() !== sliceCol.toLowerCase()) {
+        return `Doris 分区目标表 ${batchSync.target.table} 使用 overwrite 模式时，切片列 ${sliceCol} 必须与表的分区列一致（当前分区列：${partInfo.singleColumn}）`
+      }
+    }
+  }
+  return ''
+})
+
+const dorisWriteModeHint = computed(() => {
+  if (selectedTargetEngineType.value !== 'DORIS') {
+    return ''
+  }
+  const model = selectedTargetTableModel.value
+  const partInfo = isTargetMetaLoaded.value ? selectedTargetPartitionInfo.value : { partitioned: false, singleColumn: '', raw: '' }
+  const partSuffix = partInfo.partitioned
+    ? (partInfo.singleColumn
+      ? `；分区表 overwrite 切片列须与分区列（${partInfo.singleColumn}）一致`
+      : `；当前分区定义（${partInfo.raw}）为多列或表达式，不支持单切片列 overwrite`)
+    : ''
+  if (!model) {
+    return isTargetMetaLoaded.value
+      ? '当前 Doris 目标表缺少表模型元数据（tableModel），请先在元数据采集页面重新采集后再配置写入模式'
+      : 'Doris 目标支持 Unique Key 表的追加（append）或切片覆盖（overwrite），Duplicate Key 表仅支持切片覆盖（overwrite）；不支持 upsert'
+  }
+  if (model === 'DUPLICATE') {
+    return `当前 Doris 目标表为 Duplicate Key（DUPLICATE）模型，仅支持切片覆盖（overwrite），须指定切片列并配置工作流全局参数 biz_date${partSuffix}`
+  }
+  if (model === 'UNIQUE') {
+    const keyCols = selectedTargetKeyColumns.value
+    const keySuffix = keyCols.length > 0
+      ? `；overwrite 切片列须为 Unique Key 列之一（${keyCols.join(', ')}）`
+      : '；overwrite 需先重新采集 Unique Key 列元数据（keyColumns）'
+    return `当前 Doris 目标表为 Unique Key（UNIQUE）模型，支持追加（append）与切片覆盖（overwrite），不支持 upsert${keySuffix}${partSuffix}`
+  }
+  return `当前 Doris 目标表为 ${model} 模型，不支持批同步写入；仅支持 Unique Key（append / overwrite）与 Duplicate Key（仅 overwrite）表`
 })
 
 const autoMatchedColumnPairs = computed(() => {
@@ -2125,10 +2211,14 @@ const handleSave = async () => {
     const targetCluster = batchSyncDatasourceOptions.value.find(
       (item) => item.clusterName === syncConfigToSubmit?.target?.datasource
     )
+    const targetLoaded = batchSyncEditorMode.value === 'form' && isTargetMetaLoaded.value
     const validationError = validateBatchSyncConfigForSubmit(syncConfigToSubmit, {
       sourceType: sourceCluster?.sourceType || '',
       targetType: targetCluster?.sourceType || '',
-      targetTableModel: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.tableModel : '',
+      targetMetaLoaded: targetLoaded,
+      targetTableModel: targetLoaded ? targetTableInfo.value?.tableModel : '',
+      targetKeyColumns: targetLoaded ? targetTableInfo.value?.keyColumns : '',
+      targetPartitionColumn: targetLoaded ? targetTableInfo.value?.partitionColumn : '',
       sourceIsSynced: batchSyncEditorMode.value === 'form' ? sourceTableInfo.value?.isSynced : undefined,
       targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
     })

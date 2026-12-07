@@ -423,9 +423,10 @@ public class SeaTunnelConfigRenderer {
     }
 
     private static void appendDorisSink(StringBuilder out, RenderContext ctx) {
-        if (!BatchSyncConfigService.WRITE_MODE_APPEND.equals(ctx.writeMode)) {
+        boolean isOverwrite = BatchSyncConfigService.WRITE_MODE_OVERWRITE.equals(ctx.writeMode);
+        if (!BatchSyncConfigService.WRITE_MODE_APPEND.equals(ctx.writeMode) && !isOverwrite) {
             throw new IllegalArgumentException(
-                    "Doris 目标暂不支持写入模式: " + ctx.writeMode);
+                    "Doris 目标不支持写入模式: " + ctx.writeMode);
         }
         DorisCluster cluster = ctx.targetCluster;
         String fenodes = formatHostPort(cluster.getFeHost(), resolveDorisFeHttpPort(cluster));
@@ -447,7 +448,13 @@ public class SeaTunnelConfigRenderer {
         out.append("    sink.label-prefix = ").append(hoconQuote(labelPrefix)).append('\n');
         out.append("    sink.enable-2pc = \"false\"\n");
         out.append("    schema_save_mode = \"ERROR_WHEN_SCHEMA_NOT_EXIST\"\n");
-        out.append("    data_save_mode = \"APPEND_DATA\"\n");
+        if (isOverwrite) {
+            String deleteSql = buildOverwriteDeleteSql(ctx.targetRef, ctx.partitionColumn, Dialect.MYSQL);
+            out.append("    data_save_mode = \"CUSTOM_PROCESSING\"\n");
+            out.append("    custom_sql = ").append(hoconQuote(deleteSql)).append('\n');
+        } else {
+            out.append("    data_save_mode = \"APPEND_DATA\"\n");
+        }
         out.append("    doris.batch.size = ").append(ctx.batchSize).append('\n');
         out.append("    doris.config {\n");
         out.append("      format = \"json\"\n");

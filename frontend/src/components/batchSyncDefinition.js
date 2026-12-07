@@ -68,14 +68,84 @@ export const getAllowedTargetTypes = (sourceType) => {
   return ['DORIS', 'MYSQL', 'POSTGRESQL']
 }
 
+const ESCAPED_BACKTICK_RE = /\\+`/g
+
+const unwrapSingleBacktickIdentifier = (rawToken) => {
+  const token = normalizeTrimmedString(rawToken)
+  if (!token) return ''
+  if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
+    const inner = token.slice(1, -1)
+    for (let i = 0; i < inner.length; i += 1) {
+      if (inner[i] === '`') {
+        if (i + 1 < inner.length && inner[i + 1] === '`') {
+          i += 1
+        } else {
+          return ''
+        }
+      }
+    }
+    return inner.replace(/``/g, '`').trim()
+  }
+  if (token.includes('`') || /\s/.test(token)) {
+    return ''
+  }
+  return token
+}
+
+export const parseDorisKeyColumns = (rawKeyColumns) => {
+  const trimmed = normalizeTrimmedString(rawKeyColumns)
+  if (!trimmed) return []
+  const normalized = trimmed.replace(ESCAPED_BACKTICK_RE, '`')
+  const seen = new Set()
+  const result = []
+  for (const part of normalized.split(',')) {
+    const col = unwrapSingleBacktickIdentifier(part)
+    if (col) {
+      const lower = col.toLowerCase()
+      if (!seen.has(lower)) {
+        seen.add(lower)
+        result.push(col)
+      }
+    }
+  }
+  return result
+}
+
+export const extractSingleDorisPartitionColumn = (rawPartitionColumn) => {
+  const trimmed = normalizeTrimmedString(rawPartitionColumn)
+  if (!trimmed) {
+    return { partitioned: false, singleColumn: '', raw: '' }
+  }
+  const normalized = trimmed.replace(ESCAPED_BACKTICK_RE, '`')
+  if (normalized.includes(',') || normalized.includes('(') || normalized.includes(')')) {
+    return { partitioned: true, singleColumn: '', raw: trimmed }
+  }
+  const singleColumn = unwrapSingleBacktickIdentifier(normalized)
+  return { partitioned: true, singleColumn, raw: trimmed }
+}
+
 /**
  * 当前可用写入模式。
- * Doris 目标目前按任务 3 后端契约仅开放 append（UNIQUE 表），overwrite 由任务 8 开放。
+ * Doris 目标：
+ * - 元数据尚未加载时，返回 append 与 overwrite（待表元数据加载后再按模型收窄）；
+ * - 元数据已加载但 tableModel 为空/未知时，返回空数组（需重新采集元数据）；
+ * - UNIQUE 表支持 append 与 overwrite，DUPLICATE 表仅支持 overwrite，其他模型（如 AGGREGATE）不支持；均不支持 upsert。
+ * MySQL / PostgreSQL 目标：支持 append、upsert、overwrite。
  */
-export const getAvailableWriteModes = (targetType) => {
+export const getAvailableWriteModes = (targetType, targetTableModel = '', options = {}) => {
   const tgt = normalizeEngineType(targetType)
   if (tgt === 'DORIS') {
-    return ['append']
+    const model = normalizeEngineType(targetTableModel)
+    if (!model) {
+      return options?.targetMetaLoaded ? [] : ['append', 'overwrite']
+    }
+    if (model === 'DUPLICATE') {
+      return ['overwrite']
+    }
+    if (model !== 'UNIQUE') {
+      return []
+    }
+    return ['append', 'overwrite']
   }
   return ['append', 'upsert', 'overwrite']
 }
@@ -557,30 +627,61 @@ export const validateBatchSyncConfigForSubmit = (config, options = {}) => {
     return '仅支持 MySQL/PostgreSQL → Doris 与 Doris → MySQL/PostgreSQL 同步方向'
   }
 
+  const partitionColumn = normalizeTrimmedString(target.partitionColumn)
   if (normalizeEngineType(options.targetType) === 'DORIS') {
     if (writeMode === 'upsert') {
       return 'Doris 目标不支持 upsert 写入模式，请使用 Unique Key 表配合 append 模式'
     }
-    if (writeMode === 'overwrite') {
-      return 'Doris 目标暂不支持 overwrite 写入模式'
-    }
     const targetTableModel = normalizeEngineType(options.targetTableModel)
-    if (targetTableModel && targetTableModel !== 'UNIQUE') {
-      return `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${targetTableModel}`
+    if (options.targetMetaLoaded && !targetTableModel) {
+      return `当前 Doris 目标表 ${target.table} 缺少表模型元数据（tableModel），请重新采集该表元数据后再保存`
+    }
+    if (writeMode === 'append') {
+      if (targetTableModel && targetTableModel !== 'UNIQUE') {
+        return targetTableModel === 'DUPLICATE'
+          ? 'Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前 DUPLICATE 模型表仅支持 overwrite 模式'
+          : `Doris 目标使用 append 模式时仅支持 UNIQUE 模型表，当前表模型为 ${targetTableModel}`
+      }
+    } else if (writeMode === 'overwrite') {
+      if (targetTableModel && targetTableModel !== 'UNIQUE' && targetTableModel !== 'DUPLICATE') {
+        return `Doris 目标使用 overwrite 模式时仅支持 UNIQUE 或 DUPLICATE 模型表，当前表模型为 ${targetTableModel}`
+      }
     }
   }
 
-  if (writeMode === 'overwrite' && !normalizeTrimmedString(target.partitionColumn)) {
+  if (writeMode === 'overwrite' && !partitionColumn) {
     return 'overwrite 模式必须指定切片列（partitionColumn）'
   }
   if (writeMode === 'upsert' && (!Array.isArray(target.primaryKeys) || target.primaryKeys.length === 0)) {
     return 'upsert 模式必须指定至少一个主键列（primaryKeys）'
   }
-  if (writeMode !== 'overwrite' && normalizeTrimmedString(target.partitionColumn)) {
+  if (writeMode !== 'overwrite' && partitionColumn) {
     return 'partitionColumn 仅用于 overwrite 写入模式'
   }
   if (writeMode !== 'upsert' && Array.isArray(target.primaryKeys) && target.primaryKeys.length > 0) {
     return 'primaryKeys 仅用于 upsert 写入模式'
+  }
+
+  if (normalizeEngineType(options.targetType) === 'DORIS' && writeMode === 'overwrite' && options.targetMetaLoaded) {
+    const targetTableModel = normalizeEngineType(options.targetTableModel)
+    if (targetTableModel === 'UNIQUE') {
+      const keyCols = parseDorisKeyColumns(options.targetKeyColumns)
+      if (keyCols.length === 0) {
+        return `Doris UNIQUE 模型目标表 ${target.table} 缺少 Unique Key 列元数据（keyColumns），请重新采集该表元数据后再保存`
+      }
+      if (!keyCols.some((col) => col.toLowerCase() === partitionColumn.toLowerCase())) {
+        return `Doris UNIQUE 模型目标表 ${target.table} 使用 overwrite 模式时，切片列 ${partitionColumn} 必须是该表 Unique Key 列之一（当前 Unique Key 列：${keyCols.join(', ')}）`
+      }
+    }
+    const partInfo = extractSingleDorisPartitionColumn(options.targetPartitionColumn)
+    if (partInfo.partitioned) {
+      if (!partInfo.singleColumn) {
+        return `Doris 分区目标表 ${target.table} 的分区定义为多列或表达式（${partInfo.raw}），不支持通过单切片列 overwrite 自动删除分区数据`
+      }
+      if (partInfo.singleColumn.toLowerCase() !== partitionColumn.toLowerCase()) {
+        return `Doris 分区目标表 ${target.table} 使用 overwrite 模式时，切片列 ${partitionColumn} 必须与表的分区列一致（当前分区列：${partInfo.singleColumn}）`
+      }
+    }
   }
 
   if (Array.isArray(config.columns)) {

@@ -247,7 +247,9 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
     - 若同一账号需同时覆盖上述模式，授予 `SELECT, INSERT, UPDATE, DELETE`（PostgreSQL 新表可配 `ALTER DEFAULT PRIVILEGES`）。
   - **Doris**：实测使用 `GRANT SELECT_PRIV, LOAD_PRIV, ALTER_PRIV, CREATE_PRIV, DROP_PRIV ON <db>.* TO '<syncUser>'@'%'`；仅授予 `SELECT_PRIV, LOAD_PRIV` 的更小权限集**尚未单独实测**。
 - **当前实现的写入模式约束**：
-  - **Doris 目标**：当前仅开放 `append`，且目标表采集模型必须为 `UNIQUE`；拒绝 `upsert`；Doris 目标 `overwrite` 编码前已实测通过，待后续任务（任务 8）开放代码开关。
+  - **Doris 目标**：支持 `append` 与 `overwrite`，拒绝 `upsert`（请用 `UNIQUE` 模型表配合 `append`），拒绝 `AGGREGATE` 及未知模型表：
+    - `append`：目标表采集模型必须为 `UNIQUE`。
+    - `overwrite`：目标表采集模型必须为 `UNIQUE` 或 `DUPLICATE`（`DUPLICATE` 模型表仅支持 `overwrite`）；必填单切片列 `target.partitionColumn`（源/目标同名映射且两端同为 `DATE` 族或同为字符族），渲染为 Doris Sink `data_save_mode = "CUSTOM_PROCESSING"` + `custom_sql = "DELETE FROM ... WHERE <partitionColumn> = '${biz_date}'"`。额外约束：① 目标表为 `UNIQUE` 模型时，`partitionColumn` 必须是该表 Unique Key 列之一（依据已采集的 `keyColumns` 校验，缺少主键元数据时拒绝保存并提示重新采集），避免同主键写入覆盖其他业务日期；② 目标表为分区表时，`partitionColumn` 必须与表的单分区列一致（多列或表达式分区拒绝保存，非分区表不受限），避免因 Doris 默认 `delete_without_partition=false` 导致运行期删除失败。
   - **MySQL / PostgreSQL 目标**：支持 `append`、`upsert`（必填 `target.primaryKeys`）、`overwrite`（必填 `target.partitionColumn`，源/目标同名映射且两端同为 `DATE` 族或同为字符族）。
   - **PostgreSQL `upsert` 唯一约束要求**：SeaTunnel Jdbc Sink 会生成 `ON CONFLICT (<primaryKeys>) DO UPDATE ...`，因此 PostgreSQL 目标表必须在**与 `target.primaryKeys` 完全一致的列组合**上存在 `PRIMARY KEY` 或 `UNIQUE` 约束，否则运行时报错失败。
 
@@ -255,7 +257,7 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
 
 - **禁止手工启动传入 `ODW_` 参数**：平台在工作流保存时会拒绝全局参数（`globalParams`）中任何以 `ODW_`（不区分大小写）开头的参数名，任务本地参数（`localParams`）中的 `ODW_` 参数名则在**发布预检**时拒绝（保存工作流阶段不校验 `localParams`）；平台均无法拦截运维在 DolphinScheduler 界面手工触发时填写的启动参数（Start Params）。**手动运行或补数时严禁传入任何 `ODW_` 开头参数**。
 - **`biz_date` 来源**：`${biz_date}` 来自工作流全局参数（`data_workflow.global_params`），必须使用 Dolphin 3.2.2 Property 数组格式，例如 `[{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"$[yyyy-MM-dd-1]"}]`，由 Dolphin 按实例调度时间求值（使用动态表达式 `$[yyyy-MM-dd-1]` 补数时“每天各取各的”的行为**尚未实测，待任务 9 验收实测**）。含 `overwrite` 模式或在 `source.where` 中引用 `${biz_date}` 的工作流缺少该全局参数会被发布预检拒绝。
-- **覆盖写（`overwrite`）失败恢复**：`overwrite` 通过 `data_save_mode = "CUSTOM_PROCESSING"` 先执行 `DELETE FROM <目标表> WHERE <partitionColumn> = '${biz_date}'` 再写入，删除与写入**不在同一事务中**。若删除后写入失败（编码前已在 Doris 目标实测复现），该业务日期切片在目标表中为空或残缺、其他日期不受影响；恢复方式为定位原因后通过 Dolphin 重试或按该 `biz_date` 重跑（必要时先按备份恢复该日切片）。
+- **覆盖写（`overwrite`）失败恢复**：无论目标为 Doris 还是 MySQL / PostgreSQL，`overwrite` 均通过 `data_save_mode = "CUSTOM_PROCESSING"` 先执行 `DELETE FROM <目标表> WHERE <partitionColumn> = '${biz_date}'` 再写入，删除与写入**分开提交、不在同一事务中**。若删除后写入失败（编码前已在非分区 Doris Duplicate Key / Unique Key 表实测复现），该业务日期切片在目标表中可能为空或残缺、其他日期不受影响；恢复方式为定位原因后通过 Dolphin 重试或按该 `biz_date` 重跑（必要时先按备份恢复该日切片）。注：Doris **分区表**上的 `DELETE` 实测验证安排在任务 9（当前仅按元数据在保存期校验切片列与单分区列一致）。
 - **避免同表同日并发**：禁止对同一目标表的同一业务日期并发运行两个同步实例（例如补数与例行调度重叠），防止先删后写互相覆盖或写入残缺。
 - **成环约束**：同一工作流中若入仓节点读某业务表、出仓节点又写回同一张表，表级血缘推导出的 DAG 边会成环并被发布拒绝，需拆分为两个工作流。
 

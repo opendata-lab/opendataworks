@@ -404,29 +404,138 @@ class BatchSyncConfigServiceTest {
     }
 
     @Test
-    void rejectsDorisTargetNonUniqueAppendUpsertAndOverwriteInTask3() {
+    void supportsDorisTargetOverwriteForDuplicateAndUniqueModelsAndEnforcesModelRules() {
         DorisCluster mysql = cluster(1L, "mysql_order", "MYSQL", null, "sync_mysql");
+        DorisCluster pg = cluster(3L, "pg_crm", "POSTGRESQL", "crm_db", "sync_pg");
         DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
-        DataTable src = table(101L, 1L, "shop", "orders", null);
+        DataTable mysqlSrc = table(101L, 1L, "shop", "orders", null);
+        DataTable pgSrc = table(301L, 3L, "biz_schema", "orders", null);
 
-        // Doris DUPLICATE + append -> rejected
-        DataTable dupTarget = table(202L, 2L, "ods", "ods_orders", "DUPLICATE");
-        assertDorisModeRejected(mysql, doris, src, dupTarget, "append", null, null, "UNIQUE");
+        // Doris DUPLICATE + overwrite -> accepted (MySQL -> Doris, DATE family both sides)
+        DataTable dupTarget = table(202L, 2L, "ods", "ods_orders_dup", "DUPLICATE");
+        assertOverwritePartitionTypesAccepted(mysql, doris, mysqlSrc, dupTarget, "DATE", "DATEV2");
 
-        // Doris AGGREGATE + append -> rejected
-        DataTable aggTarget = table(202L, 2L, "ods", "ods_orders", "AGGREGATE");
-        assertDorisModeRejected(mysql, doris, src, aggTarget, "append", null, null, "UNIQUE");
+        // Doris UNIQUE + overwrite -> accepted when slice column is in keyColumns (PG -> Doris, STRING family both sides)
+        DataTable uniqueTarget = table(203L, 2L, "ods", "ods_orders_uniq", "UNIQUE");
+        uniqueTarget.setKeyColumns("`biz_date`, `order_id`");
+        assertOverwritePartitionTypesAccepted(pg, doris, pgSrc, uniqueTarget, "character varying(10)", "VARCHAR(10)");
 
-        // Doris null tableModel + append -> rejected
-        DataTable unknownModel = table(202L, 2L, "ods", "ods_orders", null);
-        assertDorisModeRejected(mysql, doris, src, unknownModel, "append", null, null, "UNIQUE");
+        // Doris overwrite rejects DATETIME / cross-family slice columns
+        IllegalArgumentException dtEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, dupTarget, "DATETIME", "DATETIME");
+        assertTrue(dtEx.getMessage().contains("biz_date"));
+        IllegalArgumentException mismatchEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, uniqueTarget, "DATE", "VARCHAR(10)");
+        assertTrue(mismatchEx.getMessage().contains("类型族不一致"));
+
+        // Doris DUPLICATE + append -> rejected (DUPLICATE allows only overwrite)
+        assertDorisModeRejected(mysql, doris, mysqlSrc, dupTarget, "append", null, null, "UNIQUE");
+
+        // Doris DUPLICATE + upsert -> rejected
+        assertDorisModeRejected(mysql, doris, mysqlSrc, dupTarget, "upsert", null, Collections.singletonList("id"), "upsert");
 
         // Doris UNIQUE + upsert -> rejected
-        DataTable uniqueTarget = table(202L, 2L, "ods", "ods_orders", "UNIQUE");
-        assertDorisModeRejected(mysql, doris, src, uniqueTarget, "upsert", null, Collections.singletonList("id"), "upsert");
+        assertDorisModeRejected(mysql, doris, mysqlSrc, uniqueTarget, "upsert", null, Collections.singletonList("id"), "upsert");
 
-        // Doris UNIQUE + overwrite -> rejected in task 3 (opened in task 8)
-        assertDorisModeRejected(mysql, doris, src, uniqueTarget, "overwrite", "biz_date", null, "overwrite");
+        // Doris AGGREGATE + append / overwrite -> rejected
+        DataTable aggTarget = table(204L, 2L, "ods", "ods_orders_agg", "AGGREGATE");
+        assertDorisModeRejected(mysql, doris, mysqlSrc, aggTarget, "append", null, null, "UNIQUE");
+        assertDorisModeRejected(mysql, doris, mysqlSrc, aggTarget, "overwrite", "biz_date", null, "DUPLICATE");
+
+        // Doris null tableModel + append / overwrite -> rejected
+        DataTable unknownModel = table(205L, 2L, "ods", "ods_orders_unknown", null);
+        assertDorisModeRejected(mysql, doris, mysqlSrc, unknownModel, "append", null, null, "UNIQUE");
+        assertDorisModeRejected(mysql, doris, mysqlSrc, unknownModel, "overwrite", "biz_date", null, "未知");
+
+        // Doris overwrite missing partitionColumn -> rejected
+        assertDorisModeRejected(mysql, doris, mysqlSrc, dupTarget, "overwrite", null, null, "partitionColumn");
+
+        // Doris overwrite with primaryKeys -> rejected
+        assertDorisModeRejected(mysql, doris, mysqlSrc, dupTarget, "overwrite", "biz_date", Collections.singletonList("id"), "primaryKeys");
+
+        // Doris overwrite with renamed partitionColumn -> rejected (must be same-name mapping)
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(mysql), Collections.singletonList(doris));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(mysqlSrc), Collections.singletonList(dupTarget));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                Collections.singletonList(typedField(mysqlSrc.getId(), 1L, "src_dt", "DATE")),
+                Collections.singletonList(typedField(dupTarget.getId(), 1L, "biz_date", "DATE")));
+        BatchSyncConfig renamedSlice = new BatchSyncConfig();
+        renamedSlice.setSource(source("mysql_order", "shop.orders", null));
+        renamedSlice.setTarget(target("doris_dw", "ods.ods_orders_dup", "overwrite", "biz_date", null));
+        renamedSlice.setColumns(Collections.singletonList(new BatchSyncConfig.ColumnMapping("src_dt", "biz_date")));
+        IllegalArgumentException renameEx = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(renamedSlice));
+        assertTrue(renameEx.getMessage().contains("同名列映射"));
+    }
+
+    @Test
+    void enforcesDorisUniqueKeyAndPartitionColumnConstraintsForOverwrite() {
+        DorisCluster mysql = cluster(1L, "mysql_order", "MYSQL", null, "sync_mysql");
+        DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
+        DataTable mysqlSrc = table(101L, 1L, "shop", "orders", null);
+
+        // 1) UNIQUE target with biz_date NOT in keyColumns -> rejected, naming table and key columns
+        DataTable uniqueKeyMismatch = table(210L, 2L, "ods", "ods_orders_uniq_id", "UNIQUE");
+        uniqueKeyMismatch.setKeyColumns("`order_id`, `tenant_id`");
+        IllegalArgumentException keyMismatchEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, uniqueKeyMismatch, "DATE", "DATEV2");
+        assertTrue(keyMismatchEx.getMessage().contains("ods.ods_orders_uniq_id"), keyMismatchEx.getMessage());
+        assertTrue(keyMismatchEx.getMessage().contains("order_id, tenant_id"), keyMismatchEx.getMessage());
+
+        // 2) UNIQUE target with missing keyColumns metadata -> rejected with re-collect hint
+        DataTable uniqueNoKeyMeta = table(211L, 2L, "ods", "ods_orders_no_key", "UNIQUE");
+        uniqueNoKeyMeta.setKeyColumns(null);
+        IllegalArgumentException missingKeyEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, uniqueNoKeyMeta, "DATE", "DATEV2");
+        assertTrue(missingKeyEx.getMessage().contains("ods.ods_orders_no_key"), missingKeyEx.getMessage());
+        assertTrue(missingKeyEx.getMessage().contains("重新采集"), missingKeyEx.getMessage());
+
+        // 3) UNIQUE target with keyColumns containing biz_date (including escaped backticks) -> accepted
+        DataTable uniqueKeyMatch = table(212L, 2L, "ods", "ods_orders_uniq_ok", "UNIQUE");
+        uniqueKeyMatch.setKeyColumns("\\`order_id\\`, \\`biz_date\\`");
+        assertOverwritePartitionTypesAccepted(mysql, doris, mysqlSrc, uniqueKeyMatch, "DATE", "DATEV2");
+
+        // 4) Partitioned DUPLICATE target where partitionColumn == slice column -> accepted
+        DataTable dupPartMatch = table(213L, 2L, "ods", "ods_dup_part_ok", "DUPLICATE");
+        dupPartMatch.setPartitionColumn("`biz_date`");
+        assertOverwritePartitionTypesAccepted(mysql, doris, mysqlSrc, dupPartMatch, "DATE", "DATEV2");
+
+        // 5) Partitioned UNIQUE target where partitionColumn == slice column and in keyColumns -> accepted
+        DataTable uniqPartMatch = table(214L, 2L, "ods", "ods_uniq_part_ok", "UNIQUE");
+        uniqPartMatch.setKeyColumns("`biz_date`, `order_id`");
+        uniqPartMatch.setPartitionColumn("biz_date");
+        assertOverwritePartitionTypesAccepted(mysql, doris, mysqlSrc, uniqPartMatch, "DATE", "DATEV2");
+
+        // 6) Partitioned target where partitionColumn != slice column -> rejected, naming table and partition col
+        DataTable dupPartMismatch = table(215L, 2L, "ods", "ods_dup_part_mismatch", "DUPLICATE");
+        dupPartMismatch.setPartitionColumn("dt");
+        IllegalArgumentException partMismatchEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, dupPartMismatch, "DATE", "DATEV2");
+        assertTrue(partMismatchEx.getMessage().contains("ods.ods_dup_part_mismatch"), partMismatchEx.getMessage());
+        assertTrue(partMismatchEx.getMessage().contains("dt"), partMismatchEx.getMessage());
+
+        // 7) Multi-column partitioned target -> rejected
+        DataTable dupMultiPart = table(216L, 2L, "ods", "ods_dup_multi_part", "DUPLICATE");
+        dupMultiPart.setPartitionColumn("`biz_date`, `region`");
+        IllegalArgumentException multiPartEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, dupMultiPart, "DATE", "DATEV2");
+        assertTrue(multiPartEx.getMessage().contains("ods.ods_dup_multi_part"), multiPartEx.getMessage());
+        assertTrue(multiPartEx.getMessage().contains("多列或表达式"), multiPartEx.getMessage());
+
+        // 8) Expression partitioned target -> rejected
+        DataTable dupExprPart = table(217L, 2L, "ods", "ods_dup_expr_part", "DUPLICATE");
+        dupExprPart.setPartitionColumn("date_trunc(`biz_date`, 'day')");
+        IllegalArgumentException exprPartEx = assertOverwritePartitionTypesRejected(
+                mysql, doris, mysqlSrc, dupExprPart, "DATE", "DATEV2");
+        assertTrue(exprPartEx.getMessage().contains("ods.ods_dup_expr_part"), exprPartEx.getMessage());
+        assertTrue(exprPartEx.getMessage().contains("多列或表达式"), exprPartEx.getMessage());
+
+        // 9) Unpartitioned DUPLICATE target -> still accepted
+        DataTable dupUnpartitioned = table(218L, 2L, "ods", "ods_dup_unpart", "DUPLICATE");
+        dupUnpartitioned.setPartitionColumn(null);
+        assertOverwritePartitionTypesAccepted(mysql, doris, mysqlSrc, dupUnpartitioned, "DATE", "DATEV2");
     }
 
     @Test
