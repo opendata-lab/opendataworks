@@ -47,7 +47,6 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -166,7 +165,7 @@ class SeaTunnelBatchSyncMigrationTest {
         String schema = createIsolatedSchema("odw_bs_mig_empty");
         String schemaUrl = schemaJdbcUrl(schema);
 
-        Flyway flyway = configureFlyway(schemaUrl).load();
+        Flyway flyway = configureFlyway(schemaUrl).target("64").load();
         flyway.migrate();
 
         try (Connection conn = DriverManager.getConnection(schemaUrl, username, password)) {
@@ -272,8 +271,8 @@ class SeaTunnelBatchSyncMigrationTest {
         }
 
         // 2. 升级迁移 V62 → V63 → V64
-        Flyway latestFlyway = configureFlyway(schemaUrl).target(MigrationVersion.LATEST).load();
-        latestFlyway.migrate();
+        Flyway v64Flyway = configureFlyway(schemaUrl).target("64").load();
+        v64Flyway.migrate();
 
         // 3. JDBC 层断言：Flyway 历史、列变化、旧任务/血缘/配置保留且新列为 NULL
         try (Connection conn = DriverManager.getConnection(schemaUrl, username, password)) {
