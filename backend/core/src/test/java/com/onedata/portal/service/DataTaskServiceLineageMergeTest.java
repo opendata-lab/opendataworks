@@ -60,6 +60,7 @@ class DataTaskServiceLineageMergeTest {
     @Mock private WorkflowService workflowService;
     @Mock private TaskLineageWriteService taskLineageWriteService;
     @Mock private TaskLineageConsistencyChecker taskLineageConsistencyChecker;
+    @Mock private BatchSyncConfigService batchSyncConfigService;
 
     private DataTaskService service;
 
@@ -80,6 +81,7 @@ class DataTaskServiceLineageMergeTest {
                         workflowService,
                         taskLineageWriteService,
                         taskLineageConsistencyChecker,
+                        batchSyncConfigService,
                         new com.fasterxml.jackson.databind.ObjectMapper());
 
         DataTask existing = new DataTask();

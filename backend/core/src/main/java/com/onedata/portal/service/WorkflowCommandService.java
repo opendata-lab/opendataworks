@@ -8,6 +8,7 @@ import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
 import com.onedata.portal.dto.workflow.WorkflowTopologyResult;
 import com.onedata.portal.entity.DataLineage;
+import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TableTaskRelation;
@@ -64,6 +65,7 @@ public class WorkflowCommandService {
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
+        validateWorkflowGlobalParamsForBatchSync(request.getGlobalParams(), taskIdsInOrder);
         WorkflowTopologyResult topology = workflowTopologyService.buildTopology(taskIdsInOrder);
         workflow.setWorkflowName(request.getWorkflowName());
         workflow.setDescription(request.getDescription());
@@ -109,6 +111,7 @@ public class WorkflowCommandService {
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
+        validateWorkflowGlobalParamsForBatchSync(request.getGlobalParams(), taskIdsInOrder);
         WorkflowTopologyResult topology = workflowTopologyService.buildTopology(taskIdsInOrder);
         workflow.setWorkflowName(request.getWorkflowName());
         workflow.setDescription(request.getDescription());
@@ -305,5 +308,22 @@ public class WorkflowCommandService {
         }
         DolphinConfig config = dolphinConfigService.getDefaultConfig();
         return config != null ? config.getId() : null;
+    }
+
+    private void validateWorkflowGlobalParamsForBatchSync(String globalParams, List<Long> taskIds) {
+        if (!StringUtils.hasText(globalParams) || CollectionUtils.isEmpty(taskIds)) {
+            return;
+        }
+        List<DataTask> tasks = dataTaskMapper.selectBatchIds(taskIds);
+        if (CollectionUtils.isEmpty(tasks)) {
+            return;
+        }
+        boolean hasBatchSyncTask = tasks.stream()
+                .filter(Objects::nonNull)
+                .anyMatch(task -> BatchSyncConfigService.NODE_TYPE_SEATUNNEL
+                        .equalsIgnoreCase(task.getDolphinNodeType()));
+        if (hasBatchSyncTask) {
+            BatchSyncConfigService.validateNoReservedOdwParams(globalParams, objectMapper);
+        }
     }
 }

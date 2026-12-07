@@ -575,6 +575,33 @@ class WorkflowServiceMetadataPersistenceTest {
         return task;
     }
 
+    @Test
+    void createAndUpdateWorkflowWithSeaTunnelTaskRejectsReservedOdwGlobalParams() {
+        DataTask syncTask = baseTask();
+        syncTask.setId(50L);
+        syncTask.setDolphinNodeType("SEATUNNEL");
+        when(dataTaskMapper.selectBatchIds(Collections.singletonList(50L)))
+                .thenReturn(Collections.singletonList(syncTask));
+
+        WorkflowTaskBinding binding = new WorkflowTaskBinding();
+        binding.setTaskId(50L);
+
+        WorkflowDefinitionRequest createReq = new WorkflowDefinitionRequest();
+        createReq.setWorkflowName("wf_sync_odw");
+        createReq.setTasks(Collections.singletonList(binding));
+        createReq.setGlobalParams("[{\"prop\":\"ODW_DS_1_SYNC_PWD\",\"value\":\"secret\"}]");
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> workflowCommandService.createWorkflow(createReq));
+        verify(dataWorkflowMapper, never()).insert(any());
+
+        DataWorkflow existing = baseWorkflow("{}");
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(existing);
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> workflowCommandService.updateWorkflow(1L, createReq));
+        verify(dataWorkflowMapper, never()).updateById(any());
+    }
+
     private JsonNode firstTaskNode(String definitionJson) throws Exception {
         JsonNode root = objectMapper.readTree(definitionJson);
         JsonNode taskList = root.path("taskDefinitionList");

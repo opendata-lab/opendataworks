@@ -744,6 +744,102 @@
             "columnMapping": {
               "type": "string"
             },
+            "syncConfig": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "datasource": {
+                      "type": "string"
+                    },
+                    "table": {
+                      "type": "string"
+                    },
+                    "where": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "datasource",
+                    "table"
+                  ],
+                  "additionalProperties": false
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "datasource": {
+                      "type": "string"
+                    },
+                    "table": {
+                      "type": "string"
+                    },
+                    "writeMode": {
+                      "type": "string",
+                      "enum": [
+                        "append",
+                        "upsert",
+                        "overwrite"
+                      ]
+                    },
+                    "partitionColumn": {
+                      "type": "string"
+                    },
+                    "primaryKeys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "datasource",
+                    "table",
+                    "writeMode"
+                  ],
+                  "additionalProperties": false
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "target"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "settings": {
+                  "type": "object",
+                  "properties": {
+                    "parallelism": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "batchSize": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "source",
+                "target"
+              ],
+              "additionalProperties": false
+            },
             "taskSql": {
               "type": "string"
             },
@@ -804,10 +900,44 @@
         }
       },
       "required": [
-        "task",
-        "inputTableIds",
-        "outputTableIds"
+        "task"
       ],
+      "if": {
+        "properties": {
+          "task": {
+            "type": "object",
+            "properties": {
+              "dolphinNodeType": {
+                "enum": [
+                  "SEATUNNEL",
+                  "seatunnel"
+                ]
+              }
+            },
+            "required": [
+              "dolphinNodeType"
+            ]
+          }
+        },
+        "required": [
+          "task"
+        ]
+      },
+      "then": {
+        "properties": {
+          "task": {
+            "required": [
+              "syncConfig"
+            ]
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "inputTableIds",
+          "outputTableIds"
+        ]
+      },
       "additionalProperties": false
     }
   },
@@ -862,6 +992,102 @@
             },
             "columnMapping": {
               "type": "string"
+            },
+            "syncConfig": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "datasource": {
+                      "type": "string"
+                    },
+                    "table": {
+                      "type": "string"
+                    },
+                    "where": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "datasource",
+                    "table"
+                  ],
+                  "additionalProperties": false
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "datasource": {
+                      "type": "string"
+                    },
+                    "table": {
+                      "type": "string"
+                    },
+                    "writeMode": {
+                      "type": "string",
+                      "enum": [
+                        "append",
+                        "upsert",
+                        "overwrite"
+                      ]
+                    },
+                    "partitionColumn": {
+                      "type": "string"
+                    },
+                    "primaryKeys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "datasource",
+                    "table",
+                    "writeMode"
+                  ],
+                  "additionalProperties": false
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string"
+                      },
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "target"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "settings": {
+                  "type": "object",
+                  "properties": {
+                    "parallelism": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "batchSize": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "source",
+                "target"
+              ],
+              "additionalProperties": false
             },
             "taskSql": {
               "type": "string"

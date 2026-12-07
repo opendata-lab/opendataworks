@@ -62,6 +62,26 @@ public class DorisClusterService {
     }
 
     /**
+     * 按精确名称解析唯一数据源；不存在或匹配多个同名数据源时抛出明确错误。
+     */
+    public DorisCluster resolveUniqueByName(String name) {
+        if (!StringUtils.hasText(name)) {
+            throw new IllegalArgumentException("数据源名称不能为空");
+        }
+        String trimmed = name.trim();
+        List<DorisCluster> matches = dorisClusterMapper.selectList(
+                new LambdaQueryWrapper<DorisCluster>()
+                        .eq(DorisCluster::getClusterName, trimmed));
+        if (matches == null || matches.isEmpty()) {
+            throw new IllegalArgumentException("数据源不存在: " + trimmed);
+        }
+        if (matches.size() > 1) {
+            throw new IllegalArgumentException("数据源名称存在歧义，匹配到多个数据源: " + trimmed);
+        }
+        return describe(matches.get(0));
+    }
+
+    /**
      * 创建集群
      */
     @Transactional

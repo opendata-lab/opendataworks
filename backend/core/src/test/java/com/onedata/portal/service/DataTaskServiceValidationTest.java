@@ -61,6 +61,9 @@ class DataTaskServiceValidationTest {
     @Mock
     private TaskLineageConsistencyChecker taskLineageConsistencyChecker;
 
+    @Mock
+    private BatchSyncConfigService batchSyncConfigService;
+
     @InjectMocks
     private DataTaskService dataTaskService;
 
@@ -136,7 +139,7 @@ class DataTaskServiceValidationTest {
     }
 
     @Test
-    void validateTaskShouldRejectDataxWithoutOutput() {
+    void validateTaskShouldRejectRemovedDataxNodeType() {
         DataTask task = new DataTask();
         task.setDolphinNodeType("DATAX");
 
@@ -145,7 +148,35 @@ class DataTaskServiceValidationTest {
                         "validateTask",
                         task,
                         Collections.singletonList(100L),
-                        Collections.emptyList(),
+                        Collections.singletonList(200L),
+                        LineageValidationMode.LENIENT));
+    }
+
+    @Test
+    void validateTaskShouldRejectSeaTunnelWithoutSyncConfig() {
+        DataTask task = new DataTask();
+        task.setDolphinNodeType("SEATUNNEL");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ReflectionTestUtils.invokeMethod(dataTaskService,
+                        "validateTask",
+                        task,
+                        Collections.singletonList(100L),
+                        Collections.singletonList(200L),
+                        LineageValidationMode.LENIENT));
+    }
+
+    @Test
+    void validateTaskShouldRejectSyncConfigOnSqlTask() {
+        DataTask task = sqlTask();
+        task.setSyncConfig(new com.onedata.portal.dto.task.BatchSyncConfig());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ReflectionTestUtils.invokeMethod(dataTaskService,
+                        "validateTask",
+                        task,
+                        Collections.singletonList(100L),
+                        Collections.singletonList(200L),
                         LineageValidationMode.LENIENT));
     }
 
