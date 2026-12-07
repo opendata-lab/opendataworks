@@ -213,6 +213,17 @@ npm --prefix frontend run test -- src/components/__tests__/taskEditDrawerBatchSy
 backend/mvnw -f backend/pom.xml -o -pl app -am test -Dtest=SeaTunnelBatchSyncMigrationTest,DatasourceConnectionOptionsIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
+**验收标准：模拟上线后的真实操作**（用户 2026-12-07 要求）
+
+验收不以单测或直接调 API 代替，必须按上线后运维和使用者的实际步骤走一遍：
+
+- **环境全部用 Docker Compose 部署。** 门户用 `deploy/docker-compose.prod.yml` 和 `scripts/start.sh`，按 `deploy/README.md` 的 `.env` 方式启动，镜像换成本次候选镜像。DolphinScheduler 3.2.2 与 SeaTunnel 2.3.13 也用 Compose 部署，Worker 内的 SeaTunnel、JDBC 驱动、同步账号密码变量文件和 `TZ` 严格按本次更新后的上线文档安装，不手工补步骤。源和目标的 MySQL、PostgreSQL、Doris 同样用 Compose。
+- **走升级路径，不从空库开始。** 先用当前发行版（`v1.7.0`）镜像起门户，经门户建好数据源、Dolphin 配置和 SQL 工作流并运行一次。再按「上线与回退」第 1、2 步备份、切换候选镜像启动，确认 Flyway V62–V64 自动执行成功，旧 SQL 工作流照常编辑、发布、运行。
+- **操作全部经门户完成。** 管理员配置同步账号和 Environment，开发者用表单和 YAML 两种方式建入仓、出仓任务，发布、上线、等定时触发、补两天数据、重跑一天、修改后重新发布、回滚版本。不直接改平台库，Dolphin API 只用于读取定义、实例和日志。
+- **覆盖失败场景。** 目标表缺失、Worker 缺少密码变量、源表改名、覆盖写中途失败，确认门户或任务日志给出可读错误，其他日期数据不受影响，日志不含密码。
+- **演练回退。** 按「上线与回退」第 3 步，用发版前备份和 `v1.7.0` 镜像恢复，确认旧版本门户和 SQL 工作流可用。
+- **判定。** 各步结果与预期数据一致，报告附候选提交、镜像版本、操作步骤、实例 ID、行数和汇总值。任何一步做不了都写进报告和 `docs/TODO.md`，不算通过。
+
 **本地端到端**
 
 - 复用 `docs/reports/2026-11-30-seatunnel-batch-sync-demo/docker-compose.yml:7`、`docker-compose.pg.yml:7`、`init-mysql.sql`、`init-pg.sql` 的版本与样本。以其中 `run_demo.py:81`、`run_pg_demo.py:80` 为日志 API 参考，补齐翻页。新增同目录 `run_portal_smoke.py` 及 `docs/reports/2026-12-01-seatunnel-batch-sync-verification.md`。在验证报告写清隔离环境启动、门户地址、测试账号、数据源连接坐标和重跑方法。移除对固定本机容器名和地址的依赖，脚本用一次性账号并为 Worker 创建真实的环境文件。门户使用本次候选镜像，Compose 服务定义参考 `deploy/docker-compose.dev.yml:13`、`:41`、`:77`。
