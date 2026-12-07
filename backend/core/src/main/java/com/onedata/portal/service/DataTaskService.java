@@ -74,6 +74,7 @@ public class DataTaskService {
     private final WorkflowService workflowService;
     private final TaskLineageWriteService taskLineageWriteService;
     private final TaskLineageConsistencyChecker taskLineageConsistencyChecker;
+    private final BatchSyncConfigService batchSyncConfigService;
 
     /** 分页查询任务列表 */
     public Page<DataTask> list(
@@ -122,6 +123,7 @@ public class DataTaskService {
         Page<DataTask> result = dataTaskMapper.selectPage(page, wrapper);
         enrichWorkflowMetadata(result.getRecords());
         attachExecutionStatus(result.getRecords());
+        hydrateSyncConfigs(result.getRecords());
         return result;
     }
 
@@ -167,6 +169,7 @@ public class DataTaskService {
         Page<DataTask> result = dataTaskMapper.selectPage(page, wrapper);
         enrichWorkflowMetadata(result.getRecords());
         attachExecutionStatus(result.getRecords());
+        hydrateSyncConfigs(result.getRecords());
         return result;
     }
 
@@ -177,6 +180,7 @@ public class DataTaskService {
             return null;
         }
         enrichWorkflowMetadata(Collections.singletonList(task));
+        hydrateSyncConfigs(Collections.singletonList(task));
         return task;
     }
 
@@ -203,7 +207,27 @@ public class DataTaskService {
             List<Long> inputTableIds,
             List<Long> outputTableIds,
             LineageValidationMode validationMode) {
-        validateTask(task, inputTableIds, outputTableIds, validationMode);
+        if (task == null) {
+            throw new IllegalArgumentException("任务不能为空");
+        }
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
+        List<Long> effectiveInputTableIds = inputTableIds;
+        List<Long> effectiveOutputTableIds = outputTableIds;
+
+        if (isBatchSyncNodeType(task.getDolphinNodeType())) {
+            task.setDolphinNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+            resolvedBatchSync = batchSyncConfigService.resolveAndValidate(task.getSyncConfig());
+            validateWorkflowGlobalParamsForBatchSync(task.getWorkflowId());
+            effectiveInputTableIds = Collections.singletonList(resolvedBatchSync.getSourceTableId());
+            effectiveOutputTableIds = Collections.singletonList(resolvedBatchSync.getTargetTableId());
+            validateCallerLineageAgainstDerived(
+                    inputTableIds, outputTableIds, effectiveInputTableIds, effectiveOutputTableIds);
+            task.setSyncConfigJson(resolvedBatchSync.getCanonicalJson());
+        } else {
+            task.setSyncConfigJson(null);
+        }
+
+        validateTask(task, effectiveInputTableIds, effectiveOutputTableIds, validationMode);
 
         // 检查任务名称是否已存在
         if (isTaskNameExists(task.getTaskName())) {
@@ -228,7 +252,8 @@ public class DataTaskService {
         log.info("Created task: {}", task.getTaskName());
 
         // 血缘与表任务关系走统一写入口，保证与工作流定义同源
-        taskLineageWriteService.replaceTaskLineage(task.getId(), inputTableIds, outputTableIds);
+        taskLineageWriteService.replaceTaskLineage(
+                task.getId(), effectiveInputTableIds, effectiveOutputTableIds);
 
         // 如果提供了 wokflowId，建立工作流关联
         if (task.getWorkflowId() != null) {
@@ -255,7 +280,9 @@ public class DataTaskService {
 
         normalizeTaskMetadataOnPersist(task.getId(), task.getWorkflowId(), null, task.getOwner());
         DataTask persisted = dataTaskMapper.selectById(task.getId());
-        return persisted != null ? persisted : task;
+        DataTask result = persisted != null ? persisted : task;
+        attachResolvedSyncConfig(result, resolvedBatchSync);
+        return result;
     }
 
     /** 更新任务（宽松校验） */
@@ -286,19 +313,68 @@ public class DataTaskService {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
-        DataTask exists = dataTaskMapper.selectById(task.getId());
+        // 加排他行锁读取最新已提交的任务行，避免并发更新读取旧 syncConfigJson 写出互相矛盾的定义与血缘。
+        DataTask exists =
+                task.getId() == null
+                        ? null
+                        : dataTaskMapper.selectOne(
+                                Wrappers.<DataTask>lambdaQuery()
+                                        .eq(DataTask::getId, task.getId())
+                                        .last("FOR UPDATE"));
         if (exists == null) {
             throw new BusinessException("任务不存在");
         }
 
-        // 先按侧合并出最终血缘，再用最终结果校验。
-        // 只传一侧时，另一侧必须沿用库里的既有值，否则"只替换输入"会被误判成"输出为空"。
+        String effectiveNodeType =
+                normalizeText(
+                        task.getDolphinNodeType() != null
+                                ? task.getDolphinNodeType()
+                                : exists.getDolphinNodeType());
+
         boolean lineageProvided = inputTableIds != null || outputTableIds != null;
         TaskLineageResponse currentLineage = getTaskLineage(task.getId());
-        List<Long> finalInputTableIds =
-                inputTableIds != null ? inputTableIds : currentLineage.getInputTableIds();
-        List<Long> finalOutputTableIds =
-                outputTableIds != null ? outputTableIds : currentLineage.getOutputTableIds();
+        List<Long> finalInputTableIds;
+        List<Long> finalOutputTableIds;
+        boolean shouldWriteLineage;
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
+        boolean clearStoredSyncConfig = false;
+
+        if (isBatchSyncNodeType(effectiveNodeType)) {
+            if (task.getDolphinNodeType() != null) {
+                task.setDolphinNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+            }
+            boolean syncConfigProvided = task.getSyncConfig() != null;
+            if (syncConfigProvided) {
+                resolvedBatchSync = batchSyncConfigService.resolveAndValidate(task.getSyncConfig());
+                task.setSyncConfigJson(resolvedBatchSync.getCanonicalJson());
+            } else {
+                resolvedBatchSync =
+                        batchSyncConfigService.resolveAndValidateStored(exists.getSyncConfigJson());
+                task.setSyncConfigJson(null);
+            }
+            validateWorkflowGlobalParamsForBatchSync(task.getWorkflowId());
+            finalInputTableIds = Collections.singletonList(resolvedBatchSync.getSourceTableId());
+            finalOutputTableIds = Collections.singletonList(resolvedBatchSync.getTargetTableId());
+            validateCallerLineageAgainstDerived(
+                    inputTableIds, outputTableIds, finalInputTableIds, finalOutputTableIds);
+            shouldWriteLineage =
+                    syncConfigProvided
+                            || lineageProvided
+                            || !sameTableIdSet(
+                                    currentLineage.getInputTableIds(), finalInputTableIds)
+                            || !sameTableIdSet(
+                                    currentLineage.getOutputTableIds(), finalOutputTableIds);
+        } else {
+            // 先按侧合并出最终血缘，再用最终结果校验。
+            // 只传一侧时，另一侧必须沿用库里的既有值，否则"只替换输入"会被误判成"输出为空"。
+            finalInputTableIds =
+                    inputTableIds != null ? inputTableIds : currentLineage.getInputTableIds();
+            finalOutputTableIds =
+                    outputTableIds != null ? outputTableIds : currentLineage.getOutputTableIds();
+            shouldWriteLineage = lineageProvided;
+            task.setSyncConfigJson(null);
+            clearStoredSyncConfig = StringUtils.hasText(exists.getSyncConfigJson());
+        }
 
         validateTask(task, finalInputTableIds, finalOutputTableIds, validationMode, exists);
 
@@ -319,10 +395,17 @@ public class DataTaskService {
 
         // 更新任务基本信息
         dataTaskMapper.updateById(task);
+        if (clearStoredSyncConfig) {
+            dataTaskMapper.update(
+                    null,
+                    Wrappers.<DataTask>lambdaUpdate()
+                            .eq(DataTask::getId, task.getId())
+                            .set(DataTask::getSyncConfigJson, null));
+        }
         log.info("Updated task: {}", task.getTaskName());
 
-        // 两侧都省略时完全跳过血缘写入，避免无谓的删除重建。
-        if (lineageProvided) {
+        // 两侧都省略且定义未变更时完全跳过血缘写入，避免无谓的删除重建。
+        if (shouldWriteLineage) {
             taskLineageWriteService.replaceTaskLineage(
                     task.getId(), finalInputTableIds, finalOutputTableIds);
         }
@@ -333,7 +416,9 @@ public class DataTaskService {
         normalizeTaskMetadataOnPersist(
                 task.getId(), task.getWorkflowId(), previousWorkflowId, task.getOwner());
         DataTask persisted = dataTaskMapper.selectById(task.getId());
-        return persisted != null ? persisted : task;
+        DataTask result = persisted != null ? persisted : task;
+        attachResolvedSyncConfig(result, resolvedBatchSync);
+        return result;
     }
 
     /** 发布任务到 DolphinScheduler。该操作会同步所有 Dolphin 引擎的任务定义， 根据血缘信息自动建立上下游依赖。 */
@@ -412,11 +497,7 @@ public class DataTaskService {
                                         (v1, v2) -> v1));
         Map<String, DolphinDatasourceOption> datasourceByName =
                 dolphinTasks.stream()
-                                .anyMatch(
-                                        task ->
-                                                StringUtils.hasText(task.getDatasourceName())
-                                                        || StringUtils.hasText(
-                                                                task.getTargetDatasourceName()))
+                                .anyMatch(task -> StringUtils.hasText(task.getDatasourceName()))
                         ? loadDatasourceCatalogByName()
                         : Collections.emptyMap();
 
@@ -430,51 +511,12 @@ public class DataTaskService {
             // For SQL node, use raw SQL; for SHELL, wrap in shell script
             if ("SQL".equalsIgnoreCase(nodeType)) {
                 sqlOrScript = dataTask.getTaskSql();
-            } else if ("DATAX".equalsIgnoreCase(nodeType)) {
-                sqlOrScript = null; // DataX doesn't use sqlOrScript
             } else {
                 sqlOrScript = dolphinSchedulerService.buildShellScript(dataTask.getTaskSql());
             }
 
             Long datasourceId = null;
-            Long targetDatasourceId = null;
-            String targetDatasourceType = null;
-            if ("DATAX".equalsIgnoreCase(nodeType)) {
-                // For DataX, get both source and target datasource IDs and types
-                if (StringUtils.hasText(dataTask.getDatasourceName())) {
-                    DolphinDatasourceOption sourceOption =
-                            resolveDatasourceOptionByName(
-                                    datasourceByName, dataTask.getDatasourceName());
-                    datasourceId = sourceOption != null ? sourceOption.getId() : null;
-                    if (datasourceId == null) {
-                        throw new IllegalStateException(
-                                String.format(
-                                        "Source datasource '%s' not found for task '%s'",
-                                        dataTask.getDatasourceName(), taskLabel(dataTask)));
-                    }
-                }
-                if (StringUtils.hasText(dataTask.getTargetDatasourceName())) {
-                    DolphinDatasourceOption targetOption =
-                            resolveDatasourceOptionByName(
-                                    datasourceByName, dataTask.getTargetDatasourceName());
-                    targetDatasourceId = targetOption != null ? targetOption.getId() : null;
-                    if (targetDatasourceId == null) {
-                        throw new IllegalStateException(
-                                String.format(
-                                        "Target datasource '%s' not found for task '%s'",
-                                        dataTask.getTargetDatasourceName(), taskLabel(dataTask)));
-                    }
-                    targetDatasourceType = resolveDatasourceType(targetOption, null);
-                }
-                if (datasourceId == null || targetDatasourceId == null) {
-                    throw new IllegalStateException(
-                            String.format(
-                                    "DataX task '%s' 缺少有效数据源映射(source=%s,target=%s)",
-                                    taskLabel(dataTask),
-                                    dataTask.getDatasourceName(),
-                                    dataTask.getTargetDatasourceName()));
-                }
-            } else if (StringUtils.hasText(dataTask.getDatasourceName())) {
+            if (StringUtils.hasText(dataTask.getDatasourceName())) {
                 // For SQL, only get source datasource
                 DolphinDatasourceOption datasourceOption =
                         resolveDatasourceOptionByName(
@@ -529,11 +571,6 @@ public class DataTaskService {
                                     resolveDatasourceOptionByName(
                                             datasourceByName, dataTask.getDatasourceName()),
                                     dataTask.getDatasourceType()),
-                            targetDatasourceId,
-                            targetDatasourceType,
-                            dataTask.getSourceTable(),
-                            dataTask.getTargetTable(),
-                            dataTask.getColumnMapping(),
                             dataTask.getDolphinFlag(),
                             taskGroupId,
                             null);
@@ -728,14 +765,6 @@ public class DataTaskService {
             if ("SQL".equalsIgnoreCase(nodeType)
                     && !StringUtils.hasText(task.getDatasourceName())) {
                 missingFields.add("datasourceName");
-            }
-            if ("DATAX".equalsIgnoreCase(nodeType)) {
-                if (!StringUtils.hasText(task.getDatasourceName())) {
-                    missingFields.add("datasourceName");
-                }
-                if (!StringUtils.hasText(task.getTargetDatasourceName())) {
-                    missingFields.add("targetDatasourceName");
-                }
             }
             if (!missingFields.isEmpty()) {
                 invalidTasks.add(taskLabel(task) + " missing=" + String.join(",", missingFields));
@@ -1328,8 +1357,19 @@ public class DataTaskService {
         task.setDolphinFlag(normalizeDolphinFlag(task.getDolphinFlag()));
 
         DataTask effectiveTask = buildEffectiveTaskForValidation(task, exists);
+        String effectiveNodeType = normalizeText(effectiveTask.getDolphinNodeType());
+        if ("DATAX".equalsIgnoreCase(effectiveNodeType)) {
+            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 批同步节点");
+        }
+        if (isBatchSyncNodeType(effectiveNodeType)) {
+            if (task.getSyncConfig() == null && !StringUtils.hasText(effectiveTask.getSyncConfigJson())) {
+                throw new IllegalArgumentException("批同步任务必须配置 syncConfig");
+            }
+        } else if (task.getSyncConfig() != null) {
+            throw new IllegalArgumentException("仅 SEATUNNEL 批同步任务支持 syncConfig");
+        }
         if (isEmptyTableSelection(finalOutputTableIds)) {
-            if ("SQL".equalsIgnoreCase(effectiveTask.getDolphinNodeType())) {
+            if ("SQL".equalsIgnoreCase(effectiveNodeType)) {
                 throw new IllegalArgumentException("SQL 任务必须至少配置一个输出表");
             }
             throw new IllegalArgumentException("任务必须至少配置一个输出表");
@@ -1361,11 +1401,101 @@ public class DataTaskService {
                         ? task.getDolphinNodeType()
                         : exists.getDolphinNodeType());
         effective.setTaskSql(task.getTaskSql() != null ? task.getTaskSql() : exists.getTaskSql());
+        effective.setSyncConfigJson(
+                task.getSyncConfigJson() != null
+                        ? task.getSyncConfigJson()
+                        : exists.getSyncConfigJson());
+        effective.setSyncConfig(task.getSyncConfig());
         effective.setDolphinTaskCode(
                 task.getDolphinTaskCode() != null
                         ? task.getDolphinTaskCode()
                         : exists.getDolphinTaskCode());
         return effective;
+    }
+
+    private boolean isBatchSyncNodeType(String nodeType) {
+        return BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(normalizeText(nodeType));
+    }
+
+    private void validateWorkflowGlobalParamsForBatchSync(Long workflowId) {
+        if (workflowId == null) {
+            return;
+        }
+        DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
+        if (workflow != null && StringUtils.hasText(workflow.getGlobalParams())) {
+            BatchSyncConfigService.validateNoReservedOdwParams(
+                    workflow.getGlobalParams(), objectMapper);
+        }
+    }
+
+    private void validateCallerLineageAgainstDerived(
+            List<Long> callerInputIds,
+            List<Long> callerOutputIds,
+            List<Long> derivedInputIds,
+            List<Long> derivedOutputIds) {
+        if (callerInputIds != null && !sameTableIdSet(callerInputIds, derivedInputIds)) {
+            throw new IllegalArgumentException(
+                    "批同步任务的 inputTableIds 与 syncConfig 推导的源表不一致: expected="
+                            + derivedInputIds
+                            + ", actual="
+                            + callerInputIds);
+        }
+        if (callerOutputIds != null && !sameTableIdSet(callerOutputIds, derivedOutputIds)) {
+            throw new IllegalArgumentException(
+                    "批同步任务的 outputTableIds 与 syncConfig 推导的目标表不一致: expected="
+                            + derivedOutputIds
+                            + ", actual="
+                            + callerOutputIds);
+        }
+    }
+
+    private boolean sameTableIdSet(List<Long> left, List<Long> right) {
+        if (left == null && right == null) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.stream().anyMatch(Objects::isNull) || right.stream().anyMatch(Objects::isNull)) {
+            return false;
+        }
+        Set<Long> leftSet = new LinkedHashSet<>(left);
+        Set<Long> rightSet = new LinkedHashSet<>(right);
+        return leftSet.equals(rightSet);
+    }
+
+    private void attachResolvedSyncConfig(
+            DataTask task, BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync) {
+        if (task == null) {
+            return;
+        }
+        if (resolvedBatchSync != null) {
+            task.setSyncConfig(resolvedBatchSync.getExternalConfig());
+        } else if (StringUtils.hasText(task.getSyncConfigJson())) {
+            hydrateSyncConfigs(Collections.singletonList(task));
+        } else {
+            task.setSyncConfig(null);
+        }
+    }
+
+    private void hydrateSyncConfigs(List<DataTask> tasks) {
+        if (CollectionUtils.isEmpty(tasks)) {
+            return;
+        }
+        for (DataTask task : tasks) {
+            if (task == null || !StringUtils.hasText(task.getSyncConfigJson())) {
+                continue;
+            }
+            try {
+                task.setSyncConfig(
+                        batchSyncConfigService.hydrateForDisplay(task.getSyncConfigJson()));
+            } catch (Exception ex) {
+                log.warn(
+                        "Failed to hydrate syncConfig for task {}: {}",
+                        task.getId(),
+                        ex.getMessage());
+            }
+        }
     }
 
     /**
@@ -1520,6 +1650,7 @@ public class DataTaskService {
 
     private final ObjectMapper objectMapper;
 
+    @Transactional
     public Object createFromDefinition(TaskDefinitionRequest request, String operator) {
         DataTask task = toTask(request);
         applyAuditDefaults(task, operator, true);
@@ -1530,6 +1661,7 @@ public class DataTaskService {
                 LineageValidationMode.STRICT);
     }
 
+    @Transactional
     public Object updateFromDefinition(
             Long taskId, TaskDefinitionRequest request, String operator) {
         DataTask task = toTask(request);

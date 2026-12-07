@@ -118,6 +118,7 @@
 - **平台代码里的 Dinky 残留（2026-12-01）**：现状：`data_task.dinky_job_id` 和 `engine` 的 `dinky` 值从 V1 起就没用过；`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest` 借 `engine = "dinky"` 隐藏库里已有任务。要做：删除 `dinky_job_id`；决定 `engine` 整列删除还是只收窄取值；改掉测试的隐藏做法。小变更，不依赖批同步。
 - **同步节点的权限控制（2026-12-01 Codex 评审 PR #527 发现，用户决定首版不做）**：现状：任务创建只要求登录（`DataTaskController` 的 `@RequireAuth`），同步节点用数据源上的专用同步账号执行，不按提交人身份校验，普通用户可借同步节点读写自己在权限中心无权访问的表；工作流全局参数 `biz_date` 由 Dolphin 按文本替换进过滤条件和删除条件，能编辑工作流的人可借此改变删除范围。要做：参照 DataWorks（数据源只由管理员维护、生产任务用数据源调度身份执行）：① 只有管理员能创建和修改同步节点；② 含同步节点的工作流只有管理员能发布和部署。两处都在服务层检查，覆盖 REST 和 MCP。同步账号按源表、目标表最小授权，凭据文件只放在专用 Worker 组。关联[设计 §8](design/2026-11-30-seatunnel-batch-sync-design.md#8-后续记入-todo)，评审记录见 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`（仓库外）。
 - **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；在同步定义里透传 SeaTunnel 特殊参数、多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
+- **REST 任务更新省略 `workflowId` 会静默解绑工作流（2026-12-07 Codex 评审 PR #533）**：现状：`PUT /v1/tasks/{id}`（`DataTaskController.update` → `DataTaskService.update`）沿用既有语义，请求体 `task` 省略 `workflowId` 时反序列化为 `null` 并被当成解绑工作流，导致对已入工作流的任务（含 `SEATUNNEL`）做部分更新时节点从工作流 DAG 消失（MCP `odw_update_task` 已区分省略与显式 `null`）。要做：在 REST 更新请求中区分 `workflowId` 省略与显式 `null`（省略时保留当前工作流绑定，显式传 `null` 才解绑），核对前端既有 `PUT /v1/tasks/{id}` 调用方并补齐回归测试。来源：2026-12-07 Codex 评审 PR #533，关联[批同步实施计划](plans/2026-12-01-seatunnel-batch-sync-plan.md)。
 
 ## 测试与工程卫生
 

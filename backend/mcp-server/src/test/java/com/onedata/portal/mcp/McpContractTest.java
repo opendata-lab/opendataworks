@@ -223,4 +223,77 @@ class McpContractTest {
         assertEquals("data-team", captured.getAllValues().get(0).getOwner());
         assertEquals("7", captured.getAllValues().get(1).getOwner());
     }
+
+    @Test
+    void createTaskAllowsDerivedLineageOnlyForSeaTunnelAndStillRequiresLineageForSql() {
+        Map<String, Object> syncConfig = Map.of(
+                "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append"));
+
+        // SEATUNNEL (case-insensitive) with syncConfig and omitted lineage passes
+        for (String nodeType : List.of("SEATUNNEL", "seatunnel", "SeaTunnel")) {
+            assertDoesNotThrow(() -> schemas.validate(
+                    "odw_create_task",
+                    mapper.valueToTree(Map.of(
+                            "task", Map.of(
+                                    "taskName", "sync_orders",
+                                    "dolphinNodeType", nodeType,
+                                    "syncConfig", syncConfig)))),
+                    nodeType);
+            // SEATUNNEL without syncConfig fails
+            assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                    "odw_create_task",
+                    mapper.valueToTree(Map.of(
+                            "task", Map.of(
+                                    "taskName", "sync_orders",
+                                    "dolphinNodeType", nodeType)))),
+                    nodeType);
+        }
+
+        // Removed DataX fields are rejected on both create and update
+        for (String dataxField : List.of("targetDatasourceName", "sourceTable", "targetTable", "columnMapping")) {
+            assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                    "odw_create_task",
+                    mapper.valueToTree(Map.of(
+                            "task", Map.of("taskName", "old", dataxField, "x"),
+                            "inputTableIds", List.of(),
+                            "outputTableIds", List.of(1)))),
+                    "create should reject " + dataxField);
+            assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                    "odw_update_task",
+                    mapper.valueToTree(Map.of(
+                            "taskId", 1,
+                            "task", Map.of(dataxField, "x")))),
+                    "update should reject " + dataxField);
+        }
+
+        // SQL without lineage still fails
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of(
+                                "taskName", "sql_task",
+                                "dolphinNodeType", "SQL",
+                                "taskSql", "SELECT 1")))));
+
+        // Omitted dolphinNodeType without lineage still fails
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_create_task",
+                mapper.valueToTree(Map.of(
+                        "task", Map.of("taskName", "plain_task")))));
+
+        // Update with syncConfig passes, unknown nested syncConfig field fails
+        assertDoesNotThrow(() -> schemas.validate(
+                "odw_update_task",
+                mapper.valueToTree(Map.of(
+                        "taskId", 1,
+                        "task", Map.of("syncConfig", syncConfig)))));
+        assertThrows(IllegalArgumentException.class, () -> schemas.validate(
+                "odw_update_task",
+                mapper.valueToTree(Map.of(
+                        "taskId", 1,
+                        "task", Map.of("syncConfig", Map.of(
+                                "source", Map.of("datasource", "mysql_order", "table", "shop.orders", "tableId", 1),
+                                "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append")))))));
+    }
 }

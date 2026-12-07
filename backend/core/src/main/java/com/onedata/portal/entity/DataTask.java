@@ -1,6 +1,8 @@
 package com.onedata.portal.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.onedata.portal.dto.task.BatchSyncConfig;
 import java.time.LocalDateTime;
 import lombok.Data;
 
@@ -23,7 +25,7 @@ public class DataTask {
 
     private String engine; // dolphin, dinky
 
-    private String dolphinNodeType; // SHELL, SQL, PYTHON, SPARK, FLINK
+    private String dolphinNodeType; // SHELL, SQL, PYTHON, SPARK, FLINK, SEATUNNEL
 
     private String datasourceName; // datasource name for SQL node
 
@@ -31,14 +33,12 @@ public class DataTask {
 
     private String taskGroupName; // Dolphin task group name (null = inherit workflow default)
 
-    // DataX-specific fields
-    private String targetDatasourceName; // target datasource for DataX
+    @TableField("sync_config_json")
+    @JsonIgnore
+    private String syncConfigJson; // canonical JSON definition for SEATUNNEL batch sync
 
-    private String sourceTable; // source table name for DataX
-
-    private String targetTable; // target table name for DataX
-
-    private String columnMapping; // column mapping config for DataX (optional JSON)
+    @TableField(exist = false)
+    private BatchSyncConfig syncConfig; // external name-based definition for SEATUNNEL batch sync
 
     // clusterId and database removed during rollback
 

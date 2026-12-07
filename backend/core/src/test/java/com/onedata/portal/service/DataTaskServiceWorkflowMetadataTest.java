@@ -3,12 +3,17 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
+import com.onedata.portal.dto.task.BatchSyncConfig;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
+import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -29,16 +34,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -102,6 +112,12 @@ class DataTaskServiceWorkflowMetadataTest {
 
     @Mock
     private TaskLineageConsistencyChecker taskLineageConsistencyChecker;
+
+    @Mock
+    private BatchSyncConfigService batchSyncConfigService;
+
+    @Spy
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     @InjectMocks
     private DataTaskService dataTaskService;
@@ -178,6 +194,7 @@ class DataTaskServiceWorkflowMetadataTest {
         updatePayload.setId(1L);
         updatePayload.setWorkflowId(null);
 
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
         when(dataTaskMapper.selectById(1L)).thenReturn(existing);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
         when(dataTaskMapper.updateById(updatePayload)).thenReturn(1);
@@ -364,17 +381,25 @@ class DataTaskServiceWorkflowMetadataTest {
     }
 
     @Test
-    void createDataXTaskWithoutDatasourceShouldSucceed() {
+    void createSeaTunnelTaskDerivesLineageRefreshesWorkflowAndHidesInternalJson() throws Exception {
+        BatchSyncConfig inputConfig = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders");
+        String canonicalJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolved =
+                resolvedConfig(41L, 42L, canonicalJson, inputConfig);
+        when(batchSyncConfigService.resolveAndValidate(inputConfig)).thenReturn(resolved);
+
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(88L);
+        workflow.setGlobalParams("[{\"prop\":\"biz_date\",\"value\":\"$[yyyy-MM-dd-1]\"}]");
+        when(dataWorkflowMapper.selectById(88L)).thenReturn(workflow);
+
         DataTask input = new DataTask();
-        input.setTaskName("task-create-datax-no-datasource");
-        input.setTaskCode("task-create-datax-no-datasource-code");
+        input.setTaskName("sync_orders");
+        input.setTaskCode("sync_orders_code");
         input.setEngine("dolphin");
-        input.setDolphinNodeType("DATAX");
-        input.setDatasourceName(null);
-        input.setTargetDatasourceName(null);
-        input.setSourceTable("src_table");
-        input.setTargetTable("tgt_table");
-        input.setTaskSql("select 1");
+        input.setDolphinNodeType("SEATUNNEL");
+        input.setWorkflowId(88L);
+        input.setSyncConfig(inputConfig);
         input.setOwner("tester");
 
         when(dataTaskMapper.selectCount(any())).thenReturn(0L);
@@ -389,10 +414,8 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setTaskName(input.getTaskName());
         persisted.setTaskCode(input.getTaskCode());
         persisted.setEngine("dolphin");
-        persisted.setDolphinNodeType("DATAX");
-        persisted.setSourceTable(input.getSourceTable());
-        persisted.setTargetTable(input.getTargetTable());
-        persisted.setTaskSql(input.getTaskSql());
+        persisted.setDolphinNodeType("SEATUNNEL");
+        persisted.setSyncConfigJson(canonicalJson);
         persisted.setOwner(input.getOwner());
         when(dataTaskMapper.selectById(202L)).thenReturn(persisted);
 
@@ -401,10 +424,222 @@ class DataTaskServiceWorkflowMetadataTest {
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(codeRecord));
         when(dolphinSchedulerService.nextTaskCode()).thenReturn(6002L);
 
-        DataTask result = dataTaskService.create(input, Collections.singletonList(41L), Collections.singletonList(42L));
+        DataTask result = dataTaskService.create(input, null, null);
 
         assertNotNull(result);
         assertEquals(202L, result.getId());
+        assertEquals(canonicalJson, input.getSyncConfigJson());
+        verify(taskLineageWriteService).replaceTaskLineage(
+                202L, Collections.singletonList(41L), Collections.singletonList(42L));
+        verify(workflowService).refreshTaskRelations(88L);
+        verify(workflowService).normalizeAndPersistMetadata(88L, "tester");
+
+        JsonNode serialized = objectMapper.readTree(objectMapper.writeValueAsString(result));
+        assertFalse(serialized.has("syncConfigJson"));
+        assertEquals("mysql_order", serialized.path("syncConfig").path("source").path("datasource").asText());
+        assertEquals("ods.ods_orders", serialized.path("syncConfig").path("target").path("table").asText());
+        assertFalse(serialized.path("syncConfig").path("source").has("tableId"));
+    }
+
+    @Test
+    void createSeaTunnelTaskWithConflictingLineageFailsBeforeAnyWrite() {
+        BatchSyncConfig inputConfig = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders");
+        String canonicalJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        when(batchSyncConfigService.resolveAndValidate(inputConfig))
+                .thenReturn(resolvedConfig(41L, 42L, canonicalJson, inputConfig));
+
+        DataTask input = new DataTask();
+        input.setTaskName("sync_conflict");
+        input.setEngine("dolphin");
+        input.setDolphinNodeType("SEATUNNEL");
+        input.setSyncConfig(inputConfig);
+
+        assertThrows(IllegalArgumentException.class, () -> dataTaskService.create(
+                input, Collections.singletonList(999L), Collections.singletonList(42L)));
+        assertThrows(IllegalArgumentException.class, () -> dataTaskService.create(
+                input, Collections.singletonList(41L), Collections.singletonList(999L)));
+
+        verify(dataTaskMapper, never()).insert(any());
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+        verify(workflowService, never()).refreshTaskRelations(any());
+    }
+
+    @Test
+    void createSeaTunnelTaskRejectsWorkflowWithReservedOdwGlobalParamBeforeWrite() {
+        BatchSyncConfig inputConfig = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders");
+        String canonicalJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        when(batchSyncConfigService.resolveAndValidate(inputConfig))
+                .thenReturn(resolvedConfig(41L, 42L, canonicalJson, inputConfig));
+
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(88L);
+        workflow.setGlobalParams("[{\"prop\":\"ODW_DS_1_SYNC_PWD\",\"value\":\"leak\"}]");
+        when(dataWorkflowMapper.selectById(88L)).thenReturn(workflow);
+
+        DataTask input = new DataTask();
+        input.setTaskName("sync_odw_param");
+        input.setEngine("dolphin");
+        input.setDolphinNodeType("SEATUNNEL");
+        input.setWorkflowId(88L);
+        input.setSyncConfig(inputConfig);
+
+        assertThrows(IllegalArgumentException.class, () -> dataTaskService.create(input, null, null));
+
+        verify(dataTaskMapper, never()).insert(any());
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+    }
+
+    @Test
+    void updateSeaTunnelTaskReplacesLineageAndRefreshesWorkflowEvenWhenLineageOmitted() {
+        String oldJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        String newJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":43,\"writeMode\":\"append\"}}";
+
+        DataTask existing = new DataTask();
+        existing.setId(305L);
+        existing.setTaskName("sync_orders");
+        existing.setEngine("dolphin");
+        existing.setDolphinNodeType("SEATUNNEL");
+        existing.setSyncConfigJson(oldJson);
+
+        BatchSyncConfig newConfig = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders_v2");
+        when(batchSyncConfigService.resolveAndValidate(newConfig))
+                .thenReturn(resolvedConfig(41L, 43L, newJson, newConfig));
+
+        DataTask payload = new DataTask();
+        payload.setId(305L);
+        payload.setWorkflowId(88L);
+        payload.setSyncConfig(newConfig);
+
+        WorkflowTaskRelation wfRel = relation(305L, 88L);
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(305L)).thenReturn(existing);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(wfRel);
+        when(dataTaskMapper.updateById(payload)).thenReturn(1);
+        stubExistingLineage(305L, 41L, 42L);
+
+        DataTask updated = dataTaskService.update(payload, null, null);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataTask>> lockCaptor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(dataTaskMapper).selectOne(lockCaptor.capture());
+        assertTrue(
+                lockCaptor.getValue().getCustomSqlSegment().contains("FOR UPDATE"),
+                "update 必须使用 FOR UPDATE 锁住任务行，实际 SQL: " + lockCaptor.getValue().getCustomSqlSegment());
+
+        assertEquals(newJson, payload.getSyncConfigJson());
+        assertEquals("ods.ods_orders_v2", updated.getSyncConfig().getTarget().getTable());
+        verify(taskLineageWriteService).replaceTaskLineage(
+                305L, Collections.singletonList(41L), Collections.singletonList(43L));
+        verify(workflowService).refreshTaskRelations(88L);
+        verify(workflowService).normalizeAndPersistMetadata(88L, "system");
+    }
+
+    @Test
+    void partialUpdateOfSeaTunnelTaskOmittingSyncConfigReadsStoredDefinitionAndChecksConflicts() {
+        String storedJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        BatchSyncConfig hydrated = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders");
+        when(batchSyncConfigService.resolveAndValidateStored(storedJson))
+                .thenReturn(resolvedConfig(41L, 42L, storedJson, hydrated));
+
+        DataTask existing = new DataTask();
+        existing.setId(306L);
+        existing.setTaskName("sync_orders");
+        existing.setEngine("dolphin");
+        existing.setDolphinNodeType("SEATUNNEL");
+        existing.setSyncConfigJson(storedJson);
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(306L)).thenReturn(existing);
+        stubExistingLineage(306L, 41L, 42L);
+
+        // Conflicting lineage on partial update -> zero writes
+        DataTask conflictPayload = new DataTask();
+        conflictPayload.setId(306L);
+        conflictPayload.setTaskName("sync_orders_renamed");
+        assertThrows(IllegalArgumentException.class, () -> dataTaskService.update(
+                conflictPayload, Collections.singletonList(999L), null));
+        verify(dataTaskMapper, never()).updateById(any());
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+
+        // Valid partial update omitting syncConfig & dolphinNodeType -> succeeds & hydrates syncConfig
+        stubExistingLineage(306L, 41L, 42L);
+        DataTask validPartial = new DataTask();
+        validPartial.setId(306L);
+        validPartial.setTaskName("sync_orders_renamed");
+        when(dataTaskMapper.selectCount(any())).thenReturn(0L);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
+        when(dataTaskMapper.updateById(validPartial)).thenReturn(1);
+
+        DataTask result = dataTaskService.update(validPartial, null, null);
+
+        assertNull(validPartial.getSyncConfigJson());
+        assertNotNull(result.getSyncConfig());
+        assertEquals("shop.orders", result.getSyncConfig().getSource().getTable());
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+    }
+
+    @Test
+    void switchingSeaTunnelTaskToSqlClearsStoredSyncConfigJson() {
+        DataTask existing = new DataTask();
+        existing.setId(307L);
+        existing.setTaskName("sync_to_sql");
+        existing.setEngine("dolphin");
+        existing.setDolphinNodeType("SEATUNNEL");
+        existing.setSyncConfigJson("{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}");
+
+        DataTask payload = new DataTask();
+        payload.setId(307L);
+        payload.setDolphinNodeType("SQL");
+        payload.setTaskSql("INSERT INTO ods.t SELECT * FROM src.t");
+
+        DataTask persisted = new DataTask();
+        persisted.setId(307L);
+        persisted.setDolphinNodeType("SQL");
+        persisted.setTaskSql(payload.getTaskSql());
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(307L)).thenReturn(persisted, persisted);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
+        when(dataTaskMapper.updateById(payload)).thenReturn(1);
+        stubExistingLineage(307L, 41L, 42L);
+
+        DataTask result = dataTaskService.update(payload, null, null);
+
+        assertNull(result.getSyncConfig());
+        verify(dataTaskMapper).update(isNull(), any());
+    }
+
+    @Test
+    void getByIdHydratesSyncConfigFromStoredCanonicalJson() {
+        String storedJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        BatchSyncConfig hydrated = sampleSyncConfig("mysql_renamed", "shop.orders_v2", "doris_dw", "ods.ods_orders");
+        DataTask task = new DataTask();
+        task.setId(77L);
+        task.setDolphinNodeType("SEATUNNEL");
+        task.setSyncConfigJson(storedJson);
+
+        when(dataTaskMapper.selectById(77L)).thenReturn(task);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(batchSyncConfigService.hydrateForDisplay(storedJson)).thenReturn(hydrated);
+
+        DataTask result = dataTaskService.getById(77L);
+
+        assertNotNull(result.getSyncConfig());
+        assertEquals("mysql_renamed", result.getSyncConfig().getSource().getDatasource());
+        assertEquals("shop.orders_v2", result.getSyncConfig().getSource().getTable());
+    }
+
+    @Test
+    void mcpDefinitionWriteEntrypointsAreAnnotatedTransactional() throws Exception {
+        Method createMethod = DataTaskService.class.getMethod(
+                "createFromDefinition", com.onedata.portal.dto.TaskDefinitionRequest.class, String.class);
+        Method updateMethod = DataTaskService.class.getMethod(
+                "updateFromDefinition", Long.class, com.onedata.portal.dto.TaskDefinitionRequest.class, String.class);
+        assertTrue(createMethod.isAnnotationPresent(Transactional.class),
+                "createFromDefinition 必须声明 @Transactional 以经过 Spring 事务代理");
+        assertTrue(updateMethod.isAnnotationPresent(Transactional.class),
+                "updateFromDefinition 必须声明 @Transactional 以经过 Spring 事务代理");
     }
 
     @Test
@@ -432,7 +667,8 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setDolphinNodeType("SQL");
         persisted.setTaskSql("insert into dwd.t3 select * from ods.t3");
 
-        when(dataTaskMapper.selectById(301L)).thenReturn(existing, persisted, persisted);
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(301L)).thenReturn(persisted, persisted);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
         when(dataTaskMapper.updateById(updatePayload)).thenReturn(1);
         stubExistingLineage(301L, 31L, 32L);
@@ -480,7 +716,7 @@ class DataTaskServiceWorkflowMetadataTest {
         verify(dolphinSchedulerService).buildTaskDefinition(
                 anyLong(), anyInt(), anyString(), isNull(), anyString(),
                 anyString(), anyInt(), anyInt(), anyInt(), eq("SQL"), eq(901L), datasourceTypeCaptor.capture(),
-                any(), any(), any(), any(), any(), anyString(), any(), any());
+                anyString(), any(), any());
         assertEquals("OCEANBASE", datasourceTypeCaptor.getValue());
 
         ArgumentCaptor<DataTask> updateCaptor = ArgumentCaptor.forClass(DataTask.class);
@@ -771,5 +1007,36 @@ class DataTaskServiceWorkflowMetadataTest {
         instance.setStartTime("2026-07-31 09:00:00");
         instance.setEndTime("2026-07-31 09:01:00");
         return instance;
+    }
+
+    private BatchSyncConfig sampleSyncConfig(String srcDs, String srcTbl, String tgtDs, String tgtTbl) {
+        BatchSyncConfig config = new BatchSyncConfig();
+        BatchSyncConfig.Source src = new BatchSyncConfig.Source();
+        src.setDatasource(srcDs);
+        src.setTable(srcTbl);
+        BatchSyncConfig.Target tgt = new BatchSyncConfig.Target();
+        tgt.setDatasource(tgtDs);
+        tgt.setTable(tgtTbl);
+        tgt.setWriteMode("append");
+        config.setSource(src);
+        config.setTarget(tgt);
+        return config;
+    }
+
+    private BatchSyncConfigService.ResolvedBatchSyncConfig resolvedConfig(
+            Long sourceTableId, Long targetTableId, String canonicalJson, BatchSyncConfig external) {
+        DataTable srcTable = new DataTable();
+        srcTable.setId(sourceTableId);
+        DataTable tgtTable = new DataTable();
+        tgtTable.setId(targetTableId);
+        return new BatchSyncConfigService.ResolvedBatchSyncConfig(
+                new BatchSyncConfigService.CanonicalConfig(),
+                canonicalJson,
+                external,
+                new DorisCluster(),
+                new DorisCluster(),
+                srcTable,
+                tgtTable,
+                Collections.emptyList());
     }
 }
