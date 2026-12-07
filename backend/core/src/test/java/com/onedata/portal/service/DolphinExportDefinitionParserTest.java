@@ -370,6 +370,68 @@ class DolphinExportDefinitionParserTest {
         assertEquals(3201L, edge.getDownstreamTaskCode());
     }
 
+    @Test
+    void shouldPreserveSeatunnelEnvironmentCodeAndTaskParamsFromStringAndObject() {
+        ObjectNode exported = objectMapper.createObjectNode();
+        ObjectNode workflowDefinition = exported.putObject("workflowDefinition");
+        workflowDefinition.put("code", 1020L);
+        workflowDefinition.put("name", "wf_seatunnel_parse");
+
+        ArrayNode taskDefinitions = exported.putArray("taskDefinitionList");
+
+        ObjectNode stringParamsTask = taskDefinitions.addObject();
+        stringParamsTask.put("code", 5101L);
+        stringParamsTask.put("name", "sync_mysql_to_doris");
+        stringParamsTask.put("taskType", "SEATUNNEL");
+        stringParamsTask.put("environmentCode", 90011L);
+        stringParamsTask.put(
+                "taskParams",
+                "{\"localParams\":[],\"resourceList\":[],\"startupScript\":\"seatunnel.sh\","
+                        + "\"useCustom\":true,\"rawScript\":\"env { parallelism = 2 }\",\"deployMode\":\"local\",\"others\":\"\"}");
+
+        ObjectNode objectParamsTask = taskDefinitions.addObject();
+        objectParamsTask.put("code", 5102L);
+        objectParamsTask.put("name", "sync_doris_to_pg");
+        objectParamsTask.put("taskType", "SEATUNNEL");
+        objectParamsTask.put("environmentCode", 90022L);
+        ObjectNode paramsObj = objectParamsTask.putObject("taskParams");
+        paramsObj.putArray("localParams");
+        paramsObj.putArray("resourceList");
+        paramsObj.put("startupScript", "seatunnel.sh");
+        paramsObj.put("useCustom", true);
+        paramsObj.put("rawScript", "env { parallelism = 4 }");
+        paramsObj.put("deployMode", "local");
+        paramsObj.put("others", "");
+
+        when(openApiClient.exportDefinitionByCode(
+                        org.mockito.ArgumentMatchers.any(
+                                com.onedata.portal.entity.DolphinConfig.class),
+                        org.mockito.ArgumentMatchers.eq(1L),
+                        org.mockito.ArgumentMatchers.eq(1020L)))
+                .thenReturn(exported);
+
+        RuntimeWorkflowDefinition definition = service.loadRuntimeDefinitionFromExport(1L, 1020L);
+
+        assertEquals(2, definition.getTasks().size());
+        RuntimeTaskDefinition first = definition.getTasks().get(0);
+        assertEquals("SEATUNNEL", first.getNodeType());
+        assertEquals(90011L, first.getEnvironmentCode());
+        assertNotNull(first.getTaskParams());
+        assertEquals("seatunnel.sh", first.getTaskParams().get("startupScript"));
+        assertEquals(Boolean.TRUE, first.getTaskParams().get("useCustom"));
+        assertEquals("local", first.getTaskParams().get("deployMode"));
+        assertEquals("env { parallelism = 2 }", first.getTaskParams().get("rawScript"));
+        org.junit.jupiter.api.Assertions.assertNull(
+                first.getSql(), "SEATUNNEL rawScript 不应写入 sql 字段");
+
+        RuntimeTaskDefinition second = definition.getTasks().get(1);
+        assertEquals("SEATUNNEL", second.getNodeType());
+        assertEquals(90022L, second.getEnvironmentCode());
+        assertNotNull(second.getTaskParams());
+        assertEquals("env { parallelism = 4 }", second.getTaskParams().get("rawScript"));
+        org.junit.jupiter.api.Assertions.assertNull(second.getSql());
+    }
+
     private DolphinDatasourceOption datasourceOption(Long id, String name, String type) {
         DolphinDatasourceOption option = new DolphinDatasourceOption();
         option.setId(id);

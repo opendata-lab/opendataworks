@@ -289,6 +289,96 @@ class WorkflowRuntimeDiffServiceTest {
         assertTrue(summary.getScheduleChanges().isEmpty());
     }
 
+    @Test
+    void buildDiffShouldCompareSeatunnelParamsWithoutLeakingRawScriptOrPassword() throws Exception {
+        String baselineScript = "env { parallelism = 1 }\nsource { Jdbc { password = ${ODW_DS_10_SYNC_PWD} } }";
+        String hackedScript = "env { parallelism = 1 }\nsource { Jdbc { password = \"SuperSecretPwd!999\" } }";
+
+        RuntimeWorkflowDefinition baselineDef = definition("wf_sync");
+        baselineDef.setTasks(Collections.singletonList(
+                seatunnelTask(1001L, "sync_orders", 9001L, baselineScript, true, "seatunnel.sh", "local", "")));
+
+        RuntimeWorkflowDefinition currentDef = definition("wf_sync");
+        currentDef.setTasks(Collections.singletonList(
+                seatunnelTask(1001L, "sync_orders", 9002L, hackedScript, false, "custom.sh", "cluster", "--var pwd=HiddenSecret")));
+
+        WorkflowRuntimeDiffService.RuntimeSnapshot baselineSnap =
+                diffService.buildSnapshot(baselineDef, Collections.emptyList());
+        WorkflowRuntimeDiffService.RuntimeSnapshot currentSnap =
+                diffService.buildSnapshot(currentDef, Collections.emptyList());
+        RuntimeDiffSummary summary = diffService.buildDiff(baselineSnap.getSnapshotJson(), currentSnap);
+
+        assertTrue(Boolean.TRUE.equals(summary.getChanged()));
+        assertTrue(summary.getTaskModified().size() == 1);
+        java.util.List<String> changedFields = summary.getTaskModified().get(0).getFieldChanges().stream()
+                .map(com.onedata.portal.dto.workflow.runtime.RuntimeDiffFieldChange::getField)
+                .collect(java.util.stream.Collectors.toList());
+        assertTrue(changedFields.contains("task.rawScript"));
+        assertTrue(changedFields.contains("task.useCustom"));
+        assertTrue(changedFields.contains("task.startupScript"));
+        assertTrue(changedFields.contains("task.deployMode"));
+        assertTrue(changedFields.contains("task.environmentCode"));
+        assertTrue(changedFields.contains("task.others"));
+
+        ObjectMapper mapper = new ObjectMapper();
+        String serializedSummary = mapper.writeValueAsString(summary);
+        String serializedCurrentSnap = currentSnap.getSnapshotJson();
+        assertFalse(serializedSummary.contains("SuperSecretPwd!999"), "差异响应绝不能包含明文密码");
+        assertFalse(serializedSummary.contains("HiddenSecret"), "差异响应绝不能包含 others 明文内容");
+        assertFalse(serializedSummary.contains("ODW_DS_10_SYNC_PWD"), "差异响应绝不能包含 rawScript 正文");
+        assertFalse(serializedCurrentSnap.contains("SuperSecretPwd!999"), "快照 JSON 绝不能包含 rawScript 明文");
+        assertFalse(serializedCurrentSnap.contains("HiddenSecret"), "快照 JSON 绝不能包含 others 明文");
+    }
+
+    @Test
+    void buildDiffShouldBeEmptyWhenSeatunnelTasksAreAlignedEvenWithLineEndingDiff() {
+        String scriptLf = "env { parallelism = 2 }\nsource { Jdbc {} }";
+        String scriptCrlf = "env { parallelism = 2 }\r\nsource { Jdbc {} }\r\n";
+
+        RuntimeWorkflowDefinition baselineDef = definition("wf_sync");
+        baselineDef.setTasks(Collections.singletonList(
+                seatunnelTask(1001L, "sync_orders", 9001L, scriptLf, true, "seatunnel.sh", "local", "")));
+
+        RuntimeWorkflowDefinition currentDef = definition("wf_sync");
+        currentDef.setTasks(Collections.singletonList(
+                seatunnelTask(1001L, "sync_orders", 9001L, scriptCrlf, true, "seatunnel.sh", "local", null)));
+
+        RuntimeDiffSummary summary = buildDiff(baselineDef, currentDef,
+                Collections.emptyList(), Collections.emptyList());
+
+        assertFalse(Boolean.TRUE.equals(summary.getChanged()));
+        assertTrue(summary.getTaskModified().isEmpty());
+    }
+
+    private RuntimeTaskDefinition seatunnelTask(
+            Long code,
+            String name,
+            Long environmentCode,
+            String rawScript,
+            Boolean useCustom,
+            String startupScript,
+            String deployMode,
+            String others) {
+        RuntimeTaskDefinition task = new RuntimeTaskDefinition();
+        task.setTaskCode(code);
+        task.setTaskName(name);
+        task.setNodeType("SEATUNNEL");
+        task.setFlag("YES");
+        task.setEnvironmentCode(environmentCode);
+        java.util.Map<String, Object> params = new java.util.LinkedHashMap<>();
+        params.put("localParams", Collections.emptyList());
+        params.put("resourceList", Collections.emptyList());
+        params.put("startupScript", startupScript);
+        params.put("useCustom", useCustom);
+        params.put("rawScript", rawScript);
+        params.put("deployMode", deployMode);
+        params.put("others", others);
+        task.setTaskParams(params);
+        task.setInputTableIds(Collections.singletonList(101L));
+        task.setOutputTableIds(Collections.singletonList(202L));
+        return task;
+    }
+
     private RuntimeDiffSummary buildDiff(RuntimeWorkflowDefinition baselineDef,
             RuntimeWorkflowDefinition currentDef,
             java.util.Collection<RuntimeTaskEdge> baselineEdges,

@@ -11,10 +11,12 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeTaskDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeTaskEdge;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowSchedule;
+import com.onedata.portal.util.JsonCanonicalizer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -41,7 +43,38 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowRuntimeDiffService {
 
+    private static final Map<String, String> REDACTED_HASH_FIELD_NAMES;
+    private static final Set<String> SEATUNNEL_COMPARE_FIELDS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList(
+                    "environmentCode",
+                    "useCustom",
+                    "startupScript",
+                    "deployMode",
+                    "rawScriptHash",
+                    "othersHash",
+                    "localParamsHash",
+                    "resourceListHash")));
+
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("rawScriptHash", "rawScript");
+        map.put("othersHash", "others");
+        map.put("localParamsHash", "localParams");
+        map.put("resourceListHash", "resourceList");
+        REDACTED_HASH_FIELD_NAMES = Collections.unmodifiableMap(map);
+    }
+
     private final ObjectMapper objectMapper;
+
+    /**
+     * 比较单个 SEATUNNEL 批同步节点的执行参数（真实内容比对），仅返回脱敏后的安全字段差异摘要。
+     */
+    public List<RuntimeDiffFieldChange> compareSeatunnelTaskParams(
+            RuntimeTaskDefinition baselineTask, RuntimeTaskDefinition runtimeTask) {
+        JsonNode beforeNode = baselineTask == null ? null : objectMapper.valueToTree(buildSingleTaskSnapshot(baselineTask));
+        JsonNode afterNode = runtimeTask == null ? null : objectMapper.valueToTree(buildSingleTaskSnapshot(runtimeTask));
+        return collectChangedTaskFields(beforeNode, afterNode, SEATUNNEL_COMPARE_FIELDS);
+    }
 
     public RuntimeSnapshot buildSnapshot(RuntimeWorkflowDefinition definition, Collection<RuntimeTaskEdge> edges) {
         Map<String, Object> root = new LinkedHashMap<>();
@@ -96,29 +129,47 @@ public class WorkflowRuntimeDiffService {
                 .filter(Objects::nonNull)
                 .sorted(Comparator.comparing(RuntimeTaskDefinition::getTaskCode, Comparator.nullsLast(Long::compareTo))
                         .thenComparing(RuntimeTaskDefinition::getTaskName, Comparator.nullsLast(String::compareTo)))
-                .map(task -> {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("taskCode", task.getTaskCode());
-                    item.put("taskVersion", task.getTaskVersion());
-                    item.put("taskName", task.getTaskName());
-                    item.put("description", task.getDescription());
-                    item.put("nodeType", task.getNodeType());
-                    item.put("datasourceId", task.getDatasourceId());
-                    item.put("datasourceName", task.getDatasourceName());
-                    item.put("datasourceType", task.getDatasourceType());
-                    item.put("taskGroupName", task.getTaskGroupName());
-                    item.put("taskGroupId", task.getTaskGroupId());
-                    item.put("flag", task.getFlag());
-                    item.put("taskPriority", task.getTaskPriority());
-                    item.put("retryTimes", task.getRetryTimes());
-                    item.put("retryInterval", task.getRetryInterval());
-                    item.put("timeoutSeconds", task.getTimeoutSeconds());
-                    item.put("sql", normalizeSql(task.getSql()));
-                    item.put("inputTableIds", sortDistinct(task.getInputTableIds()));
-                    item.put("outputTableIds", sortDistinct(task.getOutputTableIds()));
-                    return item;
-                })
+                .map(this::buildSingleTaskSnapshot)
                 .collect(Collectors.toList());
+    }
+
+    private Map<String, Object> buildSingleTaskSnapshot(RuntimeTaskDefinition task) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType());
+        item.put("taskCode", task.getTaskCode());
+        item.put("taskVersion", task.getTaskVersion());
+        item.put("taskName", task.getTaskName());
+        item.put("description", task.getDescription());
+        item.put("nodeType", task.getNodeType());
+        item.put("datasourceId", task.getDatasourceId());
+        item.put("datasourceName", task.getDatasourceName());
+        item.put("datasourceType", task.getDatasourceType());
+        item.put("taskGroupName", task.getTaskGroupName());
+        item.put("taskGroupId", task.getTaskGroupId());
+        item.put("flag", task.getFlag());
+        item.put("taskPriority", task.getTaskPriority());
+        item.put("retryTimes", task.getRetryTimes());
+        item.put("retryInterval", task.getRetryInterval());
+        item.put("timeoutSeconds", task.getTimeoutSeconds());
+        item.put("sql", isSeatunnel ? null : normalizeSql(task.getSql()));
+        if (isSeatunnel) {
+            item.put("environmentCode", normalizeEnvironmentCode(task.getEnvironmentCode()));
+            Map<String, Object> params = task.getTaskParams();
+            item.put("useCustom", readBooleanParam(params, "useCustom"));
+            item.put("startupScript", readTrimmedStringParam(params, "startupScript"));
+            item.put("deployMode", readTrimmedStringParam(params, "deployMode"));
+            // 比较 rawScript / others / localParams / resourceList 的真实内容，但在快照中只保留 SHA-256 摘要，
+            // 防止手工编辑写入的明文凭据进入快照 JSON、差异响应或日志。
+            item.put("rawScriptHash", hashNormalizedText(readRawStringParam(params, "rawScript")));
+            item.put("othersHash", hashNormalizedText(readRawStringParam(params, "others")));
+            item.put("localParamsHash", hashStructuredParam(params, "localParams"));
+            item.put("resourceListHash", hashStructuredParam(params, "resourceList"));
+        } else if (task.getEnvironmentCode() != null && task.getEnvironmentCode() > 0) {
+            item.put("environmentCode", task.getEnvironmentCode());
+        }
+        item.put("inputTableIds", sortDistinct(task.getInputTableIds()));
+        item.put("outputTableIds", sortDistinct(task.getOutputTableIds()));
+        return item;
     }
 
     private List<Map<String, Object>> buildEdgeSnapshot(Collection<RuntimeTaskEdge> edges) {
@@ -308,9 +359,17 @@ public class WorkflowRuntimeDiffService {
     }
 
     private List<RuntimeDiffFieldChange> collectChangedTaskFields(JsonNode beforeTask, JsonNode afterTask) {
+        return collectChangedTaskFields(beforeTask, afterTask, null);
+    }
+
+    private List<RuntimeDiffFieldChange> collectChangedTaskFields(
+            JsonNode beforeTask, JsonNode afterTask, Set<String> allowedFields) {
         Set<String> keys = new LinkedHashSet<>();
         keys.addAll(fieldNames(beforeTask));
         keys.addAll(fieldNames(afterTask));
+        if (allowedFields != null) {
+            keys.retainAll(allowedFields);
+        }
         if (keys.isEmpty()) {
             return Collections.emptyList();
         }
@@ -320,16 +379,151 @@ public class WorkflowRuntimeDiffService {
         for (String field : ordered) {
             JsonNode beforeValue = beforeTask != null ? beforeTask.get(field) : null;
             JsonNode afterValue = afterTask != null ? afterTask.get(field) : null;
-            if (Objects.equals(beforeValue, afterValue)) {
+            if (isSemanticallyEqual(beforeValue, afterValue)) {
                 continue;
             }
             RuntimeDiffFieldChange change = new RuntimeDiffFieldChange();
-            change.setField("task." + field);
-            change.setBefore(toText(beforeValue));
-            change.setAfter(toText(afterValue));
+            String displayField = REDACTED_HASH_FIELD_NAMES.getOrDefault(field, field);
+            change.setField("task." + displayField);
+            if (REDACTED_HASH_FIELD_NAMES.containsKey(field)) {
+                change.setBefore(formatRedactedHash(beforeValue));
+                change.setAfter(formatRedactedHash(afterValue));
+            } else if ("startupScript".equals(field) || "deployMode".equals(field)) {
+                change.setBefore(formatSafeShortParam(beforeValue));
+                change.setAfter(formatSafeShortParam(afterValue));
+            } else {
+                change.setBefore(toText(beforeValue));
+                change.setAfter(toText(afterValue));
+            }
             changed.add(change);
         }
         return changed;
+    }
+
+    private boolean isSemanticallyEqual(JsonNode left, JsonNode right) {
+        boolean leftMissing = left == null || left.isNull() || left.isMissingNode();
+        boolean rightMissing = right == null || right.isNull() || right.isMissingNode();
+        if (leftMissing && rightMissing) {
+            return true;
+        }
+        if (leftMissing || rightMissing) {
+            return false;
+        }
+        return Objects.equals(left, right);
+    }
+
+    private String formatRedactedHash(JsonNode hashNode) {
+        String digest = toText(hashNode);
+        if (!StringUtils.hasText(digest)) {
+            return null;
+        }
+        String trimmed = digest.trim();
+        String shortDigest = trimmed.length() > 8 ? trimmed.substring(0, 8) : trimmed;
+        return "已配置(sha256:" + shortDigest + ")";
+    }
+
+    private String formatSafeShortParam(JsonNode valueNode) {
+        String text = toText(valueNode);
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() > 64
+                || trimmed.contains("=")
+                || trimmed.contains("\n")
+                || trimmed.contains("\r")
+                || trimmed.contains(" ")) {
+            String digest = hash(trimmed);
+            String shortDigest = digest != null && digest.length() > 8 ? digest.substring(0, 8) : "redacted";
+            return "已配置(已脱敏:sha256:" + shortDigest + ")";
+        }
+        return trimmed;
+    }
+
+    private Long normalizeEnvironmentCode(Long environmentCode) {
+        if (environmentCode == null || environmentCode <= 0) {
+            return -1L;
+        }
+        return environmentCode;
+    }
+
+    private Boolean readBooleanParam(Map<String, Object> params, String key) {
+        if (params == null || !params.containsKey(key)) {
+            return null;
+        }
+        Object value = params.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        String text = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(text)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private String readRawStringParam(Map<String, Object> params, String key) {
+        if (params == null || !params.containsKey(key)) {
+            return null;
+        }
+        Object value = params.get(key);
+        if (value == null) {
+            return null;
+        }
+        return value instanceof String ? (String) value : toJson(value);
+    }
+
+    private String readTrimmedStringParam(Map<String, Object> params, String key) {
+        String raw = readRawStringParam(params, key);
+        return StringUtils.hasText(raw) ? raw.trim() : null;
+    }
+
+    private String hashNormalizedText(String raw) {
+        String normalized = normalizeSql(raw);
+        if (!StringUtils.hasText(normalized)) {
+            return null;
+        }
+        return hash(normalized);
+    }
+
+    private String hashStructuredParam(Map<String, Object> params, String key) {
+        if (params == null || !params.containsKey(key)) {
+            return null;
+        }
+        Object raw = params.get(key);
+        if (raw == null) {
+            return null;
+        }
+        JsonNode node;
+        if (raw instanceof String) {
+            String text = ((String) raw).trim();
+            if (!StringUtils.hasText(text)) {
+                return null;
+            }
+            try {
+                node = objectMapper.readTree(text);
+            } catch (Exception ex) {
+                return hash(text);
+            }
+        } else {
+            node = objectMapper.valueToTree(raw);
+        }
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if ((node.isArray() || node.isObject()) && node.isEmpty()) {
+            return null;
+        }
+        if (node.isTextual() && !StringUtils.hasText(node.asText())) {
+            return null;
+        }
+        return hash(JsonCanonicalizer.canonicalize(node));
     }
 
     private RuntimeRelationChange toRelationChange(String edgeKey, Map<String, JsonNode> taskLookup) {

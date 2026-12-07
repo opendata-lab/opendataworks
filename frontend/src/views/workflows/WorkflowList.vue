@@ -94,11 +94,21 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="发布状态" width="140">
+        <el-table-column label="发布状态" width="160">
           <template #default="{ row }">
-            <el-tag size="small" :type="getPublishStateType(row)">
-              {{ getPublishStateText(row) }}
-            </el-tag>
+            <div class="publish-state-tags">
+              <el-tag size="small" :type="getPublishStateType(row)">
+                {{ getPublishStateText(row) }}
+              </el-tag>
+              <el-tag
+                v-if="hasUnpublishedWorkflowDraft(row)"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                待发布变更
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
 
@@ -255,6 +265,7 @@ import {
 import WorkflowCreateDrawer from './WorkflowCreateDrawer.vue'
 import WorkflowBackfillDialog from './WorkflowBackfillDialog.vue'
 import WorkflowImportDialog from './WorkflowImportDialog.vue'
+import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
 
 const router = useRouter()
 const loading = ref(false)
@@ -1073,6 +1084,13 @@ onMounted(() => {
   margin-top: 4px;
   display: flex;
   gap: 12px;
+}
+
+.publish-state-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .pagination {

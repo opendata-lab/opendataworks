@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.dto.task.BatchSyncConfig;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
 import com.onedata.portal.dto.workflow.WorkflowVersionCompareRequest;
@@ -23,6 +24,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.WorkflowPublishRecordMapper;
 import com.onedata.portal.mapper.WorkflowRuntimeSyncRecordMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
+import com.onedata.portal.util.JsonCanonicalizer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -67,6 +69,7 @@ public class WorkflowVersionOperationService {
     private final WorkflowRuntimeSyncRecordMapper workflowRuntimeSyncRecordMapper;
     private final DataTaskService dataTaskService;
     private final WorkflowService workflowService;
+    private final BatchSyncConfigService batchSyncConfigService;
     private final ObjectMapper objectMapper;
 
     public WorkflowVersionCompareResponse compare(Long workflowId, WorkflowVersionCompareRequest request) {
@@ -264,11 +267,20 @@ public class WorkflowVersionOperationService {
             }
             payload.setTaskType(rollbackTaskType);
             payload.setEngine(readText(taskSnapshot.getNode(), "engine", existing.getEngine()));
-            payload.setDolphinNodeType(readText(taskSnapshot.getNode(), "dolphinNodeType", existing.getDolphinNodeType()));
-            payload.setTaskSql(readText(taskSnapshot.getNode(), "taskSql", existing.getTaskSql()));
+            String rollbackNodeType = readText(taskSnapshot.getNode(), "dolphinNodeType", existing.getDolphinNodeType());
+            boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(rollbackNodeType);
+            payload.setDolphinNodeType(rollbackNodeType);
             payload.setTaskDesc(readText(taskSnapshot.getNode(), "taskDesc", existing.getTaskDesc()));
-            payload.setDatasourceName(readText(taskSnapshot.getNode(), "datasourceName", existing.getDatasourceName()));
-            payload.setDatasourceType(readText(taskSnapshot.getNode(), "datasourceType", existing.getDatasourceType()));
+            if (isSeatunnel) {
+                payload.setTaskSql(null);
+                payload.setDatasourceName(null);
+                payload.setDatasourceType(null);
+                payload.setSyncConfig(resolveRollbackBatchSyncConfig(taskId, taskSnapshot.getNode().get("syncConfig")));
+            } else {
+                payload.setTaskSql(readText(taskSnapshot.getNode(), "taskSql", existing.getTaskSql()));
+                payload.setDatasourceName(readText(taskSnapshot.getNode(), "datasourceName", existing.getDatasourceName()));
+                payload.setDatasourceType(readText(taskSnapshot.getNode(), "datasourceType", existing.getDatasourceType()));
+            }
             payload.setTaskGroupName(readText(taskSnapshot.getNode(), "taskGroupName", existing.getTaskGroupName()));
             payload.setDolphinFlag(readText(taskSnapshot.getNode(), "dolphinFlag", existing.getDolphinFlag()));
             payload.setRetryTimes(readInteger(taskSnapshot.getNode(), "retryTimes", existing.getRetryTimes()));
@@ -281,7 +293,12 @@ public class WorkflowVersionOperationService {
             payload.setDolphinTaskVersion(readInteger(taskSnapshot.getNode(), "dolphinTaskVersion", existing.getDolphinTaskVersion()));
             payload.setWorkflowId(workflowId);
 
-            dataTaskService.update(payload, taskSnapshot.getInputTableIds(), taskSnapshot.getOutputTableIds());
+            if (isSeatunnel) {
+                // 批同步血缘由 DataTaskService.update 从恢复后的 syncConfig 推导并通过 replaceTaskLineage 写入。
+                dataTaskService.update(payload, null, null);
+            } else {
+                dataTaskService.update(payload, taskSnapshot.getInputTableIds(), taskSnapshot.getOutputTableIds());
+            }
 
             WorkflowTaskBinding binding = new WorkflowTaskBinding();
             binding.setTaskId(taskId);
@@ -632,6 +649,8 @@ public class WorkflowVersionOperationService {
                 }
 
                 JsonNode taskParams = normalizeNode(task.get("taskParams"));
+                String dolphinNodeType = firstText(task, "nodeType", "taskType");
+                boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(dolphinNodeType);
                 Map<String, Object> taskNode = new LinkedHashMap<>();
                 taskNode.put("taskId", normalizedTaskId);
                 taskNode.put("taskCode", runtimeTaskCode);
@@ -640,16 +659,16 @@ public class WorkflowVersionOperationService {
                 taskNode.put("taskType", firstNonBlank(
                         firstText(platformTaskMeta, "platformTaskType"),
                         firstText(task, "taskType")));
-                taskNode.put("dolphinNodeType", firstText(task, "nodeType", "taskType"));
+                taskNode.put("dolphinNodeType", dolphinNodeType);
                 taskNode.put("engine", firstText(platformTaskMeta, "engine"));
-                taskNode.put("taskSql", firstNonBlank(
+                taskNode.put("taskSql", isSeatunnel ? null : firstNonBlank(
                         firstText(task, "taskSql", "sql", "rawScript"),
                         firstText(taskParams, "sql", "rawScript")));
                 taskNode.put("taskDesc", firstText(task, "description", "taskDesc"));
-                taskNode.put("datasourceName", firstNonBlank(
+                taskNode.put("datasourceName", isSeatunnel ? null : firstNonBlank(
                         firstText(task, "datasourceName"),
                         firstText(taskParams, "datasourceName")));
-                taskNode.put("datasourceType", firstNonBlank(
+                taskNode.put("datasourceType", isSeatunnel ? null : firstNonBlank(
                         firstText(task, "datasourceType"),
                         firstText(taskParams, "type")));
                 taskNode.put("taskGroupName", firstText(task, "taskGroupName"));
@@ -665,6 +684,40 @@ public class WorkflowVersionOperationService {
                 JsonNode nodeAttrs = platformTaskMeta != null ? platformTaskMeta.get("nodeAttrs") : null;
                 if (nodeAttrs != null && !nodeAttrs.isNull()) {
                     taskNode.put("nodeAttrs", nodeAttrs);
+                }
+                if (isSeatunnel) {
+                    JsonNode rawSyncConfig = platformTaskMeta != null ? platformTaskMeta.get("syncConfig") : null;
+                    if (rawSyncConfig == null || rawSyncConfig.isNull() || rawSyncConfig.isMissingNode()) {
+                        rawSyncConfig = task.get("syncConfig");
+                    }
+                    JsonNode normalizedSyncConfig = normalizeNode(rawSyncConfig);
+                    if (normalizedSyncConfig != null && !normalizedSyncConfig.isNull()) {
+                        taskNode.put("syncConfig", normalizedSyncConfig);
+                    }
+                    Long envCode = firstLong(task, "environmentCode");
+                    if (envCode != null) {
+                        taskNode.put("environmentCode", envCode);
+                    }
+                    if (taskParams != null && taskParams.isObject()) {
+                        Boolean useCustom = readBoolean(taskParams, "useCustom", null);
+                        if (useCustom != null) {
+                            taskNode.put("useCustom", useCustom);
+                        }
+                        String startupScript = firstText(taskParams, "startupScript");
+                        if (StringUtils.hasText(startupScript)) {
+                            taskNode.put("startupScript", startupScript);
+                        }
+                        String deployMode = firstText(taskParams, "deployMode");
+                        if (StringUtils.hasText(deployMode)) {
+                            taskNode.put("deployMode", deployMode);
+                        }
+                        String rawScript = firstText(taskParams, "rawScript");
+                        if (StringUtils.hasText(rawScript)) {
+                            // 仅在比对视图保留摘要指纹，不将 rawScript 正文输出到 rawDiff 或字段变更摘要中
+                            String normalizedScript = rawScript.replace("\r\n", "\n").trim();
+                            taskNode.put("rawScriptHash", "sha256:" + JsonCanonicalizer.sha256(normalizedScript));
+                        }
+                    }
                 }
                 taskNode.put("inputTableIds", normalizeLongList(toLongList(firstPresentNode(task, "inputTableIds"))));
                 taskNode.put("outputTableIds", normalizeLongList(toLongList(firstPresentNode(task, "outputTableIds"))));
@@ -970,10 +1023,42 @@ public class WorkflowVersionOperationService {
 
     private boolean shouldOnlyShowFieldName(String field, String beforeText, String afterText) {
         String lowerField = field != null ? field.toLowerCase(Locale.ROOT) : "";
-        if (lowerField.contains("sql") || lowerField.contains("json")) {
+        if (lowerField.contains("sql")
+                || lowerField.contains("json")
+                || lowerField.contains("rawscript")
+                || lowerField.contains("syncconfig")) {
             return true;
         }
         return isLongInlineText(beforeText) || isLongInlineText(afterText);
+    }
+
+    private BatchSyncConfig resolveRollbackBatchSyncConfig(Long taskId, JsonNode syncConfigNode) {
+        if (syncConfigNode == null || syncConfigNode.isNull() || syncConfigNode.isMissingNode()) {
+            throw badRequest(
+                    WorkflowVersionErrorCodes.VERSION_SNAPSHOT_UNSUPPORTED,
+                    "批同步快照任务缺少 syncConfig: taskId=" + taskId);
+        }
+        try {
+            boolean isCanonical = syncConfigNode.path("source").hasNonNull("tableId")
+                    || syncConfigNode.path("target").hasNonNull("tableId");
+            if (isCanonical) {
+                String canonicalJson = objectMapper.writeValueAsString(syncConfigNode);
+                BatchSyncConfig hydrated = batchSyncConfigService.hydrateForDisplay(canonicalJson);
+                if (hydrated == null) {
+                    throw badRequest(
+                            WorkflowVersionErrorCodes.VERSION_ROLLBACK_FAILED,
+                            "批同步快照 syncConfig 还原失败: taskId=" + taskId);
+                }
+                return hydrated;
+            }
+            return objectMapper.treeToValue(syncConfigNode, BatchSyncConfig.class);
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw badRequest(
+                    WorkflowVersionErrorCodes.VERSION_ROLLBACK_FAILED,
+                    "批同步快照 syncConfig 解析失败: taskId=" + taskId + ", reason=" + ex.getMessage());
+        }
     }
 
     private boolean isLongInlineText(String value) {

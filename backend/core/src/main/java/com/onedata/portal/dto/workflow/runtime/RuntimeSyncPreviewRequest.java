@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class RuntimeSyncPreviewRequest {
 
+    private Long dolphinConfigId;
+
     private Long projectCode;
 
     private Long workflowCode;

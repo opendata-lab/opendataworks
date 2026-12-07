@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.DolphinDatasourceOption;
@@ -801,15 +802,26 @@ public class DolphinRuntimeDefinitionService {
             task.setTaskGroupId(readInt(item, "taskGroupId"));
             task.setTaskGroupName(readText(item, "taskGroupName"));
             task.setFlag(normalizeDolphinFlag(readText(item, "flag", "taskFlag")));
+            task.setEnvironmentCode(readLong(item, "environmentCode"));
 
+            boolean isSeatunnel =
+                    BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType());
             JsonNode taskParamsNode = normalizeNode(item.get("taskParams"));
             if (taskParamsNode != null && !taskParamsNode.isNull()) {
-                task.setSql(readText(taskParamsNode, "sql", "rawScript"));
+                if (taskParamsNode.isObject()) {
+                    task.setTaskParams(
+                            objectMapper.convertValue(
+                                    taskParamsNode,
+                                    new TypeReference<LinkedHashMap<String, Object>>() {}));
+                }
+                if (!isSeatunnel) {
+                    task.setSql(readText(taskParamsNode, "sql", "rawScript"));
+                }
                 task.setDatasourceId(readLong(taskParamsNode, "datasource", "datasourceId"));
                 task.setDatasourceName(readText(taskParamsNode, "datasourceName"));
                 task.setDatasourceType(readText(taskParamsNode, "type", "datasourceType"));
             }
-            if (!StringUtils.hasText(task.getSql())) {
+            if (!isSeatunnel && !StringUtils.hasText(task.getSql())) {
                 task.setSql(readText(item, "sql", "rawScript"));
             }
             if (!StringUtils.hasText(task.getDatasourceName())) {

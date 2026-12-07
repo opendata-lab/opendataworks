@@ -95,6 +95,99 @@ public class WorkflowDefinitionAssembler {
         }
     }
 
+    /**
+     * 将 deploy 实际下发到 Dolphin 的批同步载荷（完整 {@code taskParams}、任务级 {@code environmentCode}
+     * 及规范 {@code syncConfig}）写入发布版本快照，作为运行态同步与审计的精确基线。
+     */
+    public String applyDeployedBatchSyncPayloads(
+            String definitionJson,
+            Map<Long, WorkflowDeployService.DeployedBatchSyncPayload> payloadsByTaskCode) {
+        if (!StringUtils.hasText(definitionJson) || CollectionUtils.isEmpty(payloadsByTaskCode)) {
+            return definitionJson;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(definitionJson);
+            if (!(root instanceof ObjectNode)) {
+                return definitionJson;
+            }
+            ObjectNode rootObject = (ObjectNode) root;
+            JsonNode taskListNode = rootObject.get("taskDefinitionList");
+            if (!(taskListNode instanceof ArrayNode)) {
+                return definitionJson;
+            }
+            for (JsonNode taskNode : (ArrayNode) taskListNode) {
+                if (!(taskNode instanceof ObjectNode)) {
+                    continue;
+                }
+                ObjectNode taskObject = (ObjectNode) taskNode;
+                Long taskCode = readLong(taskObject, "taskCode", "code");
+                if (taskCode == null || taskCode <= 0) {
+                    taskCode = readLong(taskObject.get("xPlatformTaskMeta"), "dolphinTaskCode");
+                }
+                if (taskCode == null || taskCode <= 0) {
+                    continue;
+                }
+                WorkflowDeployService.DeployedBatchSyncPayload payload = payloadsByTaskCode.get(taskCode);
+                if (payload == null) {
+                    continue;
+                }
+                if (payload.getEnvironmentCode() != null) {
+                    taskObject.put("environmentCode", payload.getEnvironmentCode());
+                }
+                if (payload.getTaskParams() != null) {
+                    taskObject.set("taskParams", objectMapper.valueToTree(payload.getTaskParams()));
+                }
+                if (StringUtils.hasText(payload.getCanonicalSyncConfigJson())) {
+                    JsonNode canonicalNode = parseCanonicalSyncConfig(payload.getCanonicalSyncConfigJson());
+                    if (canonicalNode != null && !canonicalNode.isNull()) {
+                        ObjectNode platformTaskMeta = ensureObjectNode(taskObject, "xPlatformTaskMeta");
+                        platformTaskMeta.set("syncConfig", canonicalNode);
+                    }
+                }
+            }
+            return objectMapper.writeValueAsString(rootObject);
+        } catch (Exception ex) {
+            throw new IllegalStateException("写入批同步发布快照失败: " + ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * 判断版本快照中是否已包含任意批同步任务的实际发布载荷（{@code taskParams.rawScript} 或任务级 {@code environmentCode}）。
+     */
+    public boolean hasDeployedBatchSyncPayload(String snapshotJson) {
+        if (!StringUtils.hasText(snapshotJson)) {
+            return false;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(snapshotJson);
+            JsonNode taskList = root != null ? root.get("taskDefinitionList") : null;
+            if (!(taskList instanceof ArrayNode)) {
+                return false;
+            }
+            for (JsonNode taskNode : (ArrayNode) taskList) {
+                if (taskNode == null || !taskNode.isObject()) {
+                    continue;
+                }
+                String nodeType = readText(taskNode, "nodeType", "taskType");
+                if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
+                    continue;
+                }
+                Long envCode = readLong(taskNode, "environmentCode");
+                if (envCode != null && envCode > 0) {
+                    return true;
+                }
+                JsonNode taskParams = taskNode.get("taskParams");
+                if (taskParams != null && taskParams.isObject()
+                        && StringUtils.hasText(readText(taskParams, "rawScript"))) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
     public String defaultJson(String definitionJson) {
         return normalizeJsonText(definitionJson);
     }
@@ -645,12 +738,16 @@ public class WorkflowDefinitionAssembler {
             }
             item.put("taskGroupName", taskGroupName);
 
+            String nodeType = asText(taskNode.get("dolphinNodeType"));
+            boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
             Map<String, Object> taskParams = new LinkedHashMap<>();
-            taskParams.put("sql", taskNode.get("taskSql"));
-            taskParams.put("rawScript", taskNode.get("taskSql"));
-            taskParams.put("datasourceName", taskNode.get("datasourceName"));
-            taskParams.put("type", taskNode.get("datasourceType"));
-            taskParams.put("datasourceType", taskNode.get("datasourceType"));
+            if (!isSeatunnel) {
+                taskParams.put("sql", taskNode.get("taskSql"));
+                taskParams.put("rawScript", taskNode.get("taskSql"));
+                taskParams.put("datasourceName", taskNode.get("datasourceName"));
+                taskParams.put("type", taskNode.get("datasourceType"));
+                taskParams.put("datasourceType", taskNode.get("datasourceType"));
+            }
             item.put("taskParams", taskParams);
 
             item.put("inputTableIds", taskNode.get("inputTableIds"));
@@ -665,6 +762,9 @@ public class WorkflowDefinitionAssembler {
             platformTaskMeta.put("platformTaskType", taskNode.get("taskType"));
             platformTaskMeta.put("dolphinTaskCode", taskNode.get("dolphinTaskCode"));
             platformTaskMeta.put("dolphinTaskVersion", taskNode.get("dolphinTaskVersion"));
+            if (taskNode.get("syncConfig") != null) {
+                platformTaskMeta.put("syncConfig", taskNode.get("syncConfig"));
+            }
             item.put("xPlatformTaskMeta", platformTaskMeta);
             definitions.add(item);
         }
@@ -845,6 +945,9 @@ public class WorkflowDefinitionAssembler {
             node.put("engine", task.getEngine());
             node.put("dolphinNodeType", task.getDolphinNodeType());
             node.put("taskSql", normalizeSql(task.getTaskSql()));
+            if (StringUtils.hasText(task.getSyncConfigJson())) {
+                node.put("syncConfig", parseCanonicalSyncConfig(task.getSyncConfigJson()));
+            }
             node.put("taskDesc", task.getTaskDesc());
             node.put("datasourceName", task.getDatasourceName());
             node.put("datasourceType", task.getDatasourceType());
@@ -1238,6 +1341,18 @@ public class WorkflowDefinitionAssembler {
 
     private String normalizeText(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private JsonNode parseCanonicalSyncConfig(String syncConfigJson) {
+        if (!StringUtils.hasText(syncConfigJson)) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(syncConfigJson);
+        } catch (Exception ex) {
+            log.warn("Failed to parse canonical syncConfigJson for workflow snapshot: {}", ex.getMessage());
+            return null;
+        }
     }
 
     private static final class DatasourceCatalog {

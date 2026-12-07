@@ -37,6 +37,7 @@ import com.onedata.portal.mapper.WorkflowPublishRecordMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
 import com.onedata.portal.service.lineage.TaskLineageConsistencyChecker;
+import com.onedata.portal.util.JsonCanonicalizer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -99,6 +100,8 @@ public class WorkflowPublishService {
     private final WorkflowDeployService workflowDeployService;
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowService workflowService;
+    private final WorkflowDefinitionAssembler workflowDefinitionAssembler;
+    private final WorkflowVersionService workflowVersionService;
     private final TaskLineageConsistencyChecker lineageConsistencyChecker;
     private final RuntimeBindingLock runtimeBindingLock;
     private final ObjectMapper objectMapper;
@@ -382,7 +385,8 @@ public class WorkflowPublishService {
         Map<Long, List<Long>> outputTableIdsByTask = loadTaskTableRelationMap(taskIds, "write");
         Map<Long, DefinitionTaskMetadata> metadataByCode = loadDefinitionTaskMetadata(workflow.getDefinitionJson());
 
-        List<RuntimeTaskDefinition> tasks = new ArrayList<>();
+        List<DataTask> orderedBoundTasks = new ArrayList<>();
+        boolean hasSeatunnelTask = false;
         for (WorkflowTaskRelation relation : relations) {
             if (relation == null || relation.getTaskId() == null) {
                 continue;
@@ -391,6 +395,21 @@ public class WorkflowPublishService {
             if (task == null) {
                 continue;
             }
+            orderedBoundTasks.add(task);
+            if (BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(resolveTaskNodeType(task))) {
+                hasSeatunnelTask = true;
+            }
+        }
+        Map<Long, WorkflowDeployService.DeployedBatchSyncPayload> previewBatchSyncPayloads =
+                hasSeatunnelTask && workflowDeployService != null
+                        ? workflowDeployService.previewBatchSyncPayloads(workflow, orderedBoundTasks)
+                        : Collections.emptyMap();
+        if (previewBatchSyncPayloads == null) {
+            previewBatchSyncPayloads = Collections.emptyMap();
+        }
+
+        List<RuntimeTaskDefinition> tasks = new ArrayList<>();
+        for (DataTask task : orderedBoundTasks) {
             if (boundTaskCollector != null) {
                 boundTaskCollector.add(task);
             }
@@ -400,10 +419,21 @@ public class WorkflowPublishService {
             runtimeTask.setTaskVersion(task.getDolphinTaskVersion());
             runtimeTask.setTaskName(task.getTaskName());
             runtimeTask.setDescription(task.getTaskDesc());
-            runtimeTask.setNodeType(resolveTaskNodeType(task));
-            runtimeTask.setSql(task.getTaskSql());
-            runtimeTask.setDatasourceName(task.getDatasourceName());
-            runtimeTask.setDatasourceType(task.getDatasourceType());
+            String nodeType = resolveTaskNodeType(task);
+            runtimeTask.setNodeType(nodeType);
+            boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
+            if (isSeatunnel) {
+                WorkflowDeployService.DeployedBatchSyncPayload previewPayload =
+                        runtimeTaskCode != null ? previewBatchSyncPayloads.get(runtimeTaskCode) : null;
+                if (previewPayload != null) {
+                    runtimeTask.setEnvironmentCode(previewPayload.getEnvironmentCode());
+                    runtimeTask.setTaskParams(previewPayload.getTaskParams());
+                }
+            } else {
+                runtimeTask.setSql(task.getTaskSql());
+                runtimeTask.setDatasourceName(task.getDatasourceName());
+                runtimeTask.setDatasourceType(task.getDatasourceType());
+            }
             if (StringUtils.hasText(task.getDolphinFlag())) {
                 runtimeTask.setFlag(normalizeDolphinFlag(task.getDolphinFlag()));
             }
@@ -411,7 +441,9 @@ public class WorkflowPublishService {
                     ? definitionTaskMetadataByCode.get(runtimeTask.getTaskCode())
                     : null;
             if (metadata != null) {
-                runtimeTask.setDatasourceId(metadata.getDatasourceId());
+                if (!isSeatunnel) {
+                    runtimeTask.setDatasourceId(metadata.getDatasourceId());
+                }
                 runtimeTask.setTaskGroupId(metadata.getTaskGroupId());
             }
             runtimeTask.setTaskGroupName(StringUtils.hasText(task.getTaskGroupName())
@@ -1725,10 +1757,102 @@ public class WorkflowPublishService {
             workflow.setProjectCode(result.getProjectCode());
         }
         record.setDolphinConfigId(workflow.getDolphinConfigId());
+        WorkflowVersion effectivePublishedVersion = persistPublishedBatchSyncSnapshot(
+                workflow, version, record, result.getBatchSyncPayloadsByTaskCode());
+        if (effectivePublishedVersion != null && effectivePublishedVersion.getId() != null) {
+            record.setVersionId(effectivePublishedVersion.getId());
+        }
         applyWorkflowStatus(workflow, record);
         record.setStatus("success");
         record.setEngineWorkflowCode(result.getWorkflowCode());
         record.setLog(toJson(Collections.singletonMap("taskCount", result.getTaskCount())));
+    }
+
+    /**
+     * 将 deploy 实际下发的批同步载荷持久化到发布版本快照。
+     *
+     * <p>未发布过的当前版本原地补齐实际下发载荷；已有成功发布基线或历史版本在载荷因环境/数据源变化
+     * 而不同时生成新版本并保留历史快照，绝不覆写历史已发布版本。
+     */
+    private WorkflowVersion persistPublishedBatchSyncSnapshot(
+            DataWorkflow workflow,
+            WorkflowVersion version,
+            WorkflowPublishRecord record,
+            Map<Long, WorkflowDeployService.DeployedBatchSyncPayload> payloadsByTaskCode) {
+        if (CollectionUtils.isEmpty(payloadsByTaskCode)
+                || workflowDefinitionAssembler == null
+                || workflowVersionService == null) {
+            return version;
+        }
+        String baseSnapshot = version != null && StringUtils.hasText(version.getStructureSnapshot())
+                ? version.getStructureSnapshot()
+                : workflow.getDefinitionJson();
+        if (!StringUtils.hasText(baseSnapshot)) {
+            return version;
+        }
+        String publishedSnapshot = workflowDefinitionAssembler.applyDeployedBatchSyncPayloads(
+                baseSnapshot, payloadsByTaskCode);
+        if (version != null && snapshotContentEquals(version.getStructureSnapshot(), publishedSnapshot)) {
+            return version;
+        }
+
+        boolean canReplaceInPlace = version != null
+                && version.getId() != null
+                && Objects.equals(version.getId(), workflow.getCurrentVersionId())
+                && !Objects.equals(version.getId(), workflow.getLastPublishedVersionId())
+                && !workflowDefinitionAssembler.hasDeployedBatchSyncPayload(version.getStructureSnapshot())
+                && !hasPriorSuccessfulPublishRecord(workflow.getId(), version.getId(), record.getId());
+
+        if (canReplaceInPlace) {
+            WorkflowVersion replaced = workflowVersionService.replaceSnapshot(version.getId(), publishedSnapshot);
+            version.setStructureSnapshot(publishedSnapshot);
+            return replaced != null ? replaced : version;
+        }
+
+        String operator = record != null && StringUtils.hasText(record.getOperator())
+                ? record.getOperator().trim()
+                : "system";
+        WorkflowVersion created = workflowVersionService.createVersion(
+                workflow.getId(),
+                publishedSnapshot,
+                "publish deployed batch sync snapshot",
+                "publish_deploy",
+                operator);
+        if (created != null && created.getId() != null) {
+            workflow.setCurrentVersionId(created.getId());
+            return created;
+        }
+        return version;
+    }
+
+    private boolean hasPriorSuccessfulPublishRecord(Long workflowId, Long versionId, Long excludeRecordId) {
+        if (workflowId == null || versionId == null) {
+            return false;
+        }
+        Long count = publishRecordMapper.selectCount(
+                Wrappers.<WorkflowPublishRecord>lambdaQuery()
+                        .eq(WorkflowPublishRecord::getWorkflowId, workflowId)
+                        .eq(WorkflowPublishRecord::getVersionId, versionId)
+                        .eq(WorkflowPublishRecord::getStatus, "success")
+                        .ne(excludeRecordId != null, WorkflowPublishRecord::getId, excludeRecordId));
+        return count != null && count > 0;
+    }
+
+    private boolean snapshotContentEquals(String leftJson, String rightJson) {
+        if (!StringUtils.hasText(leftJson) || !StringUtils.hasText(rightJson)) {
+            return false;
+        }
+        return Objects.equals(canonicalSnapshotHash(leftJson), canonicalSnapshotHash(rightJson));
+    }
+
+    private String canonicalSnapshotHash(String snapshotJson) {
+        try {
+            JsonNode node = objectMapper.readTree(snapshotJson);
+            String normalized = node != null ? JsonCanonicalizer.canonicalize(node) : snapshotJson.trim();
+            return JsonCanonicalizer.sha256(normalized);
+        } catch (Exception ex) {
+            return JsonCanonicalizer.sha256(snapshotJson.trim());
+        }
     }
 
     @Transactional

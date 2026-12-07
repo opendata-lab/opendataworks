@@ -564,8 +564,17 @@ public class WorkflowDefinitionLifecycleService {
             }
 
             if (!"SQL".equalsIgnoreCase(task.getNodeType())) {
-                context.getErrors().add(String.format("仅支持 SQL 节点导入: taskCode=%s, nodeType=%s",
-                        taskCode, task.getNodeType()));
+                if (BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(task.getNodeType())) {
+                    String taskLabel = StringUtils.hasText(task.getTaskName())
+                            ? String.format("%s(taskCode=%s)", task.getTaskName().trim(), taskCode)
+                            : "taskCode=" + taskCode;
+                    context.getErrors().add(String.format(
+                            "不支持导入批同步节点[%s] (nodeType=SEATUNNEL)：工作流导入仅支持 SQL 节点，不反解析 HOCON，请在平台内创建批同步节点",
+                            taskLabel));
+                } else {
+                    context.getErrors().add(String.format("仅支持 SQL 节点导入: taskCode=%s, nodeType=%s",
+                            taskCode, task.getNodeType()));
+                }
                 continue;
             }
             if (!StringUtils.hasText(task.getSql())) {

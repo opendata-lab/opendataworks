@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
@@ -285,7 +286,9 @@ public class WorkflowCommandService {
         try {
             JsonNode node = objectMapper.readTree(snapshotJson);
             if (node != null && node.isObject()) {
-                ((ObjectNode) node).remove("meta");
+                ObjectNode root = (ObjectNode) node;
+                root.remove("meta");
+                stripDeployedBatchSyncPayloadFields(root);
             }
             String normalized = node != null ? JsonCanonicalizer.canonicalize(node) : snapshotJson.trim();
             return JsonCanonicalizer.sha256(normalized);
@@ -293,6 +296,35 @@ public class WorkflowCommandService {
             // 非法 JSON 时退化为对原始文本取哈希
             log.trace("规范化快照 JSON 失败，回退原始文本哈希", e);
             return JsonCanonicalizer.sha256(snapshotJson.trim());
+        }
+    }
+
+    /**
+     * 平台版本去重比较只看平台定义本身（{@code xPlatformTaskMeta.syncConfig} 等），忽略发布后写入
+     * SEATUNNEL 节点的运行态下发载荷（{@code environmentCode} 与渲染后的 {@code taskParams}），
+     * 避免已发布工作流在无定义改动时执行 {@code syncCurrentVersion} 误生成新草稿版本。
+     */
+    private void stripDeployedBatchSyncPayloadFields(ObjectNode root) {
+        JsonNode taskList = root.get("taskDefinitionList");
+        if (!(taskList instanceof ArrayNode)) {
+            return;
+        }
+        for (JsonNode taskNode : (ArrayNode) taskList) {
+            if (!(taskNode instanceof ObjectNode)) {
+                continue;
+            }
+            ObjectNode taskObject = (ObjectNode) taskNode;
+            String nodeType = null;
+            if (taskObject.hasNonNull("nodeType")) {
+                nodeType = taskObject.get("nodeType").asText(null);
+            } else if (taskObject.hasNonNull("taskType")) {
+                nodeType = taskObject.get("taskType").asText(null);
+            }
+            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
+                continue;
+            }
+            taskObject.remove("environmentCode");
+            taskObject.set("taskParams", objectMapper.createObjectNode());
         }
     }
 

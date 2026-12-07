@@ -77,6 +77,9 @@ class WorkflowVersionOperationServiceTest {
     @Mock
     private WorkflowService workflowService;
 
+    @Mock
+    private BatchSyncConfigService batchSyncConfigService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private WorkflowVersionOperationService service;
@@ -91,6 +94,7 @@ class WorkflowVersionOperationServiceTest {
                 workflowRuntimeSyncRecordMapper,
                 dataTaskService,
                 workflowService,
+                batchSyncConfigService,
                 objectMapper);
     }
 
@@ -1284,5 +1288,161 @@ class WorkflowVersionOperationServiceTest {
         relation.put("preTaskCode", preTaskCode);
         relation.put("postTaskCode", postTaskCode);
         return relation;
+    }
+
+    @Test
+    void compareShouldDetectSeatunnelSyncConfigAndPayloadChangesWithoutLeakingRawScript() throws Exception {
+        String v1Json = seatunnelSnapshot(
+                10L, 1001L, "sync_orders",
+                "{\"source\":{\"tableId\":101,\"where\":\"status = 1\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}",
+                9001L,
+                "env { parallelism = 1 }\nsource { Jdbc { password = \"SecretAlpha111\" } }");
+        String v2Json = seatunnelSnapshot(
+                10L, 1001L, "sync_orders",
+                "{\"source\":{\"tableId\":101,\"where\":\"status = 2\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}",
+                9002L,
+                "env { parallelism = 2 }\nsource { Jdbc { password = \"SecretBeta222\" } }");
+
+        WorkflowVersion v1 = versionWithSchema(201L, 11L, 1, v1Json, 3);
+        WorkflowVersion v2 = versionWithSchema(202L, 11L, 2, v2Json, 3);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(v1);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(v2);
+
+        WorkflowVersionCompareRequest request = new WorkflowVersionCompareRequest();
+        request.setLeftVersionId(201L);
+        request.setRightVersionId(202L);
+        WorkflowVersionCompareResponse response = service.compare(11L, request);
+
+        assertTrue(Boolean.TRUE.equals(response.getChanged()));
+        assertFalse(response.getModified().getTasks().isEmpty());
+        String modifiedLine = response.getModified().getTasks().get(0);
+        assertTrue(modifiedLine.contains("syncConfig"), "应识别 syncConfig 变更: " + modifiedLine);
+        assertTrue(modifiedLine.contains("environmentCode"), "应识别 environmentCode 变更: " + modifiedLine);
+        assertTrue(modifiedLine.contains("rawScriptHash"), "应识别 rawScript 变更: " + modifiedLine);
+        assertFalse(modifiedLine.contains("SecretAlpha111"), "差异摘要绝不能泄露 rawScript 正文");
+        assertFalse(modifiedLine.contains("SecretBeta222"), "差异摘要绝不能泄露 rawScript 正文");
+        assertFalse(response.getRawDiff().contains("SecretAlpha111"), "rawDiff 绝不能泄露 rawScript 正文");
+        assertFalse(response.getRawDiff().contains("SecretBeta222"), "rawDiff 绝不能泄露 rawScript 正文");
+    }
+
+    @Test
+    void rollbackShouldRestoreSeatunnelSyncConfigAndDelegateLineageToTaskSavePipeline() throws Exception {
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(11L);
+        workflow.setWorkflowName("wf_sync");
+        workflow.setProjectCode(9527L);
+        workflow.setCurrentVersionId(302L);
+
+        String canonicalSyncJson =
+                "{\"source\":{\"tableId\":101,\"where\":\"status = 1\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}";
+        String targetSnapshotJson = seatunnelSnapshot(
+                10L, 1001L, "sync_orders",
+                canonicalSyncJson,
+                9001L,
+                "env { parallelism = 1 }");
+        WorkflowVersion targetVersion = versionWithSchema(301L, 11L, 1, targetSnapshotJson, 3);
+
+        DataTask existingTask = new DataTask();
+        existingTask.setId(10L);
+        existingTask.setTaskName("sync_orders");
+        existingTask.setTaskCode("sync_orders");
+        existingTask.setTaskType("batch");
+        existingTask.setEngine("dolphin");
+        existingTask.setDolphinNodeType("SEATUNNEL");
+        existingTask.setSyncConfigJson(
+                "{\"source\":{\"tableId\":101,\"where\":\"status = 9\"},\"target\":{\"tableId\":203,\"writeMode\":\"append\"}}");
+        existingTask.setDolphinTaskCode(1001L);
+        existingTask.setDolphinTaskVersion(1);
+        existingTask.setDolphinFlag("YES");
+        existingTask.setOwner("owner_a");
+
+        com.onedata.portal.dto.task.BatchSyncConfig hydratedConfig = new com.onedata.portal.dto.task.BatchSyncConfig();
+        com.onedata.portal.dto.task.BatchSyncConfig.Source src = new com.onedata.portal.dto.task.BatchSyncConfig.Source();
+        src.setDatasource("mysql_order");
+        src.setTable("shop.orders");
+        src.setWhere("status = 1");
+        hydratedConfig.setSource(src);
+        com.onedata.portal.dto.task.BatchSyncConfig.Target tgt = new com.onedata.portal.dto.task.BatchSyncConfig.Target();
+        tgt.setDatasource("doris_dw");
+        tgt.setTable("ods.ods_orders");
+        tgt.setWriteMode("append");
+        hydratedConfig.setTarget(tgt);
+
+        DataWorkflow updatedWorkflow = new DataWorkflow();
+        updatedWorkflow.setId(11L);
+        updatedWorkflow.setCurrentVersionId(303L);
+        WorkflowVersion newVersion = new WorkflowVersion();
+        newVersion.setId(303L);
+        newVersion.setVersionNo(3);
+
+        when(dataWorkflowMapper.selectById(11L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(301L)).thenReturn(targetVersion);
+        when(dataTaskMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(existingTask));
+        when(batchSyncConfigService.hydrateForDisplay(any())).thenReturn(hydratedConfig);
+        when(workflowService.updateWorkflow(eq(11L), any())).thenReturn(updatedWorkflow);
+        when(workflowVersionMapper.selectById(303L)).thenReturn(newVersion);
+
+        WorkflowVersionRollbackRequest request = new WorkflowVersionRollbackRequest();
+        request.setOperator("tester");
+        WorkflowVersionRollbackResponse response = service.rollback(11L, 301L, request);
+
+        assertEquals(303L, response.getNewVersionId());
+        assertEquals(301L, response.getRollbackFromVersionId());
+        ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
+        verify(dataTaskService).update(taskCaptor.capture(), eq(null), eq(null));
+        DataTask restored = taskCaptor.getValue();
+        assertEquals("SEATUNNEL", restored.getDolphinNodeType());
+        assertNotNull(restored.getSyncConfig());
+        assertEquals("mysql_order", restored.getSyncConfig().getSource().getDatasource());
+        assertEquals("ods.ods_orders", restored.getSyncConfig().getTarget().getTable());
+    }
+
+    private String seatunnelSnapshot(
+            Long taskId,
+            Long taskCode,
+            String taskName,
+            String canonicalSyncJson,
+            Long envCode,
+            String rawScript) throws Exception {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("schemaVersion", 3);
+        Map<String, Object> process = new LinkedHashMap<>();
+        process.put("name", "wf_sync");
+        process.put("globalParams", "[]");
+        root.put("processDefinition", process);
+
+        Map<String, Object> task = new LinkedHashMap<>();
+        task.put("code", taskCode);
+        task.put("taskCode", taskCode);
+        task.put("name", taskName);
+        task.put("taskName", taskName);
+        task.put("taskType", "SEATUNNEL");
+        task.put("nodeType", "SEATUNNEL");
+        task.put("environmentCode", envCode);
+        task.put("flag", "YES");
+        task.put("inputTableIds", Collections.singletonList(101L));
+        task.put("outputTableIds", Collections.singletonList(202L));
+
+        Map<String, Object> taskParams = new LinkedHashMap<>();
+        taskParams.put("useCustom", true);
+        taskParams.put("startupScript", "seatunnel.sh");
+        taskParams.put("deployMode", "local");
+        taskParams.put("rawScript", rawScript);
+        task.put("taskParams", taskParams);
+
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("taskId", taskId);
+        meta.put("platformTaskCode", taskName);
+        meta.put("engine", "dolphin");
+        meta.put("platformTaskType", "batch");
+        meta.put("dolphinTaskCode", taskCode);
+        meta.put("dolphinTaskVersion", 1);
+        meta.put("syncConfig", objectMapper.readTree(canonicalSyncJson));
+        task.put("xPlatformTaskMeta", meta);
+
+        root.put("taskDefinitionList", Collections.singletonList(task));
+        root.put("processTaskRelationList", Collections.singletonList(definitionRelationNode(0L, taskCode)));
+        root.put("schedule", Collections.emptyMap());
+        return objectMapper.writeValueAsString(root);
     }
 }

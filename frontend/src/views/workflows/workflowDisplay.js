@@ -61,6 +61,21 @@ export const getErrorMessage = (error) => {
   return error?.response?.data?.message || error?.message || '操作失败，请稍后重试'
 }
 
+export const hasUnpublishedWorkflowDraft = (row) => {
+  if (!row) {
+    return false
+  }
+  const currentVersionId = Number(row.currentVersionId)
+  const lastPublishedVersionId = Number(row.lastPublishedVersionId)
+  return (
+    Number.isFinite(currentVersionId) &&
+    currentVersionId > 0 &&
+    Number.isFinite(lastPublishedVersionId) &&
+    lastPublishedVersionId > 0 &&
+    currentVersionId !== lastPublishedVersionId
+  )
+}
+
 export const formatLog = (log) => {
   if (!log) {
     return '-'
