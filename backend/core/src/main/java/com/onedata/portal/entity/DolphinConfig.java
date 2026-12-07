@@ -5,9 +5,14 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import java.time.LocalDateTime;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 
 
@@ -32,6 +37,15 @@ public class DolphinConfig {
 
     private String workerGroup;
 
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long seatunnelEnvironmentCode;
+
+    @TableField(exist = false)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private boolean seatunnelEnvironmentCodeSpecified;
+
     private String executionType;
 
     private String description;
@@ -48,4 +62,9 @@ public class DolphinConfig {
 
     @TableLogic
     private Integer deleted;
+
+    public void setSeatunnelEnvironmentCode(Long seatunnelEnvironmentCode) {
+        this.seatunnelEnvironmentCode = seatunnelEnvironmentCode;
+        this.seatunnelEnvironmentCodeSpecified = true;
+    }
 }

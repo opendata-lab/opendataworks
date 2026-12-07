@@ -108,6 +108,10 @@ public class DolphinConfigService {
             throw new IllegalArgumentException("Dolphin 环境不存在");
         }
         boolean runtimeBound = countRuntimeBoundWorkflows(id) > 0;
+        boolean clearSeatunnelEnvironmentCode =
+                config != null
+                        && config.isSeatunnelEnvironmentCodeSpecified()
+                        && config.getSeatunnelEnvironmentCode() == null;
         normalize(config, false, existing);
         if (runtimeBound && runtimeIdentityChanged(existing, config)) {
             throw new IllegalStateException("Dolphin 环境已被运行态工作流绑定，不能修改服务地址或项目名称");
@@ -117,6 +121,13 @@ public class DolphinConfigService {
             resetDefault(id);
         }
         dolphinConfigMapper.updateById(config);
+        if (clearSeatunnelEnvironmentCode) {
+            dolphinConfigMapper.update(
+                    null,
+                    new UpdateWrapper<DolphinConfig>()
+                            .eq("id", id)
+                            .set("seatunnel_environment_code", null));
+        }
         log.info("Updated DolphinScheduler configuration: {}({})", id, config.getConfigName());
         return dolphinConfigMapper.selectById(id);
     }
@@ -195,6 +206,14 @@ public class DolphinConfigService {
         }
         config.setTenantCode(defaultText(config.getTenantCode(), DEFAULT_TENANT_CODE));
         config.setWorkerGroup(defaultText(config.getWorkerGroup(), DEFAULT_WORKER_GROUP));
+        if (config.isSeatunnelEnvironmentCodeSpecified()) {
+            Long environmentCode = config.getSeatunnelEnvironmentCode();
+            if (environmentCode != null && environmentCode <= 0) {
+                throw new IllegalArgumentException("SeaTunnel Environment 编码必须为正整数");
+            }
+        } else if (existing != null) {
+            config.setSeatunnelEnvironmentCode(existing.getSeatunnelEnvironmentCode());
+        }
         config.setExecutionType(
                 defaultText(config.getExecutionType(), DEFAULT_EXECUTION_TYPE)
                         .toUpperCase(Locale.ROOT));
@@ -210,7 +229,8 @@ public class DolphinConfigService {
             config.setDescription(config.getDescription().trim());
         }
         if (config.getDeleted() == null) {
-            config.setDeleted(existing == null ? 0 : existing.getDeleted());
+            config.setDeleted(
+                    existing == null || existing.getDeleted() == null ? 0 : existing.getDeleted());
         }
     }
 
