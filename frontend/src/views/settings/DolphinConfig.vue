@@ -95,26 +95,36 @@
         </el-form-item>
 
         <el-form-item label="SeaTunnel 环境" prop="seatunnelEnvironmentCode">
-          <div v-if="isEdit" class="environment-picker-row">
-            <el-select
-              v-model="form.seatunnelEnvironmentCode"
-              filterable
-              clearable
-              :value-on-clear="null"
-              placeholder="请选择 SeaTunnel Environment（可选）"
-              :loading="environmentLoading"
-              style="flex: 1"
-            >
-              <el-option
-                v-for="env in environmentOptions"
-                :key="getEnvironmentOptionValue(env)"
-                :label="formatEnvironmentOptionLabel(env)"
-                :value="getEnvironmentOptionValue(env)"
-              />
-            </el-select>
-            <el-button :loading="environmentLoading" @click="loadEnvironmentOptions(currentId)">
-              刷新
-            </el-button>
+          <div v-if="isEdit" class="environment-picker-field">
+            <div class="environment-picker-row">
+              <el-select
+                v-model="form.seatunnelEnvironmentCode"
+                filterable
+                clearable
+                :value-on-clear="null"
+                placeholder="请选择 SeaTunnel Environment（可选）"
+                :loading="environmentLoading"
+                :disabled="environmentLoading || connectionChanged"
+                style="flex: 1"
+              >
+                <el-option
+                  v-for="env in environmentOptions"
+                  :key="getEnvironmentOptionValue(env)"
+                  :label="formatEnvironmentOptionLabel(env)"
+                  :value="getEnvironmentOptionValue(env)"
+                />
+              </el-select>
+              <el-button
+                :loading="environmentLoading"
+                :disabled="environmentLoading || connectionChanged"
+                @click="loadEnvironmentOptions(currentId)"
+              >
+                刷新
+              </el-button>
+            </div>
+            <div v-if="connectionChanged" class="form-tip">
+              修改连接信息后请先保存，再选择 Environment
+            </div>
           </div>
           <el-input v-else disabled placeholder="保存配置后可加载并选择 SeaTunnel Environment" />
         </el-form-item>
@@ -151,7 +161,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '@/api/settings'
 import { taskApi } from '@/api/task'
@@ -164,6 +174,7 @@ const testingForm = ref(false)
 const configs = ref([])
 const environmentOptions = ref([])
 const environmentLoading = ref(false)
+const savedUrl = ref('')
 let environmentRequestSeq = 0
 
 const dialogVisible = ref(false)
@@ -204,6 +215,21 @@ const rules = computed(() => ({
   projectName: [{ required: true, message: '请输入项目名称', trigger: 'blur' }]
 }))
 
+const normalizeUrl = value => String(value || '').trim().replace(/\/+$/, '')
+
+const connectionChanged = computed(() => {
+  if (!isEdit.value) return false
+  const urlChanged = normalizeUrl(form.url) !== savedUrl.value
+  const tokenEntered = Boolean(String(form.token || '').trim())
+  return urlChanged || tokenEntered
+})
+
+const clearEnvironmentState = () => {
+  environmentRequestSeq += 1
+  environmentOptions.value = []
+  environmentLoading.value = false
+}
+
 const normalizeEnvironmentCode = value => {
   if (value === null || value === undefined) return null
   const text = String(value).trim()
@@ -226,8 +252,8 @@ const formatEnvironmentOptionLabel = env => {
 
 const loadEnvironmentOptions = async configId => {
   const reqSeq = ++environmentRequestSeq
+  environmentOptions.value = []
   if (!configId) {
-    environmentOptions.value = []
     environmentLoading.value = false
     return
   }
@@ -246,6 +272,13 @@ const loadEnvironmentOptions = async configId => {
     }
   }
 }
+
+watch(dialogVisible, visible => {
+  if (!visible) {
+    clearEnvironmentState()
+    savedUrl.value = ''
+  }
+})
 
 const resetForm = () => {
   form.configName = ''
@@ -277,9 +310,8 @@ const loadConfigs = async () => {
 
 const openCreate = () => {
   resetForm()
-  environmentRequestSeq += 1
-  environmentOptions.value = []
-  environmentLoading.value = false
+  clearEnvironmentState()
+  savedUrl.value = ''
   isEdit.value = false
   currentId.value = null
   dialogVisible.value = true
@@ -287,8 +319,10 @@ const openCreate = () => {
 
 const openEdit = row => {
   resetForm()
+  clearEnvironmentState()
   isEdit.value = true
   currentId.value = row.id
+  savedUrl.value = normalizeUrl(row.url)
   form.configName = row.configName || ''
   form.url = row.url || ''
   form.token = ''
@@ -319,7 +353,7 @@ const buildPayload = () => {
     isDefault: form.isDefault,
     description: form.description || null
   }
-  if (isEdit.value) {
+  if (isEdit.value && !connectionChanged.value) {
     payload.seatunnelEnvironmentCode = normalizeEnvironmentCode(form.seatunnelEnvironmentCode)
   }
   return payload
@@ -451,9 +485,20 @@ loadConfigs()
   margin: 0 auto;
 }
 
+.environment-picker-field {
+  width: 100%;
+}
+
 .environment-picker-row {
   display: flex;
   gap: 8px;
   width: 100%;
+}
+
+.form-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
 }
 </style>
