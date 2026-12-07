@@ -156,6 +156,14 @@ public class WorkflowPublishService {
             // 在这一层统一串行，保证与 Dolphin 配置写入路径遵守同一锁顺序。
             runtimeBindingLock.acquire();
         }
+        try (WorkflowDeployService.PrecheckCacheScope ignored =
+                "deploy".equals(operation) ? workflowDeployService.openPrecheckCacheScope() : null) {
+            return executePublish(workflowId, request, operation);
+        }
+    }
+
+    private WorkflowPublishRecord executePublish(
+            Long workflowId, WorkflowPublishRequest request, String operation) {
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);

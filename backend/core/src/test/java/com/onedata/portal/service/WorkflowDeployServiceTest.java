@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -124,10 +125,10 @@ class WorkflowDeployServiceTest {
         task.setDolphinTaskCode(null);
         task.setDolphinTaskVersion(null);
         when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
-        when(dolphinSchedulerService.getProjectCode(1L, true)).thenReturn(11L);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
         assertTrue(ex.getMessage().contains("缺少 Dolphin 元数据"));
+        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).syncWorkflow(
                 eq(1L),
                 anyLong(),
@@ -367,13 +368,13 @@ class WorkflowDeployServiceTest {
         TableTaskRelation readB = tableRelation(20L, 501L, "read");
         when(tableTaskRelationMapper.selectList(any()))
                 .thenReturn(Arrays.asList(writeA, readA, writeB, readB));
-        when(dolphinSchedulerService.getProjectCode(1L, true)).thenReturn(11L);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
 
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("task_a"));
         assertTrue(ex.getMessage().contains("task_b"));
+        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).syncWorkflow(
                 eq(1L),
                 anyLong(),
@@ -651,11 +652,10 @@ class WorkflowDeployServiceTest {
         DataTask syncTask = seatunnelTask(10L, "sync_export", 1001L, "{\"canonical\":true}");
         when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(syncTask));
         when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(30002L);
 
         BatchSyncConfigService.ResolvedBatchSyncConfig overwriteResolved = sampleDorisToPgOverwriteResolved();
         when(batchSyncConfigService.resolveAndValidateStored(syncTask.getSyncConfigJson())).thenReturn(overwriteResolved);
-        // 模拟目标物理表被外部删/改名
+        // 模拟目标物理表被外部删/改名或对元数据账号不可见
         when(dorisConnectionService.tableExistsAsSystem(20L, "ads", "ads_summary")).thenReturn(true);
         when(dorisConnectionService.tableExistsAsSystem(30L, "reporting", "order_summary")).thenReturn(false);
 
@@ -665,9 +665,13 @@ class WorkflowDeployServiceTest {
         assertTrue(ex.getMessage().contains("biz_date") && ex.getMessage().contains("globalParams") && ex.getMessage().contains("sync_export"),
                 "覆盖写缺 biz_date 应给出任务和工作流参数位置: " + ex.getMessage());
         assertTrue(ex.getMessage().contains("ODW_INJECT"), "应拦截任务本地参数 ODW_ 前缀: " + ex.getMessage());
-        assertTrue(ex.getMessage().contains("reporting.order_summary") && ex.getMessage().contains("sync_export"),
-                "物理表不存在应给出任务名与表名: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("reporting.order_summary")
+                        && ex.getMessage().contains("sync_export")
+                        && ex.getMessage().contains("pg_crm")
+                        && ex.getMessage().contains("pg_meta_reader"),
+                "物理表不可见/不存在应给出任务、数据源、表与元数据账号: " + ex.getMessage());
 
+        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
         verify(dolphinSchedulerService, never()).setWorkflowReleaseState(anyLong(), anyLong(), anyString());
         verify(dolphinSchedulerService, never()).syncWorkflow(
@@ -700,13 +704,13 @@ class WorkflowDeployServiceTest {
                 tableRelation(10L, 202L, "write"),
                 tableRelation(20L, 202L, "read"),
                 tableRelation(20L, 101L, "write")));
-        when(dolphinSchedulerService.getProjectCode(1L, true)).thenReturn(11L);
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
 
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("sync_mysql_to_doris"));
         assertTrue(ex.getMessage().contains("sync_doris_to_mysql"));
+        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
         verify(dolphinSchedulerService, never()).setWorkflowReleaseState(anyLong(), anyLong(), anyString());
         verify(dolphinSchedulerService, never()).syncWorkflow(
@@ -714,7 +718,7 @@ class WorkflowDeployServiceTest {
     }
 
     @Test
-    void precheckBatchSyncShouldReportPhysicalTableMissingErrorWithTaskAndTableName() {
+    void precheckBatchSyncShouldReportPhysicalTableMissingOrInvisibleWithMetadataAccount() {
         defaultConfig.setSeatunnelEnvironmentCode(555001L);
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
@@ -734,7 +738,62 @@ class WorkflowDeployServiceTest {
         assertTrue(issues.stream().anyMatch(i ->
                 i.getMessage().contains("sync_orders")
                         && i.getMessage().contains("shop.orders")
-                        && i.getMessage().contains("物理不存在")));
+                        && i.getMessage().contains("mysql_order")
+                        && i.getMessage().contains("mysql_meta_reader")
+                        && i.getMessage().contains("不可见")
+                        && i.getMessage().contains("授予元数据访问权限")));
+    }
+
+    @Test
+    void precheckBatchSyncShouldRequireBizDateArrayParamWheneverRenderedConfigUsesBizDate() {
+        defaultConfig.setSeatunnelEnvironmentCode(555001L);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
+        when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+
+        DataTask appendWithBizDateTask = seatunnelTask(10L, "sync_append_dt", 1001L, "{\"append\":true}");
+        when(batchSyncConfigService.resolveAndValidateStored(appendWithBizDateTask.getSyncConfigJson()))
+                .thenReturn(sampleMysqlToDorisAppendResolved("biz_date = '${biz_date}'"));
+
+        // 1) append + source.where references ${biz_date}, globalParams empty -> rejected
+        DataWorkflow wfEmpty = new DataWorkflow();
+        wfEmpty.setId(1L);
+        wfEmpty.setWorkflowName("wf_append_no_bizdate");
+        wfEmpty.setGlobalParams("[]");
+        List<RuntimeSyncIssue> emptyIssues =
+                service.precheckBatchSync(wfEmpty, Collections.singletonList(appendWithBizDateTask));
+        assertTrue(emptyIssues.stream().anyMatch(i ->
+                i.getMessage().contains("sync_append_dt") && i.getMessage().contains("biz_date")),
+                "append 引用 ${biz_date} 缺参时应拦截: " + emptyIssues);
+
+        // 2) map-shaped globalParams {"biz_date":"2026-12-07"} must NOT count as defined
+        DataWorkflow wfMap = new DataWorkflow();
+        wfMap.setId(2L);
+        wfMap.setWorkflowName("wf_map_global_params");
+        wfMap.setGlobalParams("{\"biz_date\":\"2026-12-07\"}");
+        List<RuntimeSyncIssue> mapIssues =
+                service.precheckBatchSync(wfMap, Collections.singletonList(appendWithBizDateTask));
+        assertTrue(mapIssues.stream().anyMatch(i -> i.getMessage().contains("biz_date")),
+                "Map 形态 globalParams 不应视为已定义: " + mapIssues);
+
+        // 3) direct=OUT must NOT count as defined
+        DataWorkflow wfOut = new DataWorkflow();
+        wfOut.setId(3L);
+        wfOut.setWorkflowName("wf_out_global_params");
+        wfOut.setGlobalParams("[{\"prop\":\"biz_date\",\"direct\":\"OUT\",\"type\":\"VARCHAR\",\"value\":\"2026-12-07\"}]");
+        List<RuntimeSyncIssue> outIssues =
+                service.precheckBatchSync(wfOut, Collections.singletonList(appendWithBizDateTask));
+        assertTrue(outIssues.stream().anyMatch(i -> i.getMessage().contains("biz_date")),
+                "direct=OUT 的 globalParams 不应视为已定义: " + outIssues);
+
+        // 4) Dolphin Property array format with direct=IN -> passes
+        DataWorkflow wfValid = new DataWorkflow();
+        wfValid.setId(4L);
+        wfValid.setWorkflowName("wf_valid_global_params");
+        wfValid.setGlobalParams("[{\"prop\":\"biz_date\",\"direct\":\"IN\",\"type\":\"VARCHAR\",\"value\":\"$[yyyy-MM-dd-1]\"}]");
+        List<RuntimeSyncIssue> validIssues =
+                service.precheckBatchSync(wfValid, Collections.singletonList(appendWithBizDateTask));
+        assertTrue(validIssues.isEmpty(), "合法数组格式 globalParams 应通过预检: " + validIssues);
     }
 
     private DataTask seatunnelTask(long id, String name, long taskCode, String canonicalJson) {
@@ -756,12 +815,17 @@ class WorkflowDeployServiceTest {
     }
 
     private BatchSyncConfigService.ResolvedBatchSyncConfig sampleMysqlToDorisAppendResolved() {
+        return sampleMysqlToDorisAppendResolved(null);
+    }
+
+    private BatchSyncConfigService.ResolvedBatchSyncConfig sampleMysqlToDorisAppendResolved(String where) {
         DorisCluster mysql = new DorisCluster();
         mysql.setId(10L);
         mysql.setClusterName("mysql_order");
         mysql.setSourceType("MYSQL");
         mysql.setFeHost("10.0.1.10");
         mysql.setFePort(3306);
+        mysql.setUsername("mysql_meta_reader");
         mysql.setConnectionOptions(Collections.singletonMap("syncUsername", "mysql_sync"));
 
         DorisCluster doris = new DorisCluster();
@@ -770,6 +834,7 @@ class WorkflowDeployServiceTest {
         doris.setSourceType("DORIS");
         doris.setFeHost("10.0.2.20");
         doris.setFePort(9030);
+        doris.setUsername("doris_meta_reader");
         doris.setConnectionOptions(Collections.singletonMap("syncUsername", "doris_sync"));
 
         DataTable src = new DataTable();
@@ -792,6 +857,7 @@ class WorkflowDeployServiceTest {
         BatchSyncConfigService.CanonicalConfig canonical = new BatchSyncConfigService.CanonicalConfig();
         BatchSyncConfigService.CanonicalSource cs = new BatchSyncConfigService.CanonicalSource();
         cs.setTableId(101L);
+        cs.setWhere(where);
         canonical.setSource(cs);
         BatchSyncConfigService.CanonicalTarget ct = new BatchSyncConfigService.CanonicalTarget();
         ct.setTableId(202L);
@@ -815,6 +881,7 @@ class WorkflowDeployServiceTest {
         doris.setSourceType("DORIS");
         doris.setFeHost("10.0.2.20");
         doris.setFePort(9030);
+        doris.setUsername("doris_meta_reader");
         Map<String, Object> dorisOpts = new LinkedHashMap<>();
         dorisOpts.put("syncUsername", "doris_sync");
         doris.setConnectionOptions(dorisOpts);
@@ -826,6 +893,7 @@ class WorkflowDeployServiceTest {
         pg.setFeHost("10.0.3.30");
         pg.setFePort(5432);
         pg.setDatabaseName("crm_prod");
+        pg.setUsername("pg_meta_reader");
         pg.setConnectionOptions(Collections.singletonMap("syncUsername", "pg_sync"));
 
         DataTable src = new DataTable();

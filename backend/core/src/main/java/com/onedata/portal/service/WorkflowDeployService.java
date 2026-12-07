@@ -60,6 +60,16 @@ public class WorkflowDeployService {
     private final BatchSyncConfigService batchSyncConfigService;
     private final SeaTunnelConfigRenderer seaTunnelConfigRenderer;
     private final DorisConnectionService dorisConnectionService;
+    private final ThreadLocal<Map<String, Boolean>> scopedPhysicalTableExistsCache = new ThreadLocal<>();
+
+    /**
+     * 在单次 publish(deploy) 调用内复用物理表存在性探测缓存，避免预检与部署阶段重复建连探测同一张表。
+     */
+    public PrecheckCacheScope openPrecheckCacheScope() {
+        Map<String, Boolean> previous = scopedPhysicalTableExistsCache.get();
+        scopedPhysicalTableExistsCache.set(new HashMap<>());
+        return new PrecheckCacheScope(previous);
+    }
 
     /**
      * 批同步发布前预检：复核 Dolphin SeaTunnel Environment、全局/本地参数、表与账号定义、
@@ -84,7 +94,6 @@ public class WorkflowDeployService {
         // 管理员在部署中途切换默认，同一次部署的 Dolphin 调用会被分散到两个环境；任务定义构建也必须复用此配置。
         DolphinConfig deployConfig = resolveDeployConfig(workflow);
         Long dolphinConfigId = deployConfig.getId();
-        Long actualProjectCode = dolphinSchedulerService.getProjectCode(dolphinConfigId, true);
 
         List<WorkflowTaskRelation> bindings = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
@@ -298,6 +307,10 @@ public class WorkflowDeployService {
                     offsetInLevel));
         }
 
+        // 所有本地校验（任务元数据、DAG 环检测、批同步预检与渲染）全部通过后，再触达 Dolphin 远端
+        // （包括可能会自动建项目的 getProjectCode(..., true)、下线已有工作流与 syncWorkflow）。
+        Long actualProjectCode = dolphinSchedulerService.getProjectCode(dolphinConfigId, true);
+
         long workflowCode = isFirstDeploy(workflow) ? 0L : workflow.getWorkflowCode();
         boolean existingWorkflow = workflowCode > 0;
         if (existingWorkflow) {
@@ -439,7 +452,9 @@ public class WorkflowDeployService {
 
         // 4) 逐任务复核定义、账号、模式、物理表存在性与 HOCON 渲染
         Map<Long, PreparedSeatunnelTask> renderedByTaskId = new LinkedHashMap<>();
-        Map<String, Boolean> physicalTableExistsCache = new HashMap<>();
+        Map<String, Boolean> activeScopeCache = scopedPhysicalTableExistsCache.get();
+        Map<String, Boolean> physicalTableExistsCache =
+                activeScopeCache != null ? activeScopeCache : new HashMap<>();
         for (DataTask task : seatunnelTasks) {
             BatchSyncConfigService.ResolvedBatchSyncConfig resolved;
             try {
@@ -456,17 +471,7 @@ public class WorkflowDeployService {
                     resolved.getCanonicalConfig() != null && resolved.getCanonicalConfig().getTarget() != null
                             ? resolved.getCanonicalConfig().getTarget().getWriteMode()
                             : null;
-            if (BatchSyncConfigService.WRITE_MODE_OVERWRITE.equalsIgnoreCase(writeMode)
-                    && !hasBizDateGlobalParam) {
-                issues.add(batchSyncError(
-                        workflow,
-                        task,
-                        String.format(
-                                "批同步任务[%s] 使用 overwrite 覆盖写模式，但工作流全局参数(globalParams)缺少 %s 参数，请在工作流「全局参数」中添加 %s 后再发布",
-                                taskLabel(task),
-                                SeaTunnelConfigRenderer.BIZ_DATE_PARAM,
-                                SeaTunnelConfigRenderer.BIZ_DATE_PARAM)));
-            }
+            boolean isOverwrite = BatchSyncConfigService.WRITE_MODE_OVERWRITE.equalsIgnoreCase(writeMode);
 
             verifyPhysicalTableExists(
                     workflow,
@@ -485,8 +490,9 @@ public class WorkflowDeployService {
                     physicalTableExistsCache,
                     issues);
 
+            String rawScript = null;
             try {
-                String rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved);
+                rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved);
                 renderedByTaskId.put(
                         task.getId(),
                         new PreparedSeatunnelTask(rawScript, resolved.getCanonicalJson()));
@@ -495,6 +501,23 @@ public class WorkflowDeployService {
                         workflow,
                         task,
                         String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage())));
+            }
+
+            boolean referencesBizDate =
+                    isOverwrite
+                            || (rawScript != null
+                                    && rawScript.contains(SeaTunnelConfigRenderer.BIZ_DATE_PLACEHOLDER));
+            if (referencesBizDate && !hasBizDateGlobalParam) {
+                String reason = isOverwrite ? "使用 overwrite 覆盖写模式" : "引用了 ${biz_date} 参数";
+                issues.add(batchSyncError(
+                        workflow,
+                        task,
+                        String.format(
+                                "批同步任务[%s] %s，但工作流全局参数(globalParams)缺少 %s 参数，请在工作流「全局参数」中添加 %s（数组格式 [{prop, direct, type, value}]）后再发布",
+                                taskLabel(task),
+                                reason,
+                                SeaTunnelConfigRenderer.BIZ_DATE_PARAM,
+                                SeaTunnelConfigRenderer.BIZ_DATE_PARAM)));
             }
         }
         return new BatchSyncPrepareResult(seatunnelEnvCode, renderedByTaskId, issues);
@@ -529,15 +552,20 @@ public class WorkflowDeployService {
                 existsCache.put(cacheKey, exists);
             }
             if (!exists) {
+                String metadataAccount = StringUtils.hasText(cluster.getUsername())
+                        ? cluster.getUsername().trim()
+                        : "未配置";
                 issues.add(batchSyncError(
                         workflow,
                         task,
                         String.format(
-                                "批同步任务[%s] 的%s[%s] 在数据源[%s]中物理不存在（可能已被外部删除或改名），请重新采集元数据并更新任务定义后再发布",
+                                "批同步任务[%s] 的%s[%s] 在数据源[%s]中不存在或对数据源元数据账号[%s]不可见，请核对表名、重新采集元数据或为账号[%s]授予元数据访问权限后再发布",
                                 taskLabel(task),
                                 sideLabel,
                                 ref.qualifiedName(),
-                                cluster.getClusterName())));
+                                cluster.getClusterName(),
+                                metadataAccount,
+                                metadataAccount)));
             }
         } catch (RuntimeException ex) {
             issues.add(batchSyncError(
@@ -679,39 +707,42 @@ public class WorkflowDeployService {
         }
     }
 
+    /**
+     * 按 Dolphin 3.2.2 实际解析的 {@code Property} 数组格式检查全局参数是否已定义：
+     * {@code [{"prop":"biz_date","direct":"IN","type":"VARCHAR","value":"..."}]}。
+     * Map 形态（如 {@code {"biz_date":"..."}}）不会被 Dolphin 解析，因此不视为已定义。
+     */
     private boolean hasGlobalParam(String globalParams, String expectedName) {
         if (!StringUtils.hasText(globalParams) || !StringUtils.hasText(expectedName)) {
             return false;
         }
         try {
             JsonNode root = objectMapper.readTree(globalParams);
-            if (root == null || root.isNull()) {
+            if (root == null || !root.isArray()) {
                 return false;
             }
-            if (root.isArray()) {
-                for (JsonNode item : root) {
-                    if (item == null || !item.isObject()) {
+            for (JsonNode item : root) {
+                if (item == null || !item.isObject()) {
+                    continue;
+                }
+                JsonNode propNode = item.get("prop");
+                if (propNode == null || !propNode.isTextual()) {
+                    continue;
+                }
+                if (!expectedName.equals(propNode.asText().trim())) {
+                    continue;
+                }
+                JsonNode directNode = item.get("direct");
+                if (directNode != null && !directNode.isNull()) {
+                    if (!directNode.isTextual()) {
                         continue;
                     }
-                    String name = readParamName(item);
-                    if (!expectedName.equals(name)) {
+                    String direct = directNode.asText().trim();
+                    if (StringUtils.hasText(direct) && !"IN".equalsIgnoreCase(direct)) {
                         continue;
                     }
-                    String direct = readText(item, "direct");
-                    if (!"OUT".equalsIgnoreCase(direct)) {
-                        return true;
-                    }
                 }
-                return false;
-            }
-            if (root.isObject()) {
-                Iterator<String> names = root.fieldNames();
-                while (names.hasNext()) {
-                    String name = names.next();
-                    if (name != null && expectedName.equals(name.trim())) {
-                        return true;
-                    }
-                }
+                return true;
             }
             return false;
         } catch (Exception ex) {
@@ -1161,6 +1192,23 @@ public class WorkflowDeployService {
         private final Map<String, Object> taskParams;
         private final String rawScript;
         private final String canonicalSyncConfigJson;
+    }
+
+    public final class PrecheckCacheScope implements AutoCloseable {
+        private final Map<String, Boolean> previous;
+
+        private PrecheckCacheScope(Map<String, Boolean> previous) {
+            this.previous = previous;
+        }
+
+        @Override
+        public void close() {
+            if (previous == null) {
+                scopedPhysicalTableExistsCache.remove();
+            } else {
+                scopedPhysicalTableExistsCache.set(previous);
+            }
+        }
     }
 
     private static class PreparedSeatunnelTask {

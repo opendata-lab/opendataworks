@@ -261,6 +261,44 @@ class SeaTunnelConfigRendererTest {
     }
 
     @Test
+    void rejectsDoubleQuoteInDorisSourceWhereAndTargetDialectQuotesInColumns() {
+        DorisCluster doris = cluster(20L, "doris_dw", "DORIS", "10.0.2.20", 9030, null, "doris_sync", null);
+        DorisCluster pg = cluster(30L, "pg_crm", "POSTGRESQL", "10.0.3.30", 5432, "crm_prod", "pg_sync", null);
+        DorisCluster mysql = cluster(10L, "mysql_app", "MYSQL", "10.0.1.10", 3306, null, "mysql_sync", null);
+        DataTable dorisTbl = table(201L, 20L, "ads", "orders", "UNIQUE");
+        DataTable pgTbl = table(302L, 30L, "reporting", "orders", null);
+        DataTable mysqlTbl = table(102L, 10L, "app", "orders", null);
+
+        List<BatchSyncConfig.ColumnMapping> okCols = Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("id", "id"));
+
+        // Doris source where containing double quote -> rejected (invalid JSON in SeaTunnel Doris RestService)
+        IllegalArgumentException dorisWhereEx = assertThrows(
+                IllegalArgumentException.class,
+                () -> renderer.render(
+                        1L, buildResolved(doris, pg, dorisTbl, pgTbl, "note = 'say \"hi\"'", "append", null, null, okCols, 1, 1000)));
+        assertTrue(dorisWhereEx.getMessage().contains("双引号"));
+
+        // PG target column containing double quote -> rejected
+        List<BatchSyncConfig.ColumnMapping> pgBadCols = Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("amount", "gross\"amount"));
+        IllegalArgumentException pgColEx = assertThrows(
+                IllegalArgumentException.class,
+                () -> renderer.render(
+                        1L, buildResolved(doris, pg, dorisTbl, pgTbl, null, "append", null, null, pgBadCols, 1, 1000)));
+        assertTrue(pgColEx.getMessage().contains("gross\"amount"));
+
+        // MySQL target column containing backtick -> rejected
+        List<BatchSyncConfig.ColumnMapping> mysqlBadCols = Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("amount", "gross`amount"));
+        IllegalArgumentException mysqlColEx = assertThrows(
+                IllegalArgumentException.class,
+                () -> renderer.render(
+                        1L, buildResolved(doris, mysql, dorisTbl, mysqlTbl, null, "append", null, null, mysqlBadCols, 1, 1000)));
+        assertTrue(mysqlColEx.getMessage().contains("gross`amount"));
+    }
+
+    @Test
     void rejectsUnsupportedEngineDirectionsAndDorisOverwriteInTask4() {
         DorisCluster mysql1 = cluster(10L, "m1", "MYSQL", "10.0.1.10", 3306, null, "u1", null);
         DorisCluster mysql2 = cluster(11L, "m2", "MYSQL", "10.0.1.11", 3306, null, "u2", null);

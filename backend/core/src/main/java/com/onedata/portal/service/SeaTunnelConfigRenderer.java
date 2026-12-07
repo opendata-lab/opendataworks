@@ -89,7 +89,11 @@ public class SeaTunnelConfigRenderer {
         String where = normalizeBlankToNull(canonicalSource.getWhere());
 
         validateWhereParameterReferences(where);
-        validateColumns(effectiveColumns);
+        if ("DORIS".equals(sourceEngine) && where != null && where.indexOf('"') >= 0) {
+            throw new IllegalArgumentException(
+                    "Doris 源的 source.where 不允许包含双引号(\")，否则 SeaTunnel 向 Doris FE 发送过滤条件时会生成无效 JSON；字符串字面量请使用单引号(')");
+        }
+        validateColumns(effectiveColumns, targetEngine);
 
         if (BatchSyncConfigService.WRITE_MODE_OVERWRITE.equals(writeMode)) {
             if (partitionColumn == null) {
@@ -650,13 +654,23 @@ public class SeaTunnelConfigRenderer {
         return username;
     }
 
-    private static void validateColumns(List<BatchSyncConfig.ColumnMapping> columns) {
+    private static void validateColumns(
+            List<BatchSyncConfig.ColumnMapping> columns, String targetEngine) {
+        char forbiddenTargetQuote = "POSTGRESQL".equals(targetEngine) ? '"' : '`';
+        String quoteLabel = "POSTGRESQL".equals(targetEngine) ? "双引号(\")" : "反引号(`)";
         for (BatchSyncConfig.ColumnMapping col : columns) {
             if (col == null || !StringUtils.hasText(col.getSource()) || !StringUtils.hasText(col.getTarget())) {
                 throw new IllegalArgumentException("columns 中的源列与目标列均不能为空");
             }
-            rejectSchedulerParamSyntax(col.getSource().trim(), "源列名");
-            rejectSchedulerParamSyntax(col.getTarget().trim(), "目标列名");
+            String srcCol = col.getSource().trim();
+            String tgtCol = col.getTarget().trim();
+            rejectSchedulerParamSyntax(srcCol, "源列名");
+            rejectSchedulerParamSyntax(tgtCol, "目标列名");
+            if (tgtCol.indexOf(forbiddenTargetQuote) >= 0) {
+                throw new IllegalArgumentException(
+                        "目标表映射列 " + tgtCol + " 包含 " + targetEngine + " 标识符引号" + quoteLabel
+                                + "，SeaTunnel 自动生成的写入 SQL 不支持转义该字符");
+            }
         }
     }
 
