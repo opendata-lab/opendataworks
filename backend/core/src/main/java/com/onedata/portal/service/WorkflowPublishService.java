@@ -666,15 +666,19 @@ public class WorkflowPublishService {
         }
         if ("online".equals(normalized) || "offline".equals(normalized)) {
             Long lastPublishedVersionId = workflow != null ? workflow.getLastPublishedVersionId() : null;
-            if (request != null
-                    && request.getVersionId() != null
-                    && !Objects.equals(request.getVersionId(), lastPublishedVersionId)) {
-                throw new IllegalArgumentException("上线/下线只能操作当前已发布版本；要发布新版本或历史版本请先执行部署");
+            Long currentVersionId = workflow != null ? workflow.getCurrentVersionId() : null;
+            if (request != null && request.getVersionId() != null) {
+                boolean matchesLastPublished =
+                        lastPublishedVersionId != null
+                                && Objects.equals(request.getVersionId(), lastPublishedVersionId);
+                boolean matchesLegacyCurrent =
+                        lastPublishedVersionId == null
+                                && Objects.equals(request.getVersionId(), currentVersionId);
+                if (!matchesLastPublished && !matchesLegacyCurrent) {
+                    throw new IllegalArgumentException("上线/下线只能操作当前已发布版本；要发布新版本或历史版本请先执行部署");
+                }
             }
-            if (lastPublishedVersionId != null) {
-                return lastPublishedVersionId;
-            }
-            return workflow != null ? workflow.getCurrentVersionId() : null;
+            return lastPublishedVersionId != null ? lastPublishedVersionId : currentVersionId;
         }
         if (request != null && request.getVersionId() != null) {
             return request.getVersionId();
@@ -1609,7 +1613,6 @@ public class WorkflowPublishService {
             case "online":
                 workflow.setStatus("online");
                 workflow.setPublishStatus("published");
-                workflow.setLastPublishedVersionId(record.getVersionId());
                 break;
             case "offline":
                 workflow.setStatus("offline");
@@ -1937,7 +1940,18 @@ public class WorkflowPublishService {
         }
     }
 
-    @Transactional
+    /**
+     * 审批通过时工作流定义已发生漂移（版本变更或同版本草稿内容变更）时抛出的异常。
+     * 配合 {@code @Transactional(noRollbackFor = StaleApprovalException.class)}，确保先落库的
+     * {@code rejected} 审批状态不会被事务回滚，避免待审批记录持续卡住界面发布按钮。
+     */
+    public static class StaleApprovalException extends IllegalStateException {
+        public StaleApprovalException(String message) {
+            super(message);
+        }
+    }
+
+    @Transactional(noRollbackFor = StaleApprovalException.class)
     public WorkflowPublishRecord approve(Long workflowId,
             Long recordId,
             WorkflowApprovalRequest request) {
@@ -1964,8 +1978,13 @@ public class WorkflowPublishService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
-        if (!Objects.equals(record.getVersionId(), workflow.getCurrentVersionId())) {
-            throw new IllegalStateException("工作流定义自提交审批后已变更，请重新提交发布审批");
+        if (isApprovalDefinitionStale(workflow, version, record)) {
+            String reason = "工作流定义自提交审批后已变更，请重新提交发布审批";
+            record.setStatus("rejected");
+            record.setOperator(request.getApprover());
+            record.setLog(toJson(Collections.singletonMap("reason", reason)));
+            publishRecordMapper.updateById(record);
+            throw new StaleApprovalException(reason);
         }
 
         record.setOperator(request.getApprover());
@@ -1973,6 +1992,22 @@ public class WorkflowPublishService {
         publishRecordMapper.updateById(record);
         dataWorkflowMapper.updateById(workflow);
         return record;
+    }
+
+    private boolean isApprovalDefinitionStale(DataWorkflow workflow,
+            WorkflowVersion version,
+            WorkflowPublishRecord record) {
+        if (!Objects.equals(record.getVersionId(), workflow.getCurrentVersionId())) {
+            return true;
+        }
+        if (version != null
+                && StringUtils.hasText(workflow.getDefinitionJson())
+                && StringUtils.hasText(version.getStructureSnapshot())) {
+            String currentHash = WorkflowCommandService.snapshotContentHash(objectMapper, workflow.getDefinitionJson());
+            String pendingHash = WorkflowCommandService.snapshotContentHash(objectMapper, version.getStructureSnapshot());
+            return !Objects.equals(currentHash, pendingHash);
+        }
+        return false;
     }
 
     private String toJson(Object value) {

@@ -310,6 +310,16 @@ public class DataTaskService {
             List<Long> inputTableIds,
             List<Long> outputTableIds,
             LineageValidationMode validationMode) {
+        return update(task, inputTableIds, outputTableIds, validationMode, true);
+    }
+
+    @Transactional
+    public DataTask update(
+            DataTask task,
+            List<Long> inputTableIds,
+            List<Long> outputTableIds,
+            LineageValidationMode validationMode,
+            boolean createWorkflowDraftVersion) {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
@@ -414,7 +424,11 @@ public class DataTaskService {
                 task.getId(), task.getWorkflowId(), workflowRelation, previousWorkflowId);
 
         normalizeTaskMetadataOnPersist(
-                task.getId(), task.getWorkflowId(), previousWorkflowId, task.getOwner());
+                task.getId(),
+                task.getWorkflowId(),
+                previousWorkflowId,
+                task.getOwner(),
+                createWorkflowDraftVersion);
         DataTask persisted = dataTaskMapper.selectById(task.getId());
         DataTask result = persisted != null ? persisted : task;
         attachResolvedSyncConfig(result, resolvedBatchSync);
@@ -807,6 +821,15 @@ public class DataTaskService {
 
     private void normalizeTaskMetadataOnPersist(
             Long taskId, Long workflowId, Long previousWorkflowId, String operator) {
+        normalizeTaskMetadataOnPersist(taskId, workflowId, previousWorkflowId, operator, true);
+    }
+
+    private void normalizeTaskMetadataOnPersist(
+            Long taskId,
+            Long workflowId,
+            Long previousWorkflowId,
+            String operator,
+            boolean createWorkflowDraftVersion) {
         if (taskId == null) {
             return;
         }
@@ -878,10 +901,18 @@ public class DataTaskService {
 
         String normalizedOperator = resolveOperator(operator);
         if (workflowId != null) {
-            workflowService.normalizeAndPersistMetadata(workflowId, normalizedOperator);
+            if (createWorkflowDraftVersion) {
+                workflowService.normalizeAndPersistMetadata(workflowId, normalizedOperator);
+            } else {
+                workflowService.normalizeAndPersistMetadata(workflowId, normalizedOperator, false);
+            }
         }
         if (previousWorkflowId != null && !Objects.equals(previousWorkflowId, workflowId)) {
-            workflowService.normalizeAndPersistMetadata(previousWorkflowId, normalizedOperator);
+            if (createWorkflowDraftVersion) {
+                workflowService.normalizeAndPersistMetadata(previousWorkflowId, normalizedOperator);
+            } else {
+                workflowService.normalizeAndPersistMetadata(previousWorkflowId, normalizedOperator, false);
+            }
         }
     }
 

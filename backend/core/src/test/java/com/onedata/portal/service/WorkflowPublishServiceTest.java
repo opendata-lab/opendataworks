@@ -49,6 +49,7 @@ import com.onedata.portal.service.lineage.TaskLineageConsistencyChecker;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -1735,7 +1736,7 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
-    void approveShouldRejectWhenCurrentVersionChangedSinceApprovalRequest() {
+    void approveShouldRejectWhenCurrentVersionChangedSinceApprovalRequest() throws Exception {
         WorkflowPublishRecord pending = new WorkflowPublishRecord();
         pending.setId(99L);
         pending.setWorkflowId(1L);
@@ -1752,8 +1753,92 @@ class WorkflowPublishServiceTest {
         approval.setApproved(true);
         approval.setApprover("reviewer");
 
-        assertThrows(IllegalStateException.class, () -> service.approve(1L, 99L, approval));
+        assertThrows(WorkflowPublishService.StaleApprovalException.class, () -> service.approve(1L, 99L, approval));
         verify(workflowDeployService, never()).deploy(any());
+        assertEquals("rejected", pending.getStatus(), "版本已漂移时应将待审批记录标记为 rejected 避免阻塞界面发布");
+        verify(publishRecordMapper).updateById(pending);
+        org.springframework.transaction.annotation.Transactional tx = WorkflowPublishService.class
+                .getMethod("approve", Long.class, Long.class, WorkflowApprovalRequest.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertNotNull(tx);
+        assertTrue(Arrays.asList(tx.noRollbackFor()).contains(WorkflowPublishService.StaleApprovalException.class),
+                "approve 必须配置 noRollbackFor = StaleApprovalException，确保 rejected 状态提交落库");
+    }
+
+    @Test
+    void approveShouldRejectAndMarkRecordRejectedWhenDraftContentChangedWithoutVersionBump() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        when(objectMapper.readTree(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> realMapper.readTree((String) inv.getArgument(0)));
+        when(objectMapper.createObjectNode()).thenAnswer(inv -> realMapper.createObjectNode());
+        when(objectMapper.writeValueAsString(any()))
+                .thenAnswer(inv -> realMapper.writeValueAsString(inv.getArgument(0)));
+
+        WorkflowPublishRecord pending = new WorkflowPublishRecord();
+        pending.setId(99L);
+        pending.setWorkflowId(1L);
+        pending.setVersionId(102L);
+        pending.setOperation("deploy");
+        pending.setStatus("pending_approval");
+        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
+
+        DataWorkflow workflow = workflow(1L, 90010L, 102L);
+        workflow.setLastPublishedVersionId(101L);
+        // 单任务保存改写了 definitionJson，但 currentVersionId 仍停留在 102L
+        workflow.setDefinitionJson(
+                seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101,\"where\":\"status = 2\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}"));
+        WorkflowVersion v2 = version(102L, 2);
+        v2.setStructureSnapshot(
+                seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101,\"where\":\"status = 1\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}"));
+
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(102L)).thenReturn(v2);
+
+        WorkflowApprovalRequest approval = new WorkflowApprovalRequest();
+        approval.setApproved(true);
+        approval.setApprover("reviewer");
+
+        assertThrows(WorkflowPublishService.StaleApprovalException.class, () -> service.approve(1L, 99L, approval));
+        verify(workflowDeployService, never()).deploy(any());
+        assertEquals("rejected", pending.getStatus(), "内容哈希不匹配时应将待审批记录标记为 rejected");
+        assertTrue(pending.getLog() != null && pending.getLog().contains("变更"), "应记录驳回原因");
+        verify(publishRecordMapper).updateById(pending);
+    }
+
+    @Test
+    void publishOnlineShouldAcceptLegacyWorkflowWithoutLastPublishedVersionIdAndNeverMutateLastPublishedVersionId() {
+        DataWorkflow workflow = workflow(1L, 90001L, 101L);
+        workflow.setLastPublishedVersionId(null);
+        workflow.setStatus("offline");
+        WorkflowVersion currentVersion = version(101L, 1);
+
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(currentVersion);
+
+        // 1) 遗留关联导入无 lastPublishedVersionId 时，传入 currentVersionId 应放行且不写入 lastPublishedVersionId
+        WorkflowPublishRequest withCurrent = new WorkflowPublishRequest();
+        withCurrent.setOperation("online");
+        withCurrent.setVersionId(101L);
+        withCurrent.setOperator("tester");
+        WorkflowPublishRecord rec1 = service.publish(1L, withCurrent);
+        assertEquals("success", rec1.getStatus());
+        assertEquals(101L, rec1.getVersionId());
+        assertNull(workflow.getLastPublishedVersionId(), "online 不得改写 lastPublishedVersionId");
+
+        // 2) 省略 versionId 上线时同样不得将草稿标记为 lastPublishedVersionId
+        WorkflowPublishRequest withoutVersion = new WorkflowPublishRequest();
+        withoutVersion.setOperation("online");
+        withoutVersion.setOperator("tester");
+        WorkflowPublishRecord rec2 = service.publish(1L, withoutVersion);
+        assertEquals("success", rec2.getStatus());
+        assertNull(workflow.getLastPublishedVersionId(), "online 省略 versionId 时不得改写 lastPublishedVersionId");
+
+        // 3) 传入其他 versionId 仍应拒绝
+        WorkflowPublishRequest mismatch = new WorkflowPublishRequest();
+        mismatch.setOperation("online");
+        mismatch.setVersionId(99L);
+        mismatch.setOperator("tester");
+        assertThrows(IllegalArgumentException.class, () -> service.publish(1L, mismatch));
     }
 
     @Test

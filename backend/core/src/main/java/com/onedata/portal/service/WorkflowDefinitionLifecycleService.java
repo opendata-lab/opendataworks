@@ -299,7 +299,7 @@ public class WorkflowDefinitionLifecycleService {
                 operator,
                 runtimeBinding);
         dataWorkflowMapper.updateById(workflow);
-        DataWorkflow normalized = workflowService.normalizeAndPersistMetadata(workflow.getId(), operator);
+        DataWorkflow normalized = workflowService.normalizeAndPersistMetadata(workflow.getId(), operator, false);
         alignInitialVersionSnapshot(workflow, normalized);
 
         WorkflowImportCommitResponse response = new WorkflowImportCommitResponse();
@@ -1167,6 +1167,7 @@ public class WorkflowDefinitionLifecycleService {
             workflow.setWorkflowCode(binding.getWorkflowCode());
             workflow.setStatus(mapWorkflowStatus(binding.getReleaseState()));
             workflow.setPublishStatus("published");
+            workflow.setLastPublishedVersionId(workflow.getCurrentVersionId());
             // 调度标识取自目标运行态，不是导入文件
             workflow.setDolphinScheduleId(binding.getScheduleId());
             workflow.setScheduleState(binding.getScheduleReleaseState());
@@ -1177,6 +1178,7 @@ public class WorkflowDefinitionLifecycleService {
             workflow.setScheduleState(null);
             workflow.setStatus("draft");
             workflow.setPublishStatus("never");
+            workflow.setLastPublishedVersionId(null);
         }
 
         // 调度表达式等属于定义内容，两种归属都保留；运行态标识已在上面按归属处理

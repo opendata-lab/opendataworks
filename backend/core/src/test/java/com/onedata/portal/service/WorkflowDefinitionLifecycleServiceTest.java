@@ -459,7 +459,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         assertNull(capturedTask.getDolphinTaskVersion(), "导入阶段不应在 create 之前补 dolphinTaskVersion 默认值");
         assertEquals("NO", capturedTask.getDolphinFlag(), "导入阶段应保留 Dolphin flag");
 
-        verify(workflowService).normalizeAndPersistMetadata(77L, "tester");
+        verify(workflowService).normalizeAndPersistMetadata(77L, "tester", false);
     }
 
     @Test
@@ -747,6 +747,18 @@ class WorkflowDefinitionLifecycleServiceTest {
     }
 
     @Test
+    void commitAdoptShouldSetLastPublishedVersionIdToImportedVersion() {
+        stubTargetConfigUsable();
+        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+                .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
+
+        DataWorkflow updated = commitSingleTaskImport(8888L, 97L);
+
+        assertEquals(555L, updated.getLastPublishedVersionId(),
+                "关联导入（ADOPT）应将 lastPublishedVersionId 设为导入版本 ID");
+    }
+
+    @Test
     void previewShouldTreatLegacyRowWithoutConfigAsOccupying() {
         RuntimeWorkflowDefinition definition = baseDefinition();
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
@@ -966,7 +978,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         DataWorkflow normalizedWorkflow = new DataWorkflow();
         normalizedWorkflow.setId(workflowId);
         normalizedWorkflow.setDefinitionJson("{\"final\":true}");
-        when(workflowService.normalizeAndPersistMetadata(workflowId, "tester")).thenReturn(normalizedWorkflow);
+        when(workflowService.normalizeAndPersistMetadata(workflowId, "tester", false)).thenReturn(normalizedWorkflow);
 
         WorkflowImportCommitRequest request = new WorkflowImportCommitRequest();
         request.setDefinitionJson("{\"dummy\":true}");

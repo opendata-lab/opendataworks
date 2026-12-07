@@ -306,16 +306,21 @@ public class WorkflowCommandService {
     }
 
     private String snapshotContentHash(String snapshotJson) {
+        return snapshotContentHash(objectMapper, snapshotJson);
+    }
+
+    public static String snapshotContentHash(ObjectMapper mapper, String snapshotJson) {
         if (!StringUtils.hasText(snapshotJson)) {
             return null;
         }
         try {
-            JsonNode node = objectMapper.readTree(snapshotJson);
+            ObjectMapper effectiveMapper = mapper != null ? mapper : new ObjectMapper();
+            JsonNode node = effectiveMapper.readTree(snapshotJson);
             if (node != null && node.isObject()) {
                 ObjectNode root = (ObjectNode) node;
                 root.remove("meta");
                 stripVolatileWorkflowStatusFields(root);
-                stripDeployedBatchSyncPayloadFields(root);
+                stripDeployedBatchSyncPayloadFields(effectiveMapper, root);
             }
             String normalized = node != null ? JsonCanonicalizer.canonicalize(node) : snapshotJson.trim();
             return JsonCanonicalizer.sha256(normalized);
@@ -326,7 +331,7 @@ public class WorkflowCommandService {
         }
     }
 
-    private void stripVolatileWorkflowStatusFields(ObjectNode root) {
+    private static void stripVolatileWorkflowStatusFields(ObjectNode root) {
         for (String key : new String[] {"processDefinition", "workflowDefinition", "workflow", "xPlatformWorkflowMeta"}) {
             JsonNode section = root.get(key);
             if (section instanceof ObjectNode) {
@@ -343,7 +348,7 @@ public class WorkflowCommandService {
      * SEATUNNEL 节点的运行态下发载荷（{@code environmentCode} 与渲染后的 {@code taskParams}），
      * 避免已发布工作流在无定义改动时执行 {@code syncCurrentVersion} 误生成新草稿版本。
      */
-    private void stripDeployedBatchSyncPayloadFields(ObjectNode root) {
+    private static void stripDeployedBatchSyncPayloadFields(ObjectMapper mapper, ObjectNode root) {
         JsonNode taskList = root.get("taskDefinitionList");
         if (!(taskList instanceof ArrayNode)) {
             return;
@@ -363,7 +368,7 @@ public class WorkflowCommandService {
                 continue;
             }
             taskObject.remove("environmentCode");
-            taskObject.set("taskParams", objectMapper.createObjectNode());
+            taskObject.set("taskParams", mapper.createObjectNode());
         }
     }
 

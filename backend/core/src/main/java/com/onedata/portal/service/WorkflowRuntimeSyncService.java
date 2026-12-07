@@ -253,7 +253,20 @@ public class WorkflowRuntimeSyncService {
         }
         applyRelationDecision(context, request.getRelationDecision());
         buildPreviewArtifacts(context);
+        evaluateUnpublishedDraftConflict(context);
+        response.setWarnings(context.getWarnings());
+        response.setErrors(context.getErrors());
         response.setDiffSummary(context.getDiffSummary());
+        if (!context.getErrors().isEmpty()) {
+            Long recordId =
+                    saveFailedSyncRecord(
+                            context,
+                            firstIssueCode(context.getErrors()),
+                            firstIssueMessage(context.getErrors()),
+                            operator);
+            response.setSyncRecordId(recordId);
+            return response;
+        }
 
         try {
             SyncTransactionResult txResult =
@@ -470,6 +483,7 @@ public class WorkflowRuntimeSyncService {
         buildRenamePlan(context);
         buildRelationCompare(context);
         buildPreviewArtifacts(context);
+        evaluateUnpublishedDraftConflict(context);
         return context;
     }
 
@@ -654,17 +668,6 @@ public class WorkflowRuntimeSyncService {
                     task.setDatasourceType(datasource.getType());
                 }
             }
-        }
-
-        if (context.isHasUnpublishedPlatformDraft()
-                && !context.getMatchedSeatunnelTaskCodes().isEmpty()) {
-            RuntimeSyncIssue warning =
-                    RuntimeSyncIssue.warning(
-                            RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
-                            "平台存在尚未发布的新版本草稿，运行态同步将保留批同步任务、血缘与待发布差异");
-            warning.setWorkflowCode(context.getDefinition().getWorkflowCode());
-            warning.setWorkflowName(context.getDefinition().getWorkflowName());
-            context.getWarnings().add(warning);
         }
     }
 
@@ -1173,19 +1176,8 @@ public class WorkflowRuntimeSyncService {
                                 protectedSeatunnelCodes);
         context.setSnapshot(snapshot);
 
-        WorkflowRuntimeSyncRecord baselineRecord =
-                findLatestSyncRecord(
-                        context.getLocalWorkflow(),
-                        context.getDolphinConfigId(),
-                        context.getDefinition() != null
-                                ? context.getDefinition().getProjectCode()
-                                : context.getProjectCode(),
-                        context.getDefinition() != null
-                                ? context.getDefinition().getWorkflowCode()
-                                : context.getWorkflowCode());
-        String baselineSnapshot = baselineRecord != null ? baselineRecord.getSnapshotJson() : null;
-        if (!StringUtils.hasText(baselineSnapshot)
-                && context.getPublishedBaseline() != null
+        String baselineSnapshot = null;
+        if (context.getPublishedBaseline() != null
                 && context.getPublishedBaseline().getBaselineDefinition() != null) {
             WorkflowRuntimeDiffService.RuntimeSnapshot publishedSnapshot =
                     protectedSeatunnelCodes.isEmpty()
@@ -1200,8 +1192,54 @@ public class WorkflowRuntimeSyncService {
                 baselineSnapshot = publishedSnapshot.getSnapshotJson();
             }
         }
+        if (!StringUtils.hasText(baselineSnapshot)) {
+            WorkflowRuntimeSyncRecord baselineRecord =
+                    findLatestSyncRecord(
+                            context.getLocalWorkflow(),
+                            context.getDolphinConfigId(),
+                            context.getDefinition() != null
+                                    ? context.getDefinition().getProjectCode()
+                                    : context.getProjectCode(),
+                            context.getDefinition() != null
+                                    ? context.getDefinition().getWorkflowCode()
+                                    : context.getWorkflowCode());
+            baselineSnapshot = baselineRecord != null ? baselineRecord.getSnapshotJson() : null;
+        }
         RuntimeDiffSummary diffSummary = runtimeDiffService.buildDiff(baselineSnapshot, snapshot);
         context.setDiffSummary(diffSummary);
+    }
+
+    private void evaluateUnpublishedDraftConflict(PreviewContext context) {
+        if (context == null || context.getDefinition() == null) {
+            return;
+        }
+        context.getWarnings()
+                .removeIf(issue -> issue != null
+                        && RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(issue.getCode()));
+        context.getErrors()
+                .removeIf(issue -> issue != null
+                        && RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(issue.getCode()));
+        if (!context.isHasUnpublishedPlatformDraft()
+                || context.getMatchedSeatunnelTaskCodes().isEmpty()) {
+            return;
+        }
+        if (isRuntimeAlignedWithPublishedBaseline(context)) {
+            RuntimeSyncIssue warning =
+                    RuntimeSyncIssue.warning(
+                            RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
+                            "平台存在尚未发布的新版本草稿，运行态同步将保留批同步任务、血缘与待发布差异");
+            warning.setWorkflowCode(context.getDefinition().getWorkflowCode());
+            warning.setWorkflowName(context.getDefinition().getWorkflowName());
+            context.getWarnings().add(warning);
+        } else {
+            RuntimeSyncIssue error =
+                    RuntimeSyncIssue.error(
+                            RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
+                            "平台存在未发布草稿且 Dolphin 运行态与已发布基线存在差异，请先发布或放弃平台草稿后再执行同步");
+            error.setWorkflowCode(context.getDefinition().getWorkflowCode());
+            error.setWorkflowName(context.getDefinition().getWorkflowName());
+            context.getErrors().add(error);
+        }
     }
 
     private SyncTransactionResult doSyncInTransaction(PreviewContext context, String operator) {
@@ -1209,7 +1247,8 @@ public class WorkflowRuntimeSyncService {
         boolean preserveUnpublishedDraft =
                 existingWorkflow != null
                         && context.isHasUnpublishedPlatformDraft()
-                        && !context.getMatchedSeatunnelTaskCodes().isEmpty();
+                        && !context.getMatchedSeatunnelTaskCodes().isEmpty()
+                        && isRuntimeAlignedWithPublishedBaseline(context);
 
         DataWorkflow workflow;
         if (preserveUnpublishedDraft) {
@@ -1735,6 +1774,115 @@ public class WorkflowRuntimeSyncService {
                 && Objects.equals(
                         normalizeJsonCompact(runtime.getGlobalParams()),
                         normalizeJsonCompact(baseline.getGlobalParams()));
+    }
+
+    private boolean isRuntimeAlignedWithPublishedBaseline(PreviewContext context) {
+        if (context == null
+                || context.getDefinition() == null
+                || context.getPublishedBaseline() == null) {
+            return false;
+        }
+        if (!isRuntimeHeaderAlignedWithBaseline(context)) {
+            return false;
+        }
+        PublishedBaseline baseline = context.getPublishedBaseline();
+        Map<Long, PublishedBaselineTask> baselineTasks =
+                baseline.getTasksByCode() != null ? baseline.getTasksByCode() : Collections.emptyMap();
+        List<RuntimeTaskDefinition> runtimeTasks =
+                context.getDefinition().getTasks() != null
+                        ? context.getDefinition().getTasks()
+                        : Collections.emptyList();
+
+        Set<Long> runtimeCodes = new LinkedHashSet<>();
+        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
+            if (runtimeTask == null || runtimeTask.getTaskCode() == null) {
+                return false;
+            }
+            runtimeCodes.add(runtimeTask.getTaskCode());
+        }
+        if (!runtimeCodes.equals(baselineTasks.keySet())) {
+            return false;
+        }
+
+        for (RuntimeTaskDefinition runtimeTask : runtimeTasks) {
+            PublishedBaselineTask baselineTask = baselineTasks.get(runtimeTask.getTaskCode());
+            if (baselineTask == null || baselineTask.getRuntimeTaskDefinition() == null) {
+                return false;
+            }
+            RuntimeTaskDefinition baseDef = baselineTask.getRuntimeTaskDefinition();
+            if (!equalsIgnoreCaseNormalized(runtimeTask.getNodeType(), baseDef.getNodeType())
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getTaskName()),
+                            normalizeBlankToNull(baseDef.getTaskName()))
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getDescription()),
+                            normalizeBlankToNull(baseDef.getDescription()))
+                    || !equalsIgnoreCaseNormalized(
+                            defaultIfBlank(runtimeTask.getFlag(), "YES"),
+                            defaultIfBlank(baseDef.getFlag(), "YES"))
+                    || !Objects.equals(runtimeTask.getTimeoutSeconds(), baseDef.getTimeoutSeconds())
+                    || !Objects.equals(runtimeTask.getRetryTimes(), baseDef.getRetryTimes())
+                    || !Objects.equals(runtimeTask.getRetryInterval(), baseDef.getRetryInterval())
+                    || !equalsIgnoreCaseNormalized(runtimeTask.getTaskPriority(), baseDef.getTaskPriority())
+                    || !Objects.equals(
+                            normalizeBlankToNull(runtimeTask.getTaskGroupName()),
+                            normalizeBlankToNull(baseDef.getTaskGroupName()))) {
+                return false;
+            }
+            if (!BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(runtimeTask.getNodeType())) {
+                if (!Objects.equals(
+                                normalizeBlankToNull(runtimeTask.getSql()),
+                                normalizeBlankToNull(baseDef.getSql()))
+                        || !Objects.equals(
+                                normalizeBlankToNull(runtimeTask.getDatasourceName()),
+                                normalizeBlankToNull(baseDef.getDatasourceName()))
+                        || !equalsIgnoreCaseNormalized(
+                                runtimeTask.getDatasourceType(), baseDef.getDatasourceType())
+                        || !sortedTableIds(runtimeTask.getInputTableIds())
+                                .equals(sortedTableIds(baselineTask.getInputTableIds()))
+                        || !sortedTableIds(runtimeTask.getOutputTableIds())
+                                .equals(sortedTableIds(baselineTask.getOutputTableIds()))) {
+                    return false;
+                }
+            }
+        }
+
+        Set<String> runtimeEdges = toEdgeKeys(context.getSelectedEdges());
+        Set<String> baselineEdges = toEdgeKeys(baseline.getEdges());
+        return runtimeEdges.equals(baselineEdges);
+    }
+
+    private boolean equalsIgnoreCaseNormalized(String left, String right) {
+        String a = normalizeBlankToNull(left);
+        String b = normalizeBlankToNull(right);
+        return a == null ? b == null : a.equalsIgnoreCase(b);
+    }
+
+    private String defaultIfBlank(String value, String fallback) {
+        return StringUtils.hasText(value) ? value.trim() : fallback;
+    }
+
+    private List<Long> sortedTableIds(List<Long> ids) {
+        if (CollectionUtils.isEmpty(ids)) {
+            return Collections.emptyList();
+        }
+        return ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .collect(Collectors.toList());
+    }
+
+    private Set<String> toEdgeKeys(List<RuntimeTaskEdge> edges) {
+        if (CollectionUtils.isEmpty(edges)) {
+            return Collections.emptySet();
+        }
+        return edges.stream()
+                .filter(edge -> edge != null
+                        && edge.getUpstreamTaskCode() != null
+                        && edge.getDownstreamTaskCode() != null)
+                .map(edge -> edge.getUpstreamTaskCode() + "->" + edge.getDownstreamTaskCode())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private void appendUnpublishedDraftTaskBindings(

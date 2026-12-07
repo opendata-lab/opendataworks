@@ -116,6 +116,12 @@ public class WorkflowService {
 
     @Transactional
     public DataWorkflow normalizeAndPersistMetadata(Long workflowId, String operator) {
+        return normalizeAndPersistMetadata(workflowId, operator, true);
+    }
+
+    @Transactional
+    public DataWorkflow normalizeAndPersistMetadata(
+            Long workflowId, String operator, boolean createPendingVersionIfChanged) {
         if (workflowId == null) {
             throw new IllegalArgumentException("workflowId 不能为空");
         }
@@ -144,7 +150,8 @@ public class WorkflowService {
             workflow.setUpdatedBy(operator.trim());
         }
         workflow.setUpdatedAt(LocalDateTime.now());
-        if (workflow.getCurrentVersionId() != null
+        if (createPendingVersionIfChanged
+                && workflow.getCurrentVersionId() != null
                 && workflow.getLastPublishedVersionId() != null
                 && Objects.equals(workflow.getCurrentVersionId(), workflow.getLastPublishedVersionId())) {
             com.onedata.portal.entity.WorkflowVersion draftVersion =

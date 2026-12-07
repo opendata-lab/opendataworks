@@ -732,6 +732,27 @@ class WorkflowServiceMetadataPersistenceTest {
         verify(workflowVersionService, never()).createVersion(any(), any(), any(), any(), any(), any(), any());
     }
 
+    @Test
+    void normalizeAndPersistMetadataShouldSuppressDraftVersionCreationWhenDisabled() {
+        DataWorkflow workflow = baseWorkflow("{}");
+        workflow.setWorkflowCode(9001L);
+        workflow.setProjectCode(11L);
+        workflow.setStatus("online");
+        workflow.setPublishStatus("published");
+        workflow.setCurrentVersionId(101L);
+        workflow.setLastPublishedVersionId(101L);
+
+        DataTask task = baseTask();
+        task.setTaskSql("SELECT 999");
+        mockNormalizeContext(workflow, task);
+
+        DataWorkflow updated = service.normalizeAndPersistMetadata(1L, "tester", false);
+
+        assertEquals(101L, updated.getCurrentVersionId(), "禁止建草稿版本时不应改动 currentVersionId");
+        verify(workflowVersionService, never()).createVersion(any(), any(), any(), any(), any(), any(), any());
+        verify(dataWorkflowMapper).updateById(workflow);
+    }
+
     private JsonNode firstTaskNode(String definitionJson) throws Exception {
         JsonNode root = objectMapper.readTree(definitionJson);
         JsonNode taskList = root.path("taskDefinitionList");

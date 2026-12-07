@@ -294,10 +294,17 @@ public class WorkflowVersionOperationService {
             payload.setWorkflowId(workflowId);
 
             if (isSeatunnel) {
-                // 批同步血缘由 DataTaskService.update 从恢复后的 syncConfig 推导并通过 replaceTaskLineage 写入。
-                dataTaskService.update(payload, null, null);
+                // 批同步血缘由 DataTaskService.update 从恢复后的 syncConfig 推导并通过 replaceTaskLineage 写入；
+                // 回滚最后会通过 updateWorkflow 统一生成唯一的 rollback 版本，这里禁止产生中间 task_save 版本。
+                dataTaskService.update(
+                        payload, null, null, com.onedata.portal.service.lineage.LineageValidationMode.LENIENT, false);
             } else {
-                dataTaskService.update(payload, taskSnapshot.getInputTableIds(), taskSnapshot.getOutputTableIds());
+                dataTaskService.update(
+                        payload,
+                        taskSnapshot.getInputTableIds(),
+                        taskSnapshot.getOutputTableIds(),
+                        com.onedata.portal.service.lineage.LineageValidationMode.LENIENT,
+                        false);
             }
 
             WorkflowTaskBinding binding = new WorkflowTaskBinding();

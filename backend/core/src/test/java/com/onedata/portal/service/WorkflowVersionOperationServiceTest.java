@@ -297,7 +297,12 @@ class WorkflowVersionOperationServiceTest {
 
         assertEquals(99L, response.getNewVersionId());
         ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
-        verify(dataTaskService).update(taskCaptor.capture(), eq(Collections.singletonList(1L)), eq(Collections.singletonList(2L)));
+        verify(dataTaskService).update(
+                taskCaptor.capture(),
+                eq(Collections.singletonList(1L)),
+                eq(Collections.singletonList(2L)),
+                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
+                eq(false));
         assertEquals("NO", taskCaptor.getValue().getDolphinFlag());
     }
 
@@ -1389,7 +1394,12 @@ class WorkflowVersionOperationServiceTest {
         assertEquals(303L, response.getNewVersionId());
         assertEquals(301L, response.getRollbackFromVersionId());
         ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
-        verify(dataTaskService).update(taskCaptor.capture(), eq(null), eq(null));
+        verify(dataTaskService).update(
+                taskCaptor.capture(),
+                eq(null),
+                eq(null),
+                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
+                eq(false));
         DataTask restored = taskCaptor.getValue();
         assertEquals("SEATUNNEL", restored.getDolphinNodeType());
         assertNotNull(restored.getSyncConfig());
@@ -1501,5 +1511,93 @@ class WorkflowVersionOperationServiceTest {
         String sqlSet = updateCaptor.getValue().getSqlSet();
         assertFalse(sqlSet != null && sqlSet.contains("publish_status"),
                 "回滚不得覆盖 publish_status，当前 sqlSet=" + sqlSet);
+    }
+
+    @Test
+    void rollbackShouldSuppressIntermediateTaskSaveVersionsBeforeRollbackVersion() throws Exception {
+        // 用真实 WorkflowService + WorkflowCommandService + 模拟单任务保存调用链，验证回滚期间恢复任务不产生中间 task_save 版本
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(5L);
+        workflow.setWorkflowName("wf_pub");
+        workflow.setTaskGroupName("tg_default");
+        workflow.setPublishStatus("published");
+        workflow.setStatus("online");
+        workflow.setWorkflowCode(9001L);
+        workflow.setProjectCode(11L);
+        workflow.setCurrentVersionId(201L);
+        workflow.setLastPublishedVersionId(201L);
+
+        WorkflowVersion v1 = new WorkflowVersion();
+        v1.setId(201L);
+        v1.setWorkflowId(5L);
+        v1.setVersionNo(1);
+        v1.setSnapshotSchemaVersion(3);
+        v1.setStructureSnapshot(
+                "{\"schemaVersion\":3,\"processDefinition\":{\"code\":9001,\"workflowCode\":9001,\"projectCode\":11,\"name\":\"wf_pub\",\"publishStatus\":\"published\"},"
+                        + "\"taskDefinitionList\":[{\"code\":1001,\"taskCode\":1001,\"name\":\"t1\",\"taskName\":\"t1\",\"taskType\":\"SQL\",\"nodeType\":\"SQL\","
+                        + "\"taskParams\":{\"sql\":\"SELECT 1\",\"datasourceName\":\"ds\",\"datasourceType\":\"DORIS\"},"
+                        + "\"inputTableIds\":[1],\"outputTableIds\":[2],"
+                        + "\"xPlatformTaskMeta\":{\"taskId\":10,\"platformTaskCode\":\"t1\",\"dolphinTaskCode\":1001,\"dolphinTaskVersion\":1,\"engine\":\"dolphin\",\"platformTaskType\":\"batch\"}}],"
+                        + "\"processTaskRelationList\":[{\"preTaskCode\":0,\"postTaskCode\":1001}],\"schedule\":{}}");
+
+        WorkflowVersion targetV0 = new WorkflowVersion();
+        targetV0.setId(200L);
+        targetV0.setWorkflowId(5L);
+        targetV0.setVersionNo(0);
+        targetV0.setSnapshotSchemaVersion(3);
+        targetV0.setStructureSnapshot(
+                "{\"schemaVersion\":3,\"processDefinition\":{\"code\":9001,\"workflowCode\":9001,\"projectCode\":11,\"name\":\"wf_pub\",\"publishStatus\":\"published\"},"
+                        + "\"taskDefinitionList\":[{\"code\":1001,\"taskCode\":1001,\"name\":\"t1\",\"taskName\":\"t1\",\"taskType\":\"SQL\",\"nodeType\":\"SQL\","
+                        + "\"taskParams\":{\"sql\":\"SELECT 0\",\"datasourceName\":\"ds\",\"datasourceType\":\"DORIS\"},"
+                        + "\"inputTableIds\":[1],\"outputTableIds\":[2],"
+                        + "\"xPlatformTaskMeta\":{\"taskId\":10,\"platformTaskCode\":\"t1\",\"dolphinTaskCode\":1001,\"dolphinTaskVersion\":1,\"engine\":\"dolphin\",\"platformTaskType\":\"batch\"}}],"
+                        + "\"processTaskRelationList\":[{\"preTaskCode\":0,\"postTaskCode\":1001}],\"schedule\":{}}");
+
+        DataTask existingTask = new DataTask();
+        existingTask.setId(10L);
+        existingTask.setTaskCode("t1");
+        existingTask.setTaskName("t1");
+        existingTask.setTaskType("batch");
+        existingTask.setEngine("dolphin");
+        existingTask.setDolphinNodeType("SQL");
+        existingTask.setTaskSql("SELECT 1");
+        existingTask.setDolphinTaskCode(1001L);
+        existingTask.setDolphinTaskVersion(1);
+        existingTask.setOwner("tester");
+
+        when(dataWorkflowMapper.selectById(5L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(200L)).thenReturn(targetV0);
+        when(dataTaskMapper.selectBatchIds(Collections.singletonList(10L)))
+                .thenReturn(Collections.singletonList(existingTask));
+
+        // 若 rollback 调用的是带默认建版本语义的 3 参 update(payload, in, out)，这里记录触发了 task_save 版本创建
+        java.util.concurrent.atomic.AtomicBoolean triggeredTaskSaveVersion = new java.util.concurrent.atomic.AtomicBoolean(false);
+        org.mockito.Mockito.lenient()
+                .when(dataTaskService.update(any(DataTask.class), any(), any()))
+                .thenAnswer(inv -> {
+                    triggeredTaskSaveVersion.set(true);
+                    return existingTask;
+                });
+
+        DataWorkflow updatedWorkflow = new DataWorkflow();
+        updatedWorkflow.setId(5L);
+        updatedWorkflow.setCurrentVersionId(202L);
+        when(workflowService.updateWorkflow(eq(5L), any())).thenReturn(updatedWorkflow);
+        WorkflowVersion v2 = new WorkflowVersion();
+        v2.setId(202L);
+        v2.setVersionNo(2);
+        when(workflowVersionMapper.selectById(202L)).thenReturn(v2);
+
+        WorkflowVersionRollbackRequest req = new WorkflowVersionRollbackRequest();
+        req.setOperator("tester");
+        service.rollback(5L, 200L, req);
+
+        assertFalse(triggeredTaskSaveVersion.get(), "回滚恢复任务时不得走会生成中间 task_save 版本的默认 update 路径");
+        verify(dataTaskService).update(
+                any(DataTask.class),
+                eq(Collections.singletonList(1L)),
+                eq(Collections.singletonList(2L)),
+                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
+                eq(false));
     }
 }
