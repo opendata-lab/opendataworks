@@ -644,6 +644,167 @@ class BatchSyncConfigServiceTest {
     }
 
     @Test
+    void rejectsDoubleQuoteInDorisSourceWhereWhileAllowingMysqlAndPostgresql() {
+        IllegalArgumentException literalEx = assertThrows(
+                IllegalArgumentException.class,
+                () -> service.validateWhereClause("note = 'say \"hi\"'", "DORIS"));
+        assertTrue(literalEx.getMessage().contains("双引号"), literalEx.getMessage());
+
+        IllegalArgumentException identEx = assertThrows(
+                IllegalArgumentException.class,
+                () -> service.validateWhereClause("\"status\" = 1", "DORIS"));
+        assertTrue(identEx.getMessage().contains("双引号"), identEx.getMessage());
+
+        assertDoesNotThrow(() -> service.validateWhereClause("note = 'say \"hi\"'", "MYSQL"));
+        assertDoesNotThrow(() -> service.validateWhereClause("note = 'say \"hi\"'", "POSTGRESQL"));
+    }
+
+    @Test
+    void validatesOverwritePartitionColumnTypeFamiliesAcrossEngines() {
+        DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
+        DorisCluster mysql = cluster(1L, "mysql_app", "MYSQL", null, "sync_mysql");
+        DorisCluster pg = cluster(3L, "pg_crm", "POSTGRESQL", "crm_db", "sync_pg");
+        DataTable dorisSrc = table(201L, 2L, "ads", "orders", "UNIQUE");
+        DataTable mysqlTgt = table(102L, 1L, "app", "orders", null);
+        DataTable pgTgt = table(302L, 3L, "reporting", "orders", null);
+
+        // Both DATE (Doris DATEV2 -> MySQL date) -> accepted
+        assertOverwritePartitionTypesAccepted(doris, mysql, dorisSrc, mysqlTgt, "DATEV2", "date");
+        // Both STRING (Doris STRING -> PG character varying(10)) -> accepted
+        assertOverwritePartitionTypesAccepted(doris, pg, dorisSrc, pgTgt, "STRING", "character varying(10)");
+        // Both STRING (Doris CHAR(10) -> MySQL text) -> accepted
+        assertOverwritePartitionTypesAccepted(doris, mysql, dorisSrc, mysqlTgt, "CHAR(10)", "text");
+
+        // DATETIME -> DATE rejected with column name and both types
+        IllegalArgumentException dtEx = assertOverwritePartitionTypesRejected(
+                doris, mysql, dorisSrc, mysqlTgt, "DATETIME", "DATE");
+        assertTrue(dtEx.getMessage().contains("biz_date"));
+        assertTrue(dtEx.getMessage().contains("DATETIME"));
+        assertTrue(dtEx.getMessage().contains("DATE"));
+
+        // TIMESTAMP -> TIMESTAMP rejected
+        IllegalArgumentException tsEx = assertOverwritePartitionTypesRejected(
+                doris, pg, dorisSrc, pgTgt, "TIMESTAMP", "timestamp without time zone");
+        assertTrue(tsEx.getMessage().contains("biz_date"));
+        assertTrue(tsEx.getMessage().contains("TIMESTAMP"));
+        assertTrue(tsEx.getMessage().contains("timestamp without time zone"));
+
+        // DATE -> VARCHAR(10) mismatch rejected
+        IllegalArgumentException mismatchEx = assertOverwritePartitionTypesRejected(
+                doris, mysql, dorisSrc, mysqlTgt, "DATE", "VARCHAR(10)");
+        assertTrue(mismatchEx.getMessage().contains("biz_date"));
+        assertTrue(mismatchEx.getMessage().contains("DATE"));
+        assertTrue(mismatchEx.getMessage().contains("VARCHAR(10)"));
+
+        // INT -> INT rejected
+        IllegalArgumentException intEx = assertOverwritePartitionTypesRejected(
+                doris, mysql, dorisSrc, mysqlTgt, "INT", "INT");
+        assertTrue(intEx.getMessage().contains("biz_date"));
+        assertTrue(intEx.getMessage().contains("INT"));
+    }
+
+    @Test
+    void rejectsMappedTargetColumnsContainingTargetDialectIdentifierQuote() {
+        DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
+        DorisCluster pg = cluster(3L, "pg_crm", "POSTGRESQL", "crm_db", "sync_pg");
+        DorisCluster mysql = cluster(1L, "mysql_app", "MYSQL", null, "sync_mysql");
+        DataTable dorisTbl = table(201L, 2L, "ads", "orders", "UNIQUE");
+        DataTable pgTbl = table(302L, 3L, "reporting", "orders", null);
+        DataTable mysqlTbl = table(102L, 1L, "app", "orders", null);
+
+        // Doris -> PG explicit mapping with double quote in PG target column
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris), Collections.singletonList(pg));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisTbl), Collections.singletonList(pgTbl));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(201L, "amount"), fields(302L, "gross\"amount"));
+        BatchSyncConfig pgBadExplicit = new BatchSyncConfig();
+        pgBadExplicit.setSource(source("doris_dw", "ads.orders", null));
+        pgBadExplicit.setTarget(target("pg_crm", "reporting.orders", "append", null, null));
+        pgBadExplicit.setColumns(Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("amount", "gross\"amount")));
+        IllegalArgumentException pgEx = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(pgBadExplicit));
+        assertTrue(pgEx.getMessage().contains("gross\"amount"));
+
+        // Doris -> MySQL implicit same-name intersection with backtick in MySQL target column
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(doris), Collections.singletonList(mysql));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(dorisTbl), Collections.singletonList(mysqlTbl));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(201L, "gross`amount"), fields(102L, "gross`amount"));
+        BatchSyncConfig mysqlBadImplicit = new BatchSyncConfig();
+        mysqlBadImplicit.setSource(source("doris_dw", "ads.orders", null));
+        mysqlBadImplicit.setTarget(target("mysql_app", "app.orders", "append", null, null));
+        IllegalArgumentException mysqlEx = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(mysqlBadImplicit));
+        assertTrue(mysqlEx.getMessage().contains("gross`amount"));
+
+        // MySQL -> Doris explicit mapping with backtick in Doris target column
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(mysql), Collections.singletonList(doris));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(mysqlTbl), Collections.singletonList(dorisTbl));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                fields(102L, "amount"), fields(201L, "col`a"));
+        BatchSyncConfig dorisBad = new BatchSyncConfig();
+        dorisBad.setSource(source("mysql_app", "app.orders", null));
+        dorisBad.setTarget(target("doris_dw", "ads.orders", "append", null, null));
+        dorisBad.setColumns(Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("amount", "col`a")));
+        IllegalArgumentException dorisEx = assertThrows(
+                IllegalArgumentException.class, () -> service.resolveAndValidate(dorisBad));
+        assertTrue(dorisEx.getMessage().contains("col`a"));
+    }
+
+    private void assertOverwritePartitionTypesAccepted(
+            DorisCluster srcCluster, DorisCluster tgtCluster, DataTable srcTbl, DataTable tgtTbl,
+            String srcType, String tgtType) {
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(srcCluster), Collections.singletonList(tgtCluster));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(srcTbl), Collections.singletonList(tgtTbl));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                Collections.singletonList(typedField(srcTbl.getId(), 1L, "biz_date", srcType)),
+                Collections.singletonList(typedField(tgtTbl.getId(), 1L, "biz_date", tgtType)));
+
+        BatchSyncConfig input = new BatchSyncConfig();
+        input.setSource(source(srcCluster.getClusterName(), srcTbl.getDbName() + "." + srcTbl.getTableName(), null));
+        input.setTarget(target(tgtCluster.getClusterName(), tgtTbl.getDbName() + "." + tgtTbl.getTableName(), "overwrite", "biz_date", null));
+        assertDoesNotThrow(() -> service.resolveAndValidate(input));
+    }
+
+    private IllegalArgumentException assertOverwritePartitionTypesRejected(
+            DorisCluster srcCluster, DorisCluster tgtCluster, DataTable srcTbl, DataTable tgtTbl,
+            String srcType, String tgtType) {
+        when(dorisClusterMapper.selectList(any())).thenReturn(
+                Collections.singletonList(srcCluster), Collections.singletonList(tgtCluster));
+        when(dataTableMapper.selectList(any())).thenReturn(
+                Collections.singletonList(srcTbl), Collections.singletonList(tgtTbl));
+        when(dataFieldMapper.selectList(any())).thenReturn(
+                Collections.singletonList(typedField(srcTbl.getId(), 1L, "biz_date", srcType)),
+                Collections.singletonList(typedField(tgtTbl.getId(), 1L, "biz_date", tgtType)));
+
+        BatchSyncConfig input = new BatchSyncConfig();
+        input.setSource(source(srcCluster.getClusterName(), srcTbl.getDbName() + "." + srcTbl.getTableName(), null));
+        input.setTarget(target(tgtCluster.getClusterName(), tgtTbl.getDbName() + "." + tgtTbl.getTableName(), "overwrite", "biz_date", null));
+        return assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(input));
+    }
+
+    private DataField typedField(Long tableId, Long id, String name, String fieldType) {
+        DataField field = new DataField();
+        field.setId(id);
+        field.setTableId(tableId);
+        field.setFieldName(name);
+        field.setFieldType(fieldType);
+        field.setFieldOrder(1);
+        field.setDeleted(0);
+        return field;
+    }
+
+    @Test
     void postgresqlTableResolutionIsCaseSensitiveWhileMysqlRemainsCaseInsensitive() {
         DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
         DorisCluster pg = cluster(3L, "pg_crm", "POSTGRESQL", "crm_prod_db", "sync_pg");

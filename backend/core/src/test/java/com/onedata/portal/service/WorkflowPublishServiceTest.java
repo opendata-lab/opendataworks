@@ -1252,6 +1252,201 @@ class WorkflowPublishServiceTest {
         verify(lineageConsistencyChecker).checkWorkflow(any(), eq(false));
     }
 
+    @Test
+    void previewPublishShouldSetCanPublishFalseWhenBatchSyncPrecheckFails() {
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        mockPreviewInputs(workflow);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
+
+        com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue batchSyncIssue =
+                com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue.error(
+                        WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED,
+                        "批同步任务[sync_orders] 的目标表[ods.ods_orders] 在数据源[doris_dw]中物理不存在");
+        when(workflowDeployService.precheckBatchSync(eq(workflow), any()))
+                .thenReturn(Collections.singletonList(batchSyncIssue));
+
+        WorkflowPublishPreviewResponse preview = service.previewPublish(1L);
+
+        assertFalse(Boolean.TRUE.equals(preview.getCanPublish()));
+        assertTrue(preview.getErrors().stream()
+                .anyMatch(e -> WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED.equals(e.getCode())
+                        && e.getMessage().contains("ods.ods_orders")));
+    }
+
+    @Test
+    void publishDeployShouldBlockBeforeDeployWhenBatchSyncPrecheckFailsEvenIfPreviewBypassed() {
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        mockPreviewInputs(workflow);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
+
+        com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue batchSyncIssue =
+                com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue.error(
+                        WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED,
+                        "批同步任务[sync_export] 使用 overwrite 覆盖写模式，但工作流全局参数(globalParams)缺少 biz_date 参数");
+        when(workflowDeployService.precheckBatchSync(eq(workflow), any()))
+                .thenReturn(Collections.singletonList(batchSyncIssue));
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(true);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.publish(1L, request));
+        assertTrue(ex.getMessage().contains("biz_date"));
+        verify(publishRecordMapper, never()).insert(any());
+        verify(workflowDeployService, never()).deploy(any());
+    }
+
+    @Test
+    void publishDeployShouldProbeEachPhysicalTableAtMostOnceAcrossPrecheckAndDeploy() {
+        BatchSyncConfigService batchSyncConfigService = org.mockito.Mockito.mock(BatchSyncConfigService.class);
+        DorisConnectionService dorisConnectionService = org.mockito.Mockito.mock(DorisConnectionService.class);
+        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        WorkflowDeployService realDeployService = new WorkflowDeployService(
+                workflowTaskRelationMapper,
+                dataTaskMapper,
+                tableTaskRelationMapper,
+                dolphinSchedulerService,
+                dataWorkflowMapper,
+                realMapper,
+                batchSyncConfigService,
+                new SeaTunnelConfigRenderer(),
+                dorisConnectionService);
+
+        WorkflowPublishService publishWithRealDeploy = new WorkflowPublishService(
+                publishRecordMapper,
+                workflowVersionMapper,
+                dataWorkflowMapper,
+                dataTaskMapper,
+                workflowTaskRelationMapper,
+                tableTaskRelationMapper,
+                runtimeDefinitionService,
+                runtimeDiffService,
+                realDeployService,
+                dolphinSchedulerService,
+                workflowService,
+                lineageConsistencyChecker,
+                runtimeBindingLock,
+                realMapper);
+
+        com.onedata.portal.entity.DolphinConfig targetConfig = new com.onedata.portal.entity.DolphinConfig();
+        targetConfig.setId(2L);
+        targetConfig.setConfigName("prod-dolphin");
+        targetConfig.setWorkerGroup("wg-prod");
+        targetConfig.setSeatunnelEnvironmentCode(888001L);
+        when(dolphinSchedulerService.getConfig(2L)).thenReturn(targetConfig);
+        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(11L);
+
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        workflow.setDolphinConfigId(2L);
+        workflow.setGlobalParams("[{\"prop\":\"biz_date\",\"direct\":\"IN\",\"type\":\"VARCHAR\",\"value\":\"$[yyyy-MM-dd-1]\"}]");
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(version(101L, 1));
+        when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
+
+        WorkflowTaskRelation rel = new WorkflowTaskRelation();
+        rel.setWorkflowId(1L);
+        rel.setTaskId(10L);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel));
+
+        DataTask syncTask = new DataTask();
+        syncTask.setId(10L);
+        syncTask.setTaskName("sync_once");
+        syncTask.setTaskDesc("desc");
+        syncTask.setEngine("dolphin");
+        syncTask.setDolphinNodeType("SEATUNNEL");
+        syncTask.setSyncConfigJson("{\"canonical\":true}");
+        syncTask.setDolphinTaskCode(10001L);
+        syncTask.setDolphinTaskVersion(1);
+        syncTask.setDolphinFlag("YES");
+        syncTask.setPriority(5);
+        syncTask.setRetryTimes(1);
+        syncTask.setRetryInterval(1);
+        syncTask.setTimeoutSeconds(120);
+        when(dataTaskMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(syncTask));
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        com.onedata.portal.entity.DorisCluster mysql = new com.onedata.portal.entity.DorisCluster();
+        mysql.setId(10L);
+        mysql.setClusterName("mysql_order");
+        mysql.setSourceType("MYSQL");
+        mysql.setFeHost("10.0.1.10");
+        mysql.setFePort(3306);
+        mysql.setUsername("meta_u");
+        mysql.setConnectionOptions(Collections.singletonMap("syncUsername", "mysql_sync"));
+
+        com.onedata.portal.entity.DorisCluster doris = new com.onedata.portal.entity.DorisCluster();
+        doris.setId(20L);
+        doris.setClusterName("doris_dw");
+        doris.setSourceType("DORIS");
+        doris.setFeHost("10.0.2.20");
+        doris.setFePort(9030);
+        doris.setUsername("meta_d");
+        doris.setConnectionOptions(Collections.singletonMap("syncUsername", "doris_sync"));
+
+        com.onedata.portal.entity.DataTable src = new com.onedata.portal.entity.DataTable();
+        src.setId(101L);
+        src.setClusterId(10L);
+        src.setDbName("shop");
+        src.setTableName("orders");
+
+        com.onedata.portal.entity.DataTable tgt = new com.onedata.portal.entity.DataTable();
+        tgt.setId(202L);
+        tgt.setClusterId(20L);
+        tgt.setDbName("ods");
+        tgt.setTableName("ods_orders");
+        tgt.setTableModel("UNIQUE");
+
+        List<com.onedata.portal.dto.task.BatchSyncConfig.ColumnMapping> cols = Collections.singletonList(
+                new com.onedata.portal.dto.task.BatchSyncConfig.ColumnMapping("id", "id"));
+        BatchSyncConfigService.CanonicalConfig canonical = new BatchSyncConfigService.CanonicalConfig();
+        BatchSyncConfigService.CanonicalSource cs = new BatchSyncConfigService.CanonicalSource();
+        cs.setTableId(101L);
+        canonical.setSource(cs);
+        BatchSyncConfigService.CanonicalTarget ct = new BatchSyncConfigService.CanonicalTarget();
+        ct.setTableId(202L);
+        ct.setWriteMode("append");
+        canonical.setTarget(ct);
+        canonical.setColumns(cols);
+
+        when(batchSyncConfigService.resolveAndValidateStored(syncTask.getSyncConfigJson())).thenReturn(
+                new BatchSyncConfigService.ResolvedBatchSyncConfig(
+                        canonical, "{}", new com.onedata.portal.dto.task.BatchSyncConfig(),
+                        mysql, doris, src, tgt, cols));
+        when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
+        when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+
+        when(dolphinSchedulerService.buildTaskDefinitionAtTarget(
+                any(), any(Long.class), any(Integer.class), any(), any(), any(),
+                any(), any(Integer.class), any(Integer.class), any(Integer.class),
+                any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Collections.singletonMap("ok", true));
+        when(dolphinSchedulerService.buildRelation(any(Long.class), any(Integer.class), any(Long.class), any(Integer.class)))
+                .thenReturn(new DolphinSchedulerService.TaskRelationPayload());
+        when(dolphinSchedulerService.buildLocation(any(Long.class), any(Integer.class), any(Integer.class)))
+                .thenReturn(new DolphinSchedulerService.TaskLocationPayload());
+        when(dolphinSchedulerService.syncWorkflow(
+                eq(2L), any(Long.class), any(), any(), any(), any(), any(), any()))
+                .thenReturn(90123L);
+
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("deploy");
+        request.setRequireApproval(false);
+        request.setOperator("tester");
+        request.setConfirmDiff(true);
+
+        WorkflowPublishRecord record = publishWithRealDeploy.publish(1L, request);
+
+        assertEquals("success", record.getStatus());
+        verify(dorisConnectionService, times(1)).tableExistsAsSystem(10L, "shop", "orders");
+        verify(dorisConnectionService, times(1)).tableExistsAsSystem(20L, "ods", "ods_orders");
+    }
+
     private WorkflowPublishService buildPreviewServiceWithRealDiff() {
         return new WorkflowPublishService(
                 publishRecordMapper,

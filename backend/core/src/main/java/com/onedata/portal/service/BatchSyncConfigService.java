@@ -120,6 +120,15 @@ public class BatchSyncConfigService {
     private static final Set<String> ALLOWED_TIME_KEYS = Collections.unmodifiableSet(
             new LinkedHashSet<>(Arrays.asList("CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP")));
 
+    private static final Set<String> PARTITION_DATE_TYPES = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList("DATE", "DATEV1", "DATEV2")));
+
+    private static final Set<String> PARTITION_STRING_TYPES = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList(
+                    "CHAR", "VARCHAR", "STRING", "TEXT",
+                    "TINYTEXT", "MEDIUMTEXT", "LONGTEXT",
+                    "CHARACTER", "CHARACTER VARYING", "BPCHAR")));
+
     private final DorisClusterService dorisClusterService;
     private final DataTableMapper dataTableMapper;
     private final DataFieldMapper dataFieldMapper;
@@ -307,6 +316,10 @@ public class BatchSyncConfigService {
             return;
         }
         String trimmed = where.trim();
+        if ("DORIS".equalsIgnoreCase(sourceEngineType) && trimmed.indexOf('"') >= 0) {
+            throw new IllegalArgumentException(
+                    "Doris 源的 source.where 不允许包含双引号(\")，否则 SeaTunnel 向 Doris FE 发送过滤条件时会生成无效 JSON；字符串字面量请使用单引号(')");
+        }
         boolean mysqlBackslashStrings =
                 "MYSQL".equalsIgnoreCase(sourceEngineType)
                         || "DORIS".equalsIgnoreCase(sourceEngineType);
@@ -403,9 +416,11 @@ public class BatchSyncConfigService {
 
         ColumnResolution columnResolution =
                 resolveColumns(rawColumns, sourceFields, targetFields, sourceTable, targetTable);
+        validateMappedTargetColumnQuotes(columnResolution.effectiveColumns, targetType);
 
         if (WRITE_MODE_OVERWRITE.equals(writeMode)) {
-            validatePartitionColumnInMappings(partitionColumn, columnResolution.effectiveColumns);
+            validatePartitionColumnInMappings(
+                    partitionColumn, columnResolution.effectiveColumns, sourceFields, targetFields);
         }
         if (WRITE_MODE_UPSERT.equals(writeMode)) {
             validatePrimaryKeysInMappings(primaryKeys, columnResolution.effectiveColumns);
@@ -761,8 +776,25 @@ public class BatchSyncConfigService {
         return new ColumnResolution(normalized, normalized);
     }
 
+    private void validateMappedTargetColumnQuotes(
+            List<BatchSyncConfig.ColumnMapping> effectiveColumns, String targetType) {
+        char forbiddenQuote = "POSTGRESQL".equals(targetType) ? '"' : '`';
+        String quoteLabel = "POSTGRESQL".equals(targetType) ? "双引号(\")" : "反引号(`)";
+        for (BatchSyncConfig.ColumnMapping mapping : effectiveColumns) {
+            String tgtCol = mapping.getTarget();
+            if (tgtCol != null && tgtCol.indexOf(forbiddenQuote) >= 0) {
+                throw new IllegalArgumentException(
+                        "目标表映射列 " + tgtCol + " 包含 " + targetType + " 标识符引号" + quoteLabel
+                                + "，SeaTunnel 自动生成的写入 SQL 不支持转义该字符");
+            }
+        }
+    }
+
     private void validatePartitionColumnInMappings(
-            String partitionColumn, List<BatchSyncConfig.ColumnMapping> effectiveColumns) {
+            String partitionColumn,
+            List<BatchSyncConfig.ColumnMapping> effectiveColumns,
+            List<DataField> sourceFields,
+            List<DataField> targetFields) {
         boolean matchedSameName = false;
         for (BatchSyncConfig.ColumnMapping mapping : effectiveColumns) {
             if (partitionColumn.equals(mapping.getSource())
@@ -775,6 +807,79 @@ public class BatchSyncConfigService {
             throw new IllegalArgumentException(
                     "overwrite 模式的切片列 " + partitionColumn + " 必须在源表和目标表的同名列映射中");
         }
+        DataField sourceField = findFieldByName(sourceFields, partitionColumn);
+        DataField targetField = findFieldByName(targetFields, partitionColumn);
+        String sourceRawType = sourceField != null ? normalizeBlankToNull(sourceField.getFieldType()) : null;
+        String targetRawType = targetField != null ? normalizeBlankToNull(targetField.getFieldType()) : null;
+        PartitionColumnTypeFamily sourceFamily = classifyPartitionColumnType(sourceRawType);
+        PartitionColumnTypeFamily targetFamily = classifyPartitionColumnType(targetRawType);
+        String sourceDisplay = sourceRawType == null ? "未知" : sourceRawType;
+        String targetDisplay = targetRawType == null ? "未知" : targetRawType;
+        if (sourceFamily == null || targetFamily == null) {
+            throw new IllegalArgumentException(
+                    "overwrite 模式的切片列 " + partitionColumn
+                            + " 仅支持 DATE 或字符类型(CHAR/VARCHAR/STRING/TEXT)，不支持 DATETIME/TIMESTAMP 或其他类型"
+                            + "（源列类型: " + sourceDisplay + "，目标列类型: " + targetDisplay + "）");
+        }
+        if (sourceFamily != targetFamily) {
+            throw new IllegalArgumentException(
+                    "overwrite 模式的切片列 " + partitionColumn
+                            + " 在源表和目标表的类型族不一致，必须同为 DATE 或同为字符类型"
+                            + "（源列类型: " + sourceDisplay + "，目标列类型: " + targetDisplay + "）");
+        }
+    }
+
+    private static DataField findFieldByName(List<DataField> fields, String name) {
+        if (fields == null || name == null) {
+            return null;
+        }
+        for (DataField field : fields) {
+            if (field != null && field.getFieldName() != null && name.equals(field.getFieldName().trim())) {
+                return field;
+            }
+        }
+        return null;
+    }
+
+    static PartitionColumnTypeFamily classifyPartitionColumnType(String rawFieldType) {
+        String normalized = normalizeFieldBaseType(rawFieldType);
+        if (normalized == null) {
+            return null;
+        }
+        if (PARTITION_DATE_TYPES.contains(normalized)) {
+            return PartitionColumnTypeFamily.DATE;
+        }
+        if (PARTITION_STRING_TYPES.contains(normalized)) {
+            return PartitionColumnTypeFamily.STRING;
+        }
+        return null;
+    }
+
+    private static String normalizeFieldBaseType(String rawFieldType) {
+        if (!StringUtils.hasText(rawFieldType)) {
+            return null;
+        }
+        String text = rawFieldType.trim().toUpperCase(Locale.ROOT);
+        int parenIdx = text.indexOf('(');
+        if (parenIdx >= 0) {
+            text = text.substring(0, parenIdx).trim();
+        }
+        // 去掉 MySQL / PG 可能附带的 CHARACTER SET / COLLATE 修饰
+        int charsetIdx = text.indexOf(" CHARACTER SET ");
+        if (charsetIdx >= 0) {
+            text = text.substring(0, charsetIdx).trim();
+        }
+        int collateIdx = text.indexOf(" COLLATE ");
+        if (collateIdx >= 0) {
+            text = text.substring(0, collateIdx).trim();
+        }
+        text = text.replaceAll("\\s+", " ");
+        return text.isEmpty() ? null : text;
+    }
+
+    enum PartitionColumnTypeFamily {
+        DATE,
+        STRING
     }
 
     private void validatePrimaryKeysInMappings(

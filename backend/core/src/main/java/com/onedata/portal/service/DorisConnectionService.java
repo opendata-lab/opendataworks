@@ -1134,4 +1134,49 @@ public class DorisConnectionService {
             throw new RuntimeException("获取建表信息失败: " + e.getMessage(), e);
         }
     }
+
+    /**
+     * 使用系统元数据库连接校验物理表在对应数据源中是否仍然存在（用于批同步发布预检，
+     * 防止外部删表/改名导致门户 data_table 元数据失效）。
+     */
+    public boolean tableExistsAsSystem(Long clusterId, String database, String tableName) {
+        if (clusterId == null || !StringUtils.hasText(database) || !StringUtils.hasText(tableName)) {
+            return false;
+        }
+        DorisCluster cluster = resolveCluster(clusterId);
+        String normalizedType = DatasourceAdapterRegistry.normalize(cluster.getSourceType());
+        String sql;
+        if ("POSTGRESQL".equals(normalizedType)) {
+            sql =
+                    "SELECT 1 FROM pg_catalog.pg_class c "
+                            + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                            + "WHERE n.nspname = ? AND c.relname = ? "
+                            + "AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+                            + "AND NOT c.relispartition "
+                            + "LIMIT 1";
+        } else {
+            sql =
+                    "SELECT 1 FROM information_schema.tables "
+                            + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? "
+                            + "LIMIT 1";
+        }
+        try (Connection connection = getSystemConnection(cluster, null);
+                PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setQueryTimeout(10);
+            stmt.setString(1, database.trim());
+            stmt.setString(2, tableName.trim());
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException(
+                    String.format(
+                            "检查数据源[%s]物理表[%s.%s]存在性失败: %s",
+                            cluster.getClusterName(),
+                            database.trim(),
+                            tableName.trim(),
+                            e.getMessage()),
+                    e);
+        }
+    }
 }

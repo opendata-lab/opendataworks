@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
@@ -115,6 +116,124 @@ class DolphinSchedulerServiceTest {
                         null);
 
         assertEquals("NO", payload.get("flag"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void buildTaskDefinitionAtTargetShouldBuildNativeSeatunnelParamsAndEnvironmentCode() {
+        DolphinConfig targetConfig = new DolphinConfig();
+        targetConfig.setId(2L);
+        targetConfig.setWorkerGroup("wg-seatunnel");
+        targetConfig.setSeatunnelEnvironmentCode(9988776655443322L);
+
+        String hocon = "env { job.mode = \"BATCH\" }";
+        Map<String, Object> payload =
+                service.buildTaskDefinitionAtTarget(
+                        targetConfig,
+                        3001L,
+                        2,
+                        "sync_orders",
+                        "batch sync",
+                        hocon,
+                        "HIGH",
+                        2,
+                        3,
+                        300,
+                        "SEATUNNEL",
+                        null,
+                        null,
+                        "YES",
+                        12,
+                        null,
+                        9988776655443322L);
+
+        assertEquals("SEATUNNEL", payload.get("taskType"));
+        assertEquals("wg-seatunnel", payload.get("workerGroup"));
+        assertEquals(9988776655443322L, payload.get("environmentCode"));
+        Map<String, Object> taskParams = (Map<String, Object>) payload.get("taskParams");
+        assertEquals(List.of(), taskParams.get("localParams"));
+        assertEquals(List.of(), taskParams.get("resourceList"));
+        assertEquals("seatunnel.sh", taskParams.get("startupScript"));
+        assertEquals(Boolean.TRUE, taskParams.get("useCustom"));
+        assertEquals(hocon, taskParams.get("rawScript"));
+        assertEquals("local", taskParams.get("deployMode"));
+        assertEquals("", taskParams.get("others"));
+    }
+
+    @Test
+    void buildTaskDefinitionAtTargetShouldKeepMinusOneEnvForNonSeatunnelAndRejectDatax() {
+        DolphinConfig targetConfig = new DolphinConfig();
+        targetConfig.setId(2L);
+        targetConfig.setWorkerGroup("wg-prod");
+        targetConfig.setSeatunnelEnvironmentCode(9988776655443322L);
+
+        Map<String, Object> sqlPayload =
+                service.buildTaskDefinitionAtTarget(
+                        targetConfig,
+                        3002L,
+                        1,
+                        "sql_agg",
+                        "desc",
+                        "SELECT 1",
+                        "MEDIUM",
+                        1,
+                        1,
+                        60,
+                        "SQL",
+                        10L,
+                        "MYSQL",
+                        "YES",
+                        null,
+                        null,
+                        9988776655443322L);
+        assertEquals(-1, sqlPayload.get("environmentCode"));
+
+        // SEATUNNEL without environmentCode should be rejected
+        DolphinConfig configWithoutEnv = new DolphinConfig();
+        configWithoutEnv.setId(3L);
+        configWithoutEnv.setWorkerGroup("wg-prod");
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.buildTaskDefinitionAtTarget(
+                        configWithoutEnv,
+                        3003L,
+                        1,
+                        "sync_no_env",
+                        "desc",
+                        "env {}",
+                        "MEDIUM",
+                        1,
+                        1,
+                        60,
+                        "SEATUNNEL",
+                        null,
+                        null,
+                        "YES",
+                        null,
+                        null,
+                        null));
+
+        // Legacy DATAX nodeType should be rejected
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.buildTaskDefinitionAtTarget(
+                        targetConfig,
+                        3004L,
+                        1,
+                        "legacy_datax",
+                        "desc",
+                        "{}",
+                        "MEDIUM",
+                        1,
+                        1,
+                        60,
+                        "DATAX",
+                        10L,
+                        "MYSQL",
+                        "YES",
+                        null,
+                        null,
+                        null));
     }
 
     @Test

@@ -156,6 +156,14 @@ public class WorkflowPublishService {
             // 在这一层统一串行，保证与 Dolphin 配置写入路径遵守同一锁顺序。
             runtimeBindingLock.acquire();
         }
+        try (WorkflowDeployService.PrecheckCacheScope ignored =
+                "deploy".equals(operation) ? workflowDeployService.openPrecheckCacheScope() : null) {
+            return executePublish(workflowId, request, operation);
+        }
+    }
+
+    private WorkflowPublishRecord executePublish(
+            Long workflowId, WorkflowPublishRequest request, String operation) {
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
@@ -220,13 +228,19 @@ public class WorkflowPublishService {
     }
 
     private WorkflowPublishPreviewResponse buildPublishPreview(DataWorkflow workflow) {
+        return buildPublishPreview(workflow, true);
+    }
+
+    private WorkflowPublishPreviewResponse buildPublishPreview(
+            DataWorkflow workflow, boolean includeBatchSyncPrecheck) {
         WorkflowPublishPreviewResponse response = new WorkflowPublishPreviewResponse();
         response.setWorkflowId(workflow.getId());
         response.setProjectCode(workflow.getProjectCode());
         boolean firstDeploy = isFirstDeploy(workflow);
         response.setWorkflowCode(firstDeploy ? null : workflow.getWorkflowCode());
 
-        RuntimeWorkflowDefinition platformDefinition = buildPlatformDefinition(workflow);
+        List<DataTask> boundTasks = new ArrayList<>();
+        RuntimeWorkflowDefinition platformDefinition = buildPlatformDefinition(workflow, boundTasks);
         if (CollectionUtils.isEmpty(platformDefinition.getTasks())) {
             RuntimeSyncIssue issue = RuntimeSyncIssue.error(PUBLISH_PREVIEW_FAILED, "工作流未绑定任何任务，无法发布");
             issue.setWorkflowCode(workflow.getWorkflowCode());
@@ -311,6 +325,13 @@ public class WorkflowPublishService {
             }
         }
 
+        if (includeBatchSyncPrecheck) {
+            List<RuntimeSyncIssue> batchSyncErrors = workflowDeployService.precheckBatchSync(workflow, boundTasks);
+            if (!CollectionUtils.isEmpty(batchSyncErrors)) {
+                response.getErrors().addAll(batchSyncErrors);
+            }
+        }
+
         RuntimeDiffSummary diffSummary = normalizePublishDiffSummary(rawDiffSummary);
         response.setDiffSummary(diffSummary);
         response.setRequireConfirm(diffSummary != null && Boolean.TRUE.equals(diffSummary.getChanged()));
@@ -319,6 +340,10 @@ public class WorkflowPublishService {
     }
 
     private RuntimeWorkflowDefinition buildPlatformDefinition(DataWorkflow workflow) {
+        return buildPlatformDefinition(workflow, null);
+    }
+
+    private RuntimeWorkflowDefinition buildPlatformDefinition(DataWorkflow workflow, List<DataTask> boundTaskCollector) {
         RuntimeWorkflowDefinition definition = new RuntimeWorkflowDefinition();
         definition.setProjectCode(workflow.getProjectCode());
         definition.setWorkflowCode(isFirstDeploy(workflow) ? null : workflow.getWorkflowCode());
@@ -365,6 +390,9 @@ public class WorkflowPublishService {
             DataTask task = taskById.get(relation.getTaskId());
             if (task == null) {
                 continue;
+            }
+            if (boundTaskCollector != null) {
+                boundTaskCollector.add(task);
             }
             RuntimeTaskDefinition runtimeTask = new RuntimeTaskDefinition();
             Long runtimeTaskCode = resolveTaskCodeForDiff(task);
@@ -1217,9 +1245,10 @@ public class WorkflowPublishService {
         if (workflow == null) {
             return;
         }
+        List<DataTask> boundTasks = new ArrayList<>();
         List<WorkflowPublishRepairIssue> unresolvedIssues = buildPublishMetadataRepairIssues(
                 workflow,
-                buildPlatformDefinition(workflow)).stream()
+                buildPlatformDefinition(workflow, boundTasks)).stream()
                 .filter(this::isBlockingRepairIssue)
                 .collect(Collectors.toList());
         if (scenario == BlockingCheckScenario.PUBLISH_DEPLOY) {
@@ -1231,6 +1260,23 @@ public class WorkflowPublishService {
                 consistencyIssues.stream()
                         .filter(issue -> TaskLineageConsistencyChecker.CODE_SQL_RELATION_MISSING.equals(issue.getCode()))
                         .forEach(unresolvedIssues::add);
+            }
+            List<RuntimeSyncIssue> batchSyncErrors = workflowDeployService.precheckBatchSync(workflow, boundTasks);
+            if (!CollectionUtils.isEmpty(batchSyncErrors)) {
+                for (RuntimeSyncIssue error : batchSyncErrors) {
+                    if (error == null) {
+                        continue;
+                    }
+                    WorkflowPublishRepairIssue blocking = new WorkflowPublishRepairIssue();
+                    blocking.setCode(error.getCode());
+                    blocking.setSeverity("ERROR");
+                    blocking.setRepairable(false);
+                    blocking.setField("task.syncConfig");
+                    blocking.setTaskCode(error.getTaskCode());
+                    blocking.setTaskName(error.getTaskName());
+                    blocking.setMessage(error.getMessage());
+                    unresolvedIssues.add(blocking);
+                }
             }
         }
         if (unresolvedIssues.isEmpty()) {
@@ -1655,7 +1701,8 @@ public class WorkflowPublishService {
             return;
         }
 
-        WorkflowPublishPreviewResponse preview = buildPublishPreview(workflow);
+        // ensureBlockingRepairIssuesResolved 已在同一事务内完成批同步预检，此处避免重复探测远端数据源。
+        WorkflowPublishPreviewResponse preview = buildPublishPreview(workflow, false);
         if (!Boolean.TRUE.equals(preview.getCanPublish())) {
             RuntimeSyncIssue issue = CollectionUtils.isEmpty(preview.getErrors()) ? null : preview.getErrors().get(0);
             String detail = issue != null && StringUtils.hasText(issue.getMessage())
