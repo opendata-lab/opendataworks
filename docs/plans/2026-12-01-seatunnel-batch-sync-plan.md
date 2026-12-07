@@ -1,6 +1,6 @@
 # SeaTunnel 批同步实施计划
 
-日期：2026-12-01。对应[批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)，编码前实测见[报告](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。草稿由 Codex 起草（代码行号按合并 PR #527 后的 `main` 核对），Claude 抽查后定稿。当前基线 Flyway 版本为 **V61**，任务 2 携带增量迁移 **V62**（`dolphin_config`），任务 3 携带增量迁移 **V63**（`data_task.sync_config_json`），任务 9 携带 **V64**（删除四个旧 DataX 列）。涉及门户后端、Vue 前端、Java MCP 与 `odw-skills`，以及 Dolphin Worker。DataAgent 独立仓库无需修改。
+日期：2026-12-01。对应[批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)，编码前实测见[报告](../reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。草稿由 Codex 起草（代码行号按合并 PR #527 后的 `main` 核对），Claude 抽查后定稿。当前基线 Flyway 版本为 **V61**，任务 2 携带增量迁移 **V62**（`dolphin_config`），任务 3 携带增量迁移 **V63**（`data_task.sync_config_json`），任务 9a 已落地 **V64**（删除四个旧 DataX 列并将 `data_task.task_sql` 放宽为可空）及隔离 MySQL 8 迁移验证。涉及门户后端、Vue 前端、Java MCP 与 `odw-skills`，以及 Dolphin Worker。DataAgent 独立仓库无需修改。
 
 ## 设计与现有代码的差异
 
@@ -18,7 +18,7 @@
 
 每项由 Neon 在独立分支或依赖分支上实现，Codex 评审，Claude 核对并合并。任务 0 先行。任务 1、2 可并行。任务 3 依赖任务 1。任务 4、5、6、7 可在任务 3 的模型和请求契约确定后并行开发，其中任务 4 的部署部分依赖任务 2，任务 5 的发布快照部分依赖任务 4 的实际下发载荷，任务 7 的 MCP 回归依赖任务 3 的保存入口。任务 8 开放 Doris 覆盖写（实测已通过）。任务 9 收口迁移并完成全链路验证。
 
-这些是同一发行版本内的审阅单元。各任务按依赖顺序逐个通过 PR 合并到 `main`（不设集成分支），每次合并保持 `main` 可启动且 CI 对应当前 PR head；待 V62–V64 和 DataX 移除全部就位后在任务 9 统一做部署验收。下文新文件均标为「新增」，命令从仓库根目录执行。每个前端验证 shell 先执行：
+这些是同一发行版本内的审阅单元。各任务按依赖顺序逐个通过 PR 合并到 `main`（不设集成分支），每次合并保持 `main` 可启动且 CI 对应当前 PR head；V62–V64 与 DataX 移除均已就位，待任务 9b 统一做真实环境部署验收。下文新文件均标为「新增」，命令从仓库根目录执行。每个前端验证 shell 先执行：
 
 ```sh
 export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use
@@ -79,7 +79,7 @@ backend/mvnw -f backend/pom.xml -o -pl api -am test -Dtest=DolphinConfigServiceT
 
 **改动**
 
-- 新增 `backend/app/src/main/resources/db/migration/V63__data_task_sync_config.sql`，在 `data_task` 增加可空列 `sync_config_json TEXT NULL`（仅增量加列，四个旧 DataX 列留待任务 9 的 V64 删除）。
+- 新增 `backend/app/src/main/resources/db/migration/V63__data_task_sync_config.sql`，在 `data_task` 增加可空列 `sync_config_json TEXT NULL`（仅增量加列，四个旧 DataX 列已由任务 9a 的 V64 删除）。
 - 新增 `backend/core/src/main/java/com/onedata/portal/dto/task/BatchSyncConfig.java` 和 `backend/core/src/main/java/com/onedata/portal/service/BatchSyncConfigService.java`。对外模型为 `source`、`target`、`columns`、`settings`，使用数据源名称和两段表名。对内规范 JSON 使用源、目标的 `data_table.id`，并保存过滤、模式、映射与设置。接在 `backend/core/src/main/java/com/onedata/portal/entity/DataTask.java:26`、`:34`，将 `sync_config_json` 设为内部存储字段，对外提供 `task.syncConfig` 对象。REST 和 MCP 以 JSON 对象接收。YAML 解析在任务 6 完成。
 - 在 `backend/core/src/main/java/com/onedata/portal/service/DorisClusterService.java:57` 所在的名称查找路径增加能检测歧义的解析，现有 `LIMIT 1` 方法不能用于同步定义。使用 `backend/core/src/main/java/com/onedata/portal/entity/DataTable.java:18`、`:41`、`:47` 和 `backend/core/src/main/java/com/onedata/portal/service/DataTableService.java:231`、`:461` 的数据源归属、表模型和物理位置。按 `clusterId` 匹配物理表，排除未采集、已废弃或删除的记录。PostgreSQL 的数据源连接数据库与表的 schema 分开处理。详情按存储 ID 反查当前名称，验证改名后仍指向同一张表。
 - 保存时校验四个允许的引擎方向、同步账号、表和列归属、显式映射或同名列交集，及并行度和批大小为正整数。覆盖写要求切片列在源和目标同名映射中。Upsert 要求非空且无重复的目标主键列表，键必须在映射中。Doris `append` 只接受采集模型为 `UNIQUE` 的表，Doris `overwrite` 接受 `UNIQUE` 与 `DUPLICATE` 模型表（`DUPLICATE` 表仅允许 `overwrite`，`AGGREGATE` 及未知模型拒绝），Doris `upsert` 拒绝（Doris 覆盖写已在任务 8 开放）。按 2026-12-07 的用户决定，`source.where` 去除首尾空白后透传，由同步账号在源端执行。后端拒绝 Doris 源过滤条件中的双引号及 `${ODW_...}` 保留参数引用。
@@ -206,8 +206,8 @@ npm --prefix frontend run test -- src/components/__tests__/taskEditDrawerBatchSy
 
 **迁移与验证**
 
-- `dolphin_config.seatunnel_environment_code` 已由任务 2 的 `V62__dolphin_config_seatunnel_environment.sql` 增量落地，`data_task.sync_config_json` 已由任务 3 的 `V63__data_task_sync_config.sql` 增量落地。本任务新增 `backend/app/src/main/resources/db/migration/V64__drop_data_task_datax_columns.sql`，在 `data_task` 删除 `target_datasource_name`、`source_table`、`target_table`、`column_mapping` 四个旧列。基线见 `backend/app/src/main/resources/db/migration/V61__sys_user_identity.sql:1`、`V5__create_dolphin_config.sql:1`、`V7__add_datax_fields_to_data_task.sql:6` 和 `V1__init.sql:105`。Flyway 由应用启动配置加载。`backend/app/src/main/resources/application.yml:20`。
-- 新增 `backend/app/src/test/java/com/onedata/portal/service/SeaTunnelBatchSyncMigrationTest.java`，在隔离 MySQL 8 分别执行空库全量迁移及 V61 → V62 → V63 → V64 升级。V61 测试库预置带旧列数据的 SQL 任务并验证任务、血缘和 Dolphin 配置保留，新列为 `NULL`，四个旧列消失。执行更新后的 `scripts/setup-readme-demo.sql`，再用 ORM 读写 SQL 和批同步任务。记录 `flyway_schema_history` 的 V62–V64 成功状态。测试使用隔离的 `SPRING_DATASOURCE_*`，为两个迁移场景准备独立 schema。
+- `dolphin_config.seatunnel_environment_code` 已由任务 2 的 `V62__dolphin_config_seatunnel_environment.sql` 增量落地，`data_task.sync_config_json` 已由任务 3 的 `V63__data_task_sync_config.sql` 增量落地。任务 9a 已落地 `backend/app/src/main/resources/db/migration/V64__drop_data_task_datax_columns.sql`，在 `data_task` 删除 `target_datasource_name`、`source_table`、`target_table`、`column_mapping` 四个旧列，同时将 `task_sql` 放宽为 `TEXT NULL`（兼容无 SQL 的 `SEATUNNEL` 任务在 MySQL 8 严格模式下持久化）。基线见 `backend/app/src/main/resources/db/migration/V61__sys_user_identity.sql:1`、`V5__create_dolphin_config.sql:1`、`V7__add_datax_fields_to_data_task.sql:6` 和 `V1__init.sql:105`。Flyway 由应用启动配置加载。`backend/app/src/main/resources/application.yml:20`。
+- 任务 9a 已落地 `backend/app/src/test/java/com/onedata/portal/service/SeaTunnelBatchSyncMigrationTest.java`，在隔离 MySQL 8 分别执行空库全量迁移及 V61 → V62 → V63 → V64 升级（未设置 `SPRING_DATASOURCE_*` 时通过 `Assumptions` 干净跳过，不影响 CI）。V61 测试库预置带旧列数据的 SQL 任务并验证任务、血缘和 Dolphin 配置保留，新列为 `NULL`，四个旧列消失。执行更新后的 `scripts/setup-readme-demo.sql`，再用 ORM 读写 SQL 和批同步任务。记录 `flyway_schema_history` 的 V62–V64 成功状态。测试使用隔离的 `SPRING_DATASOURCE_*`，为两个迁移场景准备独立 schema。
 
 ```sh
 backend/mvnw -f backend/pom.xml -o -pl app -am test -Dtest=SeaTunnelBatchSyncMigrationTest,DatasourceConnectionOptionsIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
