@@ -930,7 +930,7 @@
   {
     "name": "odw_update_task",
     "title": "更新任务",
-    "description": "Update a draft task definition. Lineage lists are full replacements: omit a side to keep its existing lineage, pass a full array to replace it. Never pass a partial list — omitted table ids are deleted.",
+    "description": "Update a draft task definition. For non-SEATUNNEL tasks, lineage lists are full replacements: omit a side to keep its existing lineage, pass a full array to replace it, and never pass a partial list. For SEATUNNEL tasks, lineage is derived from task.syncConfig: updating syncConfig refreshes lineage even when lineage arrays are omitted, and explicit lineage ids conflicting with syncConfig are rejected.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {

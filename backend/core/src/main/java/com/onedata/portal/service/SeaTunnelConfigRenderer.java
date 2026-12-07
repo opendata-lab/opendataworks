@@ -265,8 +265,8 @@ public class SeaTunnelConfigRenderer {
     }
 
     /**
-     * 校验 {@code source.where} 中的调度参数引用：仅允许 {@code ${biz_date}}，
-     * 拒绝其他 {@code ${...}} 参数引用与 {@code $[...]} 时间表达式，防止调度替换绕过已完成的条件校验。
+     * 校验 {@code source.where} 中的调度参数引用：{@code source.where} 按源库语法原样透传，不做 SQL 校验；
+     * 此处仅约束参数引用，允许 {@code ${biz_date}}，拒绝其他 {@code ${...}} 参数引用与 {@code $[...]} 时间表达式。
      */
     public static void validateWhereParameterReferences(String where) {
         if (!StringUtils.hasText(where)) {

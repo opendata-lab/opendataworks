@@ -30,12 +30,12 @@
 - 方向规则：`relation_type='read'` 表示任务读取该表；`relation_type='write'` 表示任务写入该表。
 - 排查口径：当前表的写入任务用于定位“谁产出这张表”；当前表的读取任务用于定位“谁消费这张表”。
 
-## 调度任务与任务 SQL
+## 调度任务与任务逻辑
 
 - 主表：`data_task`
 - 相关表：`task_execution_log`
-- 关键字段：`task_name`、`task_code`、`task_type`、`engine`、`dolphin_node_type`、`datasource_name`、`datasource_type`、`task_sql`、`status`、`dolphin_flag`
-- 说明：排查任务逻辑时优先看 `data_task.task_sql`。DataX 任务还要看 `source_table`、`target_table`、`target_datasource_name`、`column_mapping`。
+- 关键字段：`task_name`、`task_code`、`task_type`、`engine`、`dolphin_node_type`、`datasource_name`、`datasource_type`、`task_sql`、`sync_config_json`、`status`、`dolphin_flag`
+- 说明：排查 SQL 任务逻辑时优先看 `data_task.task_sql`；排查 SeaTunnel 批同步任务（`dolphin_node_type='SEATUNNEL'`）时查看 `data_task.sync_config_json`（内部规范 JSON，保存源/目标 `data_table.id`、过滤条件、写入模式、列映射与并发/批大小设置；对外接口经 `syncConfig` 返回数据源名和两段表名），并通过 `table_task_relation` 和 `data_lineage` 定位表级读写血缘。
 - 最近执行：通过 `task_execution_log.task_id = data_task.id` 查看 `status`、`start_time`、`end_time`、`rows_output`、`error_message`、`log_url`。
 
 ## 表级血缘
@@ -64,6 +64,6 @@
 2. 用 `data_field` 查看字段定义。
 3. 用 `data_table.row_count` 和 `table_statistics_history` 判断平台统计快照；真实数据样例交给平台工具访问目标 `db_name.table_name`。
 4. 用 `table_task_relation` 区分写入任务和读取任务。
-5. 用 `data_task.task_sql`、任务引擎、数据源和状态解释任务逻辑。
+5. 用 `data_task.task_sql`（SQL 任务）或 `data_task.sync_config_json`（SeaTunnel 批同步任务）、任务引擎、数据源和状态解释任务逻辑。
 6. 用 `task_execution_log` 查看最近执行状态和错误。
 7. 用 `data_lineage` 还原直接上游表和直接下游表。
