@@ -1827,6 +1827,38 @@ const aggregateByStore = () => {
   return Array.from(map.values()).sort((a, b) => Number(a.store_id) - Number(b.store_id))
 }
 
+// Query results of the raw event table carry a JSON payload, a long multi-line
+// note, a NULL, an empty string and one cut cell, so the value viewer has
+// realistic content in demo mode. Table preview and other APIs are unchanged.
+const DEMO_LONG_NOTE = Array.from({ length: 12 }, (_, i) =>
+  `第 ${i + 1} 条风控备注：订单金额与会员历史消费差异较大，已触发人工复核流程，请在 24 小时内完成核验并记录处理结论。`
+).join('\n')
+
+const withDemoLongFields = (tableName, payload) => {
+  if (tableName !== 'demo_order_event_raw') return payload
+  const rows = payload.rows.map((row, index) => ({
+    ...row,
+    event_payload: JSON.stringify({
+      orderId: row.order_id,
+      channel: index % 2 ? 'mini_program' : 'app',
+      items: [{ sku: `SKU-${row.store_id}-${index + 1}`, qty: index + 1, price: row.order_amount }],
+      device: { os: index % 2 ? 'iOS 19.1' : 'Android 16', ip: `10.0.${index}.12` }
+    }),
+    risk_note: index === 3 ? DEMO_LONG_NOTE : index === 1 ? null : index === 2 ? '' : `常规订单 ${row.order_id}`
+  }))
+  const columns = [...payload.columns, 'event_payload', 'risk_note']
+  const typeNames = {
+    order_id: 'BIGINT', member_id: 'BIGINT', store_id: 'INT', order_amount: 'DECIMAL(12,2)',
+    created_at: 'DATETIME', pay_status: 'VARCHAR(32)', event_payload: 'JSON', risk_note: 'STRING'
+  }
+  return {
+    columns,
+    rows,
+    columnMeta: columns.map((key) => ({ key, label: key, typeName: typeNames[key] || 'VARCHAR' })),
+    truncatedCells: rows.length > 3 ? [{ row: 3, key: 'risk_note', bytes: 187802 }] : []
+  }
+}
+
 const buildSelectResult = (statement, limit) => {
   const lower = String(statement).toLowerCase()
   if (lower.includes('from `opendataworks`.`demo_order_detail`') && lower.includes('group by city_name')) {
@@ -1857,7 +1889,7 @@ const buildSelectResult = (statement, limit) => {
   }
 
   return {
-    ...getPreviewPayload(table.tableName, limit),
+    ...withDemoLongFields(table.tableName, getPreviewPayload(table.tableName, limit)),
     message: '执行成功'
   }
 }
@@ -1898,6 +1930,7 @@ const buildExecutePayload = (body) => {
       columns: result.columns,
       columnMeta: result.columnMeta || buildDemoColumnMeta(result.columns, result.rows),
       rows: result.rows,
+      ...(result.columnMeta ? { columnMeta: result.columnMeta, truncatedCells: result.truncatedCells } : {}),
       previewRowCount: result.rows.length,
       hasMore: false,
       affectedRows: null,

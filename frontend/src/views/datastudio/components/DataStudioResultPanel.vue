@@ -85,6 +85,7 @@
               <el-button size="small" text :class="{ 'is-selected': tabStates[tab.id].resultViewTabs?.[idx] === 'chart' }" :aria-pressed="tabStates[tab.id].resultViewTabs?.[idx] === 'chart'" @click="tabStates[tab.id].resultViewTabs[idx] = 'chart'"><el-icon><TrendCharts /></el-icon>图表</el-button>
             </div>
             <span class="result-action-divider"></span>
+            <el-button size="small" text class="value-viewer-toggle" :class="{ 'is-selected': getViewer(tab.id, idx).open }" :aria-pressed="getViewer(tab.id, idx).open" :disabled="!isResultSetType(resultSet) || !(resultSet.rows || []).length" @click="toggleViewer(tab.id, idx)">值查看器</el-button>
             <el-button size="small" text aria-label="导出 CSV" title="导出 CSV" :disabled="!isResultSetType(resultSet) || !(resultSet.rows || []).length" @click="exportResult(tab.id, idx)"><el-icon><Download /></el-icon></el-button>
           </div>
         </div>
@@ -137,6 +138,21 @@
               :target-table="tabStates[tab.id].queryResult.sourceTable || null"
               :row-key-prefix="getResultRowKeyPrefix(tab.id, idx)"
               @selection-change="handleGridSelectionChange(tab.id, idx, $event)"
+              @open-viewer="openViewer(tab.id, idx, { rowIndex: $event.rowIndex, columnKey: $event.columnKey, mode: $event.tab === 'row' ? 'row' : 'cell' })"
+            />
+            <DataStudioValueViewer
+              v-if="isResultSetType(resultSet) && (resultSet.rows || []).length && getViewer(tab.id, idx).open"
+              :columns="resultSet.columns || []"
+              :column-meta="resultSet.columnMeta || []"
+              :rows="resultSet.rows || []"
+              :truncated-cells="resultSet.truncatedCells || []"
+              :row-index="getViewer(tab.id, idx).rowIndex"
+              :column-key="getViewer(tab.id, idx).columnKey"
+              :mode="getViewer(tab.id, idx).mode"
+              @update:row-index="updateViewer(tab.id, idx, { rowIndex: $event })"
+              @update:column-key="updateViewer(tab.id, idx, { columnKey: $event })"
+              @update:mode="updateViewer(tab.id, idx, { mode: $event })"
+              @close="closeViewer(tab.id, idx)"
             />
             </div>
 
@@ -266,6 +282,8 @@ import {
   TrendCharts, Download
 } from '@element-plus/icons-vue'
 import DataStudioResultGrid from './DataStudioResultGrid.vue'
+import DataStudioValueViewer from './DataStudioValueViewer.vue'
+import { useValueViewer } from '../composables/useValueViewer'
 import { formatDuration, formatDateTime } from '../tableFormat'
 
 // P2-2 F16a：查询结果面板从 DataStudioNew.vue 抽出。
@@ -302,6 +320,10 @@ const {
   canRenderChart,
 } = ctx
 
+// Value viewer (task 4). Task 3 opens it with openViewer(tabId, idx, { rowIndex, columnKey, mode })
+// and keeps it on the selected cell with followSelection(tabId, idx, { rowIndex, columnKey }).
+const { getViewer, updateViewer, openViewer, followSelection, closeViewer, toggleViewer } = useValueViewer()
+
 const EMPTY_ARRAY = Object.freeze([])
 const selectionSummaryMap = reactive({})
 
@@ -309,6 +331,8 @@ const getSelectionKey = (tabId, idx) => `${String(tabId)}::${Number(idx)}`
 
 const handleGridSelectionChange = (tabId, idx, payload) => {
   selectionSummaryMap[getSelectionKey(tabId, idx)] = payload?.summary || ''
+  const active = payload?.activeCell
+  if (active) followSelection(tabId, idx, { rowIndex: active.rowIndex, columnKey: active.columnKey })
 }
 
 const getSelectionSummary = (tabId, idx) => selectionSummaryMap[getSelectionKey(tabId, idx)] || ''
@@ -446,6 +470,13 @@ const getResultSourceType = (tab) => {
   padding: 0;
   background: #fff;
   overflow: hidden;
+  display: flex;
+}
+
+/* Grid (or empty/statement state) takes the width left of the value viewer. */
+.table-wrapper > :not(.value-viewer) {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .table-wrapper :deep(.el-table) {
@@ -579,7 +610,8 @@ const getResultSourceType = (tab) => {
   display: flex;
   gap: 2px;
 }
-.result-view-switch :deep(.is-selected) {
+.result-view-switch :deep(.is-selected),
+.export-actions .value-viewer-toggle.is-selected {
   color: #3f6fa7;
   background: #edf3fb;
 }
