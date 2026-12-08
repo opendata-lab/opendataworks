@@ -12,9 +12,11 @@ import com.onedata.portal.dto.ReadOnlyQueryRequest;
 import com.onedata.portal.dto.ReadOnlyQueryResponse;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
 import com.onedata.portal.dto.SqlAnalyzeResponse;
+import com.onedata.portal.dto.SqlQueryColumnMeta;
 import com.onedata.portal.dto.SqlQueryRequest;
 import com.onedata.portal.dto.SqlQueryResponse;
 import com.onedata.portal.dto.SqlQueryResultSet;
+import com.onedata.portal.dto.SqlQueryTruncatedCell;
 import com.onedata.portal.entity.DataQueryHistory;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DataQueryHistoryMapper;
@@ -54,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -104,6 +107,8 @@ public class DataQueryService {
     private static final int DEFAULT_LIMIT = 200;
     private static final int PREVIEW_LIMIT = 100;
     private static final int MAX_STATEMENTS = 50;
+    /** 网页查询结果单个字符串单元格的 UTF-8 字节上限（64 KiB） */
+    static final int MAX_CELL_UTF8_BYTES = 64 * 1024;
     private static final long TOKEN_TTL_SECONDS = 5 * 60;
     private static final String TOKEN_HMAC_ALGORITHM = "HmacSHA256";
     private static final String TOKEN_SECRET_ENV = "ODW_SQL_CONFIRM_SECRET";
@@ -853,14 +858,18 @@ public class DataQueryService {
             throws SQLException {
         SqlQueryResultSet output = new SqlQueryResultSet();
         List<String> columns = new ArrayList<>();
+        List<SqlQueryColumnMeta> columnMeta = new ArrayList<>();
         List<Map<String, Object>> rows = new ArrayList<>();
+        List<SqlQueryTruncatedCell> truncatedCells = new ArrayList<>();
         boolean hasMore = false;
 
         boolean hasResultSet = statement.execute(sql);
         if (!hasResultSet) {
             int updateCount = statement.getUpdateCount();
             output.setColumns(columns);
+            output.setColumnMeta(columnMeta);
             output.setRows(rows);
+            output.setTruncatedCells(truncatedCells);
             output.setPreviewRowCount(0);
             output.setHasMore(false);
             output.setResultType(UPDATE_COUNT);
@@ -871,7 +880,9 @@ public class DataQueryService {
         try (ResultSet resultSet = statement.getResultSet()) {
             if (resultSet == null) {
                 output.setColumns(columns);
+                output.setColumnMeta(columnMeta);
                 output.setRows(rows);
+                output.setTruncatedCells(truncatedCells);
                 output.setPreviewRowCount(0);
                 output.setHasMore(false);
                 output.setResultType(RESULT_SET);
@@ -879,8 +890,18 @@ public class DataQueryService {
             }
             ResultSetMetaData metaData = resultSet.getMetaData();
             int columnCount = metaData.getColumnCount();
+            List<String> rawLabels = new ArrayList<>(columnCount);
+            List<String> typeNames = new ArrayList<>(columnCount);
             for (int i = 1; i <= columnCount; i++) {
-                columns.add(metaData.getColumnLabel(i));
+                String rawLabel = metaData.getColumnLabel(i);
+                rawLabels.add(rawLabel == null ? "" : rawLabel);
+                typeNames.add(metaData.getColumnTypeName(i));
+            }
+            List<String> uniqueKeys = resolveUniqueColumnKeys(rawLabels);
+            for (int i = 0; i < columnCount; i++) {
+                String key = uniqueKeys.get(i);
+                columns.add(key);
+                columnMeta.add(new SqlQueryColumnMeta(key, rawLabels.get(i), typeNames.get(i)));
             }
 
             int rowIndex = 0;
@@ -891,7 +912,18 @@ public class DataQueryService {
                 }
                 Map<String, Object> row = new LinkedHashMap<>();
                 for (int i = 1; i <= columnCount; i++) {
-                    row.put(columns.get(i - 1), JdbcValues.read(resultSet, i));
+                    String key = columns.get(i - 1);
+                    Object value = JdbcValues.read(resultSet, i);
+                    if (value instanceof String text) {
+                        TruncatedText truncated = truncateUtf8(text, MAX_CELL_UTF8_BYTES);
+                        if (truncated != null) {
+                            value = truncated.value();
+                            truncatedCells.add(
+                                    new SqlQueryTruncatedCell(
+                                            rowIndex, key, truncated.originalBytes()));
+                        }
+                    }
+                    row.put(key, value);
                 }
                 rows.add(row);
                 rowIndex++;
@@ -899,11 +931,71 @@ public class DataQueryService {
         }
 
         output.setColumns(columns);
+        output.setColumnMeta(columnMeta);
         output.setRows(rows);
+        output.setTruncatedCells(truncatedCells);
         output.setPreviewRowCount(rows.size());
         output.setHasMore(hasMore);
         output.setResultType(RESULT_SET);
         return output;
+    }
+
+    /**
+     * 为结果集列生成唯一键（区分大小写，精确比较原始列标签）：
+     * 每个不同标签的首次出现保留原名；后续同名列依次尝试 {@code label_2}、{@code label_3}……，
+     * 并跳过所有已被其他原始列标签或已分配键占用的键名。
+     */
+    static List<String> resolveUniqueColumnKeys(List<String> labels) {
+        Set<String> reservedKeys = new HashSet<>(labels.size());
+        for (String rawLabel : labels) {
+            reservedKeys.add(rawLabel == null ? "" : rawLabel);
+        }
+        Set<String> claimedLabels = new HashSet<>();
+        Map<String, Integer> nextSuffixByLabel = new HashMap<>();
+        List<String> keys = new ArrayList<>(labels.size());
+        for (String rawLabel : labels) {
+            String label = rawLabel == null ? "" : rawLabel;
+            if (claimedLabels.add(label)) {
+                keys.add(label);
+                continue;
+            }
+            int suffix = nextSuffixByLabel.getOrDefault(label, 2);
+            String candidate = label + "_" + suffix;
+            while (reservedKeys.contains(candidate)) {
+                suffix++;
+                candidate = label + "_" + suffix;
+            }
+            reservedKeys.add(candidate);
+            nextSuffixByLabel.put(label, suffix + 1);
+            keys.add(candidate);
+        }
+        return keys;
+    }
+
+    record TruncatedText(String value, int originalBytes) {}
+
+    /**
+     * 若字符串的 UTF-8 字节长度超过 {@code maxBytes}，则在不超过 {@code maxBytes} 的最大完整 Unicode
+     * 码点边界截断并返回截断结果与原始字节数；未超限时返回 {@code null}。
+     */
+    static TruncatedText truncateUtf8(String text, int maxBytes) {
+        if (text == null || text.length() <= maxBytes / 3) {
+            return null;
+        }
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        if (utf8.length <= maxBytes) {
+            return null;
+        }
+        int cut = maxBytes;
+        if ((utf8[cut] & 0xC0) == 0x80) {
+            while (cut > 0 && (utf8[cut - 1] & 0xC0) == 0x80) {
+                cut--;
+            }
+            if (cut > 0) {
+                cut--;
+            }
+        }
+        return new TruncatedText(new String(utf8, 0, cut, StandardCharsets.UTF_8), utf8.length);
     }
 
     private SqlQueryResultSet buildControlResult(
@@ -920,7 +1012,9 @@ public class DataQueryService {
         resultSet.setMessage(message);
         resultSet.setDurationMs(durationMs);
         resultSet.setColumns(new ArrayList<>());
+        resultSet.setColumnMeta(new ArrayList<>());
         resultSet.setRows(new ArrayList<>());
+        resultSet.setTruncatedCells(new ArrayList<>());
         resultSet.setPreviewRowCount(0);
         resultSet.setHasMore(false);
         return resultSet;

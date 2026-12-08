@@ -33,14 +33,24 @@ public class SqlQueryResultSet {
     private String resultType;
 
     /**
-     * 列名
+     * 唯一列键（无重复列名时与原始列名一致；重名时依次追加 _2、_3 后缀）
      */
     private List<String> columns;
 
     /**
-     * 数据行（预览数据）
+     * 列元数据（按返回顺序，含唯一键、原始列标签、列类型名）
+     */
+    private List<SqlQueryColumnMeta> columnMeta;
+
+    /**
+     * 数据行（预览数据，按 columns 中的唯一列键组织）
      */
     private List<Map<String, Object>> rows;
+
+    /**
+     * 被截断的单元格列表（无截断时为空列表）
+     */
+    private List<SqlQueryTruncatedCell> truncatedCells;
 
     /**
      * 返回的行数
