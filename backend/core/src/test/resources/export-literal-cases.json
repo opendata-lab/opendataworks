@@ -1,0 +1,210 @@
+{
+  "description": "Shared SQL literal escaping and CSV formatting test vectors for Data Studio (backend task 2 & frontend task 3).",
+  "sqlLiteralCases": [
+    {
+      "name": "null_varchar",
+      "value": null,
+      "typeName": "VARCHAR",
+      "mysql": "NULL",
+      "postgresql": "NULL"
+    },
+    {
+      "name": "null_bigint",
+      "value": null,
+      "typeName": "BIGINT",
+      "mysql": "NULL",
+      "postgresql": "NULL"
+    },
+    {
+      "name": "integer_value",
+      "value": 42,
+      "typeName": "INT",
+      "mysql": "42",
+      "postgresql": "42"
+    },
+    {
+      "name": "negative_bigint_string",
+      "value": "-9007199254740993",
+      "typeName": "BIGINT",
+      "mysql": "-9007199254740993",
+      "postgresql": "-9007199254740993"
+    },
+    {
+      "name": "unsigned_bigint",
+      "value": 1844674407370955161,
+      "typeName": "BIGINT UNSIGNED",
+      "mysql": "1844674407370955161",
+      "postgresql": "1844674407370955161"
+    },
+    {
+      "name": "decimal_with_precision",
+      "value": "12345.67",
+      "typeName": "DECIMAL(18,2)",
+      "mysql": "12345.67",
+      "postgresql": "12345.67"
+    },
+    {
+      "name": "double_value",
+      "value": 3.14159,
+      "typeName": "DOUBLE",
+      "mysql": "3.14159",
+      "postgresql": "3.14159"
+    },
+    {
+      "name": "pg_int4_value",
+      "value": 7,
+      "typeName": "int4",
+      "mysql": "7",
+      "postgresql": "7"
+    },
+    {
+      "name": "numeric_looking_varchar_stays_quoted",
+      "value": "00123",
+      "typeName": "VARCHAR",
+      "mysql": "'00123'",
+      "postgresql": "'00123'"
+    },
+    {
+      "name": "non_numeric_string_in_int_column_falls_back_to_quoted",
+      "value": "1; DROP TABLE users",
+      "typeName": "INT",
+      "mysql": "'1; DROP TABLE users'",
+      "postgresql": "'1; DROP TABLE users'"
+    },
+    {
+      "name": "single_quote_escaping",
+      "value": "O'Brien's",
+      "typeName": "VARCHAR",
+      "mysql": "'O''Brien''s'",
+      "postgresql": "'O''Brien''s'"
+    },
+    {
+      "name": "backslash_escaping_differs_by_dialect",
+      "value": "C:\\Users\\demo\\file.txt",
+      "typeName": "VARCHAR",
+      "mysql": "'C:\\\\Users\\\\demo\\\\file.txt'",
+      "postgresql": "'C:\\Users\\demo\\file.txt'"
+    },
+    {
+      "name": "backslash_and_single_quote",
+      "value": "\\'quoted\\'",
+      "typeName": "TEXT",
+      "mysql": "'\\\\''quoted\\\\'''",
+      "postgresql": "'\\''quoted\\'''"
+    },
+    {
+      "name": "chinese_text",
+      "value": "订单状态：已完成",
+      "typeName": "VARCHAR",
+      "mysql": "'订单状态：已完成'",
+      "postgresql": "'订单状态：已完成'"
+    },
+    {
+      "name": "datetime_text",
+      "value": "2026-12-07 18:30:00",
+      "typeName": "DATETIME",
+      "mysql": "'2026-12-07 18:30:00'",
+      "postgresql": "'2026-12-07 18:30:00'"
+    },
+    {
+      "name": "json_object",
+      "value": {
+        "user": "张三",
+        "note": "a'b\\c"
+      },
+      "typeName": "JSON",
+      "mysql": "'{\"user\":\"张三\",\"note\":\"a''b\\\\\\\\c\"}'",
+      "postgresql": "'{\"user\":\"张三\",\"note\":\"a''b\\\\c\"}'"
+    },
+    {
+      "name": "json_array",
+      "value": [1, "x'y", null],
+      "typeName": "JSON",
+      "mysql": "'[1,\"x''y\",null]'",
+      "postgresql": "'[1,\"x''y\",null]'"
+    },
+    {
+      "name": "binary_column_blob",
+      "value": "AQID",
+      "typeName": "BLOB",
+      "mysql": "NULL",
+      "postgresql": "NULL"
+    },
+    {
+      "name": "binary_column_bytea",
+      "value": "AQID",
+      "typeName": "bytea",
+      "mysql": "NULL",
+      "postgresql": "NULL"
+    },
+    {
+      "name": "formula_prefix_in_sql_is_plain_string",
+      "value": "=SUM(A1:A10)",
+      "typeName": "VARCHAR",
+      "mysql": "'=SUM(A1:A10)'",
+      "postgresql": "'=SUM(A1:A10)'"
+    },
+    {
+      "name": "empty_string",
+      "value": "",
+      "typeName": "VARCHAR",
+      "mysql": "''",
+      "postgresql": "''"
+    }
+  ],
+  "csvCellCases": [
+    {
+      "name": "null_value",
+      "value": null,
+      "expected": ""
+    },
+    {
+      "name": "plain_chinese",
+      "value": "张三",
+      "expected": "张三"
+    },
+    {
+      "name": "number_value",
+      "value": 42,
+      "expected": "42"
+    },
+    {
+      "name": "comma_quote_crlf",
+      "value": "含逗号,双引号\"和\r\n换行",
+      "expected": "\"含逗号,双引号\"\"和\r\n换行\""
+    },
+    {
+      "name": "formula_equals",
+      "value": "=1+1",
+      "expected": "\"=1+1\""
+    },
+    {
+      "name": "formula_plus",
+      "value": "+SUM(A1)",
+      "expected": "\"+SUM(A1)\""
+    },
+    {
+      "name": "formula_minus",
+      "value": "-100",
+      "expected": "\"-100\""
+    },
+    {
+      "name": "formula_at",
+      "value": "@cmd",
+      "expected": "\"@cmd\""
+    },
+    {
+      "name": "backslash_preserved",
+      "value": "C:\\path\\to\\file",
+      "expected": "C:\\path\\to\\file"
+    },
+    {
+      "name": "json_object",
+      "value": {
+        "a": 1,
+        "b": "x"
+      },
+      "expected": "\"{\"\"a\"\":1,\"\"b\"\":\"\"x\"\"}\""
+    }
+  ]
+}

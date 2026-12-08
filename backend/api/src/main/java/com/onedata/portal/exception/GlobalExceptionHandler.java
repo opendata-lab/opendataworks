@@ -45,6 +45,14 @@ public class GlobalExceptionHandler {
                 error.getStatusCode());
     }
 
+    /** 处理请求体超限异常 */
+    @ExceptionHandler(PayloadTooLargeException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public Result<Void> handlePayloadTooLargeException(PayloadTooLargeException e) {
+        log.warn("Payload too large: {}", e.getMessage());
+        return Result.fail(HttpStatus.PAYLOAD_TOO_LARGE.value(), e.getMessage());
+    }
+
     /** 处理业务异常 */
     @ExceptionHandler(BusinessException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
