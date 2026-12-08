@@ -129,7 +129,10 @@
 
 来源：2026-12-07 用户提出，要求先调研同类产品交互再完善需求。[调研报告](reports/2026-12-07-datastudio-table-actions-research.md)（含官方文档截图直链）。
 
-- **结果区（进行中）**：值查看器、悬浮复制与展开、选区复制、复制为 INSERT / IN / CSV / JSON / Markdown、导出对话框与审计、同名列修复。用户 2026-12-07 已确认范围与原型。见[设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。
+- **结果区（进行中）**：值查看器、悬浮复制与展开、选区复制、复制为 INSERT / IN / CSV / JSON / Markdown、导出对话框、同名列修复。用户 2026-12-07 已确认范围与原型，2026-12-08 确认不为导出单独建审计表。见[设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。
+- **平台操作审计（待设计，2026-12-08 用户决定）**：
+  - 现状：平台尚未建设统一的操作审计记录（覆盖数据导出、删除表、权限变更等操作），2026-12-08 用户决定不为 Data Studio 导出单独建表。
+  - 要做：另行设计平台级统一操作审计模型、采集点与查询界面。关联：[结果区设计](design/2026-12-07-datastudio-result-grid-actions-design.md)。
 - **目录树表右键（暂缓）**：
   - 现状（2026-12-07 核对代码）：主流产品表右键的功能里，我们只缺「复制表名 / 完整表名」和「生成 SELECT / INSERT 模板」。其余都有现成入口：单击表打开表标签、对象详情、DDL 复制、删除表、新建表。
   - 要做：一个小的右键菜单，只放打开、复制表名、复制完整表名、生成 SQL。
