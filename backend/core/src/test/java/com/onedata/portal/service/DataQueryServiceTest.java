@@ -17,7 +17,6 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
-import com.onedata.portal.dto.QueryPreview;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
 import com.onedata.portal.dto.SqlAnalyzeResponse;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
@@ -236,7 +235,6 @@ class DataQueryServiceTest {
     void executeQueryDisambiguatesDuplicateColumnsAndPreservesColumnMeta() throws Exception {
         DorisConnectionService connections = mock(DorisConnectionService.class);
         DataQueryHistoryMapper histories = mock(DataQueryHistoryMapper.class);
-        ObjectMapper mapper = new ObjectMapper();
         String sql = "SELECT a.id, b.id, a.id_2, a.ID FROM a JOIN b ON a.id = b.id";
         mockJdbcQuery(
                 connections,
@@ -244,17 +242,19 @@ class DataQueryServiceTest {
                 List.of("id", "id", "id_2", "ID"),
                 List.of("BIGINT", "INT", "VARCHAR", "BIGINT"),
                 List.of(Types.BIGINT, Types.INTEGER, Types.VARCHAR, Types.BIGINT),
-                List.<List<Object>>of(Arrays.asList(10L, 20, "extra", 30L)));
+                List.of(List.of(10L, 20, "extra", 30L), List.of(40L, 50, "more", 60L)));
 
         DataQueryService queries =
                 new DataQueryService(
                         connections,
                         mock(DorisClusterService.class),
                         histories,
-                        mapper,
+                        new ObjectMapper(),
                         mock(DatasourceSubjectAccessService.class));
 
-        SqlQueryResponse response = queries.executeQuery(buildQueryRequest(sql));
+        SqlQueryRequest request = buildQueryRequest(sql);
+        request.setLimit(1);
+        SqlQueryResponse response = queries.executeQuery(request);
         assertEquals(1, response.getResultSets().size());
         SqlQueryResultSet rs = response.getResultSets().get(0);
 
@@ -281,11 +281,10 @@ class DataQueryServiceTest {
         ArgumentCaptor<DataQueryHistory> historyCaptor =
                 ArgumentCaptor.forClass(DataQueryHistory.class);
         verify(histories).insert(historyCaptor.capture());
-        QueryPreview preview =
-                mapper.readValue(historyCaptor.getValue().getResultPreview(), QueryPreview.class);
-        assertEquals(List.of("id", "id_3", "id_2", "ID"), preview.getColumns());
-        assertEquals(20, preview.getRows().get(0).get("id_3"));
-        assertEquals("extra", preview.getRows().get(0).get("id_2"));
+        DataQueryHistory history = historyCaptor.getValue();
+        assertNull(history.getResultPreview());
+        assertEquals(1, history.getPreviewRowCount());
+        assertEquals(1, history.getHasMore());
     }
 
     @Test

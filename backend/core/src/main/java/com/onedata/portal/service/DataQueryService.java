@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.dto.DatasourceResolutionDto;
-import com.onedata.portal.dto.QueryPreview;
 import com.onedata.portal.dto.ReadOnlyQueryRequest;
 import com.onedata.portal.dto.ReadOnlyQueryResponse;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
@@ -105,7 +104,6 @@ public class DataQueryService {
                     "(?i)\\balter\\s+table\\s+((?:`?[a-zA-Z0-9_]+`?\\.)?`?[a-zA-Z0-9_]+`?)");
     private static final int MAX_LIMIT = 10000;
     private static final int DEFAULT_LIMIT = 200;
-    private static final int PREVIEW_LIMIT = 100;
     private static final int MAX_STATEMENTS = 50;
     /** 网页查询结果单个字符串单元格的 UTF-8 字节上限（64 KiB） */
     static final int MAX_CELL_UTF8_BYTES = 64 * 1024;
@@ -531,7 +529,7 @@ public class DataQueryService {
 
         if (!cancelled) {
             DataQueryHistory history =
-                    saveHistory(request, columns, rows, hasMore, duration, executionAccount);
+                    saveHistory(request, rows.size(), hasMore, duration, executionAccount);
             response.setHistoryId(history.getId());
             response.setExecutedAt(history.getExecutedAt());
         } else {
@@ -1209,8 +1207,7 @@ public class DataQueryService {
 
     private DataQueryHistory saveHistory(
             SqlQueryRequest request,
-            List<String> columns,
-            List<Map<String, Object>> rows,
+            int previewRowCount,
             boolean hasMore,
             long duration,
             String executionAccount) {
@@ -1219,10 +1216,9 @@ public class DataQueryService {
         history.setClusterName(resolveClusterName(request.getClusterId()));
         history.setDatabaseName(request.getDatabase());
         history.setSqlText(request.getSql().trim());
-        history.setPreviewRowCount(rows.size());
+        history.setPreviewRowCount(previewRowCount);
         history.setDurationMs(duration);
         history.setHasMore(hasMore ? 1 : 0);
-        history.setResultPreview(buildPreviewJson(columns, rows));
         history.setExecutedAt(LocalDateTime.now());
         history.setExecutedBy(PrincipalContextHolder.getCurrentUserId());
         history.setExecutionAccount(executionAccount);
@@ -1236,24 +1232,6 @@ public class DataQueryService {
         }
         DorisCluster cluster = dorisClusterService.getById(clusterId);
         return cluster != null ? cluster.getClusterName() : "集群#" + clusterId;
-    }
-
-    private String buildPreviewJson(List<String> columns, List<Map<String, Object>> rows) {
-        List<Map<String, Object>> previewRows = new ArrayList<>();
-        int index = 0;
-        for (Map<String, Object> row : rows) {
-            if (index >= PREVIEW_LIMIT) {
-                break;
-            }
-            previewRows.add(new LinkedHashMap<>(row));
-            index++;
-        }
-        try {
-            return objectMapper.writeValueAsString(new QueryPreview(columns, previewRows));
-        } catch (JsonProcessingException e) {
-            log.warn("Serialize query preview failed", e);
-            return null;
-        }
     }
 
     private String abbreviate(String sql) {

@@ -78,13 +78,13 @@
   - 读取结果：网页自写循环、无大小上限；MCP 用 `BoundedJdbcRows`（128 KiB 完整行预算）。
   - 连接：网页读写连接、无流式读取；MCP 只读连接、流式读取（PostgreSQL fetchSize 100，MySQL/Doris 流式）。
   - （2026-11-09 已删除）服务账号代用户的 `EXPLAIN` 交集检查，见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
-  - 查询历史 `result_preview`：网页写 `{columns, rows}`（`QueryPreview`，正式前端从未读取，仅 demo mock 使用），MCP 写行数组；`execution_account` 一处为 `user@host`、一处为账号名。
+  - 查询历史 `result_preview`：网页留空，MCP 写有大小上限的行数组。`execution_account` 一处为 `user@host`、一处为账号名。
   - 网页 `splitStatements` 不识别反引号与反斜杠转义；`SqlQueryRequest.clusterId` 注释为可空，但 `DorisConnectionService.resolveCluster` 为空时直接报错。
-- **要做**：一个执行器供三处共用，负责以调用者自己的数据库登录打开连接、语句设置（只读时流式读取，仅限单个只读结果集）、`BoundedJdbcRows` 读行、错误映射（权限拒绝统一为脱敏提示）、查询历史写入（统一行数组格式）。各自保留：网页的多语句、高危语句强确认与停止；MCP 的单语句只读与响应格式；对外 HTTP/MCP 契约不变；删除重复代码与 `QueryPreview`。
+- **要做**：一个执行器供三处共用，负责以调用者自己的数据库登录打开连接、语句设置（只读时流式读取，仅限单个只读结果集）、`BoundedJdbcRows` 读行、错误映射（权限拒绝统一为脱敏提示）和查询历史写入。各自保留：网页的多语句、高危语句强确认与停止；MCP 的单语句只读与响应格式；对外 HTTP/MCP 契约不变；删除重复代码。
 - **已确认的决定（2026-11-06 用户）**：网页结果上限 1 MiB（MCP 保持 128 KiB）；MCP 非权限错误改为返回去掉登录名与主机的数据库错误原文，便于智能体自行修正 SQL；表数据预览在同一次改动中迁到该执行器。
 - **注意**：属于中等改动，先写设计与计划文档；保持现有不变量：SQL 原样执行、只靠驱动限制行数与超时、每次以调用者自己的托管登录执行并由数据库按权限中心下发的授权判定、MCP 只读。
 - **补充（2026-12-07）**：MCP 路径的 `BoundedJdbcRows` 也按列名放进 Map，JOIN 结果里的同名列会互相覆盖。网页路径在 [结果区计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md) 任务 1 中修复，统一执行器时 MCP 路径要沿用同样的唯一键规则。
-- **补充（2026-12-08）**：网页查询的历史预览 `result_preview`（最多 100 行）不限大小，会写进 `MEDIUMTEXT`（16 MiB）。PR #546 加了单元格 64 KiB 上限，但列多或行宽时仍可能超限，导致写历史失败，进而使已成功的 `/execute` 返回错误。统一执行器时给预览设字节上限，或者去掉预览。来源：Codex 评审 PR #546（`~/.agents/handoffs/2026-12-08-codex-ds-grid-t1-review/`）。
+- **补充（2026-12-08）**：按当日用户决定，本 PR 起网页查询历史不再写入 `result_preview`。MCP 仍写入有大小上限的结果预览，统一执行路径时再决定是否保留。
 - **来源**：2026-11-06 用户提出统一网页与 MCP 的 SQL 执行；Gemini 4 Argon 设计稿与 Claude 核实记录见 `~/.agents/handoffs/2026-11-06-gemini-odw-unified-sql-execution-design/`（`result.md`、`notes.md`，仓库外）。
 
 ### 数据源适配器架构（剩余事项）
