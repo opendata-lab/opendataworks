@@ -23,6 +23,9 @@
           </el-radio>
           <el-radio :value="EXPORT_RANGE_RERUN" :disabled="!canRerun">重新查询全量（最多 10,000 行）</el-radio>
         </el-radio-group>
+        <div v-if="!sourceTableName" class="field-hint" data-test="export-rerun-hint">
+          按当前 SQL 重新执行，SQL 里的 LIMIT 仍然生效
+        </div>
       </el-form-item>
 
       <el-form-item v-if="form.format === 'SQL'" label="目标表名">
@@ -87,13 +90,14 @@ import {
   EXPORT_RANGE_RETURNED,
   EXPORT_RANGE_SELECTED,
   buildExportRequest,
+  buildExportSuccessNotice,
   countTruncatedInScope,
   formatSourceTableName,
   getFormatExtension,
   readBlobErrorMessage,
   readExportResponseMeta,
+  resolveRerunSql,
   resolveResultColumns,
-  resolveStatementSql,
   sliceSelection
 } from './exportRequest'
 
@@ -102,7 +106,7 @@ const props = defineProps({
   resultSet: { type: Object, default: null },
   // 网格 selection-change 的 range；没有选区时为 null
   selectionRange: { type: Object, default: null },
-  // { clusterId, database, executedSql, sourceTable: { dbName, tableName } | null }
+  // { clusterId, database, executedSql, sourceTable: { dbName, tableName } | null, sourceType }
   context: { type: Object, default: () => ({}) }
 })
 const emit = defineEmits(['update:modelValue', 'exported'])
@@ -122,7 +126,7 @@ const returnedRowCount = computed(() => (Array.isArray(props.resultSet?.rows) ? 
 const selectionScope = computed(() => sliceSelection(props.resultSet, props.selectionRange))
 const sourceTableName = computed(() => formatSourceTableName(props.context?.sourceTable))
 const canRerun = computed(
-  () => !!props.context?.clusterId && !!resolveStatementSql(props.context?.executedSql, props.resultSet?.statementIndex)
+  () => !!props.context?.clusterId && !!resolveRerunSql(props.context, props.resultSet)
 )
 const fileExtension = computed(() => getFormatExtension(form.format))
 
@@ -177,12 +181,11 @@ const submit = async () => {
     const meta = readExportResponseMeta(response.headers)
     const fileName = meta.fileName || `${form.fileName || 'export'}${fileExtension.value}`
     triggerDownload(response.data, fileName)
-    if (meta.rowsTruncated) {
-      ElMessage.warning('已达 10,000 行上限，只导出了前 10,000 行')
-    } else if (meta.cellsTruncated > 0) {
-      ElMessage.warning(`有 ${meta.cellsTruncated} 个单元格超过 Excel 单格上限，已截断`)
+    const notice = buildExportSuccessNotice(meta)
+    if (notice.type === 'warning') {
+      ElMessage.warning(notice.message)
     } else {
-      ElMessage.success('导出完成')
+      ElMessage.success(notice.message)
     }
     emit('exported', { fileName, ...meta })
     emit('update:modelValue', false)

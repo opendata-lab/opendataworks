@@ -298,7 +298,7 @@ import { formatDuration, formatDateTime } from '../tableFormat'
 
 // P2-2 F16a：查询结果面板从 DataStudioNew.vue 抽出。
 // 数据与行为通过 dataStudioQueryCtx 注入，键集合见 DataStudioNew.vue 的 provide。
-defineProps({
+const props = defineProps({
   tab: {
     type: Object,
     required: true,
@@ -369,7 +369,8 @@ const openExportDialog = (tabId, idx) => {
     clusterId: queryResult.executedSourceId || state.query?.sourceId || '',
     database: queryResult.executedDatabase || '',
     executedSql: queryResult.executedSql || '',
-    sourceTable: queryResult.sourceTable || null
+    sourceTable: queryResult.sourceTable || null,
+    sourceType: getResultSourceType(props.tab)
   }
   exportDialog.visible = true
 }
