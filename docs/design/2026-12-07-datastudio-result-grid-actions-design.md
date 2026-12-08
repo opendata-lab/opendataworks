@@ -88,12 +88,14 @@
 依据 [Codex 调研](#7-依据)，主流产品都是一键复制、不弹窗：能确定来源表就用真实表名，确定不了就用占位名。我们用最简单的判断方式，只在前端完成：
 
 - **结果来自表标签，且执行的 SQL 与打开时的默认查询完全相同**：用这张表的 `库.表`，按数据源方言给标识符加引号。
-- **其他所有情况**（手写查询、改过的表标签查询、JOIN、聚合等）：用占位名 `target_table`。
+- **其他所有情况**（手写查询、改过的表标签查询、JOIN、聚合等）：表名写成 `target_table`，语句第一行加注释 `-- 请把 target_table 换成实际表名`，粘贴后在编辑器里直接能看到。
 - **列名重复**：不生成语句，提示在 SQL 里给重复的列加别名。
 
-表名在复制之前就能看到：右键菜单「SQL INSERT」右侧标出目标表，例如「→ demo_order_event_raw」或「→ target_table（占位）」。复制之后不再弹出额外提醒。
+表名在复制之前就能看到：右键菜单「SQL INSERT」右侧，表标签显示「→ demo_order_event_raw」这样的真实表名，其他情况显示「→ 表名需替换」。界面上不出现「占位」这类术语，复制之后也不再弹出额外提醒。
 
-已知代价：手写的单表查询（比如 `SELECT * FROM orders WHERE …`）也会用占位名。2026-12-07 用户确认接受，不为此在后端解析 SQL。
+结果栏不加来源标记。
+
+已知代价：手写的单表查询（比如 `SELECT * FROM orders WHERE …`）也得手动替换表名。2026-12-07 用户确认接受，不为此在后端解析 SQL。
 
 ### 3.4 导出对话框
 
@@ -192,7 +194,7 @@
 | `components/resultCopy.js`（新） | 纯函数：TSV、CSV、JSON、Markdown、INSERT、IN 列表；判断列名是否重复；数字类型判断。带单元测试 |
 | `components/DataStudioValueViewer.vue`（新） | 值查看器，包含单元格和整行两个标签 |
 | `components/DataStudioExportDialog.vue`（新） | 导出对话框，调用 `/v1/data-query/export`，用 blob 下载 |
-| `components/DataStudioResultPanel.vue` | 工具栏加来源标记、选区计数、「值查看器」开关和「导出」按钮；挂载查看器和导出对话框 |
+| `components/DataStudioResultPanel.vue` | 工具栏加选区计数、「值查看器」开关和「导出」按钮；挂载查看器和导出对话框 |
 | `composables/useQueryExecution.js` | 删除前端 CSV 导出；结果状态保存 `columnMeta`、`truncatedCells`；执行时记录本次 SQL 是否等于表标签的默认查询，据此给出来源表或 null |
 | `csvExport.js` | 删除，规则移到后端 |
 
