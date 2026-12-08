@@ -8,6 +8,7 @@ import {
   findDuplicateLabels,
   formatCsv,
   formatCsvCell,
+  GRID_CELL_DISPLAY_MAX_CHARS,
   formatGridCellText,
   formatInList,
   formatJson,
@@ -310,5 +311,19 @@ describe('resultCopy formatters', () => {
       expect(res.code).toBe('ROW_LIMIT_EXCEEDED')
       expect(res.message).toContain('导出')
     }
+  })
+
+  it('keeps a column literally named __proto__ in JSON output', () => {
+    const result = formatJson([{ key: '__proto__', label: '__proto__', typeName: 'INT' }], [{ __proto__: null, ['__proto__']: 7 }].map(() => Object.defineProperty({}, '__proto__', { value: 7, enumerable: true })))
+    expect(result.ok).toBe(true)
+    expect(JSON.parse(result.text)[0]).toHaveProperty('__proto__')
+    expect(result.text).toContain('"__proto__": 7')
+  })
+
+  it('caps grid display text length before replacing newlines', () => {
+    const long = 'a\n'.repeat(GRID_CELL_DISPLAY_MAX_CHARS)
+    const text = formatGridCellText(long)
+    expect(text.length).toBe(GRID_CELL_DISPLAY_MAX_CHARS)
+    expect(text.startsWith('a↵a↵')).toBe(true)
   })
 })

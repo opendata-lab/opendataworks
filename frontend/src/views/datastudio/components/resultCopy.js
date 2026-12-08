@@ -127,9 +127,23 @@ export const formatRawValue = (value) => {
   return text === null ? '' : text
 }
 
+// 网格单行只显示得下开头一小段；长值先截取再替换换行，避免每次重绘处理整段文本。
+export const GRID_CELL_DISPLAY_MAX_CHARS = 500
+const objectDisplayCache = new WeakMap()
+
 export const formatGridCellText = (value) => {
   if (isNullValue(value)) return ''
-  const raw = formatRawValue(value)
+  let raw
+  if (value !== null && typeof value === 'object') {
+    raw = objectDisplayCache.get(value)
+    if (raw === undefined) {
+      raw = formatRawValue(value).slice(0, GRID_CELL_DISPLAY_MAX_CHARS)
+      objectDisplayCache.set(value, raw)
+    }
+  } else {
+    raw = formatRawValue(value)
+    if (raw.length > GRID_CELL_DISPLAY_MAX_CHARS) raw = raw.slice(0, GRID_CELL_DISPLAY_MAX_CHARS)
+  }
   if (!raw) return ''
   return raw.replace(/\r\n|\r|\n/g, '↵')
 }
@@ -419,7 +433,13 @@ export const formatJson = (columns = [], rows = [], { maxRows = MAX_COPY_ROWS } 
     const obj = {}
     for (const col of normalizedCols) {
       const value = row?.[col.key]
-      obj[col.label] = value === undefined ? null : value
+      // defineProperty 保证 __proto__ 等特殊列名也成为自有属性
+      Object.defineProperty(obj, col.label, {
+        value: value === undefined ? null : value,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      })
     }
     return obj
   })

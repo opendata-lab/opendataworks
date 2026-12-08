@@ -12,6 +12,7 @@
       <template #default="{ height, width }">
         <el-table-v2
           v-if="safeHeight(height) > 0 && safeWidth(width) > 0"
+          ref="tableRef"
           :columns="resolveColumns(safeWidth(width))"
           :data="gridRows"
           :width="safeWidth(width)"
@@ -171,7 +172,7 @@
 </template>
 
 <script setup>
-import { computed, h, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { copyText } from '@/utils/clipboard'
 import {
@@ -415,7 +416,27 @@ const getSelectedSlice = () => {
   return { range, selectedColumns, selectedRows }
 }
 
-const runCopyResult = async (result) => {
+// 被后端截断（>64 KiB）的值只有前 64 KiB，复制时必须让用户知道。
+const countTruncatedInSlice = (slice) => {
+  if (!slice || !truncatedCellMap.value.size) return 0
+  let count = 0
+  for (let r = slice.range.startRow; r <= slice.range.endRow; r += 1) {
+    for (const col of slice.selectedColumns) {
+      if (truncatedCellMap.value.get(`${r}::${col.key}`)) count += 1
+    }
+  }
+  return count
+}
+
+const notifyCopied = (truncatedCount) => {
+  if (truncatedCount > 0) {
+    ElMessage.warning(`已复制，其中 ${truncatedCount} 个值超过 64 KB 已截断，要完整值请导出`)
+  } else {
+    ElMessage.success('已复制')
+  }
+}
+
+const runCopyResult = async (result, truncatedCount = 0) => {
   if (!result) return
   if (!result.ok) {
     ElMessage.warning(result.message || '无法复制所选内容')
@@ -423,7 +444,7 @@ const runCopyResult = async (result) => {
   }
   try {
     await copyText(result.text)
-    ElMessage.success('已复制')
+    notifyCopied(truncatedCount)
   } catch {
     ElMessage.error('复制失败，请检查剪贴板权限')
   }
@@ -435,7 +456,7 @@ const copySingleCell = async (rowIndex, colIndex) => {
   if (!row || !col) return
   try {
     await copyText(formatRawValue(row[col.key]))
-    ElMessage.success('已复制')
+    notifyCopied(truncatedCellMap.value.get(`${rowIndex}::${col.key}`) ? 1 : 0)
   } catch {
     ElMessage.error('复制失败，请检查剪贴板权限')
   }
@@ -445,7 +466,7 @@ const copySelectionAsTsv = async (includeHeader) => {
   const slice = getSelectedSlice()
   if (!slice) return
   const result = formatTsv(slice.selectedColumns, slice.selectedRows, { includeHeader })
-  await runCopyResult(result)
+  await runCopyResult(result, countTruncatedInSlice(slice))
 }
 
 const copySelectionAs = async (format) => {
@@ -468,7 +489,7 @@ const copySelectionAs = async (format) => {
   } else if (format === 'markdown') {
     result = formatMarkdown(slice.selectedColumns, slice.selectedRows)
   }
-  await runCopyResult(result)
+  await runCopyResult(result, countTruncatedInSlice(slice))
 }
 
 const emitOpenViewer = (tab, rowIndex, colIndex) => {
@@ -669,7 +690,22 @@ const handleKeydown = (event) => {
       rowCount: gridRows.value.length,
       colCount: gridColumns.value.length
     })
+    scrollActiveCellIntoView()
   }
+}
+
+const tableRef = ref(null)
+
+// 键盘移动选区后，让虚拟表格滚动到活动单元格，避免选区跑到视口外。
+const scrollActiveCellIntoView = () => {
+  const range = normalizedRange.value
+  const table = tableRef.value
+  if (!range || !table) return
+  nextTick(() => {
+    table.scrollToRow?.(range.activeRow, 'auto')
+    const col = gridColumns.value[range.activeCol]
+    if (col && typeof table.scrollToColumn === 'function') table.scrollToColumn(col.key, 'auto')
+  })
 }
 
 const formatTruncatedTitle = (bytes) => {

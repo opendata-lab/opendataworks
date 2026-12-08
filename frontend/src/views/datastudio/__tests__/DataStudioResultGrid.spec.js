@@ -244,6 +244,14 @@ describe('DataStudioResultGrid', () => {
     })
   })
 
+  it('warns instead of plain success when the copied value was truncated by the backend', async () => {
+    wrapper = mountGrid()
+    const truncatedCell = wrapper.find('[data-row-index="0"][data-col-index="2"]')
+    await truncatedCell.findAll('.result-grid__cell-action')[0].trigger('click')
+    expect(messageWarning).toHaveBeenCalledWith('已复制，其中 1 个值超过 64 KB 已截断，要完整值请导出')
+    expect(messageSuccess).not.toHaveBeenCalled()
+  })
+
   it('opens context menu with expected items, selects clicked cell if outside selection, and executes Copy As INSERT', async () => {
     wrapper = mountGrid()
 
