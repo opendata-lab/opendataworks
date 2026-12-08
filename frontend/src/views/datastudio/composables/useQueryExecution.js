@@ -1,8 +1,7 @@
 import { markRaw, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { dataQueryApi } from '@/api/query'
-import { buildCsvContent } from '../csvExport'
 import { buildResultGridRows } from '../components/resultGridModel'
 import { abbreviateSql } from '../tableFormat'
 import { buildExplainSql, splitSqlStatements } from '../sqlStatements'
@@ -527,6 +526,8 @@ export function useQueryExecution({
         durationMs: res.durationMs,
         executedAt: res.executedAt,
         executedSourceId: String(sourceId),
+        executedDatabase: executionDatabase ? String(executionDatabase) : '',
+        executedSql: sqlToRun,
         sourceTable: resolvedSourceTable,
         cancelled: !!res.cancelled,
         statementInfos,
@@ -676,26 +677,6 @@ export function useQueryExecution({
     state.query.hasSelection = false
   }
 
-  const exportResult = (tabId, resultIndex = 0) => {
-    const state = tabStates[tabId]
-    if (!state?.queryResult) return
-    const idx = Number(resultIndex)
-    const set = Array.isArray(state.queryResult.resultSets) ? state.queryResult.resultSets[idx] : null
-    const columns = set?.columns || state.queryResult.columns || []
-    const rows = set?.rows || state.queryResult.rows || []
-    if (!rows.length || !columns.length) return
-
-    if (Array.isArray(set?.truncatedCells) && set.truncatedCells.length > 0) {
-      ElMessage.warning('部分长字段超过 64 KB 已截断，导出文件中也是截断后的值')
-    }
-
-    const blob = new Blob([buildCsvContent(columns, rows)], { type: 'text/csv;charset=utf-8;' })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = `export_${Date.now()}.csv`
-    link.click()
-  }
-
   const fetchHistory = async () => {
     historyLoading.value = true
     try {
@@ -802,7 +783,6 @@ export function useQueryExecution({
     stopQuery,
     getLiveDurationMs,
     resetQuery,
-    exportResult,
     fetchHistory,
     applyHistory,
     parseResultTabIndex,

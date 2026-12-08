@@ -14,7 +14,6 @@ import {
   selectColumnRange,
   selectRowRange
 } from '../components/resultGridModel'
-import { buildCsvContent } from '../csvExport'
 
 describe('resultGridModel', () => {
   it('builds no virtual table columns when the result set has no fields', () => {
@@ -86,14 +85,6 @@ describe('resultGridModel', () => {
     ])
     expect(rows[0].name).toBe('same')
     expect(rows[2].memo).toBeUndefined()
-  })
-
-  it('keeps the internal row key out of CSV exports', () => {
-    const rows = buildResultGridRows([{ id: 1, name: 'Alice' }], 'tab-a::0')
-    const csv = buildCsvContent(['id', 'name'], rows)
-
-    expect(csv).toBe('\uFEFFid,name\r\n1,Alice\r\n')
-    expect(csv).not.toContain(RESULT_GRID_ROW_KEY)
   })
 
   it('uses columnMeta labels and typeNames with fallback to column keys', () => {

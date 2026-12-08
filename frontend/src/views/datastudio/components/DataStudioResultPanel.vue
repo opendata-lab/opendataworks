@@ -86,7 +86,7 @@
             </div>
             <span class="result-action-divider"></span>
             <el-button size="small" text class="value-viewer-toggle" :class="{ 'is-selected': getViewer(tab.id, idx).open }" :aria-pressed="getViewer(tab.id, idx).open" :disabled="!isResultSetType(resultSet) || !(resultSet.rows || []).length" @click="toggleViewer(tab.id, idx)">值查看器</el-button>
-            <el-button size="small" text aria-label="导出 CSV" title="导出 CSV" :disabled="!isResultSetType(resultSet) || !(resultSet.rows || []).length" @click="exportResult(tab.id, idx)"><el-icon><Download /></el-icon></el-button>
+            <el-button size="small" text data-test="open-export" :disabled="!isResultSetType(resultSet) || !(resultSet.rows || []).length" @click="openExportDialog(tab.id, idx)"><el-icon><Download /></el-icon>导出</el-button>
           </div>
         </div>
 
@@ -139,6 +139,7 @@
               :row-key-prefix="getResultRowKeyPrefix(tab.id, idx)"
               @selection-change="handleGridSelectionChange(tab.id, idx, $event)"
               @open-viewer="openViewer(tab.id, idx, { rowIndex: $event.rowIndex, columnKey: $event.columnKey, mode: $event.tab === 'row' ? 'row' : 'cell' })"
+              @open-export="openExportDialog(tab.id, idx)"
             />
             <DataStudioValueViewer
               v-if="isResultSetType(resultSet) && (resultSet.rows || []).length && getViewer(tab.id, idx).open"
@@ -267,6 +268,12 @@
         </div>
       </el-tab-pane>
     </el-tabs>
+    <DataStudioExportDialog
+      v-model="exportDialog.visible"
+      :result-set="exportDialog.resultSet"
+      :selection-range="exportDialog.selectionRange"
+      :context="exportDialog.context"
+    />
   </div>
 </template>
 
@@ -284,6 +291,9 @@ import {
 import DataStudioResultGrid from './DataStudioResultGrid.vue'
 import DataStudioValueViewer from './DataStudioValueViewer.vue'
 import { useValueViewer } from '../composables/useValueViewer'
+import DataStudioExportDialog from './DataStudioExportDialog.vue'
+import { ElMessage } from 'element-plus'
+import { isDemoMode } from '@/demo/runtime'
 import { formatDuration, formatDateTime } from '../tableFormat'
 
 // P2-2 F16a：查询结果面板从 DataStudioNew.vue 抽出。
@@ -309,7 +319,6 @@ const {
   isResultSetType,
   getResultSetCountText,
   getResultSetAlertType,
-  exportResult,
   getResultRowKeyPrefix,
   applyHistory,
   historyData,
@@ -329,10 +338,40 @@ const selectionSummaryMap = reactive({})
 
 const getSelectionKey = (tabId, idx) => `${String(tabId)}::${Number(idx)}`
 
+const selectionRangeMap = reactive({})
+
 const handleGridSelectionChange = (tabId, idx, payload) => {
   selectionSummaryMap[getSelectionKey(tabId, idx)] = payload?.summary || ''
   const active = payload?.activeCell
   if (active) followSelection(tabId, idx, { rowIndex: active.rowIndex, columnKey: active.columnKey })
+  selectionRangeMap[getSelectionKey(tabId, idx)] = payload?.range || null
+}
+
+const exportDialog = reactive({
+  visible: false,
+  resultSet: null,
+  selectionRange: null,
+  context: {}
+})
+
+const openExportDialog = (tabId, idx) => {
+  if (isDemoMode) {
+    ElMessage.info('演示环境不支持导出')
+    return
+  }
+  const state = tabStates[tabId]
+  const resultSet = getDisplayResultSets(tabId)?.[idx]
+  if (!state || !resultSet) return
+  const queryResult = state.queryResult || {}
+  exportDialog.resultSet = resultSet
+  exportDialog.selectionRange = selectionRangeMap[getSelectionKey(tabId, idx)] || null
+  exportDialog.context = {
+    clusterId: queryResult.executedSourceId || state.query?.sourceId || '',
+    database: queryResult.executedDatabase || '',
+    executedSql: queryResult.executedSql || '',
+    sourceTable: queryResult.sourceTable || null
+  }
+  exportDialog.visible = true
 }
 
 const getSelectionSummary = (tabId, idx) => selectionSummaryMap[getSelectionKey(tabId, idx)] || ''

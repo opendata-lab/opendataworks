@@ -227,48 +227,6 @@ it('迟到的停止响应不会覆盖下一次执行的状态', async () => {
   unmount()
 })
 
-describe('exportResult truncation warning', () => {
-  it('still exports CSV and warns when the result set has truncatedCells', async () => {
-    const originalCreateObjectURL = URL.createObjectURL
-    const createObjectURL = vi.fn(() => 'blob:mock-csv')
-    URL.createObjectURL = createObjectURL
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    try {
-      dataQueryApi.execute.mockResolvedValueOnce({
-        resultSets: [
-          {
-            columns: ['id', 'payload'],
-            rows: [{ id: 1, payload: 'truncated...' }],
-            truncatedCells: [{ row: 0, key: 'payload', bytes: 70000 }],
-          },
-        ],
-      })
-      const { api, tabStates, unmount } = setup()
-      Object.assign(tabStates.t1.query, { sourceId: '1', dbName: 'db', sql: 'SELECT id, payload FROM t', selectionText: '' })
-      await api.executeQuery('t1')
-
-      api.exportResult('t1', 0)
-
-      expect(ElMessage.warning).toHaveBeenCalledTimes(1)
-      expect(ElMessage.warning).toHaveBeenCalledWith('部分长字段超过 64 KB 已截断，导出文件中也是截断后的值')
-      expect(createObjectURL).toHaveBeenCalledTimes(1)
-      expect(clickSpy).toHaveBeenCalledTimes(1)
-
-      ElMessage.warning.mockClear()
-      tabStates.t1.queryResult = {
-        resultSets: [{ columns: ['id'], rows: [{ id: 1 }], truncatedCells: [] }],
-      }
-      api.exportResult('t1', 0)
-      expect(ElMessage.warning).not.toHaveBeenCalled()
-      expect(clickSpy).toHaveBeenCalledTimes(2)
-      unmount()
-    } finally {
-      clickSpy.mockRestore()
-      URL.createObjectURL = originalCreateObjectURL
-    }
-  })
-})
-
 describe('sourceTable and result metadata tracking', () => {
   it('records sourceTable only when a table tab executes its unmodified defaultQuery', async () => {
     dataQueryApi.execute.mockResolvedValue({

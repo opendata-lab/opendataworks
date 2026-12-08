@@ -31,6 +31,10 @@ request.interceptors.request.use(
 // 响应拦截器
 request.interceptors.response.use(
   response => {
+    // 文件下载等需要原始响应（含响应头）的请求
+    if (response.config?.rawResponse) {
+      return response
+    }
     const res = response.data
     // 后端统一返回格式 {code, data, message}
     if (res.code !== 200) {
