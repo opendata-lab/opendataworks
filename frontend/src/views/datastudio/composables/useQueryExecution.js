@@ -21,6 +21,8 @@ const EMPTY_RESULT_SET = Object.freeze({
   sqlSnippet: '',
   durationMs: 0,
   columns: [],
+  columnMeta: [],
+  truncatedCells: [],
   rows: [],
   hasMore: false,
   previewRowCount: 0
@@ -66,9 +68,13 @@ const getResultRowKeyPrefix = (tabId, resultIndex) => `${String(tabId)}::${Numbe
 const normalizeResultSetForDisplay = (resultSet, tabId, resultIndex) => {
   const rows = Array.isArray(resultSet?.rows) ? resultSet.rows : []
   const columns = Array.isArray(resultSet?.columns) ? resultSet.columns : []
+  const columnMeta = Array.isArray(resultSet?.columnMeta) ? resultSet.columnMeta : []
+  const truncatedCells = Array.isArray(resultSet?.truncatedCells) ? resultSet.truncatedCells : []
   return markRaw({
     ...resultSet,
     columns,
+    columnMeta,
+    truncatedCells,
     rows: markRaw(buildResultGridRows(rows, getResultRowKeyPrefix(tabId, resultIndex))),
     hasMore: !!resultSet?.hasMore,
     previewRowCount: Number.isFinite(Number(resultSet?.previewRowCount))
@@ -352,6 +358,8 @@ export function useQueryExecution({
         hasMore: false,
         durationMs: 0,
         executedAt: '',
+        executedSourceId: '',
+        sourceTable: null,
         cancelled: false,
         statementInfos: [
           {
@@ -420,6 +428,8 @@ export function useQueryExecution({
           hasMore: false,
           durationMs: 0,
           executedAt: '',
+          executedSourceId: '',
+          sourceTable: null,
           cancelled: false,
           statementInfos: [
             {
@@ -437,6 +447,21 @@ export function useQueryExecution({
         return
       }
     }
+
+    const tab = getTabItemById(tabId)
+    const defaultQuery = String(state.table?.defaultQuery || '').trim()
+    const isDefaultTableQuery =
+      !explain &&
+      tab?.kind === 'table' &&
+      !!defaultQuery &&
+      !!state.table?.dbName &&
+      !!state.table?.tableName &&
+      String(executionDatabase) === String(state.table.dbName) &&
+      String(sourceId) === String(state.table.sourceId || '') &&
+      sqlToRun.trim() === defaultQuery
+    const resolvedSourceTable = isDefaultTableQuery
+      ? { dbName: state.table.dbName, tableName: state.table.tableName }
+      : null
 
     if (state.queryAbortController) {
       try {
@@ -481,6 +506,8 @@ export function useQueryExecution({
         sqlSnippet: abbreviateSql(sqlToRun),
         durationMs: Number(res.durationMs || 0),
         columns: res.columns || [],
+        columnMeta: Array.isArray(res.columnMeta) ? res.columnMeta : [],
+        truncatedCells: Array.isArray(res.truncatedCells) ? res.truncatedCells : [],
         rows: res.rows || [],
         hasMore: !!res.hasMore,
         previewRowCount: (res.rows || []).length
@@ -499,6 +526,8 @@ export function useQueryExecution({
         hasMore: res.hasMore,
         durationMs: res.durationMs,
         executedAt: res.executedAt,
+        executedSourceId: String(sourceId),
+        sourceTable: resolvedSourceTable,
         cancelled: !!res.cancelled,
         statementInfos,
         message: res.message || '',
@@ -545,6 +574,8 @@ export function useQueryExecution({
         hasMore: false,
         durationMs: 0,
         executedAt: '',
+        executedSourceId: '',
+        sourceTable: null,
         cancelled: false,
         statementInfos: maybeStillRunning
           ? (Array.isArray(state.queryResult?.statementInfos) ? state.queryResult.statementInfos : buildRunningStatementInfos(sqlToRun))

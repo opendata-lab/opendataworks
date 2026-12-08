@@ -3,7 +3,16 @@ import {
   RESULT_GRID_ROW_KEY,
   buildResultGridColumns,
   buildResultGridRows,
-  distributeColumnWidths
+  buildTruncatedCellMap,
+  distributeColumnWidths,
+  formatSelectionSummary,
+  isCellInRange,
+  moveSelectionByKey,
+  normalizeSelectionRange,
+  selectAllRange,
+  selectCellRange,
+  selectColumnRange,
+  selectRowRange
 } from '../components/resultGridModel'
 import { buildCsvContent } from '../csvExport'
 
@@ -85,5 +94,83 @@ describe('resultGridModel', () => {
 
     expect(csv).toBe('\uFEFFid,name\r\n1,Alice\r\n')
     expect(csv).not.toContain(RESULT_GRID_ROW_KEY)
+  })
+
+  it('uses columnMeta labels and typeNames with fallback to column keys', () => {
+    const cols = buildResultGridColumns(
+      ['id', 'id_2', 'extra'],
+      [{ id: 1, id_2: 2, extra: { k: 'v' } }],
+      [
+        { key: 'id', label: 'id', typeName: 'BIGINT' },
+        { key: 'id_2', label: 'id', typeName: 'BIGINT' }
+      ]
+    )
+
+    expect(cols.map((c) => ({ key: c.key, title: c.title, typeName: c.typeName, columnIndex: c.columnIndex }))).toEqual([
+      { key: 'id', title: 'id', typeName: 'BIGINT', columnIndex: 0 },
+      { key: 'id_2', title: 'id', typeName: 'BIGINT', columnIndex: 1 },
+      { key: 'extra', title: 'extra', typeName: '', columnIndex: 2 }
+    ])
+  })
+
+  it('computes cell, shift-rectangle, row, column, and keyboard selection ranges', () => {
+    const c1 = selectCellRange(null, 1, 2, { rowCount: 5, colCount: 4 })
+    const r1 = normalizeSelectionRange(c1, 5, 4)
+    expect(r1).toMatchObject({ startRow: 1, endRow: 1, startCol: 2, endCol: 2, rowCount: 1, colCount: 1 })
+    expect(formatSelectionSummary(r1)).toBe('已选 1 个单元格')
+
+    // Shift-click to (3, 0) expands into rectangle 1..3 × 0..2
+    const c2 = selectCellRange(c1, 3, 0, { shiftKey: true, rowCount: 5, colCount: 4 })
+    const r2 = normalizeSelectionRange(c2, 5, 4)
+    expect(r2).toMatchObject({ startRow: 1, endRow: 3, startCol: 0, endCol: 2, rowCount: 3, colCount: 3 })
+    expect(isCellInRange(r2, 2, 1)).toBe(true)
+    expect(isCellInRange(r2, 0, 1)).toBe(false)
+    expect(formatSelectionSummary(r2)).toBe('已选 3 行 × 3 列')
+
+    // Row select + shift extend
+    const row1 = selectRowRange(null, 2, { rowCount: 5, colCount: 4 })
+    const row2 = selectRowRange(row1, 0, { shiftKey: true, rowCount: 5, colCount: 4 })
+    expect(normalizeSelectionRange(row2, 5, 4)).toMatchObject({
+      startRow: 0,
+      endRow: 2,
+      startCol: 0,
+      endCol: 3,
+      rowCount: 3,
+      colCount: 4
+    })
+
+    // Column select + shift extend
+    const col1 = selectColumnRange(null, 1, { rowCount: 5, colCount: 4 })
+    const col2 = selectColumnRange(col1, 3, { shiftKey: true, rowCount: 5, colCount: 4 })
+    expect(normalizeSelectionRange(col2, 5, 4)).toMatchObject({
+      startRow: 0,
+      endRow: 4,
+      startCol: 1,
+      endCol: 3,
+      rowCount: 5,
+      colCount: 3
+    })
+
+    // Select all & keyboard move
+    expect(normalizeSelectionRange(selectAllRange(5, 4), 5, 4)).toMatchObject({
+      rowCount: 5,
+      colCount: 4
+    })
+    const moved = moveSelectionByKey(c1, 'ArrowDown', { shiftKey: true, rowCount: 5, colCount: 4 })
+    expect(normalizeSelectionRange(moved, 5, 4)).toMatchObject({
+      startRow: 1,
+      endRow: 2,
+      startCol: 2,
+      endCol: 2
+    })
+  })
+
+  it('builds O(1) lookup map for truncated cells', () => {
+    const map = buildTruncatedCellMap([
+      { row: 0, key: 'payload', bytes: 70000 },
+      { row: -1, key: 'invalid', bytes: 100 }
+    ])
+    expect(map.get('0::payload')).toBe(70000)
+    expect(map.size).toBe(1)
   })
 })

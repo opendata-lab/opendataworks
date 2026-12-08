@@ -1099,11 +1099,35 @@ const parseRequestUrl = (config) => {
   }
 }
 
+const inferDemoTypeName = (columnName, rows = []) => {
+  for (const row of rows) {
+    const val = row?.[columnName]
+    if (val === null || val === undefined) continue
+    if (typeof val === 'number') return Number.isInteger(val) ? 'BIGINT' : 'DECIMAL'
+    if (typeof val === 'object') return 'JSON'
+    return 'VARCHAR'
+  }
+  return 'VARCHAR'
+}
+
+const buildDemoColumnMeta = (columns = [], rows = [], fields = []) => {
+  const fieldTypeMap = new Map(
+    (fields || []).map((item) => [item.fieldName, item.fieldType || 'VARCHAR'])
+  )
+  return columns.map((key) => ({
+    key,
+    label: key,
+    typeName: fieldTypeMap.get(key) || inferDemoTypeName(key, rows)
+  }))
+}
+
 const getPreviewPayload = (tableName, limit = 200) => {
   const rows = getTableRows(tableName).slice(0, Math.max(1, Number(limit) || 200))
-  const columns = rows.length ? Object.keys(rows[0]) : getTableFields(getTableByName(tableName)?.id || 0).map((item) => item.fieldName)
+  const fields = getTableFields(getTableByName(tableName)?.id || 0)
+  const columns = rows.length ? Object.keys(rows[0]) : fields.map((item) => item.fieldName)
   return {
     columns,
+    columnMeta: buildDemoColumnMeta(columns, rows, fields),
     rows
   }
 }
@@ -1872,6 +1896,7 @@ const buildExecutePayload = (body) => {
       status: 'SUCCESS',
       resultType: 'RESULT_SET',
       columns: result.columns,
+      columnMeta: result.columnMeta || buildDemoColumnMeta(result.columns, result.rows),
       rows: result.rows,
       previewRowCount: result.rows.length,
       hasMore: false,
