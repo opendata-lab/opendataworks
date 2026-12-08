@@ -84,6 +84,7 @@
 - **已确认的决定（2026-11-06 用户）**：网页结果上限 1 MiB（MCP 保持 128 KiB）；MCP 非权限错误改为返回去掉登录名与主机的数据库错误原文，便于智能体自行修正 SQL；表数据预览在同一次改动中迁到该执行器。
 - **注意**：属于中等改动，先写设计与计划文档；保持现有不变量：SQL 原样执行、只靠驱动限制行数与超时、每次以调用者自己的托管登录执行并由数据库按权限中心下发的授权判定、MCP 只读。
 - **补充（2026-12-07）**：MCP 路径的 `BoundedJdbcRows` 也按列名放进 Map，JOIN 结果里的同名列会互相覆盖。网页路径在 [结果区计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md) 任务 1 中修复，统一执行器时 MCP 路径要沿用同样的唯一键规则。
+- **补充（2026-12-08）**：网页查询的历史预览 `result_preview`（最多 100 行）不限大小，会写进 `MEDIUMTEXT`（16 MiB）。PR #546 加了单元格 64 KiB 上限，但列多或行宽时仍可能超限，导致写历史失败，进而使已成功的 `/execute` 返回错误。统一执行器时给预览设字节上限，或者去掉预览。来源：Codex 评审 PR #546（`~/.agents/handoffs/2026-12-08-codex-ds-grid-t1-review/`）。
 - **来源**：2026-11-06 用户提出统一网页与 MCP 的 SQL 执行；Gemini 4 Argon 设计稿与 Claude 核实记录见 `~/.agents/handoffs/2026-11-06-gemini-odw-unified-sql-execution-design/`（`result.md`、`notes.md`，仓库外）。
 
 ### 数据源适配器架构（剩余事项）

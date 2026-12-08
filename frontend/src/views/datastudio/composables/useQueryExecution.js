@@ -1,5 +1,5 @@
 import { markRaw, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { dataQueryApi } from '@/api/query'
 import { buildCsvContent } from '../csvExport'
@@ -653,6 +653,10 @@ export function useQueryExecution({
     const columns = set?.columns || state.queryResult.columns || []
     const rows = set?.rows || state.queryResult.rows || []
     if (!rows.length || !columns.length) return
+
+    if (Array.isArray(set?.truncatedCells) && set.truncatedCells.length > 0) {
+      ElMessage.warning('部分长字段超过 64 KB 已截断，导出文件中也是截断后的值')
+    }
 
     const blob = new Blob([buildCsvContent(columns, rows)], { type: 'text/csv;charset=utf-8;' })
     const link = document.createElement('a')

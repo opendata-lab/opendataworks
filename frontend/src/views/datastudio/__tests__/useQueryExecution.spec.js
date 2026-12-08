@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createApp, reactive, ref } from 'vue'
 
-vi.mock('element-plus', () => ({ ElMessageBox: { confirm: vi.fn(() => Promise.resolve()) } }))
+vi.mock('element-plus', () => ({
+  ElMessage: { warning: vi.fn() },
+  ElMessageBox: { confirm: vi.fn(() => Promise.resolve()) },
+}))
 vi.mock('@/api/query', () => ({ dataQueryApi: { analyze: vi.fn(), execute: vi.fn(), history: vi.fn(), stop: vi.fn() } }))
 
+import { ElMessage } from 'element-plus'
 import { dataQueryApi } from '@/api/query'
 
 import { buildDefaultSql, useQueryExecution } from '../composables/useQueryExecution'
@@ -221,4 +225,46 @@ it('迟到的停止响应不会覆盖下一次执行的状态', async () => {
   expect(tabStates.t1.queryResult.cancelled).not.toBe(true)
   expect(tabStates.t1.queryLoading).toBe(true)
   unmount()
+})
+
+describe('exportResult truncation warning', () => {
+  it('still exports CSV and warns when the result set has truncatedCells', async () => {
+    const originalCreateObjectURL = URL.createObjectURL
+    const createObjectURL = vi.fn(() => 'blob:mock-csv')
+    URL.createObjectURL = createObjectURL
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      dataQueryApi.execute.mockResolvedValueOnce({
+        resultSets: [
+          {
+            columns: ['id', 'payload'],
+            rows: [{ id: 1, payload: 'truncated...' }],
+            truncatedCells: [{ row: 0, key: 'payload', bytes: 70000 }],
+          },
+        ],
+      })
+      const { api, tabStates, unmount } = setup()
+      Object.assign(tabStates.t1.query, { sourceId: '1', dbName: 'db', sql: 'SELECT id, payload FROM t', selectionText: '' })
+      await api.executeQuery('t1')
+
+      api.exportResult('t1', 0)
+
+      expect(ElMessage.warning).toHaveBeenCalledTimes(1)
+      expect(ElMessage.warning).toHaveBeenCalledWith('部分长字段超过 64 KB 已截断，导出文件中也是截断后的值')
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+
+      ElMessage.warning.mockClear()
+      tabStates.t1.queryResult = {
+        resultSets: [{ columns: ['id'], rows: [{ id: 1 }], truncatedCells: [] }],
+      }
+      api.exportResult('t1', 0)
+      expect(ElMessage.warning).not.toHaveBeenCalled()
+      expect(clickSpy).toHaveBeenCalledTimes(2)
+      unmount()
+    } finally {
+      clickSpy.mockRestore()
+      URL.createObjectURL = originalCreateObjectURL
+    }
+  })
 })
