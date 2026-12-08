@@ -1,0 +1,144 @@
+import { defineComponent, h, nextTick } from 'vue'
+import { mount, flushPromises } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { exportFileMock, messageSuccess, messageWarning, messageError } = vi.hoisted(() => ({
+  exportFileMock: vi.fn(),
+  messageSuccess: vi.fn(),
+  messageWarning: vi.fn(),
+  messageError: vi.fn()
+}))
+
+vi.mock('@/api/query', () => ({ dataQueryApi: { exportFile: exportFileMock } }))
+
+vi.mock('element-plus', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    ElMessage: { success: messageSuccess, warning: messageWarning, error: messageError, info: vi.fn() }
+  }
+})
+
+import DataStudioExportDialog from '../components/DataStudioExportDialog.vue'
+
+// 内联渲染 el-dialog，触发 open 事件以执行表单初始化
+const ElDialogStub = defineComponent({
+  name: 'ElDialog',
+  props: { modelValue: Boolean },
+  emits: ['open', 'update:modelValue'],
+  mounted() {
+    if (this.modelValue) this.$emit('open')
+  },
+  render() {
+    return this.modelValue ? h('div', { class: 'dialog-stub' }, [this.$slots.default?.(), this.$slots.footer?.()]) : null
+  }
+})
+
+const resultSet = {
+  statementIndex: 1,
+  columns: ['id', 'note'],
+  columnMeta: [
+    { key: 'id', label: 'id', typeName: 'BIGINT' },
+    { key: 'note', label: 'note', typeName: 'VARCHAR' }
+  ],
+  rows: [{ id: 1, note: 'a' }, { id: 2, note: 'b' }, { id: 3, note: 'c' }],
+  truncatedCells: [{ row: 0, key: 'note', bytes: 70000 }],
+  hasMore: false
+}
+
+const mountDialog = (props = {}) =>
+  mount(DataStudioExportDialog, {
+    props: {
+      modelValue: true,
+      resultSet,
+      selectionRange: null,
+      context: { clusterId: '3', database: 'odw', executedSql: 'select * from orders', sourceTable: null },
+      ...props
+    },
+    global: { plugins: [ElementPlus], stubs: { ElDialog: ElDialogStub } }
+  })
+
+const clickSubmit = async (wrapper) => {
+  await wrapper.find('[data-test="export-submit"]').trigger('click')
+  await flushPromises()
+}
+
+describe('DataStudioExportDialog', () => {
+  let createUrl
+  let revokeUrl
+  beforeEach(() => {
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    exportFileMock.mockReset()
+    messageSuccess.mockReset()
+    messageWarning.mockReset()
+    messageError.mockReset()
+    createUrl = URL.createObjectURL
+    revokeUrl = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    URL.createObjectURL = createUrl
+    URL.revokeObjectURL = revokeUrl
+  })
+
+  it('disables the selected range without a selection and warns about truncated values', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    const radios = wrapper.findAll('[data-test="export-range"] input[type="radio"]')
+    expect(radios[1].attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('选中区域（未选择）')
+    expect(wrapper.text()).toContain('有 1 个值超过 64 KB 已截断')
+  })
+
+  it('defaults to the selected range when several rows are selected', async () => {
+    const wrapper = mountDialog({ selectionRange: { startRow: 1, endRow: 2, startCol: 0, endCol: 1 } })
+    await nextTick()
+    expect(wrapper.text()).toContain('选中区域（2 行 × 2 列）')
+    expect(wrapper.text()).not.toContain('已截断')
+    exportFileMock.mockResolvedValue({ data: new Blob(['x']), headers: {} })
+    await clickSubmit(wrapper)
+    const body = exportFileMock.mock.calls[0][0]
+    expect(body.mode).toBe('ROWS')
+    expect(body.rows).toEqual([{ id: 2, note: 'b' }, { id: 3, note: 'c' }])
+    expect(messageSuccess).toHaveBeenCalledWith('导出完成')
+  })
+
+  it('blocks SQL export without a target table and prefills it for table tabs', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    wrapper.vm.$.setupState.form.format = 'SQL'
+    await nextTick()
+    await clickSubmit(wrapper)
+    expect(exportFileMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('请填写目标表名')
+
+    const tableTab = mountDialog({ context: { clusterId: '3', database: 'odw', executedSql: 'select * from orders', sourceTable: { dbName: 'odw', tableName: 'orders' } } })
+    await nextTick()
+    tableTab.vm.$.setupState.form.format = 'SQL'
+    await nextTick()
+    expect(tableTab.find('input[data-test="export-target-table"]').element.value).toBe('odw.orders')
+  })
+
+  it('sends RERUN and reports the 10000 row cap from the response header', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    wrapper.vm.$.setupState.form.range = 'rerun'
+    await nextTick()
+    exportFileMock.mockResolvedValue({ data: new Blob(['x']), headers: { 'x-odw-export-truncated': 'true' } })
+    await clickSubmit(wrapper)
+    expect(exportFileMock.mock.calls[0][0]).toMatchObject({ mode: 'RERUN', limit: 10000, sql: 'select * from orders', clusterId: 3 })
+    expect(messageWarning).toHaveBeenCalledWith('已达 10,000 行上限，只导出了前 10,000 行')
+  })
+
+  it('shows the backend message from a Blob error body', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    const blob = new Blob([JSON.stringify({ code: 400, message: '导出文件超过 256 MiB 上限，请缩小查询范围' })])
+    exportFileMock.mockRejectedValue({ response: { data: blob } })
+    await clickSubmit(wrapper)
+    await vi.waitFor(() => expect(messageError).toHaveBeenCalledWith('导出文件超过 256 MiB 上限，请缩小查询范围'))
+  })
+})

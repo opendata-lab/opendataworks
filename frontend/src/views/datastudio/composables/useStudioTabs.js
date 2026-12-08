@@ -60,6 +60,8 @@ export function useStudioTabs({
         durationMs: 0,
         executedAt: '',
         executedSourceId: '',
+        executedDatabase: '',
+        executedSql: '',
         sourceTable: null,
         cancelled: false,
         statementInfos: [],

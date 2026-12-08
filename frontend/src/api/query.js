@@ -13,6 +13,17 @@ export const dataQueryApi = {
     return request.post('/v1/data-query/stop', data, { timeout: 10000, skipErrorMessage: true, ...config })
   },
 
+  // 返回原始 axios 响应（data 为 Blob），以便读取文件名与截断响应头
+  exportFile(data, config = {}) {
+    return request.post('/v1/data-query/export', data, {
+      timeout: 335000,
+      responseType: 'blob',
+      rawResponse: true,
+      skipErrorMessage: true,
+      ...config
+    })
+  },
+
   history(params) {
     return request.get('/v1/data-query/history', { params })
   }
