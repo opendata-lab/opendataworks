@@ -1,5 +1,7 @@
 package com.onedata.portal.dto;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+
 import lombok.Data;
 
 import java.util.List;
@@ -33,7 +35,8 @@ public class SqlExportRequest {
     /** ROWS 模式列元数据列表（包含 key / label / typeName） */
     private List<SqlQueryColumnMeta> columnMeta;
 
-    /** ROWS 模式数据行（最多 5000 行，按唯一键组织） */
+    /** ROWS 模式数据行（最多 5000 行，按唯一键组织；解析期流式限流） */
+    @JsonDeserialize(using = BoundedRowsDeserializer.class)
     private List<Map<String, Object>> rows;
 
     /** SQL INSERT 模式的目标表名（必填，支持 table / db.table） */

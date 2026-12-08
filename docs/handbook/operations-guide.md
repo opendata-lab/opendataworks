@@ -77,6 +77,13 @@ server {
         try_files $uri $uri/ /index.html;
     }
 
+    location = /api/v1/data-query/export {
+        client_max_body_size 33m;
+        proxy_read_timeout 330s;
+        proxy_send_timeout 330s;
+        proxy_pass http://127.0.0.1:8080/api/v1/data-query/export;
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:8080/api/;
     }

@@ -80,8 +80,16 @@ public final class ExportLiteralFormatter {
 
     private ExportLiteralFormatter() {}
 
-    /** 按前端 {@code csvExport.js} 规则转义单个 CSV 字段（包含表格公式前缀引号包裹）。 */
+    /**
+     * 格式化单个 CSV 字段（OWASP 公式注入防护 + RFC 4180 引号转义）：
+     * 对非数值类型且以 {@code = + - @ \t \r} 开头的字符串前置单引号 {@code '}，再按需双引号包裹；
+     * 数值（含负数）保持原样。
+     */
     public static String formatCsvCell(Object value, ObjectMapper objectMapper) {
+        return formatCsvCell(value, null, objectMapper);
+    }
+
+    public static String formatCsvCell(Object value, String typeName, ObjectMapper objectMapper) {
         if (value == null) {
             return "";
         }
@@ -89,11 +97,13 @@ public final class ExportLiteralFormatter {
         if (str == null || str.isEmpty()) {
             return "";
         }
+        if (!isNumericCsvValue(value, typeName) && startsWithSpreadsheetFormulaPrefix(str)) {
+            str = "'" + str;
+        }
         if (str.indexOf(',') >= 0
                 || str.indexOf('"') >= 0
                 || str.indexOf('\n') >= 0
-                || str.indexOf('\r') >= 0
-                || startsWithSpreadsheetFormulaPrefix(str)) {
+                || str.indexOf('\r') >= 0) {
             return "\"" + str.replace("\"", "\"\"") + "\"";
         }
         return str;
@@ -104,7 +114,22 @@ public final class ExportLiteralFormatter {
             return false;
         }
         char first = value.charAt(0);
-        return first == '=' || first == '+' || first == '-' || first == '@';
+        return first == '='
+                || first == '+'
+                || first == '-'
+                || first == '@'
+                || first == '\t'
+                || first == '\r';
+    }
+
+    private static boolean isNumericCsvValue(Object value, String typeName) {
+        if (value instanceof Number) {
+            return true;
+        }
+        if (value instanceof String s && isNumericType(typeName)) {
+            return NUMERIC_LITERAL_PATTERN.matcher(s.trim()).matches();
+        }
+        return false;
     }
 
     /** 将单元格值格式化为可读文本（日期按文本、对象/数组按紧凑 JSON、BigDecimal 不使用科学计数法）。 */

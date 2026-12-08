@@ -213,6 +213,40 @@ class DataExportServiceTest {
     }
 
     @Test
+    void rowsModeRejectsExcessiveColumnsAndOverlongLabels() {
+        List<String> tooManyCols = new ArrayList<>(1001);
+        for (int i = 0; i < 1001; i++) {
+            tooManyCols.add("c" + i);
+        }
+        SqlExportRequest tooManyColsReq = new SqlExportRequest();
+        tooManyColsReq.setMode("ROWS");
+        tooManyColsReq.setFormat("CSV");
+        tooManyColsReq.setClusterId(1L);
+        tooManyColsReq.setColumns(tooManyCols);
+        tooManyColsReq.setRows(List.of());
+
+        IllegalArgumentException colsEx =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> exportService.export(tooManyColsReq, m -> new ByteArrayOutputStream()));
+        assertTrue(colsEx.getMessage().contains("1000"));
+
+        SqlExportRequest longLabelReq = new SqlExportRequest();
+        longLabelReq.setMode("ROWS");
+        longLabelReq.setFormat("CSV");
+        longLabelReq.setClusterId(1L);
+        longLabelReq.setColumnMeta(
+                List.of(new SqlQueryColumnMeta("k", "a".repeat(257), "VARCHAR")));
+        longLabelReq.setRows(List.of());
+
+        IllegalArgumentException labelEx =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> exportService.export(longLabelReq, m -> new ByteArrayOutputStream()));
+        assertTrue(labelEx.getMessage().contains("256"));
+    }
+
+    @Test
     void rowsModeUsesUniqueKeysLabelHeadersAndClusterDialect() throws Exception {
         SqlExportRequest req = new SqlExportRequest();
         req.setMode("ROWS");

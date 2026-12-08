@@ -156,46 +156,85 @@
     {
       "name": "null_value",
       "value": null,
+      "typeName": "VARCHAR",
       "expected": ""
     },
     {
       "name": "plain_chinese",
       "value": "张三",
+      "typeName": "VARCHAR",
       "expected": "张三"
     },
     {
       "name": "number_value",
       "value": 42,
+      "typeName": "INT",
       "expected": "42"
+    },
+    {
+      "name": "negative_number_untouched",
+      "value": -100,
+      "typeName": "INT",
+      "expected": "-100"
+    },
+    {
+      "name": "negative_decimal_string_numeric_type_untouched",
+      "value": "-12.34",
+      "typeName": "DECIMAL(10,2)",
+      "expected": "-12.34"
     },
     {
       "name": "comma_quote_crlf",
       "value": "含逗号,双引号\"和\r\n换行",
+      "typeName": "VARCHAR",
       "expected": "\"含逗号,双引号\"\"和\r\n换行\""
     },
     {
       "name": "formula_equals",
       "value": "=1+1",
-      "expected": "\"=1+1\""
+      "typeName": "VARCHAR",
+      "expected": "'=1+1"
+    },
+    {
+      "name": "formula_equals_with_comma",
+      "value": "=SUM(A1,B1)",
+      "typeName": "VARCHAR",
+      "expected": "\"'=SUM(A1,B1)\""
     },
     {
       "name": "formula_plus",
       "value": "+SUM(A1)",
-      "expected": "\"+SUM(A1)\""
+      "typeName": "VARCHAR",
+      "expected": "'+SUM(A1)"
     },
     {
-      "name": "formula_minus",
+      "name": "formula_minus_string",
       "value": "-100",
-      "expected": "\"-100\""
+      "typeName": "VARCHAR",
+      "expected": "'-100"
     },
     {
       "name": "formula_at",
       "value": "@cmd",
-      "expected": "\"@cmd\""
+      "typeName": "VARCHAR",
+      "expected": "'@cmd"
+    },
+    {
+      "name": "formula_tab",
+      "value": "\tcmd",
+      "typeName": "VARCHAR",
+      "expected": "'\tcmd"
+    },
+    {
+      "name": "formula_cr",
+      "value": "\rcmd",
+      "typeName": "VARCHAR",
+      "expected": "\"'\rcmd\""
     },
     {
       "name": "backslash_preserved",
       "value": "C:\\path\\to\\file",
+      "typeName": "VARCHAR",
       "expected": "C:\\path\\to\\file"
     },
     {
@@ -204,6 +243,7 @@
         "a": 1,
         "b": "x"
       },
+      "typeName": "JSON",
       "expected": "\"{\"\"a\"\":1,\"\"b\"\":\"\"x\"\"}\""
     }
   ]

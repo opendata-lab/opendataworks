@@ -16,6 +16,7 @@ JWT 密钥和共享服务令牌即可。密码须与实际 MySQL 用户一致；
 | `docker/nginx/frontend.conf` | 门户 nginx（宿主机挂载），含 DataAgent 转发示例。现场配置，见下方说明 |
 
 **现场配置不随升级覆盖**：仓库和离线包只带 `docker/nginx/frontend.conf.example` 与 `docker/backend/application.yml.example`；`scripts/start.sh`（离线包的 `load-package-and-start.sh` 也经由它）首次启动时缺哪个就从 `.example` 复制哪个，之后在现场修改。把新离线包同步到已有部署目录时，已有的 `frontend.conf`、`application.yml` 与 `.env` 一样保持不变。代价是模板的新改动不会自动进入现场：升级说明提到这两个模板有变化时，对照 `.example` 手工合并。
+- **升级合并提示（Data Studio 导出接口）**：若已有部署需使用 Data Studio 结果导出（`POST /api/v1/data-query/export`），请从 `docker/nginx/frontend.conf.example` 将 `location = /api/v1/data-query/export` 段（`client_max_body_size 33m`、`proxy_read_timeout 330s`、`proxy_send_timeout 330s`）合并到现场 `docker/nginx/frontend.conf` 并重启 `frontend`，避免 1 MiB 默认请求体上限或 60s 默认反代超时拦截大导出。
 | 代码默认 | 调度扫描、缓存/池、超时等策略 |
 
 生产网络默认 `10.71.0.0/24`、网关 `10.71.0.1`，遇到 VPN/宿主网段冲突再修改；

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.service.datasource.adapters.QuotedLimitDialect;
 import com.onedata.portal.service.datasource.spi.DatasourceSqlDialect;
 
@@ -77,39 +78,95 @@ class ExportRendererTest {
         for (Map<String, Object> c : csvCases) {
             String name = (String) c.get("name");
             Object value = c.get("value");
+            String typeName = (String) c.get("typeName");
             String expected = (String) c.get("expected");
             assertEquals(
                     expected,
-                    ExportLiteralFormatter.formatCsvCell(value, objectMapper),
+                    ExportLiteralFormatter.formatCsvCell(value, typeName, objectMapper),
                     "CSV failed for case: " + name);
         }
     }
 
     @Test
-    void csvWriterMatchesLegacyCsvExportSpecAndSupportsOptionalHeaderAndBom() throws Exception {
+    void csvWriterAppliesOwaspFormulaPrefixToStringsAndHeadersWhilePreservingNumbers()
+            throws Exception {
         List<SqlQueryColumnMeta> columns =
                 List.of(
                         new SqlQueryColumnMeta("c1", "名称", "VARCHAR"),
-                        new SqlQueryColumnMeta("c2", "备注,字段", "VARCHAR"),
-                        new SqlQueryColumnMeta("c3", "公式", "VARCHAR"));
+                        new SqlQueryColumnMeta("c2", "-备注,字段", "VARCHAR"),
+                        new SqlQueryColumnMeta("c3", "=公式", "VARCHAR"),
+                        new SqlQueryColumnMeta("c4", "金额", "DECIMAL(10,2)"),
+                        new SqlQueryColumnMeta("c5", "计数", "INT"));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (CsvExportWriter writer = new CsvExportWriter(true, true, objectMapper)) {
             writer.writeHeader(columns);
-            writer.writeRow(Arrays.asList("张三", "含逗号,双引号\"和\r\n换行", "=1+1"));
+            writer.writeRow(
+                    Arrays.asList("张三", "含逗号,双引号\"和\r\n换行", "=1+1", "-12.34", -5));
             writer.writeTo(out);
         }
         String csv = out.toString(StandardCharsets.UTF_8);
         assertEquals(
-                "\uFEFF名称,\"备注,字段\",公式\r\n张三,\"含逗号,双引号\"\"和\r\n换行\",\"=1+1\"\r\n",
+                "\uFEFF名称,\"'-备注,字段\",'=公式,金额,计数\r\n"
+                        + "张三,\"含逗号,双引号\"\"和\r\n换行\",'=1+1,-12.34,-5\r\n",
                 csv);
 
         ByteArrayOutputStream noHeaderNoBom = new ByteArrayOutputStream();
         try (CsvExportWriter writer = new CsvExportWriter(false, false, objectMapper)) {
             writer.writeHeader(columns);
-            writer.writeRow(Arrays.asList("李四", null, "+2+2"));
+            writer.writeRow(Arrays.asList("李四", "\tcmd", "+2+2", "-99", -1));
             writer.writeTo(noHeaderNoBom);
         }
-        assertEquals("李四,,\"+2+2\"\r\n", noHeaderNoBom.toString(StandardCharsets.UTF_8));
+        assertEquals(
+                "李四,'\tcmd,'+2+2,-99,-1\r\n",
+                noHeaderNoBom.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void writersEnforceOutputSizeCapAndCleanUpResourcesOnFlushFailure() throws Exception {
+        List<SqlQueryColumnMeta> cols = List.of(new SqlQueryColumnMeta("v", "v", "VARCHAR"));
+
+        // CSV exceeds small cap during final flush (buffered < 8KB until finishAndGetLength)
+        BusinessException csvEx =
+                assertThrows(
+                        BusinessException.class,
+                        () -> {
+                            try (CsvExportWriter writer =
+                                    new CsvExportWriter(true, false, objectMapper, 64L)) {
+                                writer.writeHeader(cols);
+                                writer.writeRow(List.of("x".repeat(100)));
+                                writer.finishAndGetLength();
+                            }
+                        });
+        assertEquals("导出文件超过 256 MiB 上限，请缩小查询范围", csvEx.getMessage());
+
+        // SQL exceeds small cap during final flush
+        BusinessException sqlEx =
+                assertThrows(
+                        BusinessException.class,
+                        () -> {
+                            try (SqlInsertExportWriter writer =
+                                    new SqlInsertExportWriter(
+                                            "db.t", mysqlDialect, "MYSQL", objectMapper, 64L)) {
+                                writer.writeHeader(cols);
+                                writer.writeRow(List.of("y".repeat(100)));
+                                writer.finishAndGetLength();
+                            }
+                        });
+        assertEquals("导出文件超过 256 MiB 上限，请缩小查询范围", sqlEx.getMessage());
+
+        // XLSX exceeds small cap during workbook.write spooling
+        BusinessException xlsxEx =
+                assertThrows(
+                        BusinessException.class,
+                        () -> {
+                            try (XlsxExportWriter writer =
+                                    new XlsxExportWriter(objectMapper, 128L)) {
+                                writer.writeHeader(cols);
+                                writer.writeRow(List.of("z".repeat(200)));
+                                writer.finishAndGetLength();
+                            }
+                        });
+        assertEquals("导出文件超过 256 MiB 上限，请缩小查询范围", xlsxEx.getMessage());
     }
 
     @Test

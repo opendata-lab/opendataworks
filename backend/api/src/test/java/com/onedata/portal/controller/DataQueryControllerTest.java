@@ -2,6 +2,7 @@ package com.onedata.portal.controller;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -253,5 +254,107 @@ class DataQueryControllerTest {
                                 .content("{\"mode\":\"RERUN\",\"format\":\"CSV\",\"sql\":\"DROP TABLE a\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("仅支持只读 SQL")));
+    }
+
+    @Test
+    void exportRejectsOver5000RowsWhileStreamingWithoutMaterializingAllRows() throws Exception {
+        // Build a large JSON payload with 20,000 tiny rows (~160 KB); streaming deserializer must
+        // abort at row 5001 before reading the tail of the stream.
+        StringBuilder sb =
+                new StringBuilder(200_000)
+                        .append("{\"mode\":\"ROWS\",\"format\":\"CSV\",\"columns\":[\"a\"],\"rows\":[");
+        for (int i = 0; i < 20_000; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"a\":1}");
+        }
+        sb.append("]}");
+        byte[] payload = sb.toString().getBytes(StandardCharsets.UTF_8);
+        int[] bytesRead = {0};
+
+        mockMvc.perform(
+                        post("/v1/data-query/export")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .with(
+                                        request -> {
+                                            MockHttpServletRequest wrapped =
+                                                    new MockHttpServletRequest(
+                                                            "POST", "/v1/data-query/export") {
+                                                        @Override
+                                                        public long getContentLengthLong() {
+                                                            return payload.length;
+                                                        }
+
+                                                        @Override
+                                                        public ServletInputStream getInputStream() {
+                                                            ByteArrayInputStream bais =
+                                                                    new ByteArrayInputStream(
+                                                                            payload);
+                                                            return new ServletInputStream() {
+                                                                @Override
+                                                                public int read() {
+                                                                    int v = bais.read();
+                                                                    if (v != -1) {
+                                                                        bytesRead[0]++;
+                                                                    }
+                                                                    return v;
+                                                                }
+
+                                                                @Override
+                                                                public int read(
+                                                                        byte[] b, int off, int len)
+                                                                        throws IOException {
+                                                                    int n = bais.read(b, off, len);
+                                                                    if (n > 0) {
+                                                                        bytesRead[0] += n;
+                                                                    }
+                                                                    return n;
+                                                                }
+
+                                                                @Override
+                                                                public boolean isFinished() {
+                                                                    return bais.available() == 0;
+                                                                }
+
+                                                                @Override
+                                                                public boolean isReady() {
+                                                                    return true;
+                                                                }
+
+                                                                @Override
+                                                                public void setReadListener(
+                                                                        ReadListener readListener) {}
+                                                            };
+                                                        }
+                                                    };
+                                            wrapped.setContentType(
+                                                    MediaType.APPLICATION_JSON_VALUE);
+                                            return wrapped;
+                                        }))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("5000")));
+
+        // Stopped well before consuming all 20,000 rows
+        assertTrue(
+                bytesRead[0] < payload.length / 2,
+                "Expected streaming abort before reading half the stream, read="
+                        + bytesRead[0]
+                        + " / "
+                        + payload.length);
+        verifyNoInteractions(dataExportService);
+    }
+
+    @Test
+    void exportRejectsTrailingGarbageAfterJsonBody() throws Exception {
+        mockMvc.perform(
+                        post("/v1/data-query/export")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"mode\":\"ROWS\",\"format\":\"CSV\",\"columns\":[\"id\"],\"rows\":[]} trailing_garbage"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("JSON")));
+
+        verifyNoInteractions(dataExportService);
     }
 }

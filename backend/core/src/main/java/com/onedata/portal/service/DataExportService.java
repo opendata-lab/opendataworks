@@ -44,9 +44,12 @@ import java.util.Map;
 public class DataExportService {
 
     public static final int MAX_ROWS_MODE_ROWS = 5000;
+    public static final int MAX_ROWS_MODE_COLUMNS = 1000;
+    public static final int MAX_COLUMN_LABEL_LENGTH = 256;
     public static final int MAX_RERUN_LIMIT = 10000;
     public static final int DEFAULT_RERUN_LIMIT = 10000;
     public static final long MAX_REQUEST_BYTES = 32L * 1024L * 1024L;
+    public static final long MAX_OUTPUT_BYTES = 256L * 1024L * 1024L;
     public static final String HEADER_EXPORT_TRUNCATED = "X-ODW-Export-Truncated";
     public static final String HEADER_EXPORT_CELL_TRUNCATED = "X-ODW-Export-Cell-Truncated";
 
@@ -247,11 +250,12 @@ public class DataExportService {
             String sourceType)
             throws IOException {
         return switch (format) {
-            case CSV -> new CsvExportWriter(includeHeader, bom, objectMapper);
-            case XLSX -> new XlsxExportWriter(objectMapper);
+            case CSV -> new CsvExportWriter(includeHeader, bom, objectMapper, MAX_OUTPUT_BYTES);
+            case XLSX -> new XlsxExportWriter(objectMapper, MAX_OUTPUT_BYTES);
             case SQL -> {
                 DatasourceSqlDialect dialect = adapterRegistry.require(sourceType).dialect();
-                yield new SqlInsertExportWriter(targetTable, dialect, sourceType, objectMapper);
+                yield new SqlInsertExportWriter(
+                        targetTable, dialect, sourceType, objectMapper, MAX_OUTPUT_BYTES);
             }
         };
     }
@@ -272,6 +276,10 @@ public class DataExportService {
 
     private List<SqlQueryColumnMeta> resolveRowsColumns(SqlExportRequest request) {
         if (request.getColumnMeta() != null && !request.getColumnMeta().isEmpty()) {
+            if (request.getColumnMeta().size() > MAX_ROWS_MODE_COLUMNS) {
+                throw new IllegalArgumentException(
+                        "直接导出最多支持 " + MAX_ROWS_MODE_COLUMNS + " 列");
+            }
             List<SqlQueryColumnMeta> resolved = new ArrayList<>(request.getColumnMeta().size());
             for (SqlQueryColumnMeta meta : request.getColumnMeta()) {
                 if (meta == null) {
@@ -288,6 +296,7 @@ public class DataExportService {
                 if (!StringUtils.hasText(label)) {
                     label = key;
                 }
+                validateColumnNameLength(key, label);
                 resolved.add(new SqlQueryColumnMeta(key, label, meta.getTypeName()));
             }
             if (!resolved.isEmpty()) {
@@ -295,11 +304,16 @@ public class DataExportService {
             }
         }
         if (request.getColumns() != null && !request.getColumns().isEmpty()) {
+            if (request.getColumns().size() > MAX_ROWS_MODE_COLUMNS) {
+                throw new IllegalArgumentException(
+                        "直接导出最多支持 " + MAX_ROWS_MODE_COLUMNS + " 列");
+            }
             List<SqlQueryColumnMeta> resolved = new ArrayList<>(request.getColumns().size());
             for (String col : request.getColumns()) {
                 if (col == null) {
                     continue;
                 }
+                validateColumnNameLength(col, col);
                 resolved.add(new SqlQueryColumnMeta(col, col, null));
             }
             if (!resolved.isEmpty()) {
@@ -307,6 +321,14 @@ public class DataExportService {
             }
         }
         throw new IllegalArgumentException("导出列不能为空");
+    }
+
+    private static void validateColumnNameLength(String key, String label) {
+        if ((key != null && key.length() > MAX_COLUMN_LABEL_LENGTH)
+                || (label != null && label.length() > MAX_COLUMN_LABEL_LENGTH)) {
+            throw new IllegalArgumentException(
+                    "列名长度不能超过 " + MAX_COLUMN_LABEL_LENGTH + " 个字符");
+        }
     }
 
     private List<SqlQueryColumnMeta> buildColumnMeta(ResultSetMetaData metaData, int columnCount)

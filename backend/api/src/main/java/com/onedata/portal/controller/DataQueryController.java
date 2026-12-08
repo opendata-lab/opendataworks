@@ -2,6 +2,7 @@ package com.onedata.portal.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.context.PrincipalContextHolder;
@@ -114,13 +115,20 @@ public class DataQueryController {
         try (InputStream bounded =
                 new BoundedInputStream(
                         httpRequest.getInputStream(), DataExportService.MAX_REQUEST_BYTES)) {
-            return objectMapper.readValue(bounded, SqlExportRequest.class);
-        } catch (PayloadTooLargeException e) {
+            return objectMapper
+                    .readerFor(SqlExportRequest.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(bounded);
+        } catch (PayloadTooLargeException | IllegalArgumentException e) {
             throw e;
         } catch (JsonProcessingException e) {
-            PayloadTooLargeException tooLarge = findPayloadTooLarge(e);
+            PayloadTooLargeException tooLarge = findCause(e, PayloadTooLargeException.class);
             if (tooLarge != null) {
                 throw tooLarge;
+            }
+            IllegalArgumentException invalidArg = findCause(e, IllegalArgumentException.class);
+            if (invalidArg != null) {
+                throw invalidArg;
             }
             throw new IllegalArgumentException("导出请求体 JSON 格式错误: " + e.getOriginalMessage(), e);
         }
@@ -142,10 +150,10 @@ public class DataQueryController {
         }
     }
 
-    private static PayloadTooLargeException findPayloadTooLarge(Throwable error) {
+    private static <T extends Throwable> T findCause(Throwable error, Class<T> type) {
         for (Throwable current = error; current != null; current = current.getCause()) {
-            if (current instanceof PayloadTooLargeException tooLarge) {
-                return tooLarge;
+            if (type.isInstance(current)) {
+                return type.cast(current);
             }
         }
         return null;

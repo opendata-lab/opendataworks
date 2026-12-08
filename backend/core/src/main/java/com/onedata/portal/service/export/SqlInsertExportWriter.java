@@ -7,6 +7,7 @@ import com.onedata.portal.service.datasource.spi.DatasourceSqlDialect;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,9 +16,11 @@ import java.util.List;
 
 /**
  * SQL INSERT 流式导出写入器：标识符通过数据源方言 {@link DatasourceSqlDialect#quoteIdentifier} 转义，
- * 字面量规则遵循设计文档 §4.3。
+ * 字面量规则遵循设计文档 §4.3，并受总输出字节上限保护（默认 256 MiB）。
  */
 public class SqlInsertExportWriter implements ExportRowWriter {
+
+    public static final long DEFAULT_MAX_OUTPUT_BYTES = 256L * 1024L * 1024L;
 
     private final String quotedTargetTable;
     private final DatasourceSqlDialect dialect;
@@ -36,15 +39,42 @@ public class SqlInsertExportWriter implements ExportRowWriter {
             String sourceType,
             ObjectMapper objectMapper)
             throws IOException {
+        this(targetTable, dialect, sourceType, objectMapper, DEFAULT_MAX_OUTPUT_BYTES);
+    }
+
+    public SqlInsertExportWriter(
+            String targetTable,
+            DatasourceSqlDialect dialect,
+            String sourceType,
+            ObjectMapper objectMapper,
+            long maxOutputBytes)
+            throws IOException {
         this.quotedTargetTable = ExportLiteralFormatter.quoteTargetTable(targetTable, dialect);
         this.dialect = dialect;
         this.sourceType = sourceType;
         this.objectMapper = objectMapper;
         this.tempFile = Files.createTempFile("odw-export-", ".sql");
+        OutputStream rawOut = null;
         try {
-            this.writer = Files.newBufferedWriter(this.tempFile, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            Files.deleteIfExists(this.tempFile);
+            rawOut = Files.newOutputStream(this.tempFile);
+            this.writer =
+                    new BufferedWriter(
+                            new OutputStreamWriter(
+                                    new BoundedOutputStream(rawOut, maxOutputBytes),
+                                    StandardCharsets.UTF_8));
+        } catch (Throwable e) {
+            if (rawOut != null) {
+                try {
+                    rawOut.close();
+                } catch (IOException closeEx) {
+                    e.addSuppressed(closeEx);
+                }
+            }
+            try {
+                Files.deleteIfExists(this.tempFile);
+            } catch (IOException deleteEx) {
+                e.addSuppressed(deleteEx);
+            }
             throw e;
         }
     }
@@ -55,9 +85,8 @@ public class SqlInsertExportWriter implements ExportRowWriter {
             throw new IllegalArgumentException("导出列不能为空");
         }
         this.columns = columns;
-        StringBuilder prefix = new StringBuilder("INSERT INTO ")
-                .append(quotedTargetTable)
-                .append(" (");
+        StringBuilder prefix =
+                new StringBuilder("INSERT INTO ").append(quotedTargetTable).append(" (");
         for (int i = 0; i < columns.size(); i++) {
             if (i > 0) {
                 prefix.append(", ");
@@ -106,21 +135,37 @@ public class SqlInsertExportWriter implements ExportRowWriter {
     }
 
     private void finishIfNeeded() throws IOException {
-        if (!finished) {
-            finished = true;
+        if (finished) {
+            return;
+        }
+        finished = true;
+        Throwable primary = null;
+        try {
             writer.flush();
-            writer.close();
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
+        } finally {
+            try {
+                writer.close();
+            } catch (Throwable closeEx) {
+                if (primary != null) {
+                    primary.addSuppressed(closeEx);
+                } else {
+                    throw closeEx;
+                }
+            }
         }
     }
 
     @Override
     public void close() throws IOException {
-        IOException firstError = null;
+        Throwable firstError = null;
         if (!finished) {
             finished = true;
             try {
                 writer.close();
-            } catch (IOException e) {
+            } catch (Throwable e) {
                 firstError = e;
             }
         }
@@ -129,10 +174,18 @@ public class SqlInsertExportWriter implements ExportRowWriter {
         } catch (IOException e) {
             if (firstError == null) {
                 firstError = e;
+            } else {
+                firstError.addSuppressed(e);
             }
         }
-        if (firstError != null) {
-            throw firstError;
+        if (firstError instanceof IOException io) {
+            throw io;
+        }
+        if (firstError instanceof RuntimeException rt) {
+            throw rt;
+        }
+        if (firstError instanceof Error err) {
+            throw err;
         }
     }
 }
