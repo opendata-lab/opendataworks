@@ -73,6 +73,10 @@
             <span class="meta-item">{{ getResultSetCountText(resultSet) }}</span>
             <span class="meta-item">{{ formatDuration(getLiveDurationMs(tab.id)) }}</span>
             <span v-if="resultSet.hasMore" class="meta-item truncate"><el-icon><Warning /></el-icon>已截断</span>
+            <span
+              v-if="isResultSetType(resultSet) && (tabStates[tab.id].resultViewTabs?.[idx] || 'table') === 'table' && getSelectionSummary(tab.id, idx)"
+              class="meta-item selection-summary"
+            >{{ getSelectionSummary(tab.id, idx) }}</span>
             <span v-if="tabStates[tab.id].queryCancelable && !tabStates[tab.id].queryLoading" class="meta-item truncate">仍可停止</span>
           </div>
           <div class="export-actions">
@@ -125,9 +129,14 @@
             />
             <DataStudioResultGrid
               v-else
-              :columns="resultSet.columns || []"
-              :rows="resultSet.rows || []"
+              :columns="resultSet.columns || EMPTY_ARRAY"
+              :column-meta="resultSet.columnMeta || EMPTY_ARRAY"
+              :rows="resultSet.rows || EMPTY_ARRAY"
+              :truncated-cells="resultSet.truncatedCells || EMPTY_ARRAY"
+              :source-type="getResultSourceType(tab)"
+              :target-table="tabStates[tab.id].queryResult.sourceTable || null"
               :row-key-prefix="getResultRowKeyPrefix(tab.id, idx)"
+              @selection-change="handleGridSelectionChange(tab.id, idx, $event)"
             />
             </div>
 
@@ -246,7 +255,7 @@
 </template>
 
 <script setup>
-import { inject } from 'vue'
+import { inject, reactive } from 'vue'
 import {
   Document,
   Timer,
@@ -275,6 +284,7 @@ if (!ctx) {
 
 const {
   tabStates,
+  dataSources,
   getLiveDurationMs,
   getStatementStatusTagType,
   getDisplayResultSets,
@@ -291,6 +301,33 @@ const {
   setChartRef,
   canRenderChart,
 } = ctx
+
+const EMPTY_ARRAY = Object.freeze([])
+const selectionSummaryMap = reactive({})
+
+const getSelectionKey = (tabId, idx) => `${String(tabId)}::${Number(idx)}`
+
+const handleGridSelectionChange = (tabId, idx, payload) => {
+  selectionSummaryMap[getSelectionKey(tabId, idx)] = payload?.summary || ''
+}
+
+const getSelectionSummary = (tabId, idx) => selectionSummaryMap[getSelectionKey(tabId, idx)] || ''
+
+const getResultSourceType = (tab) => {
+  const state = tabStates[tab.id]
+  const executedSourceId =
+    state?.queryResult?.executedSourceId ||
+    state?.query?.sourceId ||
+    state?.table?.sourceId ||
+    tab?.sourceId
+  if (executedSourceId && Array.isArray(dataSources?.value)) {
+    const source = dataSources.value.find((item) => String(item.id) === String(executedSourceId))
+    if (source?.sourceType) {
+      return String(source.sourceType).trim().toUpperCase()
+    }
+  }
+  return String(state?.table?.sourceType || tab?.sourceType || '').trim().toUpperCase()
+}
 </script>
 
 <style scoped>
@@ -372,6 +409,11 @@ const {
 
 .truncate {
   color: #e6a23c;
+}
+
+.selection-summary {
+  color: #3f6fa7;
+  font-weight: 500;
 }
 
 .result-view-container {

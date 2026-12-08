@@ -59,6 +59,8 @@ export function useStudioTabs({
         hasMore: false,
         durationMs: 0,
         executedAt: '',
+        executedSourceId: '',
+        sourceTable: null,
         cancelled: false,
         statementInfos: [],
         message: '',

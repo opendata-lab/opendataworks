@@ -268,3 +268,63 @@ describe('exportResult truncation warning', () => {
     }
   })
 })
+
+describe('sourceTable and result metadata tracking', () => {
+  it('records sourceTable only when a table tab executes its unmodified defaultQuery', async () => {
+    dataQueryApi.execute.mockResolvedValue({
+      resultSets: [
+        {
+          columns: ['id', 'id_2'],
+          columnMeta: [
+            { key: 'id', label: 'id', typeName: 'BIGINT' },
+            { key: 'id_2', label: 'id', typeName: 'BIGINT' }
+          ],
+          truncatedCells: [{ row: 0, key: 'id', bytes: 70000 }],
+          rows: [{ id: 1, id_2: 2 }]
+        }
+      ]
+    })
+    const { api, tabStates, unmount } = setup()
+    Object.assign(tabStates.t1.query, {
+      sql: 'SELECT generated_by_backend',
+      selectionText: ''
+    })
+
+    await api.executeQuery('t1')
+    expect(tabStates.t1.queryResult.sourceTable).toEqual({ dbName: 'db', tableName: 'orders' })
+    expect(tabStates.t1.queryResult.executedSourceId).toBe('1')
+    expect(tabStates.t1.queryResult.resultSets[0].columnMeta).toHaveLength(2)
+    expect(tabStates.t1.queryResult.resultSets[0].truncatedCells).toEqual([
+      { row: 0, key: 'id', bytes: 70000 }
+    ])
+
+    // Editing SQL clears sourceTable
+    tabStates.t1.query.sql = 'SELECT generated_by_backend WHERE 1 = 1'
+    await api.executeQuery('t1')
+    expect(tabStates.t1.queryResult.sourceTable).toBeNull()
+
+    // EXPLAIN clears sourceTable even on unmodified default SQL
+    tabStates.t1.query.sql = 'SELECT generated_by_backend'
+    await api.executeQuery('t1', { explain: true })
+    expect(tabStates.t1.queryResult.sourceTable).toBeNull()
+
+    // Switching execution database clears sourceTable
+    Object.assign(tabStates.t1.query, { dbName: 'other_db', sql: 'SELECT generated_by_backend' })
+    await api.executeQuery('t1')
+    expect(tabStates.t1.queryResult.sourceTable).toBeNull()
+    unmount()
+  })
+
+  it('never sets sourceTable for a custom query tab even when SQL matches a default query', async () => {
+    const { api, tabStates, unmount } = setup({
+      openTabs: ref([{ id: 't1', kind: 'query', sourceId: '1', dbName: 'db' }])
+    })
+    Object.assign(tabStates.t1.query, {
+      sql: 'SELECT generated_by_backend',
+      selectionText: ''
+    })
+    await api.executeQuery('t1')
+    expect(tabStates.t1.queryResult.sourceTable).toBeNull()
+    unmount()
+  })
+})
