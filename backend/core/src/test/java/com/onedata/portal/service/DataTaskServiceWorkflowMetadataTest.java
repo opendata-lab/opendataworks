@@ -209,7 +209,7 @@ class DataTaskServiceWorkflowMetadataTest {
     }
 
     @Test
-    void createShouldIgnoreNullRowsWhenAllocatingNextTaskCode() {
+    void createShouldAllocateTaskCodeDirectlyFromDolphinSchedulerService() {
         DataTask input = new DataTask();
         input.setTaskName("task-create-null-row");
         input.setTaskCode("task-create-null-row-code");
@@ -240,17 +240,15 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setOwner("tester");
         when(dataTaskMapper.selectById(101L)).thenReturn(persisted);
 
-        DataTask codeRecord = new DataTask();
-        codeRecord.setDolphinTaskCode(1001L);
-        when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(null, codeRecord));
         when(dolphinSchedulerService.nextTaskCode()).thenReturn(2002L);
 
         DataTask result = dataTaskService.create(input, Collections.singletonList(11L), Collections.singletonList(12L));
 
         assertNotNull(result);
         assertEquals(101L, result.getId());
-        verify(dolphinSchedulerService).alignSequenceWithExistingTasks(Collections.singletonList(1001L));
+        assertEquals(2002L, persisted.getDolphinTaskCode());
         verify(dolphinSchedulerService).nextTaskCode();
+        verify(dataTaskMapper, never()).selectList(any());
     }
 
     @Test
@@ -282,9 +280,6 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setOwner(input.getOwner());
         when(dataTaskMapper.selectById(201L)).thenReturn(persisted);
 
-        DataTask codeRecord = new DataTask();
-        codeRecord.setDolphinTaskCode(3001L);
-        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(codeRecord));
         when(dolphinSchedulerService.nextTaskCode()).thenReturn(4002L);
 
         DataTask result = dataTaskService.create(input, Collections.singletonList(31L), Collections.singletonList(32L));
@@ -419,9 +414,6 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setOwner(input.getOwner());
         when(dataTaskMapper.selectById(202L)).thenReturn(persisted);
 
-        DataTask codeRecord = new DataTask();
-        codeRecord.setDolphinTaskCode(5001L);
-        when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(codeRecord));
         when(dolphinSchedulerService.nextTaskCode()).thenReturn(6002L);
 
         DataTask result = dataTaskService.create(input, null, null);

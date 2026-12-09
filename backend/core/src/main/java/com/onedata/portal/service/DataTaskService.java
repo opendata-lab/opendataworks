@@ -862,7 +862,7 @@ public class DataTaskService {
 
         if ("dolphin".equalsIgnoreCase(task.getEngine())) {
             if (task.getDolphinTaskCode() == null || task.getDolphinTaskCode() <= 0) {
-                task.setDolphinTaskCode(nextAvailableTaskCode());
+                task.setDolphinTaskCode(dolphinSchedulerService.nextTaskCode());
                 changed = true;
             }
             if (task.getDolphinTaskVersion() == null || task.getDolphinTaskVersion() <= 0) {
@@ -914,22 +914,6 @@ public class DataTaskService {
                 workflowService.normalizeAndPersistMetadata(previousWorkflowId, normalizedOperator, false);
             }
         }
-    }
-
-    private Long nextAvailableTaskCode() {
-        List<Long> existingCodes =
-                dataTaskMapper
-                        .selectList(
-                                Wrappers.<DataTask>lambdaQuery()
-                                        .select(DataTask::getDolphinTaskCode))
-                        .stream()
-                        .filter(Objects::nonNull)
-                        .map(DataTask::getDolphinTaskCode)
-                        .filter(Objects::nonNull)
-                        .filter(code -> code > 0)
-                        .collect(Collectors.toList());
-        dolphinSchedulerService.alignSequenceWithExistingTasks(existingCodes);
-        return dolphinSchedulerService.nextTaskCode();
     }
 
     private String resolveOperator(String operator) {
