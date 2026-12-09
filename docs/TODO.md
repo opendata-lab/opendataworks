@@ -157,6 +157,7 @@
 
 ## 已完成
 
+- **前端错误提示 #563 复审三处跟进修复（2026-12-09，[PR #564](https://github.com/opendata-lab/opendataworks/pull/564)）**：补齐 `useCatalogTree.js`（`loadTables` / `loadClusters` / `refreshCatalog`）`catch` 中的 `notifyError` 兜底提示，避免本地处理异常静默失败；退出登录改为 `errorNotification: 'caller'`、成功后再清空 `currentUser` 并在 `Layout.vue` 捕获失败弹单次提示且留在当前页；移除 `WorkflowCreateDrawer.vue` 与 `useInlineFieldEditing.js` 加载 Dolphin 任务组失败时的重复 `ElMessage.warning`，仅保留拦截器单条错误提示。来源：2026-12-09 Codex 复审 PR #563（关联[设计](design/2026-12-09-frontend-error-notification-design.md)）。
 - **发布校验失败提示重复（2026-12-08，[PR #562](https://github.com/opendata-lab/opendataworks/pull/562)）**：工作流列表和详情页的发布、预览与元数据修复失败时各显示一次后端消息，保留任务和数据源名称。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
 - **发布校验失败按系统错误返回（2026-12-08，[PR #562](https://github.com/opendata-lab/opendataworks/pull/562)）**：发布、部署与元数据修复的可修正校验通过 `BusinessException` 返回 HTTP 400，按 warn 级别记录，并展示原始业务消息。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
 

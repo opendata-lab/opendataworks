@@ -38,11 +38,8 @@ export const useAuthStore = defineStore('auth', {
     },
 
     async logout() {
-      try {
-        await authApi.logout()
-      } finally {
-        this.currentUser = null
-      }
+      await authApi.logout()
+      this.currentUser = null
     }
   }
 })

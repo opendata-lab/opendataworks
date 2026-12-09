@@ -25,7 +25,7 @@ export const authApi = {
         return request({
             url: '/auth/logout',
             method: 'post',
-            errorNotification: 'silent'
+            errorNotification: 'caller'
         })
     },
 
