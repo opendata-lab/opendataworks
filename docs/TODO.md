@@ -143,9 +143,6 @@
 - **复制为 INSERT 识别手写单表查询（不做）**：
   - 现状：只有未改动的表标签默认查询用真实表名，其余用 `target_table`。Doris 2.0.15 不返回列的来源表（2026-12-07 实测）。要识别手写单表查询，只能在后端解析 SQL。
   - 2026-12-07 用户选择从简，不做。以后有需要再评估。
-- **Data Studio 结果区与导出浏览器验收未覆盖项（2026-12-08）**：
-  - 现状：2026-12-08 首轮浏览器验收基于本机 Doris 2.0.15 完成，以下场景暂未在真实浏览器/容器链路中实测（其中 PostgreSQL 16 与同名列 JOIN 计划在本轮修复复验补测）：MySQL 数据源实测方言与导出；Nginx 托管构建后的 `frontend/dist` 静态资源及超过 33 MiB 请求体拦截；单次复制超过 2,000 行前端拦截；二进制列（`VARBINARY`/`BLOB`/`BYTEA`）导出为 `NULL`。
-  - 要做：后续在对应引擎及完整 Nginx 生产拓扑中补齐上述场景回归验证。关联：[结果区设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。来源：2026-12-08 浏览器验收。
 
 ## 测试与工程卫生
 
@@ -170,6 +167,7 @@
 
 ## 已完成
 
+- **Data Studio 结果区与导出浏览器验收未覆盖项（2026-12-08，[PR #552](https://github.com/opendata-lab/opendataworks/pull/552)、[PR #554](https://github.com/opendata-lab/opendataworks/pull/554)）**：2026-12-08 在真实浏览器补测完毕。PostgreSQL 16 与同名列 JOIN 在 #552 复验通过；MySQL 8.0 数据源（精度、复制与导出写回零差异）与复制 2,000 / 2,001 行拦截通过；Nginx 托管构建产物可用，32 MiB 以下导出成功、32–33 MiB 由后端以中文提示拒绝（按设计）、超过 33 MiB 的 Nginx HTML 413 原先只显示 `Request failed with status code 413`，二进制列在 CSV / Excel 中实为 Base64 而对话框写「导出为 NULL」——这两处已在 #554 修复（提示按格式区分、413 显示可读提示）。未覆盖：本机 Excel 客户端打开、非 UTC 的 MySQL 会话。关联：[结果区设计](design/2026-12-07-datastudio-result-grid-actions-design.md)。
 - **多门户共用同一 Dolphin 实例时本地生成的 taskCode 可能冲突（2026-12-08，[PR #553](https://github.com/opendata-lab/opendataworks/pull/553)）**：改用移植自 DolphinScheduler 3.2.2 `CodeGenerateUtils.CodeGenerator` 的 `DolphinTaskCodeGenerator` 生成任务编码（`(ms - START_TIMESTAMP) << 10 | 5 位 hostname-pid 哈希 << 5 | 5 位毫秒内序列`），移除进程内递增计数器及调用方查库对齐；既有任务编码无需迁移（新编码约 `1.9e14`，旧毫秒编码约 `1.7e12–1.8e12`）。残余风险：两个进程恰好撞到相同 5 位哈希且在同一毫秒内发号（与 DolphinScheduler 自身多 api-server 一致）。
 - **批同步 BUG-2 运行态基线规范化修复与 Doris 分区表覆盖写复验（2026-12-07，任务 9c，[PR #544](https://github.com/opendata-lab/opendataworks/pull/544)）**：将运行态差异快照与已发布基线对齐收口至 `WorkflowRuntimeDiffService` 单一规范化实现（覆盖 `globalParams`、`description`、`taskPriority`、`taskGroupId`、`flag` 与去重边），删除 `WorkflowRuntimeSyncService` 平行规范化逻辑；真实 DolphinScheduler 3.2.2 集成测试 `WorkflowRuntimeSyncRealIntegrationTest#shouldComparePublishedSeaTunnelWithoutOverwritingDraft` 复跑通过（`diffSummary.changed == false`），并在 Doris 2.0.15 `RANGE(biz_date)` 分区 `DUPLICATE` 与 `UNIQUE`（含 `biz_date` 键）表上完成保存期拒绝、门户 UI 2 天补数与单日重跑实测。见[验收报告 §7](reports/2026-12-01-seatunnel-batch-sync-verification.md#7-复验9cbug-2-修复与-doris-分区表覆盖写实测)与 [PR #544](https://github.com/opendata-lab/opendataworks/pull/544)。
 - **批同步编码前实测（2026-12-01）**：Doris 密码变量、时间类型、Doris Sink 覆盖写、Sink 默认值四项通过；时间类型要求 Worker `TZ` 与 Doris 一致、MySQL URL 不加 `serverTimezone`，已写入设计。见[报告](reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)。
