@@ -206,7 +206,9 @@ const readBlobText = (blob) => {
   })
 }
 
-// 错误时响应体是 Blob 形式的 JSON {code, message}。
+const PAYLOAD_TOO_LARGE_MESSAGE = '导出请求体超过上限，请改用重新查询全量'
+
+// 错误时响应体是 Blob 形式的 JSON {code, message}；若被反向代理直接返回非 JSON 的 413（如 nginx HTML），给出可读提示。
 export const readBlobErrorMessage = async (error) => {
   const data = error?.response?.data
   if (typeof Blob !== 'undefined' && data instanceof Blob) {
@@ -217,5 +219,11 @@ export const readBlobErrorMessage = async (error) => {
       // not JSON
     }
   }
-  return error?.response?.data?.message || error?.message || '导出失败'
+  if (error?.response?.data?.message) {
+    return error.response.data.message
+  }
+  if (error?.response?.status === 413) {
+    return PAYLOAD_TOO_LARGE_MESSAGE
+  }
+  return error?.message || '导出失败'
 }

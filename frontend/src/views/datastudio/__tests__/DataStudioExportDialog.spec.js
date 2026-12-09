@@ -179,12 +179,36 @@ describe('DataStudioExportDialog', () => {
     )
   })
 
-  it('shows the backend message from a Blob error body', async () => {
+  it('updates the binary column note based on the selected format', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    expect(wrapper.find('[data-test="export-note"]').text()).toContain('二进制列按 Base64 文本导出')
+
+    wrapper.vm.$.setupState.form.format = 'XLSX'
+    await nextTick()
+    expect(wrapper.find('[data-test="export-note"]').text()).toContain('二进制列按 Base64 文本导出')
+
+    wrapper.vm.$.setupState.form.format = 'SQL'
+    await nextTick()
+    expect(wrapper.find('[data-test="export-note"]').text()).toContain('二进制列导出为 NULL')
+  })
+
+  it('shows the backend message from a Blob error body and a readable fallback for nginx HTML 413', async () => {
     const wrapper = mountDialog()
     await nextTick()
     const blob = new Blob([JSON.stringify({ code: 400, message: '导出文件超过 256 MiB 上限，请缩小查询范围' })])
-    exportFileMock.mockRejectedValue({ response: { data: blob } })
+    exportFileMock.mockRejectedValueOnce({ response: { status: 400, data: blob } })
     await clickSubmit(wrapper)
     await vi.waitFor(() => expect(messageError).toHaveBeenCalledWith('导出文件超过 256 MiB 上限，请缩小查询范围'))
+
+    const html413 = new Blob(['<html><head><title>413 Request Entity Too Large</title></head></html>'], {
+      type: 'text/html'
+    })
+    exportFileMock.mockRejectedValueOnce({
+      response: { status: 413, data: html413 },
+      message: 'Request failed with status code 413'
+    })
+    await clickSubmit(wrapper)
+    await vi.waitFor(() => expect(messageError).toHaveBeenCalledWith('导出请求体超过上限，请改用重新查询全量'))
   })
 })
