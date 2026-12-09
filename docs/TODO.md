@@ -138,8 +138,6 @@
 
 ## 测试与工程卫生
 
-- **Data Studio浏览器草稿按用户隔离**（2026-11-02服务账号浏览器验收发现）：管理员退出后，同一浏览器登录临时普通用户，编辑器恢复了上一轮测试的连接ID、表标签与SQL草稿（结果未显示，实际查询仍由后端受限账号校验）。需检查本地持久化键和退出清理，按平台用户隔离标签、SQL、详情缓存，避免共用浏览器串出前一账号的编辑上下文；当前服务账号／Token变更不顺带改编辑器持久化。来源：[本轮报告](reports/2026-11-02-service-accounts-verification.md)。
-
 - **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 OAuth 登录验证发现）：本地已用 Keycloak（OIDC、`issuer-uri`、`id_token`）与 Playwright 浏览器全流程验证通过；尚未用现场身份提供方验证，也未在 Compose 容器中实际挂载 `/app/config/application.yml` 运行。现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。见[验证报告](reports/2026-11-16-oauth-login-verification.md)。
 
 ## 门户内嵌问数的用户身份
@@ -153,6 +151,7 @@
 
 ## 已完成
 
+- **Data Studio 浏览器草稿按平台用户隔离（2026-12-09，[PR #568](https://github.com/opendata-lab/opendataworks/pull/568)）**：核查 Data Studio 全部浏览器存储键（仅 `useTabPersistence` 的工作区 Tab 快照），非演示模式改为按平台用户 ID 分键（`odw:datastudio:workspace-tabs:v1:user:<userId>`，未登录不读写），首次加载直接清除旧版未隔离键 `odw:datastudio:workspace-tabs:v1` 且不做跨用户迁移；退出登录或会话过期时先将当前用户草稿刷入自有键，再清空 Data Studio 内存态（标签、SQL/结果、连接与目录/血缘/历史缓存、在途查询中止与迟到响应丢弃），并补齐 Vitest 隔离与退出清理用例。原来源：[服务账号验证报告](reports/2026-11-02-service-accounts-verification.md)。
 - **数据源唯一键排除已删除记录并区分数据库（2026-12-09，[PR #567](https://github.com/opendata-lab/opendataworks/pull/567)）**：合并完成「数据源 host+port 唯一键含已删除记录」（2026-11-06）与「源软删除端点唯一键」（2026-11-01）。新增 Flyway `V66__doris_cluster_active_endpoint_unique_key.sql`，以 MySQL 8 `VIRTUAL` 生成列 `active_flag`（`deleted=0` 为 `1`、已删除为 `NULL`）与 `endpoint_database_name`（仅 `POSTGRESQL` 取去空白后的 `database_name`，其余引擎为空串）将 `doris_cluster.uk_cluster_host_port` 替换为 `uk_doris_cluster_active_endpoint (source_type, fe_host, fe_port, endpoint_database_name, active_flag)`，存量软删除重复行可顺利迁移；软删除后重建创建新数据源，不复活旧记录或权限绑定。服务层 `DorisClusterService` 与 `DorisClusterMapper#findActiveEndpointConflict` 预检并兜底并发 `DuplicateKeyException`，以 `BusinessException`（HTTP 400）返回「已存在相同地址的数据源：<name>」。见[设计](design/2026-12-09-datasource-unique-key-design.md)与[计划](plans/2026-12-09-datasource-unique-key-plan.md)。
 - **`workflow_runtime_sync_record` 补充 `dolphin_config_id` 隔离跨环境同步基线（2026-12-09，[PR #566](https://github.com/opendata-lab/opendataworks/pull/566)）**：通过 Flyway V66 新增 `workflow_runtime_sync_record.dolphin_config_id` 列及复合索引，仅在 `(project_code, workflow_code)` 仍与 `data_workflow` 当前绑定一致且 `data_workflow.dolphin_config_id` 非空时回填存量记录，其余保留 `NULL` 且永不跨环境匹配；同步成功与失败记录均持久化 `dolphinConfigId`；`WorkflowRuntimeSyncRecordMapper` 新增显式 `@Select` 查询并在 `WorkflowRuntimeSyncService.findLatestSyncRecord` 按工作流当前 Dolphin 环境过滤，补齐 DuckDB SQL 契约单测与切换环境未重发布服务单测。见[设计](design/2026-12-09-sync-record-dolphin-env-design.md)、[计划](plans/2026-12-09-sync-record-dolphin-env-plan.md)。原来源：2026-12-07 Codex 复审 PR #539。
 - **前端 PR 检查改为运行全部前端测试（2026-12-09，[PR #565](https://github.com/opendata-lab/opendataworks/pull/565)）**：按 2026-12-09 用户决定，将 `.github/workflows/frontend-checks.yml` 中 PR #563 新增的定向前端测试改为运行全部前端 Vitest 套件（`npm --prefix frontend test`，含静态守卫与通知回归用例），并将作业名更新为 `Frontend Tests`，同步更新[计划](plans/2026-12-09-frontend-error-notification-plan.md)与[设计](design/2026-12-09-frontend-error-notification-design.md)。
