@@ -30,6 +30,7 @@ import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowPublishRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.entity.WorkflowVersion;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -235,7 +236,7 @@ public class WorkflowPublishService {
     }
 
     private WorkflowPublishPreviewResponse buildPublishPreview(
-            DataWorkflow workflow, boolean includeBatchSyncPrecheck) {
+            DataWorkflow workflow, boolean previewOnly) {
         WorkflowPublishPreviewResponse response = new WorkflowPublishPreviewResponse();
         response.setWorkflowId(workflow.getId());
         response.setProjectCode(workflow.getProjectCode());
@@ -245,7 +246,11 @@ public class WorkflowPublishService {
         List<DataTask> boundTasks = new ArrayList<>();
         RuntimeWorkflowDefinition platformDefinition = buildPlatformDefinition(workflow, boundTasks);
         if (CollectionUtils.isEmpty(platformDefinition.getTasks())) {
-            RuntimeSyncIssue issue = RuntimeSyncIssue.error(PUBLISH_PREVIEW_FAILED, "工作流未绑定任何任务，无法发布");
+            String message = "工作流未绑定任何任务，无法发布";
+            if (!previewOnly) {
+                throw new BusinessException(PUBLISH_PREVIEW_FAILED + ": " + message);
+            }
+            RuntimeSyncIssue issue = RuntimeSyncIssue.error(PUBLISH_PREVIEW_FAILED, message);
             issue.setWorkflowCode(workflow.getWorkflowCode());
             issue.setWorkflowName(workflow.getWorkflowName());
             response.getErrors().add(issue);
@@ -332,7 +337,7 @@ public class WorkflowPublishService {
             }
         }
 
-        if (includeBatchSyncPrecheck) {
+        if (previewOnly) {
             List<RuntimeSyncIssue> batchSyncErrors = workflowDeployService.precheckBatchSync(workflow, boundTasks);
             if (!CollectionUtils.isEmpty(batchSyncErrors)) {
                 response.getErrors().addAll(batchSyncErrors);
@@ -1230,12 +1235,12 @@ public class WorkflowPublishService {
                     ex.getMessage()), ex);
         }
         if (needDatasourceResolve && datasourceByName.isEmpty() && datasourceById.isEmpty()) {
-            throw new IllegalStateException(String.format(
+            throw new BusinessException(String.format(
                     "修复 definition 元数据失败(来源=catalog, workflowId=%s): Dolphin 数据源目录为空，无法按名称补齐 datasourceId",
                     workflow.getId()));
         }
         if (needTaskGroupResolve && taskGroupByName.isEmpty()) {
-            throw new IllegalStateException(String.format(
+            throw new BusinessException(String.format(
                     "修复 definition 元数据失败(来源=catalog, workflowId=%s): Dolphin 任务组目录为空，无法按名称补齐 taskGroupId",
                     workflow.getId()));
         }
@@ -1308,6 +1313,7 @@ public class WorkflowPublishService {
                 buildPlatformDefinition(workflow, boundTasks)).stream()
                 .filter(this::isBlockingRepairIssue)
                 .collect(Collectors.toList());
+        boolean batchSyncPrecheckError = false;
         if (scenario == BlockingCheckScenario.PUBLISH_DEPLOY) {
             // deploy 已经先执行 syncCurrentVersion()，definitionJson 必然与关系表一致，
             // 此时再比对定义漂移只会拦下 deploy 本来就会修好的工作流，因此显式排除。
@@ -1323,6 +1329,9 @@ public class WorkflowPublishService {
                 for (RuntimeSyncIssue error : batchSyncErrors) {
                     if (error == null) {
                         continue;
+                    }
+                    if (WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_ERROR.equals(error.getCode())) {
+                        batchSyncPrecheckError = true;
                     }
                     WorkflowPublishRepairIssue blocking = new WorkflowPublishRepairIssue();
                     blocking.setCode(error.getCode());
@@ -1347,9 +1356,13 @@ public class WorkflowPublishService {
         String summary = details.isEmpty()
                 ? "请检查任务 datasourceId/taskGroupId"
                 : details;
-        throw new IllegalStateException(scenario == BlockingCheckScenario.PUBLISH_DEPLOY
+        String message = scenario == BlockingCheckScenario.PUBLISH_DEPLOY
                 ? "发布前校验未通过: " + summary
-                : "元数据修复未完成，仍存在必填 ID 字段缺失: " + summary);
+                : "元数据修复未完成，仍存在必填 ID 字段缺失: " + summary;
+        if (batchSyncPrecheckError) {
+            throw new IllegalStateException(message);
+        }
+        throw new BusinessException(message);
     }
 
     /**
@@ -1633,7 +1646,7 @@ public class WorkflowPublishService {
 
     private void invokeDolphin(DataWorkflow workflow, WorkflowPublishRecord record) {
         if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
-            throw new IllegalStateException("工作流尚未 deploy，无法执行 " + record.getOperation());
+            throw new BusinessException("工作流尚未 deploy，无法执行 " + record.getOperation());
         }
         try {
             if ("online".equals(record.getOperation())) {
@@ -1761,10 +1774,13 @@ public class WorkflowPublishService {
             String detail = issue != null && StringUtils.hasText(issue.getMessage())
                     ? issue.getMessage()
                     : "发布预检失败";
+            if (issue != null && TaskLineageConsistencyChecker.CODE_SQL_RELATION_MISSING.equals(issue.getCode())) {
+                throw new BusinessException(PUBLISH_PREVIEW_FAILED + ": " + detail);
+            }
             throw new IllegalStateException(PUBLISH_PREVIEW_FAILED + ": " + detail);
         }
         if (Boolean.TRUE.equals(preview.getRequireConfirm()) && !Boolean.TRUE.equals(request.getConfirmDiff())) {
-            throw new IllegalStateException(PUBLISH_DIFF_CONFIRM_REQUIRED + ": 检测到平台与 Dolphin 存在变更差异，请先确认变更详情后再发布");
+            throw new BusinessException(PUBLISH_DIFF_CONFIRM_REQUIRED + ": 检测到平台与 Dolphin 存在变更差异，请先确认变更详情后再发布");
         }
         performDeploy(workflow, version, record);
     }

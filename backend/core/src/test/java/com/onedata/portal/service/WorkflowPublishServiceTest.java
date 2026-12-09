@@ -23,6 +23,7 @@ import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowPublishRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.entity.WorkflowVersion;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -33,6 +34,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -148,7 +151,7 @@ class WorkflowPublishServiceTest {
         request.setOperator("tester");
         request.setConfirmDiff(false);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.publish(1L, request));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.publish(1L, request));
         assertTrue(ex.getMessage().contains("PUBLISH_DIFF_CONFIRM_REQUIRED"));
         verify(workflowDeployService, never()).deploy(any());
     }
@@ -1110,7 +1113,7 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
         request.setOperator("tester");
-        IllegalStateException exception = assertThrows(IllegalStateException.class,
+        BusinessException exception = assertThrows(BusinessException.class,
                 () -> publishService.repairPublishMetadata(1L, request));
 
         assertTrue(exception.getMessage().contains("Dolphin 数据源目录为空"));
@@ -1141,7 +1144,7 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
         request.setOperator("tester");
-        IllegalStateException exception = assertThrows(IllegalStateException.class,
+        BusinessException exception = assertThrows(BusinessException.class,
                 () -> publishService.repairPublishMetadata(1L, request));
 
         assertTrue(exception.getMessage().contains("元数据修复未完成"));
@@ -1185,7 +1188,7 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
         request.setOperator("tester");
-        IllegalStateException exception = assertThrows(IllegalStateException.class,
+        BusinessException exception = assertThrows(BusinessException.class,
                 () -> publishService.repairPublishMetadata(1L, request));
 
         assertFalse(workflow.getDefinitionJson().contains("\"datasourceId\":501"));
@@ -1275,7 +1278,7 @@ class WorkflowPublishServiceTest {
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
-        assertThrows(IllegalStateException.class, () -> service.publish(1L, request));
+        assertThrows(BusinessException.class, () -> service.publish(1L, request));
         // 部署前就被拦下，不应触达 Dolphin。
         verify(workflowDeployService, never()).deploy(any());
     }
@@ -1337,8 +1340,13 @@ class WorkflowPublishServiceTest {
                         && e.getMessage().contains("ods.ods_orders")));
     }
 
-    @Test
-    void publishDeployShouldBlockBeforeDeployWhenBatchSyncPrecheckFailsEvenIfPreviewBypassed() {
+    @ParameterizedTest
+    @CsvSource({
+        "PUBLISH_BATCH_SYNC_PRECHECK_FAILED, 批同步任务缺少全局参数 biz_date, true",
+        "PUBLISH_BATCH_SYNC_PRECHECK_ERROR, 物理表校验失败：数据源不可用, false"
+    })
+    void publishDeployShouldBlockBeforeDeployWhenBatchSyncPrecheckFailsEvenIfPreviewBypassed(
+            String code, String message, boolean correctable) {
         DataWorkflow workflow = workflow(1L, null, 101L);
         mockPreviewInputs(workflow);
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
@@ -1346,8 +1354,7 @@ class WorkflowPublishServiceTest {
 
         com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue batchSyncIssue =
                 com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue.error(
-                        WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_FAILED,
-                        "批同步任务[sync_export] 使用 overwrite 覆盖写模式，但工作流全局参数(globalParams)缺少 biz_date 参数");
+                        code, message);
         when(workflowDeployService.precheckBatchSync(eq(workflow), any()))
                 .thenReturn(Collections.singletonList(batchSyncIssue));
 
@@ -1357,8 +1364,9 @@ class WorkflowPublishServiceTest {
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.publish(1L, request));
-        assertTrue(ex.getMessage().contains("biz_date"));
+        Class<? extends RuntimeException> expected = correctable ? BusinessException.class : IllegalStateException.class;
+        RuntimeException ex = assertThrows(expected, () -> service.publish(1L, request));
+        assertTrue(ex.getMessage().contains(message));
         verify(publishRecordMapper, never()).insert(any());
         verify(workflowDeployService, never()).deploy(any());
     }

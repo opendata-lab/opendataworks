@@ -19,4 +19,4 @@
 
 ## 发现的问题
 
-发布拦截和元数据修复失败时，每次请求均弹出两条相同的错误提示。复现方式为切换到缺少 `ds_only_a` 的 B，在「发布」对话框中选择「修复元数据并重试」或「继续发布」。疑似请求拦截器与详情页 `handleDeploy` 的异常处理各弹一次。已登记待办。[请求拦截器](../../frontend/src/utils/request.js#L60) · [详情页](../../frontend/src/views/workflows/WorkflowDetail.vue#L1866) · [待办](../TODO.md#工作流发布)
+发布拦截和元数据修复失败时，每次请求均弹出两条相同的错误提示。复现方式为切换到缺少 `ds_only_a` 的 B，在「发布」对话框中选择「修复元数据并重试」或「继续发布」。疑似请求拦截器与详情页 `handleDeploy` 的异常处理各弹一次。已登记待办。[请求拦截器](../../frontend/src/utils/request.js#L60) · [详情页](../../frontend/src/views/workflows/WorkflowDetail.vue#L1866) · [修复记录](../TODO.md#已完成)

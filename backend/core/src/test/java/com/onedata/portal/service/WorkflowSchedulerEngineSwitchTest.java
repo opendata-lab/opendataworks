@@ -13,6 +13,7 @@ import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowTaskRelation;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -355,7 +356,7 @@ class WorkflowSchedulerEngineSwitchTest {
         publishRequest.setOperator("tester");
         publishRequest.setConfirmDiff(true);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
+        BusinessException ex = assertThrows(BusinessException.class,
                 () -> publishService.publish(1L, publishRequest));
         assertTrue(ex.getMessage().contains("task_unmatched"), ex.getMessage());
         assertTrue(ex.getMessage().contains("ds_only_in_a"), ex.getMessage());
