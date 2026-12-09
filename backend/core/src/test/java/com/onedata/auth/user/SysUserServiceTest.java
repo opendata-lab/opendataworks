@@ -194,6 +194,32 @@ class SysUserServiceTest {
     }
 
     @Test
+    void changePasswordRejectsPasswordlessOAuthUserWithIdpMessage() {
+        SysUser oauthUser = adminUser();
+        oauthUser.setAccountType("USER");
+        oauthUser.setAuthSource("oidc");
+        oauthUser.setPasswordHash(null);
+        when(sysUserMapper.selectById(2L)).thenReturn(oauthUser);
+
+        AuthFailureException e =
+                assertThrows(
+                        AuthFailureException.class,
+                        () -> service.changePassword(2L, "unused", "new-password-123"));
+        assertEquals("第三方账号请在身份提供方修改密码", e.getMessage());
+    }
+
+    @Test
+    void changePasswordRejectsMissingUserWithNotFoundMessage() {
+        when(sysUserMapper.selectById(99L)).thenReturn(null);
+
+        AuthFailureException e =
+                assertThrows(
+                        AuthFailureException.class,
+                        () -> service.changePassword(99L, PASSWORD, "new-password-123"));
+        assertEquals("用户不存在", e.getMessage());
+    }
+
+    @Test
     void serviceAccountCannotLoginEvenWithAccidentalPasswordHashOrForgedSession() {
         SysUser machine = adminUser();
         machine.setAccountType("SERVICE");
@@ -202,8 +228,17 @@ class SysUserServiceTest {
         assertThrows(AuthFailureException.class, () -> service.login("admin", PASSWORD));
         when(sysUserMapper.selectById(1L)).thenReturn(machine);
         assertNull(service.verifySession(new CurrentPrincipal("1", "admin", "admin", "service")));
-        assertThrows(
-                AuthFailureException.class,
-                () -> service.changePassword(1L, PASSWORD, "new-password-123"));
+        AuthFailureException withHash =
+                assertThrows(
+                        AuthFailureException.class,
+                        () -> service.changePassword(1L, PASSWORD, "new-password-123"));
+        assertEquals("用户不存在", withHash.getMessage());
+
+        machine.setPasswordHash(null);
+        AuthFailureException withoutHash =
+                assertThrows(
+                        AuthFailureException.class,
+                        () -> service.changePassword(1L, PASSWORD, "new-password-123"));
+        assertEquals("用户不存在", withoutHash.getMessage());
     }
 }

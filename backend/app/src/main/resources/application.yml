@@ -84,6 +84,8 @@ logging:
   level:
     root: info
     com.onedata.portal: ${ODW_LOG_LEVEL:info}
+    # 防止 ODW_LOG_LEVEL=debug 时打印 WorkflowVersionMapper 的 structureSnapshot 参数（含 SeaTunnel rawScript）
+    com.onedata.portal.mapper.WorkflowVersionMapper: info
     org.springframework.web: info
 
 # core 身份领域配置；HTTP 入口策略在 app 装配

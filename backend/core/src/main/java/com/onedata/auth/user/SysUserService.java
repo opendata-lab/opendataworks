@@ -99,8 +99,11 @@ public class SysUserService {
     /** 登录后修改口令 */
     public void changePassword(Long userId, String oldPassword, String newPassword) {
         SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.isServiceAccount() || user.getPasswordHash() == null) {
+        if (user == null || user.isServiceAccount()) {
             throw new AuthFailureException("用户不存在");
+        }
+        if (user.getPasswordHash() == null) {
+            throw new AuthFailureException("第三方账号请在身份提供方修改密码");
         }
         if (!passwordEncoder.matches(oldPassword, user.getPasswordHash())) {
             throw new AuthFailureException("原密码错误");
