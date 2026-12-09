@@ -112,7 +112,10 @@ public class WorkflowPublishService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
-        return buildPublishPreview(workflow);
+        try (WorkflowDeployService.PrecheckCacheScope ignored =
+                workflowDeployService != null ? workflowDeployService.openPrecheckCacheScope() : null) {
+            return buildPublishPreview(workflow);
+        }
     }
 
     @Transactional

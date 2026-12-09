@@ -1179,4 +1179,44 @@ public class DorisConnectionService {
                     e);
         }
     }
+
+    /**
+     * 使用系统元数据库连接读取目标 Doris 数据源的全局时区（{@code @@global.time_zone}），
+     * 用于批同步渲染 Doris Sink Stream Load 的 {@code timezone} 请求头。
+     */
+    public String queryDorisTimeZoneAsSystem(Long clusterId) {
+        DorisCluster cluster = resolveCluster(clusterId);
+        String normalizedType = DatasourceAdapterRegistry.normalize(cluster.getSourceType());
+        if (!"DORIS".equals(normalizedType)) {
+            throw new IllegalArgumentException(
+                    "仅支持读取 Doris 数据源全局时区，当前数据源["
+                            + cluster.getClusterName()
+                            + "]类型为: "
+                            + normalizedType);
+        }
+        String sql = "SELECT @@global.time_zone";
+        try (Connection connection = getSystemConnection(cluster, null);
+                Statement stmt = connection.createStatement()) {
+            stmt.setQueryTimeout(10);
+            try (ResultSet rs = stmt.executeQuery(sql)) {
+                if (rs.next()) {
+                    String timeZone = rs.getString(1);
+                    if (StringUtils.hasText(timeZone)) {
+                        return timeZone.trim();
+                    }
+                }
+            }
+            throw new RuntimeException(
+                    String.format(
+                            "读取 Doris 数据源[%s]全局时区(@@global.time_zone)为空",
+                            cluster.getClusterName()));
+        } catch (SQLException e) {
+            throw new RuntimeException(
+                    String.format(
+                            "读取 Doris 数据源[%s]全局时区(@@global.time_zone)失败: %s",
+                            cluster.getClusterName(),
+                            e.getMessage()),
+                    e);
+        }
+    }
 }

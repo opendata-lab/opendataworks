@@ -1493,6 +1493,7 @@ class WorkflowPublishServiceTest {
                         mysql, doris, src, tgt, cols));
         when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
         when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L)).thenReturn("Etc/UTC");
 
         when(dolphinSchedulerService.buildTaskDefinitionAtTarget(
                 any(), any(Long.class), any(Integer.class), any(), any(), any(),
@@ -1518,6 +1519,7 @@ class WorkflowPublishServiceTest {
         assertEquals("success", record.getStatus());
         verify(dorisConnectionService, times(1)).tableExistsAsSystem(10L, "shop", "orders");
         verify(dorisConnectionService, times(1)).tableExistsAsSystem(20L, "ods", "ods_orders");
+        verify(dorisConnectionService, times(1)).queryDorisTimeZoneAsSystem(20L);
     }
 
     private WorkflowPublishService buildPreviewServiceWithRealDiff() {

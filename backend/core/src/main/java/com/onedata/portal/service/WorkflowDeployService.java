@@ -16,6 +16,7 @@ import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
+import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -62,14 +63,15 @@ public class WorkflowDeployService {
     private final BatchSyncConfigService batchSyncConfigService;
     private final SeaTunnelConfigRenderer seaTunnelConfigRenderer;
     private final DorisConnectionService dorisConnectionService;
-    private final ThreadLocal<Map<String, Boolean>> scopedPhysicalTableExistsCache = new ThreadLocal<>();
+    private final ThreadLocal<PrecheckCache> scopedPrecheckCache = new ThreadLocal<>();
 
     /**
-     * 在单次 publish(deploy) 调用内复用物理表存在性探测缓存，避免预检与部署阶段重复建连探测同一张表。
+     * 在单次 publish(deploy) 或 previewPublish 调用内复用物理表存在性与目标 Doris 时区探测缓存，
+     * 避免预检、预览与部署阶段重复建连探测同一数据源。
      */
     public PrecheckCacheScope openPrecheckCacheScope() {
-        Map<String, Boolean> previous = scopedPhysicalTableExistsCache.get();
-        scopedPhysicalTableExistsCache.set(new HashMap<>());
+        PrecheckCache previous = scopedPrecheckCache.get();
+        scopedPrecheckCache.set(new PrecheckCache());
         return new PrecheckCacheScope(previous);
     }
 
@@ -121,6 +123,9 @@ public class WorkflowDeployService {
             log.debug("Skip resolving SeaTunnel environment during publish preview: {}", ex.getMessage());
         }
 
+        PrecheckCache activeScopeCache = scopedPrecheckCache.get();
+        Map<Long, String> dorisTimeZoneCache =
+                activeScopeCache != null ? activeScopeCache.dorisTimeZones : new HashMap<>();
         Map<Long, DeployedBatchSyncPayload> result = new LinkedHashMap<>();
         for (DataTask task : seatunnelTasks) {
             Long taskCode =
@@ -133,7 +138,10 @@ public class WorkflowDeployService {
             try {
                 BatchSyncConfigService.ResolvedBatchSyncConfig resolved =
                         batchSyncConfigService.resolveAndValidateStored(task.getSyncConfigJson());
-                String rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved);
+                String targetDorisTimeZone =
+                        resolveTargetDorisTimeZone(resolved.getTargetCluster(), dorisTimeZoneCache);
+                String rawScript =
+                        seaTunnelConfigRenderer.render(task.getId(), resolved, targetDorisTimeZone);
                 Map<String, Object> taskParams = new LinkedHashMap<>();
                 taskParams.put("localParams", Collections.emptyList());
                 taskParams.put("resourceList", Collections.emptyList());
@@ -537,11 +545,13 @@ public class WorkflowDeployService {
         boolean hasBizDateGlobalParam =
                 globalParamsValidJson && hasGlobalParam(workflow.getGlobalParams(), SeaTunnelConfigRenderer.BIZ_DATE_PARAM);
 
-        // 4) 逐任务复核定义、账号、模式、物理表存在性与 HOCON 渲染
+        // 4) 逐任务复核定义、账号、模式、物理表存在性、目标 Doris 时区与 HOCON 渲染
         Map<Long, PreparedSeatunnelTask> renderedByTaskId = new LinkedHashMap<>();
-        Map<String, Boolean> activeScopeCache = scopedPhysicalTableExistsCache.get();
+        PrecheckCache activeScopeCache = scopedPrecheckCache.get();
         Map<String, Boolean> physicalTableExistsCache =
-                activeScopeCache != null ? activeScopeCache : new HashMap<>();
+                activeScopeCache != null ? activeScopeCache.physicalTableExists : new HashMap<>();
+        Map<Long, String> dorisTimeZoneCache =
+                activeScopeCache != null ? activeScopeCache.dorisTimeZones : new HashMap<>();
         for (DataTask task : seatunnelTasks) {
             BatchSyncConfigService.ResolvedBatchSyncConfig resolved;
             try {
@@ -569,7 +579,7 @@ public class WorkflowDeployService {
                     "源表",
                     physicalTableExistsCache,
                     issues);
-            verifyPhysicalTableExists(
+            boolean targetProbeFailed = verifyPhysicalTableExists(
                     workflow,
                     task,
                     resolved.getTargetCluster(),
@@ -578,18 +588,44 @@ public class WorkflowDeployService {
                     physicalTableExistsCache,
                     issues);
 
+            String targetDorisTimeZone = null;
+            boolean targetTimeZoneFailed = false;
+            if (isDorisTarget(resolved.getTargetCluster())) {
+                if (targetProbeFailed) {
+                    targetTimeZoneFailed = true;
+                } else {
+                    try {
+                        targetDorisTimeZone = resolveTargetDorisTimeZone(
+                                resolved.getTargetCluster(), dorisTimeZoneCache);
+                    } catch (RuntimeException ex) {
+                        targetTimeZoneFailed = true;
+                        issues.add(batchSyncIssue(
+                                CODE_BATCH_SYNC_PRECHECK_ERROR,
+                                workflow,
+                                task,
+                                String.format(
+                                        "批同步任务[%s] 读取目标 Doris 数据源[%s]时区(@@global.time_zone)失败: %s",
+                                        taskLabel(task),
+                                        resolved.getTargetCluster().getClusterName(),
+                                        ex.getMessage())));
+                    }
+                }
+            }
+
             String rawScript = null;
-            try {
-                rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved);
-                renderedByTaskId.put(
-                        task.getId(),
-                        new PreparedSeatunnelTask(rawScript, resolved.getCanonicalJson()));
-            } catch (RuntimeException ex) {
-                issues.add(batchSyncFailure(
-                        workflow,
-                        task,
-                        String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage()),
-                        ex));
+            if (!targetTimeZoneFailed) {
+                try {
+                    rawScript = seaTunnelConfigRenderer.render(task.getId(), resolved, targetDorisTimeZone);
+                    renderedByTaskId.put(
+                            task.getId(),
+                            new PreparedSeatunnelTask(rawScript, resolved.getCanonicalJson()));
+                } catch (RuntimeException ex) {
+                    issues.add(batchSyncFailure(
+                            workflow,
+                            task,
+                            String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage()),
+                            ex));
+                }
             }
 
             boolean referencesBizDate =
@@ -612,7 +648,37 @@ public class WorkflowDeployService {
         return new BatchSyncPrepareResult(seatunnelEnvCode, renderedByTaskId, issues);
     }
 
-    private void verifyPhysicalTableExists(
+    private boolean isDorisTarget(DorisCluster targetCluster) {
+        return targetCluster != null
+                && "DORIS".equals(DatasourceAdapterRegistry.normalize(targetCluster.getSourceType()));
+    }
+
+    private String resolveTargetDorisTimeZone(
+            DorisCluster targetCluster, Map<Long, String> dorisTimeZoneCache) {
+        if (!isDorisTarget(targetCluster)) {
+            return null;
+        }
+        Long clusterId = targetCluster.getId();
+        if (clusterId == null || clusterId <= 0) {
+            throw new IllegalArgumentException("目标 Doris 数据源缺少有效 ID");
+        }
+        if (dorisTimeZoneCache.containsKey(clusterId)) {
+            return dorisTimeZoneCache.get(clusterId);
+        }
+        String rawTimeZone = dorisConnectionService.queryDorisTimeZoneAsSystem(clusterId);
+        if (!StringUtils.hasText(rawTimeZone)) {
+            throw new IllegalStateException(
+                    "目标 Doris 数据源[" + targetCluster.getClusterName() + "]全局时区(@@global.time_zone)为空");
+        }
+        String normalized = rawTimeZone.trim();
+        dorisTimeZoneCache.put(clusterId, normalized);
+        return normalized;
+    }
+
+    /**
+     * @return {@code true} 仅当连接或查询目标库抛出异常，调用方可据此跳过同数据源的后续探活查询。
+     */
+    private boolean verifyPhysicalTableExists(
             DataWorkflow workflow,
             DataTask task,
             DorisCluster cluster,
@@ -628,7 +694,7 @@ public class WorkflowDeployService {
                     workflow,
                     task,
                     String.format("批同步任务[%s] %s", taskLabel(task), ex.getMessage())));
-            return;
+            return false;
         }
         String cacheKey = cluster.getId() + "|" + ref.getNamespace() + "|" + ref.getTableName();
         try {
@@ -656,6 +722,7 @@ public class WorkflowDeployService {
                                 metadataAccount,
                                 metadataAccount)));
             }
+            return false;
         } catch (RuntimeException ex) {
             issues.add(batchSyncIssue(
                     CODE_BATCH_SYNC_PRECHECK_ERROR,
@@ -668,6 +735,7 @@ public class WorkflowDeployService {
                             ref.qualifiedName(),
                             cluster.getClusterName(),
                             ex.getMessage())));
+            return true;
         }
     }
 
@@ -1296,19 +1364,24 @@ public class WorkflowDeployService {
         private final String canonicalSyncConfigJson;
     }
 
-    public final class PrecheckCacheScope implements AutoCloseable {
-        private final Map<String, Boolean> previous;
+    private static final class PrecheckCache {
+        private final Map<String, Boolean> physicalTableExists = new HashMap<>();
+        private final Map<Long, String> dorisTimeZones = new HashMap<>();
+    }
 
-        private PrecheckCacheScope(Map<String, Boolean> previous) {
+    public final class PrecheckCacheScope implements AutoCloseable {
+        private final PrecheckCache previous;
+
+        private PrecheckCacheScope(PrecheckCache previous) {
             this.previous = previous;
         }
 
         @Override
         public void close() {
             if (previous == null) {
-                scopedPhysicalTableExistsCache.remove();
+                scopedPrecheckCache.remove();
             } else {
-                scopedPhysicalTableExistsCache.set(previous);
+                scopedPrecheckCache.set(previous);
             }
         }
     }

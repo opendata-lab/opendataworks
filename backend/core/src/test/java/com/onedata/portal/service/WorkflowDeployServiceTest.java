@@ -47,6 +47,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -558,6 +559,7 @@ class WorkflowDeployServiceTest {
         when(batchSyncConfigService.resolveAndValidateStored(syncTask.getSyncConfigJson())).thenReturn(resolved);
         when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
         when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L)).thenReturn("Etc/UTC");
 
         DolphinSchedulerService realTaskBuilder = new DolphinSchedulerService(null, new ObjectMapper(), null);
         when(dolphinSchedulerService.buildTaskDefinitionAtTarget(
@@ -609,6 +611,7 @@ class WorkflowDeployServiceTest {
         assertEquals(deployedPayload.getRawScript(), deployedPayload.getTaskParams().get("rawScript"));
         assertTrue(deployedPayload.getRawScript().contains("password = ${ODW_DS_10_SYNC_PWD}"));
         assertTrue(deployedPayload.getRawScript().contains("password = ${ODW_DS_20_SYNC_PWD}"));
+        assertTrue(deployedPayload.getRawScript().contains("timezone = \"Etc/UTC\""));
 
         // 验证发送给 Dolphin 的定义：SEATUNNEL 用目标 Environment，SQL 仍用 -1，两者都用 wg-prod
         ArgumentCaptor<List<Map<String, Object>>> defsCaptor = ArgumentCaptor.forClass(List.class);
@@ -734,6 +737,7 @@ class WorkflowDeployServiceTest {
                 .thenReturn(sampleMysqlToDorisAppendResolved());
         when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(false);
         when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L)).thenReturn("Asia/Shanghai");
 
         List<RuntimeSyncIssue> issues = service.precheckBatchSync(workflow, Collections.singletonList(syncTask));
 
@@ -753,6 +757,7 @@ class WorkflowDeployServiceTest {
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
         when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L)).thenReturn("Asia/Shanghai");
 
         DataTask appendWithBizDateTask = seatunnelTask(10L, "sync_append_dt", 1001L, "{\"append\":true}");
         when(batchSyncConfigService.resolveAndValidateStored(appendWithBizDateTask.getSyncConfigJson()))
@@ -797,6 +802,77 @@ class WorkflowDeployServiceTest {
         List<RuntimeSyncIssue> validIssues =
                 service.precheckBatchSync(wfValid, Collections.singletonList(appendWithBizDateTask));
         assertTrue(validIssues.isEmpty(), "合法数组格式 globalParams 应通过预检: " + validIssues);
+    }
+
+    @Test
+    void previewAndPrecheckShouldPassDorisTimeZoneAndCacheWithinScope() {
+        defaultConfig.setSeatunnelEnvironmentCode(555001L);
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(1L);
+        workflow.setWorkflowName("wf_tz_cache");
+        workflow.setGlobalParams("[]");
+
+        DataTask taskA = seatunnelTask(10L, "sync_a", 1001L, "{\"a\":true}");
+        DataTask taskB = seatunnelTask(11L, "sync_b", 1002L, "{\"b\":true}");
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolved = sampleMysqlToDorisAppendResolved();
+        when(batchSyncConfigService.resolveAndValidateStored(taskA.getSyncConfigJson())).thenReturn(resolved);
+        when(batchSyncConfigService.resolveAndValidateStored(taskB.getSyncConfigJson())).thenReturn(resolved);
+        when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
+        when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L)).thenReturn("Etc/UTC");
+
+        try (WorkflowDeployService.PrecheckCacheScope ignored = service.openPrecheckCacheScope()) {
+            Map<Long, WorkflowDeployService.DeployedBatchSyncPayload> preview =
+                    service.previewBatchSyncPayloads(workflow, Arrays.asList(taskA, taskB));
+            assertEquals(2, preview.size());
+            assertTrue(preview.get(1001L).getRawScript().contains("timezone = \"Etc/UTC\""));
+            assertTrue(preview.get(1002L).getRawScript().contains("timezone = \"Etc/UTC\""));
+
+            List<RuntimeSyncIssue> issues =
+                    service.precheckBatchSync(workflow, Arrays.asList(taskA, taskB));
+            assertTrue(issues.isEmpty(), "同作用域预检应复用缓存且无报错: " + issues);
+        }
+
+        verify(dorisConnectionService, times(1)).queryDorisTimeZoneAsSystem(20L);
+    }
+
+    @Test
+    void precheckBatchSyncShouldReportDorisTimeZoneFailureAndSkipWhenTargetProbeFailed() {
+        defaultConfig.setSeatunnelEnvironmentCode(555001L);
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(1L);
+        workflow.setWorkflowName("wf_tz_fail");
+        workflow.setGlobalParams("[]");
+
+        DataTask syncTask = seatunnelTask(10L, "sync_orders", 1001L, "{\"canonical\":true}");
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(batchSyncConfigService.resolveAndValidateStored(syncTask.getSyncConfigJson()))
+                .thenReturn(sampleMysqlToDorisAppendResolved());
+        when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
+
+        // 1) 目标表存在但读取 @@global.time_zone 失败 -> 报预检错误阻断
+        when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders")).thenReturn(true);
+        when(dorisConnectionService.queryDorisTimeZoneAsSystem(20L))
+                .thenThrow(new RuntimeException("读取 Doris 数据源[doris_dw]全局时区(@@global.time_zone)失败: timeout"));
+        List<RuntimeSyncIssue> tzIssues =
+                service.precheckBatchSync(workflow, Collections.singletonList(syncTask));
+        assertTrue(tzIssues.stream().anyMatch(i ->
+                WorkflowDeployService.CODE_BATCH_SYNC_PRECHECK_ERROR.equals(i.getCode())
+                        && i.getMessage().contains("sync_orders")
+                        && i.getMessage().contains("doris_dw")
+                        && i.getMessage().contains("@@global.time_zone")),
+                "读取 Doris 时区失败应报告明确预检错误: " + tzIssues);
+
+        // 2) 目标库连接探测已抛异常 -> 不重复调用 queryDorisTimeZoneAsSystem
+        org.mockito.Mockito.reset(dorisConnectionService);
+        when(dorisConnectionService.tableExistsAsSystem(10L, "shop", "orders")).thenReturn(true);
+        when(dorisConnectionService.tableExistsAsSystem(20L, "ods", "ods_orders"))
+                .thenThrow(new RuntimeException("Communications link failure"));
+        List<RuntimeSyncIssue> connIssues =
+                service.precheckBatchSync(workflow, Collections.singletonList(syncTask));
+        assertEquals(1, connIssues.size(), "目标库连接失败不应重复报时区错误: " + connIssues);
+        verify(dorisConnectionService, never()).queryDorisTimeZoneAsSystem(20L);
     }
 
     private DataTask seatunnelTask(long id, String name, long taskCode, String canonicalJson) {
