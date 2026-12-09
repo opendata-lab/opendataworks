@@ -7,6 +7,7 @@
 - **基线版本**：`v1.7.0`（commit `64e1f7c2810651a53c806e0201fdcc52009fc1e8`，镜像 `mikefan2019/opendataworks-backend:1.7.0`、`mikefan2019/opendataworks-frontend:1.7.0`，Flyway `V61`）
 - **候选版本**：`origin/main` `0853aac414a4657ee87b71c167a2085b2524930f`（本地由 `backend/Dockerfile`、`frontend/Dockerfile` 构建的 `odw-acc-backend:0853aac4`、`odw-acc-frontend:0853aac4`，Flyway 升级至 `V65`；结果区本身无数据库迁移）
 - **结论**：**NOT PASSED**（**1 项环境缺口**：本机未安装 Microsoft Excel 或 LibreOffice，无法实测 Excel 原生客户端双击打开 CSV，已用 UTF-8 BOM 字节校验 + Python `csv` + `openpyxl 3.1.5` 替代核验，并将「Excel 原生客户端打开 CSV 不乱码」记为 `NOT PASSED` 且登记入 `docs/TODO.md`）。除该项外，全部部署升级、Doris / MySQL 8 / PostgreSQL 16 非管理员门户 UI 功能项、失败场景与回滚演练均 **PASS**，未发现新的产品代码缺陷。
+- **验收决定（2026-12-08 用户）**：接受以 UTF-8 BOM 与解析校验替代 Excel 原生客户端实测，结果区验收按通过收尾。
 
 ---
 

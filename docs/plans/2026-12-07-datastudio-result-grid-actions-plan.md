@@ -79,6 +79,8 @@
 
 ## 任务 6：上线模拟验收
 
+- **状态**：已完成（2026-12-08，[验收报告](../reports/2026-12-08-datastudio-result-grid-verification.md)；Excel 原生客户端打开 CSV 以 BOM 核验替代，用户接受）。
+
 按验收约定：用 Docker Compose 部署，从当前发布版本升级，只在门户里操作。
 
 - **数据源**：Doris、MySQL、PostgreSQL 各一个，用非管理员的普通用户操作。
