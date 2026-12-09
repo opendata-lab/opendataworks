@@ -47,15 +47,15 @@ export const workflowApi = {
   },
 
   publish(id, payload) {
-    return request.post(`/v1/workflows/${id}/publish`, payload, { skipErrorMessage: true })
+    return request.post(`/v1/workflows/${id}/publish`, payload)
   },
 
   previewPublish(id) {
-    return request.get(`/v1/workflows/${id}/publish/preview`, { skipErrorMessage: true })
+    return request.get(`/v1/workflows/${id}/publish/preview`)
   },
 
   repairPublishMetadata(id, payload = {}) {
-    return request.post(`/v1/workflows/${id}/publish/repair-metadata`, payload, { skipErrorMessage: true })
+    return request.post(`/v1/workflows/${id}/publish/repair-metadata`, payload)
   },
 
   approve(id, recordId, payload) {

@@ -1,6 +1,7 @@
 import { reactive, ref, computed } from 'vue'
 import { permissionsApi } from '@/api/permissions'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { notifyError } from '@/utils/errorNotification'
 import { validateNewUserDraft } from '@/utils/userValidation'
 import { usersApi } from '@/api/users'
 import { DEFAULT_ACTIONS } from './permissionLabels'
@@ -187,12 +188,15 @@ export function usePermissionMembers({
         }
         authorizing.value = true
         try {
-          created = await usersApi.create({
-            accountType: 'SERVICE',
-            nickname: name,
-            description: authorizeForm.serviceDescription.trim(),
-            enabled: true,
-          })
+          created = await usersApi.create(
+            {
+              accountType: 'SERVICE',
+              nickname: name,
+              description: authorizeForm.serviceDescription.trim(),
+              enabled: true,
+            },
+            { errorNotification: 'silent' }
+          )
         } catch (error) {
           if (!request.isCurrent()) return
           authorizeError.value = error?.message || '创建服务账号失败'
@@ -225,10 +229,16 @@ export function usePermissionMembers({
         const existingMember = overview.members.find(
           (m) => m.subjectType === 'SERVICE' && String(m.subjectId) === serviceAccountId
         )
-        await permissionsApi.assignMemberRoles(request.sourceId, 'SERVICE', serviceAccountId, {
-          roleIds: withExistingRoles(existingMember, authorizeForm.roleIds),
-          expectedRevision: existingMember?.revision ?? 0,
-        })
+        await permissionsApi.assignMemberRoles(
+          request.sourceId,
+          'SERVICE',
+          serviceAccountId,
+          {
+            roleIds: withExistingRoles(existingMember, authorizeForm.roleIds),
+            expectedRevision: existingMember?.revision ?? 0,
+          },
+          { errorNotification: 'silent' }
+        )
         if (!request.isCurrent()) return
         authorizeDialogVisible.value = false
         const fresh =
@@ -271,10 +281,16 @@ export function usePermissionMembers({
         const existingMember = overview.members.find(
           (m) => m.subjectType === 'USER' && String(m.subjectId) === userId
         )
-        await permissionsApi.assignMemberRoles(request.sourceId, 'USER', userId, {
-          roleIds: withExistingRoles(existingMember, authorizeForm.roleIds),
-          expectedRevision: existingMember?.revision ?? 0,
-        })
+        await permissionsApi.assignMemberRoles(
+          request.sourceId,
+          'USER',
+          userId,
+          {
+            roleIds: withExistingRoles(existingMember, authorizeForm.roleIds),
+            expectedRevision: existingMember?.revision ?? 0,
+          },
+          { errorNotification: 'silent' }
+        )
         if (!request.isCurrent()) return
         authorizeDialogVisible.value = false
         ElMessage.success('用户授权已保存')
@@ -302,14 +318,17 @@ export function usePermissionMembers({
     authorizing.value = true
     let createdUser = null
     try {
-      createdUser = await usersApi.create({
-        username: authorizeForm.username.trim(),
-        nickname: authorizeForm.nickname.trim(),
-        email: authorizeForm.email.trim(),
-        password: authorizeForm.password,
-        role: 'user',
-        enabled: true,
-      })
+      createdUser = await usersApi.create(
+        {
+          username: authorizeForm.username.trim(),
+          nickname: authorizeForm.nickname.trim(),
+          email: authorizeForm.email.trim(),
+          password: authorizeForm.password,
+          role: 'user',
+          enabled: true,
+        },
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       authorizeForm.password = ''
       if (createdUser && createdUser.id !== undefined) {
@@ -323,10 +342,16 @@ export function usePermissionMembers({
     }
 
     try {
-      await permissionsApi.assignMemberRoles(request.sourceId, 'USER', createdUser.id, {
-        roleIds: authorizeForm.roleIds,
-        expectedRevision: 0,
-      })
+      await permissionsApi.assignMemberRoles(
+        request.sourceId,
+        'USER',
+        createdUser.id,
+        {
+          roleIds: authorizeForm.roleIds,
+          expectedRevision: 0,
+        },
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       authorizeDialogVisible.value = false
       ElMessage.success('用户已创建并完成角色授权')
@@ -381,7 +406,8 @@ export function usePermissionMembers({
         {
           roleIds: roleAssignForm.roleIds,
           expectedRevision: target.revision ?? 0,
-        }
+        },
+        { errorNotification: 'silent' }
       )
       if (!request.isCurrent()) return
       roleAssignDialogVisible.value = false
@@ -445,7 +471,8 @@ export function usePermissionMembers({
           username,
           password: password || '',
           expectedRevision: target.revision ?? 0,
-        }
+        },
+        { errorNotification: 'silent' }
       )
       if (!request.isCurrent()) return
       accountForm.password = ''
@@ -482,13 +509,18 @@ export function usePermissionMembers({
     }
 
     try {
-      await permissionsApi.removeMember(request.sourceId, member.subjectType, member.subjectId)
+      await permissionsApi.removeMember(
+        request.sourceId,
+        member.subjectType,
+        member.subjectId,
+        { errorNotification: 'caller' }
+      )
       if (!request.isCurrent()) return
       ElMessage.success('成员已移除')
       await loadAllForSource(request.sourceId)
     } catch (error) {
       if (!request.isCurrent()) return
-      ElMessage.error(error?.message || '移除成员失败')
+      notifyError(error, { fallback: '移除成员失败' })
       await refreshAfterFailure(request)
     }
   }
@@ -525,7 +557,7 @@ export function usePermissionMembers({
       await loadAllForSource(request.sourceId)
       await openInspectDialog(member)
     } catch (error) {
-      ElMessage.error(error?.message || '下发失败')
+      console.error('重新下发成员角色失败', error)
       await loadAllForSource(request.sourceId)
     } finally {
       reapplying.value = false
@@ -622,7 +654,8 @@ export function usePermissionMembers({
       const data = await permissionsApi.inspectMember(
         request.sourceId,
         member.subjectType,
-        member.subjectId
+        member.subjectId,
+        { errorNotification: 'silent' }
       )
       if (!request.isCurrent() || seq !== inspectionSeq) return
       inspectState.data = data

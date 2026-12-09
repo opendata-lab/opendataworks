@@ -68,7 +68,7 @@ export function usePermissionOperations({
     operationsState.loading = true
     operationsState.error = ''
     try {
-      const res = await permissionsApi.listOperations(targetSourceId)
+      const res = await permissionsApi.listOperations(targetSourceId, { errorNotification: 'silent' })
       if (!request.isCurrent()) return
       if (seq !== opsLoadSeq || String(request.sourceId) !== String(targetSourceId)) {
         return

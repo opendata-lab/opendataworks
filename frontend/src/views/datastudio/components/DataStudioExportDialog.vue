@@ -84,6 +84,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import { dataQueryApi } from '@/api/query'
+import { notifyError } from '@/utils/errorNotification'
 import {
   EXPORT_FORMATS,
   EXPORT_RANGE_RERUN,
@@ -193,7 +194,7 @@ const submit = async () => {
     emit('exported', { fileName, ...meta })
     emit('update:modelValue', false)
   } catch (error) {
-    ElMessage.error(await readBlobErrorMessage(error))
+    notifyError(error, { message: await readBlobErrorMessage(error) })
   } finally {
     exporting.value = false
   }

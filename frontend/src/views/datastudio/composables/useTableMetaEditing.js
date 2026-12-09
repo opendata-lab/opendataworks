@@ -219,7 +219,7 @@ export function useTableMetaEditing({
       }
       ElMessage.success('表信息已更新')
     } catch (error) {
-      ElMessage.error('更新失败')
+      console.error('更新表信息失败', error)
     } finally {
       state.metaSaving = false
     }
@@ -375,7 +375,7 @@ export function useTableMetaEditing({
       state.fieldsRemoved = []
       ElMessage.success('字段已保存')
     } catch (error) {
-      ElMessage.error('字段保存失败')
+      console.error('字段保存失败', error)
     } finally {
       state.fieldSubmitting = false
     }

@@ -502,6 +502,7 @@ import {
 } from '@/api/inspection'
 import { dorisClusterApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
+import { notifyError } from '@/utils/errorNotification'
 
 // 数据定义
 const loading = ref(false)
@@ -672,7 +673,7 @@ const loadRules = async () => {
     const res = await getInspectionRules()
     rulesList.value = res || []
   } catch (error) {
-    ElMessage.error('加载巡检规则失败: ' + error.message)
+    console.error('加载巡检规则失败:', error)
   } finally {
     rulesLoading.value = false
   }
@@ -685,7 +686,7 @@ const loadRecords = async () => {
     const res = await getInspectionRecords(20)
     recordsList.value = res || []
   } catch (error) {
-    ElMessage.error('加载巡检记录失败: ' + error.message)
+    console.error('加载巡检记录失败:', error)
   } finally {
     loading.value = false
   }
@@ -707,7 +708,7 @@ const loadIssues = async () => {
     const res = await getInspectionIssues(params)
     issuesList.value = res || []
   } catch (error) {
-    ElMessage.error('加载问题列表失败: ' + error.message)
+    console.error('加载问题列表失败:', error)
     issuesList.value = []
   } finally {
     issuesLoading.value = false
@@ -725,7 +726,7 @@ const handleRuleEnabledChange = async (rule, enabled) => {
     ElMessage.success(enabled ? '规则已启用' : '规则已停用')
   } catch (error) {
     rule.enabled = !enabled
-    ElMessage.error('更新规则状态失败: ' + error.message)
+    console.error('更新规则状态失败:', error)
   } finally {
     ruleUpdating[rule.id] = false
   }
@@ -743,8 +744,12 @@ const handleRunInspection = async () => {
         type: 'warning'
       }
     )
+  } catch {
+    return
+  }
 
-    runningInspection.value = true
+  runningInspection.value = true
+  try {
     await runInspection({ createdBy: 'admin' })
     ElMessage.success('巡检已启动,请稍后查看结果')
 
@@ -753,9 +758,7 @@ const handleRunInspection = async () => {
       refreshData()
     }, 3000)
   } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error('执行巡检失败: ' + error.message)
-    }
+    console.error('执行巡检失败:', error)
   } finally {
     runningInspection.value = false
   }
@@ -776,7 +779,8 @@ const handleViewIssues = async (row) => {
     await loadSchemaOptions()
     await loadIssues()
   } catch (error) {
-    ElMessage.error('加载问题详情失败: ' + error.message)
+    console.error('加载问题详情失败:', error)
+    notifyError(error, { fallback: '加载问题详情失败' })
   }
 }
 
@@ -805,7 +809,7 @@ const handleViewFixPlan = async (issue) => {
     const result = await getIssueFixPlan(issue.id)
     currentFixPlan.value = result || null
   } catch (error) {
-    ElMessage.error('加载修复方案失败: ' + error.message)
+    console.error('加载修复方案失败:', error)
   } finally {
     fixPlanLoading.value = false
   }
@@ -828,7 +832,7 @@ const handleUpdateIssueStatus = async (issue, newStatus) => {
     // 刷新概览
     await loadOverview()
   } catch (error) {
-    ElMessage.error('更新状态失败: ' + error.message)
+    console.error('更新状态失败:', error)
   }
 }
 
@@ -867,7 +871,7 @@ const handleFixIssue = async (issue) => {
     await loadIssues()
     await loadOverview()
   } catch (error) {
-    ElMessage.error('一键修复失败: ' + error.message)
+    console.error('一键修复失败:', error)
   } finally {
     fixingIssueMap[issue.id] = false
   }

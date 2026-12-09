@@ -599,7 +599,6 @@ async function viewSyncHistoryDetail(row) {
   } catch (error) {
     if (request !== historyRequest) return
     console.error('加载采集历史详情失败:', error)
-    ElMessage.error('加载采集历史详情失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -618,7 +617,6 @@ async function loadPendingDeletion() {
     pendingDeletionList.value = Array.isArray(data) ? data : []
   } catch (error) {
     console.error('加载待删除表失败:', error)
-    ElMessage.error('加载待删除表失败: ' + (error.message || '未知错误'))
   } finally {
     pendingDeletionLoading.value = false
   }
@@ -642,7 +640,6 @@ const handleRestoreTable = async row => {
     await loadPendingDeletion()
   } catch (error) {
     console.error('恢复表失败:', error)
-    ElMessage.error('恢复表失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -670,7 +667,6 @@ const handlePurgeNow = async row => {
     await loadPendingDeletion()
   } catch (error) {
     console.error('立即删除失败:', error)
-    ElMessage.error('立即删除失败: ' + (error.message || '未知错误'))
   }
 }
 

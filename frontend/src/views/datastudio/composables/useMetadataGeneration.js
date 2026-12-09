@@ -5,6 +5,7 @@ import { nl2sqlApi, nl2sqlErrorMessage } from '@/api/nl2sql'
 import { settingsApi } from '@/api/settings'
 import { businessDomainApi, dataDomainApi } from '@/api/domain'
 import { tableApi } from '@/api/table'
+import { notifyError } from '@/utils/errorNotification'
 import { getObjectSourceId } from '../objectSource'
 import { buildFieldPayload } from '../fieldEdit'
 import {
@@ -313,7 +314,7 @@ export function useMetadataGeneration({
         ElMessage.warning('AI 未生成可采纳的元数据建议')
       }
     } catch (error) {
-      ElMessage.error(nl2sqlErrorMessage(error, '智能生成元数据失败'))
+      notifyError(error, { message: nl2sqlErrorMessage(error, '智能生成元数据失败') })
     } finally {
       metadataGenerating.value = false
     }
@@ -389,7 +390,7 @@ export function useMetadataGeneration({
       ElMessage.success('已采纳并保存')
       metadataDialogVisible.value = false
     } catch (error) {
-      ElMessage.error(error?.message || '采纳失败')
+      notifyError(error, { fallback: '采纳失败' })
     } finally {
       metadataAdopting.value = false
     }

@@ -98,6 +98,7 @@ import { ElMessage } from 'element-plus'
 import { Right, Refresh } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
 import { workflowApi } from '@/api/workflow'
+import { notifyError } from '@/utils/errorNotification'
 import TaskTable from '../tasks/TaskTable.vue'
 
 const props = defineProps({
@@ -145,7 +146,6 @@ const loadAvailableTasks = async () => {
     )
   } catch (error) {
     console.error('加载任务列表失败', error)
-    ElMessage.error('加载任务列表失败')
   } finally {
     leftLoading.value = false
   }
@@ -208,7 +208,7 @@ const saveWorkflow = async (options = {}) => {
     const detail = await workflowApi.detail(props.workflowId)
     const wf = detail?.workflow
     if (!wf) {
-      ElMessage.error('无法获取工作流信息')
+      notifyError('无法获取工作流信息')
       return
     }
 
@@ -254,7 +254,6 @@ const saveWorkflow = async (options = {}) => {
     }
   } catch (error) {
     console.error('保存工作流失败', error)
-    ElMessage.error(error?.response?.data?.message || '保存失败')
     throw error
   } finally {
     saving.value = false

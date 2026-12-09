@@ -1,8 +1,8 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
 import { demoAdapter } from '@/demo/mockServer'
 import { isDemoMode } from '@/demo/runtime'
 import { handleUnauthorized } from '@/utils/authRedirect'
+import { notifyError, suppressErrorNotification } from '@/utils/errorNotification'
 
 const request = axios.create({
   baseURL: isDemoMode ? '' : '/api',
@@ -14,8 +14,25 @@ if (isDemoMode) {
   request.defaults.adapter = demoAdapter
 }
 
-const shouldSkipErrorMessage = (config) => {
-  return !!(config && (config.skipErrorMessage || config.silent))
+const isRequestCanceled = (error) => {
+  return (
+    axios.isCancel(error) ||
+    error?.code === 'ERR_CANCELED' ||
+    error?.name === 'CanceledError' ||
+    error?.name === 'AbortError'
+  )
+}
+
+const handleFailureNotification = (error, config, fallback) => {
+  const mode = config?.errorNotification
+  if (mode === 'silent') {
+    suppressErrorNotification(error)
+    return
+  }
+  if (mode === 'caller') {
+    return
+  }
+  notifyError(error, { fallback })
 }
 
 // 请求拦截器
@@ -37,31 +54,44 @@ request.interceptors.response.use(
     }
     const res = response.data
     // 后端统一返回格式 {code, data, message}
-    if (res.code !== 200) {
-      if (!shouldSkipErrorMessage(response.config)) {
-        ElMessage.error(res.message || '请求失败')
-      }
-      return Promise.reject(new Error(res.message || '请求失败'))
+    if (res?.code !== 200) {
+      const message =
+        typeof res?.message === 'string' && res.message.trim()
+          ? res.message.trim()
+          : '请求失败'
+      const error = new Error(message)
+      error.response = response
+      error.config = response.config
+      handleFailureNotification(error, response.config, '请求失败')
+      return Promise.reject(error)
     }
     return res.data
   },
   error => {
     const config = error?.config
-    const responseMessage = error?.response?.data?.message
 
-    // 未登录或会话过期：统一跳转登录页，不再弹错误提示
+    if (isRequestCanceled(error)) {
+      suppressErrorNotification(error)
+      return Promise.reject(error)
+    }
+
+    // 未登录或会话过期：统一跳转登录页，不再弹错误提示，并禁止后续 catch 补弹
     if (error?.response?.status === 401 && !config?.skipAuthRedirect && !isDemoMode) {
+      suppressErrorNotification(error)
       handleUnauthorized()
       return Promise.reject(error)
     }
 
-    const message = responseMessage || error.message || '网络错误'
-    if (!shouldSkipErrorMessage(config)) {
-      ElMessage.error(message)
-    }
+    const responseMessage =
+      typeof error?.response?.data?.message === 'string' && error.response.data.message.trim()
+        ? error.response.data.message.trim()
+        : ''
+
     if (responseMessage) {
       error.message = responseMessage
     }
+
+    handleFailureNotification(error, config, '网络错误')
     return Promise.reject(error)
   }
 )

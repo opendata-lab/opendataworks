@@ -42,7 +42,7 @@ export const dorisClusterApi = {
 
   metadataScope(id, database) {
     return request.get(`/v1/doris-clusters/${id}/metadata-scope`, {
-      params: database ? { database } : {}, skipErrorMessage: true
+      params: database ? { database } : {}, errorNotification: 'silent'
     })
   },
 

@@ -182,7 +182,7 @@ const loadExecutionList = async (refresh = false) => {
     total.value = response.total || 0
     statistics.value = response.statistics || {}
   } catch (error) {
-    ElMessage.error(`加载执行监控失败: ${error.message}`)
+    console.error('加载执行监控失败:', error)
   } finally {
     loading.value = false
   }

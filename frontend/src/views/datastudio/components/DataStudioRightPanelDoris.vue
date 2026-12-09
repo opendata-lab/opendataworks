@@ -163,7 +163,7 @@ const loadPartitions = async ({ force = false } = {}) => {
   delete partitionErrors[key]
   try {
     // 分区查询依赖 Doris SHOW PARTITIONS；失败时就地提示，不弹全局错误
-    const list = await tableApi.listPartitions(tableId, getObjectSourceId(target.table, clusterId?.value), { skipErrorMessage: true })
+    const list = await tableApi.listPartitions(tableId, getObjectSourceId(target.table, clusterId?.value), { errorNotification: 'silent' })
     if (target.table?.id === tableId) target.partitionList = Array.isArray(list) ? list : []
   } catch (error) {
     partitionErrors[key] = error?.message || '获取分区列表失败'

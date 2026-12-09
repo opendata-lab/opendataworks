@@ -251,6 +251,7 @@ import { Search, Link, Plus } from '@element-plus/icons-vue'
 import { workflowApi } from '@/api/workflow'
 import { taskApi } from '@/api/task'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
+import { notifyError } from '@/utils/errorNotification'
 import WorkflowPublishPreviewDialog from './WorkflowPublishPreviewDialog.vue'
 import {
   buildConsistencyIssueHtml,
@@ -310,7 +311,6 @@ const loadWorkflows = async () => {
     prefetchDolphinWebuiUrls(workflows.value)
   } catch (error) {
     console.error('加载工作流失败', error)
-    ElMessage.error('加载工作流失败')
   } finally {
     loading.value = false
   }
@@ -481,10 +481,6 @@ const formatLog = (log) => {
   }
 }
 
-const getErrorMessage = (error) => {
-  return error?.response?.data?.message || error?.message || '操作失败，请稍后重试'
-}
-
 const setActionLoading = (workflowId, action, value) => {
   if (!workflowId) return
   if (!actionLoading[workflowId]) {
@@ -563,7 +559,6 @@ const promptOnlineAfterDeploy = async (row, record) => {
     }
   } catch (error) {
     console.error('上线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'online', false)
   }
@@ -616,7 +611,7 @@ const previewPublishAndConfirm = async (row) => {
       }
       return false
     }
-    ElMessage.error(firstPreviewErrorMessage(preview))
+    notifyError(firstPreviewErrorMessage(preview))
     return false
   }
   const { repairable: repairIssues, advisory: advisoryIssues } = splitRepairIssues(preview)
@@ -673,7 +668,7 @@ const previewPublishAndConfirm = async (row) => {
       ElMessage.success(`元数据修复完成：工作流字段 ${changedWorkflowCount} 项，任务 ${changedTaskCount} 个`)
       preview = await workflowApi.previewPublish(row.id)
       if (!preview?.canPublish) {
-        ElMessage.error(firstPreviewErrorMessage(preview))
+        notifyError(firstPreviewErrorMessage(preview))
         return false
       }
       const { repairable: unresolvedRepairIssues } = splitRepairIssues(preview)
@@ -685,7 +680,7 @@ const previewPublishAndConfirm = async (row) => {
         const fieldTip = unresolvedFields.length
           ? `（${unresolvedFields.join(', ')}${unresolvedRepairIssues.length > 3 ? ' 等' : ''}）`
           : ''
-        ElMessage.error(`元数据修复未完成，仍有 ${unresolvedRepairIssues.length} 项问题${fieldTip}，请先补全并保存后重试发布`)
+        notifyError(`元数据修复未完成，仍有 ${unresolvedRepairIssues.length} 项问题${fieldTip}，请先补全并保存后重试发布`)
         return false
       }
     } catch (error) {
@@ -749,7 +744,7 @@ const handleDeploy = async (row) => {
     refreshAfterAction(row.id)
   } catch (error) {
     console.error('发布失败', error)
-    ElMessage.error(getErrorMessage(error))
+    notifyError(error)
   } finally {
     setActionLoading(row.id, 'deploy', false)
   }
@@ -772,7 +767,6 @@ const handleExecute = async (row) => {
     refreshAfterAction(row.id)
   } catch (error) {
     console.error('执行失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'execute', false)
   }
@@ -822,7 +816,6 @@ const handleOnline = async (row) => {
     refreshAfterAction(row.id)
   } catch (error) {
     console.error('上线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'online', false)
   }
@@ -851,7 +844,6 @@ const handleOffline = async (row) => {
     refreshAfterAction(row.id)
   } catch (error) {
     console.error('下线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'offline', false)
   }

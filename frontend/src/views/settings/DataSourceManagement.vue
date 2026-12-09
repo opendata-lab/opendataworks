@@ -171,6 +171,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { dorisClusterApi } from '@/api/doris'
+import { notifyError } from '@/utils/errorNotification'
 import DatasourcePermissionCenter from './components/DatasourcePermissionCenter.vue'
 import SchemaBackupManager from '@/views/settings/components/SchemaBackupManager.vue'
 
@@ -263,8 +264,8 @@ async function copySyncPasswordTemplate() {
       return
     }
     throw new Error('Clipboard API unavailable')
-  } catch {
-    ElMessage.error('复制失败，请手动复制模板内容')
+  } catch (error) {
+    notifyError(error, { message: '复制失败，请手动复制模板内容' })
   }
 }
 
@@ -453,7 +454,7 @@ async function handleTestConnection(id) {
     if (connected) {
       ElMessage.success('连接成功')
     } else {
-      ElMessage.error('连接失败，请检查数据源地址、端口、数据库及凭据')
+      notifyError('连接失败，请检查数据源地址、端口、数据库及凭据')
     }
   } catch (error) {
     console.error(error)

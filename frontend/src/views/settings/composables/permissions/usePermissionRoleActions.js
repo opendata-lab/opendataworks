@@ -2,6 +2,7 @@ import { ref, reactive, computed, watch } from 'vue'
 import { ROLE_TEMPLATES } from './permissionLabels'
 import { permissionsApi } from '@/api/permissions'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { notifyError } from '@/utils/errorNotification'
 
 export function usePermissionRoleActions({
   captureRequest,
@@ -88,10 +89,14 @@ export function usePermissionRoleActions({
 
     creatingRole.value = true
     try {
-      const created = await permissionsApi.createRole(request.sourceId, {
-        name,
-        template: createRoleForm.template,
-      })
+      const created = await permissionsApi.createRole(
+        request.sourceId,
+        {
+          name,
+          template: createRoleForm.template,
+        },
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       createRoleDialogVisible.value = false
       await loadAllForSource(request.sourceId)
@@ -131,7 +136,12 @@ export function usePermissionRoleActions({
 
     renamingRole.value = true
     try {
-      const updated = await permissionsApi.updateRole(request.sourceId, renameRoleTarget.value.id, { name, template: renameRoleForm.template })
+      const updated = await permissionsApi.updateRole(
+        request.sourceId,
+        renameRoleTarget.value.id,
+        { name, template: renameRoleForm.template },
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       renameRoleDialogVisible.value = false
       ElMessage.success('角色已更新')
@@ -174,7 +184,7 @@ export function usePermissionRoleActions({
     if (result?.state !== 'SUCCESS') {
       operationDetail.value = result || { state: 'UNKNOWN', message: '未获取到角色删除结果' }
       operationDetailVisible.value = true
-      ElMessage.error(
+      notifyError(
         `角色删除未完成，操作 ID：${result?.operationId || result?.id || '未知'}，请核对授权记录`
       )
       await loadAllForSource(request.sourceId)
@@ -237,7 +247,7 @@ export function usePermissionRoleActions({
         ElMessage.success(res?.message || '权限变更已生效')
       } else {
         const statusMsg = `权限执行未完全成功（状态：${state}，操作ID：${opId}）${res?.message ? `：${res.message}` : ''}`
-        ElMessage.error(statusMsg)
+        notifyError(statusMsg)
         operationDetail.value = {
           ...res,
           operationId: opId,

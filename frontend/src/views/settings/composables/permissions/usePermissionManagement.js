@@ -55,10 +55,14 @@ export function usePermissionManagement({
 
     managementSaving.value = true
     try {
-      const res = await permissionsApi.saveManagementAccount(request.sourceId, {
-        username,
-        password: password || '',
-      })
+      const res = await permissionsApi.saveManagementAccount(
+        request.sourceId,
+        {
+          username,
+          password: password || '',
+        },
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       overview.management = res || { username, configured: true }
       managementForm.password = ''

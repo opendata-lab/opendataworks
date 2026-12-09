@@ -28,8 +28,8 @@ export const taskApi = {
 
 
   // 删除任务
-  delete(id) {
-    return request.delete(`/v1/tasks/${id}`)
+  delete(id, config = {}) {
+    return request.delete(`/v1/tasks/${id}`, config)
   },
 
   // 获取任务执行状态
@@ -64,7 +64,7 @@ export const taskApi = {
 
   // SQL 表依赖解析（增强版）
   analyzeSqlTables(payload) {
-    return request.post('/v1/sql-table-matcher/analyze', payload, { skipErrorMessage: true })
+    return request.post('/v1/sql-table-matcher/analyze', payload, { errorNotification: 'silent' })
   },
 
   // 获取 Dolphin worker group 列表（项目级）

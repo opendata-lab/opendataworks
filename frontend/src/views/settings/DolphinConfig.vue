@@ -165,6 +165,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '@/api/settings'
 import { taskApi } from '@/api/task'
+import { notifyError } from '@/utils/errorNotification'
 import SettingsSection from './components/SettingsSection.vue'
 
 const loading = ref(false)
@@ -302,7 +303,6 @@ const loadConfigs = async () => {
     configs.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载 Dolphin 配置失败:', error)
-    ElMessage.error('加载 Dolphin 配置失败: ' + (error.message || '未知错误'))
   } finally {
     loading.value = false
   }
@@ -382,7 +382,6 @@ const saveConfig = async () => {
     await loadConfigs()
   } catch (error) {
     console.error('保存 Dolphin 配置失败:', error)
-    ElMessage.error('保存 Dolphin 配置失败: ' + (error.message || '未知错误'))
   } finally {
     saving.value = false
   }
@@ -401,11 +400,10 @@ const testFormConnection = async () => {
     if (success) {
       ElMessage.success('连接成功')
     } else {
-      ElMessage.error('连接失败，请检查配置')
+      notifyError('连接失败，请检查配置')
     }
   } catch (error) {
     console.error('测试 Dolphin 连接失败:', error)
-    ElMessage.error('连接测试出错: ' + (error.message || '未知错误'))
   } finally {
     testingForm.value = false
   }
@@ -418,11 +416,10 @@ const testSaved = async row => {
     if (success) {
       ElMessage.success('连接成功')
     } else {
-      ElMessage.error('连接失败，请检查配置')
+      notifyError('连接失败，请检查配置')
     }
   } catch (error) {
     console.error('测试 Dolphin 环境失败:', error)
-    ElMessage.error('连接测试出错: ' + (error.message || '未知错误'))
   } finally {
     testingId.value = null
   }
@@ -435,7 +432,6 @@ const setDefault = async row => {
     await loadConfigs()
   } catch (error) {
     console.error('设置默认 Dolphin 环境失败:', error)
-    ElMessage.error('设置默认失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -451,7 +447,6 @@ const toggleActive = async row => {
     await loadConfigs()
   } catch (error) {
     console.error('更新 Dolphin 环境状态失败:', error)
-    ElMessage.error('状态更新失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -472,7 +467,6 @@ const removeConfig = async row => {
     await loadConfigs()
   } catch (error) {
     console.error('删除 Dolphin 环境失败:', error)
-    ElMessage.error('删除失败: ' + (error.message || '未知错误'))
   }
 }
 

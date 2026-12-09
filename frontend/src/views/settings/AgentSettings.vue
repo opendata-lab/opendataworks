@@ -90,7 +90,7 @@ const save = async () => {
     applySaved(await settingsApi.updateAgentSettings(payload))
     ElMessage.success('已保存')
   } catch (error) {
-    ElMessage.error(error?.message || '保存失败')
+    console.error('保存智能助手设置失败:', error)
   } finally {
     saving.value = false
   }

@@ -53,7 +53,6 @@ export function useInlineFieldEditing({
       loadWorkflowDetail()
     } catch (error) {
       console.error('更新名称失败', error)
-      ElMessage.error(error?.response?.data?.message || '更新失败')
     } finally {
       savingField.value = false
     }
@@ -109,7 +108,6 @@ export function useInlineFieldEditing({
       loadWorkflowDetail()
     } catch (error) {
       console.error('更新任务组失败', error)
-      ElMessage.error(error?.response?.data?.message || '更新失败')
     } finally {
       savingField.value = false
     }
@@ -142,7 +140,6 @@ export function useInlineFieldEditing({
       loadWorkflowDetail()
     } catch (error) {
       console.error('更新描述失败', error)
-      ElMessage.error(error?.response?.data?.message || '更新失败')
     } finally {
       savingField.value = false
     }

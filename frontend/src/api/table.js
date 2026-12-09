@@ -119,7 +119,7 @@ export const tableApi = {
     return request.get(`/v1/tables/${id}/column-values`, {
       params: { clusterId },
       timeout: 120000,
-      skipErrorMessage: true
+      errorNotification: 'silent'
     })
   },
 

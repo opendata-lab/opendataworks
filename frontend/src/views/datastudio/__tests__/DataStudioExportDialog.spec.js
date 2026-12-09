@@ -21,6 +21,7 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import DataStudioExportDialog from '../components/DataStudioExportDialog.vue'
+import request from '@/utils/request'
 
 // 内联渲染 el-dialog，触发 open 事件以执行表单初始化
 const ElDialogStub = defineComponent({
@@ -210,5 +211,45 @@ describe('DataStudioExportDialog', () => {
     })
     await clickSubmit(wrapper)
     await vi.waitFor(() => expect(messageError).toHaveBeenCalledWith('导出请求体超过上限，请改用重新查询全量'))
+  })
+
+  it('shows exactly one toast across request interceptor and dialog for real Blob 400 and 413 responses', async () => {
+    const actualQueryModule = await vi.importActual('@/api/query')
+    const originalAdapter = request.defaults.adapter
+    const wrapper = mountDialog()
+    await nextTick()
+    try {
+      exportFileMock.mockImplementationOnce((...args) => actualQueryModule.dataQueryApi.exportFile(...args))
+      request.defaults.adapter = (config) => {
+        const blob = new Blob([JSON.stringify({ code: 400, message: '导出文件超过 256 MiB 上限，请缩小查询范围' })], {
+          type: 'application/json'
+        })
+        const err = new Error('Request failed with status code 400')
+        err.config = config
+        err.response = { status: 400, data: blob, config }
+        return Promise.reject(err)
+      }
+      await clickSubmit(wrapper)
+      await vi.waitFor(() => expect(messageError).toHaveBeenCalledTimes(1))
+      expect(messageError).toHaveBeenCalledWith('导出文件超过 256 MiB 上限，请缩小查询范围')
+
+      messageError.mockClear()
+      exportFileMock.mockImplementationOnce((...args) => actualQueryModule.dataQueryApi.exportFile(...args))
+      request.defaults.adapter = (config) => {
+        const html413 = new Blob(['<html><head><title>413 Request Entity Too Large</title></head></html>'], {
+          type: 'text/html'
+        })
+        const err = new Error('Request failed with status code 413')
+        err.config = config
+        err.response = { status: 413, data: html413, config }
+        return Promise.reject(err)
+      }
+      await clickSubmit(wrapper)
+      await vi.waitFor(() => expect(messageError).toHaveBeenCalledTimes(1))
+      expect(messageError).toHaveBeenCalledWith('导出请求体超过上限，请改用重新查询全量')
+    } finally {
+      request.defaults.adapter = originalAdapter
+      wrapper.unmount()
+    }
   })
 })

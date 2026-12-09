@@ -160,10 +160,6 @@ watch(
   }
 )
 
-const getErrorMessage = (error) => {
-  return error?.response?.data?.message || error?.message || '操作失败，请稍后重试'
-}
-
 const validateForm = () => {
   if (!props.workflow?.id) {
     ElMessage.warning('未找到工作流信息')
@@ -192,7 +188,6 @@ const handleSubmit = async () => {
     visible.value = false
   } catch (error) {
     console.error('补数失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     submitting.value = false
   }

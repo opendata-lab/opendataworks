@@ -178,7 +178,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const data = await usersApi.datasourceAccess(props.account.id)
+    const data = await usersApi.datasourceAccess(props.account.id, { errorNotification: 'silent' })
     if (seq !== loadSeq) return
     access.value = data
     for (const source of data?.sources || [])
@@ -211,7 +211,8 @@ async function save(row) {
       {
         roleIds: drafts[row.sourceId],
         expectedRevision: row.member?.revision ?? 0,
-      }
+      },
+      { errorNotification: 'silent' }
     )
     ElMessage.success(`${row.clusterName} 权限已保存`)
     emit('changed')
@@ -239,7 +240,8 @@ async function remove(row) {
     await permissionsApi.removeMember(
       row.sourceId,
       access.value.accountType,
-      String(access.value.userId)
+      String(access.value.userId),
+      { errorNotification: 'silent' }
     )
     ElMessage.success(`已从 ${row.clusterName} 移除`)
     emit('changed')

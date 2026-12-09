@@ -920,9 +920,9 @@ import {
   getPublishRecordStatusType,
   getPublishRecordStatusText,
   formatDateTime,
-  formatLog,
-  getErrorMessage
+  formatLog
 } from './workflowDisplay'
+import { notifyError } from '@/utils/errorNotification'
 import {
   cloneGlobalParamCore,
   createGlobalParamRow,
@@ -1056,7 +1056,7 @@ const currentDolphinConfigName = computed(() => {
 })
 
 // Schedule states
-// 调度表单/选项/预览/上下线（W5）：buildDolphinConfigParams/loadWorkflowDetail/getErrorMessage 惰性前向引用
+// 调度表单/选项/预览/上下线（W5）：buildDolphinConfigParams/loadWorkflowDetail 惰性前向引用
 const {
   scheduleFormRef,
   savingSchedule,
@@ -1088,7 +1088,6 @@ const {
   activeTab,
   buildDolphinConfigParams: (...args) => buildDolphinConfigParams(...args),
   loadWorkflowDetail: (...args) => loadWorkflowDetail(...args),
-  getErrorMessage: (...args) => getErrorMessage(...args),
 })
 
 const buildDolphinConfigParams = () => {
@@ -1333,7 +1332,6 @@ const saveGlobalParams = async () => {
         loadWorkflowDetail()
     } catch (error) {
         console.error('保存全局变量失败', error)
-        ElMessage.error(error?.response?.data?.message || '保存失败')
     } finally {
         savingParams.value = false
     }
@@ -1372,7 +1370,6 @@ const loadWorkflowDetail = async () => {
     clearVersionHistorySelection()
   } catch (error) {
     console.error('加载工作流详情失败', error)
-    ElMessage.error('加载工作流详情失败')
   } finally {
     loading.value = false
   }
@@ -1474,7 +1471,6 @@ const switchSchedulerEngine = async () => {
     await loadDolphinConfig()
   } catch (error) {
     console.error('切换调度引擎失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     schedulerSwitchSaving.value = false
   }
@@ -1631,7 +1627,7 @@ const previewPublishAndConfirm = async (row) => {
       }
       return false
     }
-    ElMessage.error(firstPreviewErrorMessage(preview))
+    notifyError(firstPreviewErrorMessage(preview))
     return false
   }
   const { repairable: repairIssues, advisory: advisoryIssues } = splitRepairIssues(preview)
@@ -1688,7 +1684,7 @@ const previewPublishAndConfirm = async (row) => {
       ElMessage.success(`元数据修复完成：工作流字段 ${changedWorkflowCount} 项，任务 ${changedTaskCount} 个`)
       preview = await workflowApi.previewPublish(row.id)
       if (!preview?.canPublish) {
-        ElMessage.error(firstPreviewErrorMessage(preview))
+        notifyError(firstPreviewErrorMessage(preview))
         return false
       }
       const { repairable: unresolvedRepairIssues } = splitRepairIssues(preview)
@@ -1700,7 +1696,7 @@ const previewPublishAndConfirm = async (row) => {
         const fieldTip = unresolvedFields.length
           ? `（${unresolvedFields.join(', ')}${unresolvedRepairIssues.length > 3 ? ' 等' : ''}）`
           : ''
-        ElMessage.error(`元数据修复未完成，仍有 ${unresolvedRepairIssues.length} 项问题${fieldTip}，请先补全并保存后重试发布`)
+        notifyError(`元数据修复未完成，仍有 ${unresolvedRepairIssues.length} 项问题${fieldTip}，请先补全并保存后重试发布`)
         return false
       }
     } catch (error) {
@@ -1800,7 +1796,6 @@ const promptOnlineAfterDeploy = async (row, record) => {
     }
   } catch (error) {
     console.error('上线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'online', false)
   }
@@ -1863,7 +1858,7 @@ const handleDeploy = async (row) => {
     loadWorkflowDetail()
   } catch (error) {
     console.error('发布失败', error)
-    ElMessage.error(getErrorMessage(error))
+    notifyError(error)
   } finally {
     setActionLoading(row.id, 'deploy', false)
   }
@@ -1882,7 +1877,6 @@ const handleExecute = async (row) => {
     loadWorkflowDetail()
   } catch (error) {
     console.error('执行失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'execute', false)
   }
@@ -1924,7 +1918,6 @@ const handleOnline = async (row) => {
     loadWorkflowDetail()
   } catch (error) {
     console.error('上线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'online', false)
   }
@@ -1949,7 +1942,6 @@ const handleOffline = async (row) => {
     loadWorkflowDetail()
   } catch (error) {
     console.error('下线失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'offline', false)
   }
@@ -1976,7 +1968,7 @@ const handleDelete = async (row) => {
     )
   } catch (error) {
     if (!isDialogCancel(error)) {
-      ElMessage.error(getErrorMessage(error))
+      notifyError(error)
     }
     return
   }
@@ -2014,7 +2006,6 @@ const handleDelete = async (row) => {
     router.push('/workflows')
   } catch (error) {
     console.error('删除失败', error)
-    ElMessage.error(getErrorMessage(error))
   } finally {
     setActionLoading(row.id, 'delete', false)
   }
@@ -2044,7 +2035,7 @@ const loadExecutionInstances = async () => {
     executionTotal.value = response.total || 0
     executionInstancesLoaded.value = true
   } catch (error) {
-    ElMessage.error(`加载执行历史失败：${getErrorMessage(error)}`)
+    console.error('加载执行历史失败', error)
   } finally {
     executionInstancesLoading.value = false
   }

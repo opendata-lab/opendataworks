@@ -559,7 +559,7 @@ const goToTableDetail = async () => {
     })
     dialogVisible.value = false
   } catch (error) {
-    ElMessage.error('加载表信息失败')
+    console.error('加载表信息失败', error)
   }
 }
 

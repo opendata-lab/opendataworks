@@ -238,8 +238,8 @@ async function loadAllForSource(sourceId) {
 
   try {
     const [overviewData, userList] = await Promise.all([
-      permissionsApi.getOverview(sourceId),
-      usersApi.list(),
+      permissionsApi.getOverview(sourceId, { errorNotification: 'silent' }),
+      usersApi.list({}, { errorNotification: 'silent' }),
     ])
     if (
       !request.isCurrent() ||

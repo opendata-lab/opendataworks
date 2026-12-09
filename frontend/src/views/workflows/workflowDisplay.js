@@ -57,10 +57,6 @@ export const formatDateTime = (value) => {
   return value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '-'
 }
 
-export const getErrorMessage = (error) => {
-  return error?.response?.data?.message || error?.message || '操作失败，请稍后重试'
-}
-
 export const hasUnpublishedWorkflowDraft = (row) => {
   if (!row) {
     return false

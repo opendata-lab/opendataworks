@@ -285,7 +285,6 @@ const loadSchemaBackups = async () => {
     schemaBackups.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载 schema 备份配置失败:', error)
-    ElMessage.error('加载 schema 备份配置失败: ' + (error.message || '未知错误'))
   } finally {
     loading.value = false
   }
@@ -353,7 +352,6 @@ const saveConfig = async () => {
     await loadSchemaBackups()
   } catch (error) {
     console.error('保存备份配置失败:', error)
-    ElMessage.error('保存备份配置失败: ' + (error.message || '未知错误'))
   } finally {
     configSaving.value = false
   }
@@ -387,7 +385,6 @@ const handleTriggerBackup = async row => {
     }
   } catch (error) {
     console.error('触发备份失败:', error)
-    ElMessage.error('触发备份失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -406,7 +403,6 @@ const loadSnapshots = async () => {
     snapshots.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载快照失败:', error)
-    ElMessage.error('加载快照失败: ' + (error.message || '未知错误'))
   } finally {
     snapshotLoading.value = false
   }
@@ -455,7 +451,6 @@ const submitRestore = async () => {
     restoreDialogVisible.value = false
   } catch (error) {
     console.error('恢复失败:', error)
-    ElMessage.error('恢复失败: ' + (error.message || '未知错误'))
   } finally {
     restoreLoading.value = false
   }

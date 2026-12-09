@@ -2,13 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createApp, reactive, ref } from 'vue'
 
 vi.mock('element-plus', () => ({
-  ElMessage: { warning: vi.fn() },
+  ElMessage: { warning: vi.fn(), error: vi.fn() },
   ElMessageBox: { confirm: vi.fn(() => Promise.resolve()) },
 }))
 vi.mock('@/api/query', () => ({ dataQueryApi: { analyze: vi.fn(), execute: vi.fn(), history: vi.fn(), stop: vi.fn() } }))
 
 import { ElMessage } from 'element-plus'
 import { dataQueryApi } from '@/api/query'
+import request from '@/utils/request'
 
 import { buildDefaultSql, useQueryExecution } from '../composables/useQueryExecution'
 
@@ -207,7 +208,32 @@ it('stops an in-flight execution through the existing cancellation API', async (
   expect(tabStates.t1.queryResult.durationMs).toBeGreaterThanOrEqual(3200)
   expect(tabStates.t1.queryResult.executedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   expect(tabStates.t1.queryResult.message).toBe('查询已停止')
+  expect(ElMessage.error).not.toHaveBeenCalled()
   unmount()
+})
+
+it('shows only inline query error with zero error toast when real dataQueryApi.execute fails', async () => {
+  const actualQueryModule = await vi.importActual('@/api/query')
+  const originalAdapter = request.defaults.adapter
+  dataQueryApi.execute.mockImplementationOnce((...args) => actualQueryModule.dataQueryApi.execute(...args))
+  request.defaults.adapter = (config) => {
+    const err = new Error('Request failed with status code 400')
+    err.config = config
+    err.response = { status: 400, data: { code: 500, message: 'Syntax error near FROM' }, config }
+    return Promise.reject(err)
+  }
+
+  const { api, tabStates, unmount } = setup()
+  Object.assign(tabStates.t1.query, { sql: 'SELECT FROM', selectionText: '' })
+  ElMessage.error.mockClear()
+  try {
+    await api.executeQuery('t1')
+    expect(tabStates.t1.queryResult.errorMessage).toContain('Syntax error near FROM')
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  } finally {
+    request.defaults.adapter = originalAdapter
+    unmount()
+  }
 })
 
 

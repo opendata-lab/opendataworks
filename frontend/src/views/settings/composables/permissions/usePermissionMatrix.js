@@ -383,7 +383,11 @@ export function usePermissionMatrix({
     resourcesState.loading = true
     resourcesState.error = ''
     try {
-      const res = await permissionsApi.listResources(targetSourceId, database ? { database } : {})
+      const res = await permissionsApi.listResources(
+        targetSourceId,
+        database ? { database } : {},
+        { errorNotification: 'silent' }
+      )
       if (!request.isCurrent()) return
       if (seq !== resourceLoadSeq || String(request.sourceId) !== String(targetSourceId)) {
         return

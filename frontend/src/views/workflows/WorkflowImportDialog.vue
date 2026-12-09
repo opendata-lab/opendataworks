@@ -268,6 +268,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { workflowApi } from '@/api/workflow'
 import { settingsApi } from '@/api/settings'
+import { notifyError } from '@/utils/errorNotification'
 import {
   buildImportPayload,
   buildPreviewSignature,
@@ -398,7 +399,6 @@ const loadDolphinConfigs = async () => {
     }
   } catch (error) {
     console.error('加载 Dolphin 配置失败', error)
-    ElMessage.error('加载 Dolphin 配置失败')
   } finally {
     dolphinConfigsLoading.value = false
   }
@@ -443,7 +443,7 @@ const handleFileSelected = async (event) => {
     handleDefinitionJsonChange()
   } catch (error) {
     console.error('读取文件失败', error)
-    ElMessage.error('读取文件失败')
+    notifyError(error, { message: '读取文件失败' })
   }
 }
 
@@ -555,8 +555,6 @@ const loadDolphinWorkflows = async () => {
     dolphinPagination.total = page?.total || 0
   } catch (error) {
     console.error('加载 Dolphin 工作流失败', error)
-    if (dolphinListGuard.isStale(token) || configId !== form.dolphinConfigId) return
-    ElMessage.error('加载 Dolphin 工作流失败')
   } finally {
     if (!dolphinListGuard.isStale(token)) {
       dolphinLoading.value = false
