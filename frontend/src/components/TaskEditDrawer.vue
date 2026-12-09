@@ -57,6 +57,7 @@
           :disabled="!!lockedWorkflowId"
           style="width: 100%"
           clearable
+          :value-on-clear="null"
         >
           <el-option
             v-for="item in workflowOptions"
