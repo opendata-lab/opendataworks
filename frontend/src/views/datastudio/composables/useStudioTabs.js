@@ -308,6 +308,7 @@ export function useStudioTabs({
         tableApi.getTasks(state.table.id),
         lineageApi.getLineageGraph({ tableId: state.table.id, depth: 1 }).catch(() => null)
       ])
+      if (tabStates[tabId] !== state) return
       state.table = { ...state.table, ...tableInfo }
       state.metaForm = {
         tableName: state.table.tableName || '',

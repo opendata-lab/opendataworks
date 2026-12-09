@@ -126,6 +126,8 @@ export function useQueryExecution({
   const queryTimerHandles = new Map()
   const nowTick = ref(Date.now())
   let nowTickHandle = null
+  let historySessionSeq = 0
+  let skipNextHistoryFetch = false
 
   const startNowTicker = () => {
     if (nowTickHandle) return
@@ -678,19 +680,56 @@ export function useQueryExecution({
   }
 
   const fetchHistory = async () => {
+    const sessionSeq = historySessionSeq
     historyLoading.value = true
     try {
       const res = await dataQueryApi.history({
         pageNum: historyPager.pageNum,
         pageSize: historyPager.pageSize
       })
+      if (sessionSeq !== historySessionSeq) return
       historyData.value = res.records || []
       historyPager.total = res.total || 0
     } catch (error) {
+      if (sessionSeq !== historySessionSeq) return
       console.error('加载历史查询失败', error)
     } finally {
-      historyLoading.value = false
+      if (sessionSeq === historySessionSeq) {
+        historyLoading.value = false
+      }
     }
+  }
+
+  const resetQueryExecutionState = () => {
+    historySessionSeq += 1
+    Object.values(tabStates).forEach((state) => {
+      if (!state) return
+      state.queryRunId = Number(state.queryRunId || 0) + 1
+      if (state.queryAbortController) {
+        try {
+          state.queryAbortController.abort()
+        } catch {
+          // ignored
+        }
+        state.queryAbortController = null
+      }
+      state.queryLoading = false
+      state.queryStopping = false
+      state.queryCancelable = false
+    })
+    queryTimerHandles.forEach((handle) => clearInterval(handle))
+    queryTimerHandles.clear()
+    if (nowTickHandle) {
+      clearInterval(nowTickHandle)
+      nowTickHandle = null
+    }
+    historyData.value = []
+    historyPager.total = 0
+    if (historyPager.pageNum !== 1) {
+      skipNextHistoryFetch = true
+      historyPager.pageNum = 1
+    }
+    historyLoading.value = false
   }
 
   const applyHistory = (row, tabId) => {
@@ -749,6 +788,10 @@ export function useQueryExecution({
   watch(
     () => [historyPager.pageNum, historyPager.pageSize],
     () => {
+      if (skipNextHistoryFetch) {
+        skipNextHistoryFetch = false
+        return
+      }
       fetchHistory()
     }
   )
@@ -785,6 +828,7 @@ export function useQueryExecution({
     resetQuery,
     fetchHistory,
     applyHistory,
+    resetQueryExecutionState,
     parseResultTabIndex,
     getResultRowKeyPrefix,
     getResultSetByIndex,

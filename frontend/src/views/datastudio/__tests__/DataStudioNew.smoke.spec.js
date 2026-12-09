@@ -9,11 +9,13 @@ import { createPinia, setActivePinia } from 'pinia'
 
 // 所有被访问的方法都返回一个稳定的空响应，避免 onMounted 内的接口调用抛错。
 // 用 vi.hoisted 让工厂可在被提升的 vi.mock 中安全引用。
-const { apiStub, routeState, replaceRoute, listClusters, getTable } = vi.hoisted(() => {
+const { apiStub, routeState, replaceRoute, listClusters, getTable, queryHistory, logoutApi } = vi.hoisted(() => {
   const routeState = { query: {}, params: {}, path: '/datastudio', fullPath: '/datastudio' }
   const replaceRoute = vi.fn()
   const listClusters = vi.fn(() => Promise.resolve([]))
   const getTable = vi.fn(() => Promise.resolve({}))
+  const queryHistory = vi.fn(() => Promise.resolve({ records: [], total: 0 }))
+  const logoutApi = vi.fn(() => Promise.resolve())
   const apiStub = (overrides = {}) =>
     new Proxy(
       {},
@@ -22,13 +24,14 @@ const { apiStub, routeState, replaceRoute, listClusters, getTable } = vi.hoisted
           Promise.resolve({ data: [], records: [], total: 0, code: 0, success: true })),
       }
     )
-  return { apiStub, routeState, replaceRoute, listClusters, getTable }
+  return { apiStub, routeState, replaceRoute, listClusters, getTable, queryHistory, logoutApi }
 })
 
+vi.mock('@/api/auth', () => ({ authApi: apiStub({ logout: logoutApi }) }))
 vi.mock('@/api/table', () => ({ tableApi: apiStub({ getById: getTable }) }))
 vi.mock('@/api/lineage', () => ({ lineageApi: apiStub() }))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: apiStub({ list: listClusters, getDatabases: () => Promise.resolve([]) }) }))
-vi.mock('@/api/query', () => ({ dataQueryApi: apiStub() }))
+vi.mock('@/api/query', () => ({ dataQueryApi: apiStub({ history: queryHistory }) }))
 vi.mock('@/api/domain', () => ({ businessDomainApi: apiStub(), dataDomainApi: apiStub() }))
 
 vi.mock('@/utils/loadEcharts', () => ({ loadEcharts: vi.fn(() => Promise.resolve({})) }))
@@ -60,6 +63,31 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import DataStudioNew from '../DataStudioNew.vue'
+import { useAuthStore } from '@/stores/auth'
+import {
+  LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+  buildWorkspaceTabsStorageKey,
+} from '../composables/useTabPersistence'
+
+const mountStudio = () =>
+  shallowMount(DataStudioNew, {
+    global: {
+      stubs: {
+        // 重组件统一 stub，专注验证本组件自身的 setup/模板不抛错
+        PersistentTabs: true,
+        TaskEditDrawer: true,
+        DataStudioResultGrid: true,
+        DataStudioRightPanel: true,
+        SqlEditor: true,
+        CreateTableDrawer: true,
+      },
+      // 让未注册的 Element Plus 元素/指令不致命
+      config: { warnHandler: () => {} },
+      directives: {
+        loading: {},
+      },
+    },
+  })
 
 // jsdom 不带 IntersectionObserver/ResizeObserver；组件 onMounted 会用到，stub 掉以免
 // 异步路径产生无关的未处理错误污染冒烟信号
@@ -80,6 +108,8 @@ describe('DataStudioNew runtime mount smoke', () => {
     replaceRoute.mockClear()
     listClusters.mockReset().mockResolvedValue([])
     getTable.mockReset().mockResolvedValue({})
+    queryHistory.mockReset().mockResolvedValue({ records: [], total: 0 })
+    logoutApi.mockReset().mockResolvedValue(undefined)
     vi.stubGlobal('IntersectionObserver', NoopObserver)
     vi.stubGlobal('ResizeObserver', NoopObserver)
   })
@@ -128,21 +158,20 @@ describe('DataStudioNew runtime mount smoke', () => {
     wrapper.unmount()
   })
   it('incoming table link wins over restored tabs during delayed connection loading, preserving cached SQL', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
     const target = { id: 20, tableName: 'target_table', dbName: 'db', clusterId: 3, sourceType: 'MYSQL', isSynced: 1 }
     routeState.query = { clusterId: '3', database: 'db', tableId: '20', tableName: 'target_table', tab: '3::db.target_table' }
     let resolveClusters
     listClusters.mockReturnValueOnce(new Promise(resolve => { resolveClusters = resolve }))
     getTable.mockImplementation(id => Promise.resolve(Number(id) === 20 ? target : { id: 10, tableName: 'cached_table', dbName: 'old_db', clusterId: 1 }))
-    localStorage.setItem('odw:datastudio:workspace-tabs:v1', JSON.stringify({
+    localStorage.setItem(buildWorkspaceTabsStorageKey({ user: authStore.currentUser }), JSON.stringify({
       version: 1, activeTab: '1::old_db.cached_table', tabs: [{
         id: '1::old_db.cached_table', kind: 'table', tableId: 10,
         tableName: 'cached_table', dbName: 'old_db', sourceId: '1', sql: 'SELECT 123 AS cached_sql', limit: 50,
       }],
     }))
-    const wrapper = shallowMount(DataStudioNew, { global: {
-      stubs: { PersistentTabs: true, TaskEditDrawer: true, DataStudioResultGrid: true, DataStudioRightPanel: true, SqlEditor: true, CreateTableDrawer: true },
-      config: { warnHandler: () => {} }, directives: { loading: {} },
-    } })
+    const wrapper = mountStudio()
     await flushPromises()
     expect(replaceRoute).not.toHaveBeenCalled()
     resolveClusters([{ id: 1, sourceType: 'MYSQL' }, { id: 3, sourceType: 'MYSQL' }])
@@ -156,6 +185,246 @@ describe('DataStudioNew runtime mount smoke', () => {
     state.activeTab = '1::old_db.cached_table'
     await flushPromises()
     expect(replaceRoute).toHaveBeenLastCalledWith(expect.objectContaining({ query: expect.objectContaining({ tableName: 'cached_table' }) }))
+    wrapper.unmount()
+  })
+
+  it('drops legacy un-keyed drafts on first load without migrating them to the logged-in user', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '2', username: 'bob', role: 'user' }
+    localStorage.setItem(
+      LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        activeTab: '1::admin_db.orders',
+        tabs: [
+          {
+            id: '1::admin_db.orders',
+            kind: 'table',
+            tableId: 10,
+            tableName: 'orders',
+            dbName: 'admin_db',
+            sourceId: '1',
+            sql: 'SELECT * FROM admin_db.orders',
+            limit: 50,
+          },
+        ],
+      })
+    )
+
+    const wrapper = mountStudio()
+    await flushPromises()
+
+    const state = wrapper.vm.$.setupState
+    expect(state.openTabs).toEqual([])
+    expect(state.activeTab).toBe('')
+    expect(Object.keys(state.tabStates)).toEqual([])
+    expect(localStorage.getItem(LEGACY_WORKSPACE_TABS_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(buildWorkspaceTabsStorageKey({ user: authStore.currentUser }))).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('isolates drafts between user A and user B and clears in-memory state on logout without wiping user A storage', async () => {
+    const authStore = useAuthStore()
+    const userA = { userId: '1', username: 'admin', role: 'admin' }
+    const userB = { userId: '2', username: 'bob', role: 'user' }
+    const keyA = buildWorkspaceTabsStorageKey({ user: userA })
+    const keyB = buildWorkspaceTabsStorageKey({ user: userB })
+
+    authStore.currentUser = userA
+    listClusters.mockResolvedValue([{ id: 1, clusterName: 'prod', sourceType: 'MYSQL', isDefault: 1 }])
+    queryHistory.mockResolvedValue({ records: [{ id: 1, sqlText: 'SELECT 1' }], total: 1 })
+
+    const wrapperA = mountStudio()
+    await flushPromises()
+
+    const stateA = wrapperA.vm.$.setupState
+    stateA.openTabs = [
+      { id: '1::admin_db.orders', kind: 'table', tableName: 'orders', dbName: 'admin_db', sourceId: '1' },
+      { id: 'query:1', kind: 'query', tableName: '无标题 - 查询', dbName: 'admin_db', sourceId: '1' },
+    ]
+    stateA.tabStates['1::admin_db.orders'] = stateA.createTabState({ id: 10, tableName: 'orders', dbName: 'admin_db', sourceId: '1' })
+    stateA.tabStates['1::admin_db.orders'].query.sql = 'SELECT * FROM admin_db.orders LIMIT 10'
+    stateA.tabStates['query:1'] = stateA.createTabState({ tableName: '', dbName: 'admin_db', sourceId: '1' })
+    stateA.tabStates['query:1'].query.sql = 'SELECT secret FROM admin_audit'
+    stateA.activeTab = 'query:1'
+    stateA.clusterId = '1'
+    stateA.lineageCache[10] = { upstreamTables: [{ id: 9 }], downstreamTables: [] }
+    stateA.schemaStore['1'] = ['admin_db']
+    stateA.tableStore['1'] = { admin_db: [{ id: 10, tableName: 'orders' }] }
+    stateA.columnStore['1::admin_db::orders'] = [{ fieldName: 'id' }]
+    stateA.searchKeyword = 'orders'
+    stateA.businessDomainOptions = [{ code: 'trade' }]
+    stateA.historyPager.pageNum = 2
+    await flushPromises()
+    replaceRoute.mockClear()
+    queryHistory.mockClear()
+
+    // User A logs out: drafts stay persisted in user A's bucket, in-memory state is cleared immediately.
+    await authStore.logout()
+    expect(stateA.openTabs).toEqual([])
+    expect(stateA.activeTab).toBe('')
+    expect(Object.keys(stateA.tabStates)).toEqual([])
+    expect(stateA.clusterId).toBeNull()
+    expect(Object.keys(stateA.lineageCache)).toEqual([])
+    expect(stateA.dataSources).toEqual([])
+    expect(Object.keys(stateA.schemaStore)).toEqual([])
+    expect(Object.keys(stateA.tableStore)).toEqual([])
+    expect(Object.keys(stateA.columnStore)).toEqual([])
+    expect(stateA.searchKeyword).toBe('')
+    expect(stateA.historyData).toEqual([])
+    expect(stateA.historyPager.pageNum).toBe(1)
+    expect(stateA.businessDomainOptions).toEqual([])
+    await flushPromises()
+    expect(replaceRoute).not.toHaveBeenCalled()
+    expect(queryHistory).not.toHaveBeenCalled()
+
+    const savedA = JSON.parse(localStorage.getItem(keyA))
+    expect(savedA.activeTab).toBe('query:1')
+    expect(savedA.tabs.map((tab) => tab.sql)).toEqual([
+      'SELECT * FROM admin_db.orders LIMIT 10',
+      'SELECT secret FROM admin_audit',
+    ])
+
+    // Unmounting after logout must NOT remove user A's saved bucket.
+    wrapperA.unmount()
+    expect(localStorage.getItem(keyA)).not.toBeNull()
+
+    // User B logs in on the same browser: gets a clean workspace with none of user A's drafts.
+    authStore.currentUser = userB
+    listClusters.mockResolvedValue([{ id: 2, clusterName: 'sandbox', sourceType: 'MYSQL', isDefault: 1 }])
+    queryHistory.mockResolvedValue({ records: [], total: 0 })
+
+    const wrapperB = mountStudio()
+    await flushPromises()
+
+    const stateB = wrapperB.vm.$.setupState
+    expect(stateB.openTabs).toEqual([])
+    expect(stateB.activeTab).toBe('')
+    expect(Object.keys(stateB.tabStates)).toEqual([])
+    expect(stateB.clusterId).toBe(2)
+
+    stateB.openTabs = [{ id: 'query:2', kind: 'query', tableName: '无标题 - 查询', dbName: 'bob_db', sourceId: '2' }]
+    stateB.tabStates['query:2'] = stateB.createTabState({ tableName: '', dbName: 'bob_db', sourceId: '2' })
+    stateB.tabStates['query:2'].query.sql = 'SELECT * FROM bob_db.events'
+    stateB.activeTab = 'query:2'
+    wrapperB.unmount()
+
+    expect(JSON.parse(localStorage.getItem(keyB)).tabs[0].sql).toBe('SELECT * FROM bob_db.events')
+    expect(JSON.parse(localStorage.getItem(keyA)).tabs[1].sql).toBe('SELECT secret FROM admin_audit')
+
+    // User A logs back in and sees only user A's drafts.
+    authStore.currentUser = userA
+    listClusters.mockResolvedValue([{ id: 1, clusterName: 'prod', sourceType: 'MYSQL', isDefault: 1 }])
+    const wrapperA2 = mountStudio()
+    await flushPromises()
+
+    const stateA2 = wrapperA2.vm.$.setupState
+    expect(stateA2.openTabs.map((tab) => tab.id)).toEqual(['1::admin_db.orders', 'query:1'])
+    expect(stateA2.activeTab).toBe('query:1')
+    expect(stateA2.tabStates['query:1'].query.sql).toBe('SELECT secret FROM admin_audit')
+    expect(stateA2.tabStates['query:2']).toBeUndefined()
+    wrapperA2.unmount()
+  })
+
+  it('aborts running queries and ignores late in-flight responses when session expires', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
+
+    let resolveClusters
+    let resolveHistory
+    listClusters.mockReturnValueOnce(new Promise((resolve) => { resolveClusters = resolve }))
+    queryHistory.mockReturnValueOnce(new Promise((resolve) => { resolveHistory = resolve }))
+
+    const wrapper = mountStudio()
+    await flushPromises()
+
+    const state = wrapper.vm.$.setupState
+    const controller = new AbortController()
+    state.openTabs = [{ id: 'query:9', kind: 'query', tableName: '无标题 - 查询', dbName: 'db', sourceId: '1' }]
+    state.tabStates['query:9'] = state.createTabState({ tableName: '', dbName: 'db', sourceId: '1' })
+    state.tabStates['query:9'].queryAbortController = controller
+    state.activeTab = 'query:9'
+
+    authStore.markSessionExpired()
+    expect(controller.signal.aborted).toBe(true)
+    expect(state.openTabs).toEqual([])
+    expect(state.clusterId).toBeNull()
+
+    resolveClusters([{ id: 1, clusterName: 'prod', sourceType: 'MYSQL', isDefault: 1 }])
+    resolveHistory({ records: [{ id: 99, sqlText: 'SELECT stale' }], total: 1 })
+    await flushPromises()
+
+    expect(state.dataSources).toEqual([])
+    expect(state.clusterId).toBeNull()
+    expect(state.historyData).toEqual([])
+    expect(state.openTabs).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('preserves in-memory state when logout fails', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
+    logoutApi.mockRejectedValueOnce(new Error('network down'))
+
+    const wrapper = mountStudio()
+    await flushPromises()
+
+    const state = wrapper.vm.$.setupState
+    state.openTabs = [{ id: 'query:7', kind: 'query', tableName: '无标题 - 查询', dbName: 'db', sourceId: '1' }]
+    state.tabStates['query:7'] = state.createTabState({ tableName: '', dbName: 'db', sourceId: '1' })
+    state.tabStates['query:7'].query.sql = 'SELECT keep_me'
+    state.activeTab = 'query:7'
+
+    await expect(authStore.logout()).rejects.toThrow('network down')
+    expect(state.openTabs).toHaveLength(1)
+    expect(state.tabStates['query:7'].query.sql).toBe('SELECT keep_me')
+    wrapper.unmount()
+  })
+
+  it('switches workspace cleanly when currentUser changes while mounted', async () => {
+    const authStore = useAuthStore()
+    const userA = { userId: '1', username: 'admin', role: 'admin' }
+    const userB = { userId: '2', username: 'bob', role: 'user' }
+    const keyA = buildWorkspaceTabsStorageKey({ user: userA })
+    const keyB = buildWorkspaceTabsStorageKey({ user: userB })
+
+    localStorage.setItem(
+      keyB,
+      JSON.stringify({
+        version: 1,
+        activeTab: 'query:b1',
+        tabs: [
+          {
+            id: 'query:b1',
+            kind: 'query',
+            tableName: '无标题 - 查询',
+            dbName: 'bob_db',
+            sourceId: '2',
+            sql: 'SELECT * FROM bob_saved',
+            limit: 100,
+          },
+        ],
+      })
+    )
+
+    authStore.currentUser = userA
+    const wrapper = mountStudio()
+    await flushPromises()
+
+    const state = wrapper.vm.$.setupState
+    state.openTabs = [{ id: 'query:a1', kind: 'query', tableName: '无标题 - 查询', dbName: 'admin_db', sourceId: '1' }]
+    state.tabStates['query:a1'] = state.createTabState({ tableName: '', dbName: 'admin_db', sourceId: '1' })
+    state.tabStates['query:a1'].query.sql = 'SELECT * FROM admin_unsaved'
+    state.activeTab = 'query:a1'
+
+    authStore.currentUser = userB
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem(keyA)).tabs[0].sql).toBe('SELECT * FROM admin_unsaved')
+    expect(state.openTabs.map((tab) => tab.id)).toEqual(['query:b1'])
+    expect(state.activeTab).toBe('query:b1')
+    expect(state.tabStates['query:b1'].query.sql).toBe('SELECT * FROM bob_saved')
+    expect(state.tabStates['query:a1']).toBeUndefined()
     wrapper.unmount()
   })
 

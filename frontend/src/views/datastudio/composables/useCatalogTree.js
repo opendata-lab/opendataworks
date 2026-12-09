@@ -40,6 +40,7 @@ export function useCatalogTree({
   const activatedSources = reactive({})
   const datasourceActivationTasks = new Map()
   let schemaCountReloadTimer = null
+  let catalogSessionSeq = 0
 
   const catalogTreeRef = ref(null)
   const catalogTreeProps = {
@@ -87,19 +88,24 @@ export function useCatalogTree({
       return datasourceActivationTasks.get(key)
     }
 
+    const sessionSeq = catalogSessionSeq
     const task = (async () => {
       try {
         const schemas = await dorisClusterApi.getDatabases(sourceId)
+        if (sessionSeq !== catalogSessionSeq) return false
         if (!Array.isArray(schemas)) throw new Error('数据库目录响应无效，请刷新重试')
         schemaStore[key] = schemas
         activatedSources[key] = true
         return true
       } catch (error) {
+        if (sessionSeq !== catalogSessionSeq) return false
         activatedSources[key] = false
         notifyError(error, { fallback: '数据源连接失败' })
         return false
       } finally {
-        datasourceActivationTasks.delete(key)
+        if (datasourceActivationTasks.get(key) === task) {
+          datasourceActivationTasks.delete(key)
+        }
       }
     })()
 
@@ -142,6 +148,7 @@ export function useCatalogTree({
       return true
     }
 
+    const sessionSeq = catalogSessionSeq
     const requestSeq = (schemaCountRequestSeq[sourceKey] || 0) + 1
     schemaCountRequestSeq[sourceKey] = requestSeq
     schemaCountLoading[sourceKey] = true
@@ -151,7 +158,7 @@ export function useCatalogTree({
         params.keyword = normalizedKeyword
       }
       const counts = await dorisClusterApi.getSchemaObjectCounts(sourceId, params)
-      if (schemaCountRequestSeq[sourceKey] !== requestSeq) {
+      if (sessionSeq !== catalogSessionSeq || schemaCountRequestSeq[sourceKey] !== requestSeq) {
         return false
       }
       const normalizedStore = {}
@@ -164,13 +171,15 @@ export function useCatalogTree({
       schemaCountKeyword[sourceKey] = normalizedKeyword
       return true
     } catch (error) {
-      if (schemaCountRequestSeq[sourceKey] === requestSeq && !schemaCountStore[sourceKey]) {
+      if (sessionSeq === catalogSessionSeq && schemaCountRequestSeq[sourceKey] === requestSeq && !schemaCountStore[sourceKey]) {
         schemaCountStore[sourceKey] = {}
       }
-      console.error('加载 schema 计数失败', error)
+      if (sessionSeq === catalogSessionSeq) {
+        console.error('加载 schema 计数失败', error)
+      }
       return false
     } finally {
-      if (schemaCountRequestSeq[sourceKey] === requestSeq) {
+      if (sessionSeq === catalogSessionSeq && schemaCountRequestSeq[sourceKey] === requestSeq) {
         schemaCountLoading[sourceKey] = false
       }
     }
@@ -179,32 +188,38 @@ export function useCatalogTree({
   const loadSchemas = async (sourceId, force = false) => {
     if (!sourceId) return false
     const key = String(sourceId)
+    const sessionSeq = catalogSessionSeq
     if (schemaStore[key] && !force) {
       activatedSources[key] = true
       await loadSchemaCounts(sourceId, searchKeyword.value)
-      return true
+      return sessionSeq === catalogSessionSeq
     }
     schemaLoading[key] = true
     try {
       const activated = await activateDatasource(sourceId, force)
-      if (!activated) return false
+      if (sessionSeq !== catalogSessionSeq || !activated) return false
       activatedSources[key] = true
       refreshDatasourceChildrenInTree(sourceId)
       await loadSchemaCounts(sourceId, searchKeyword.value, true)
+      if (sessionSeq !== catalogSessionSeq) return false
       if (!activeSchema[key] && schemaStore[key].length) {
         activeSchema[key] = schemaStore[key][0]
       }
       return true
     } catch (error) {
+      if (sessionSeq !== catalogSessionSeq) return false
       notifyError(error, { fallback: '加载数据库列表失败' })
       return false
     } finally {
-      schemaLoading[key] = false
+      if (sessionSeq === catalogSessionSeq) {
+        schemaLoading[key] = false
+      }
     }
   }
 
   const loadTables = async (sourceId, database, force = false, refreshTree = true) => {
     if (!sourceId || !database) return false
+    const sessionSeq = catalogSessionSeq
     const sourceKey = String(sourceId)
     const sourceType = String(getDatasourceById(sourceKey)?.sourceType || '').toUpperCase()
     tableStore[sourceKey] = tableStore[sourceKey] || {}
@@ -213,11 +228,12 @@ export function useCatalogTree({
     tableLoading[loadingKey] = true
     try {
       const activated = await activateDatasource(sourceId)
-      if (!activated) return false
+      if (sessionSeq !== catalogSessionSeq || !activated) return false
       const [tables, metaTables] = await Promise.all([
         dorisClusterApi.getTables(sourceId, database),
         tableApi.listByDatabase(database, sortField.value, sortOrder.value, sourceId).catch(() => [])
       ])
+      if (sessionSeq !== catalogSessionSeq) return false
       const metaList = Array.isArray(metaTables) ? metaTables : []
       const metaMap = new Map(metaList.map((item) => [item.tableName, item]))
       const list = (Array.isArray(tables) ? tables : []).map((item) => {
@@ -255,6 +271,7 @@ export function useCatalogTree({
           metadataStatus: 'synced'
         }
       })
+      tableStore[sourceKey] = tableStore[sourceKey] || {}
       tableStore[sourceKey][database] = list
       if (refreshTree) {
         refreshSchemaChildrenInTree(sourceId, database)
@@ -263,18 +280,23 @@ export function useCatalogTree({
       }
       return true
     } catch (error) {
+      if (sessionSeq !== catalogSessionSeq) return false
       console.error('加载表列表失败', error)
       notifyError(error, { fallback: '加载表列表失败' })
       return false
     } finally {
-      tableLoading[loadingKey] = false
+      if (sessionSeq === catalogSessionSeq) {
+        tableLoading[loadingKey] = false
+      }
     }
   }
 
   const loadClusters = async () => {
+    const sessionSeq = catalogSessionSeq
     dbLoading.value = true
     try {
       const clusters = await dorisClusterApi.list()
+      if (sessionSeq !== catalogSessionSeq) return
       dataSources.value = Array.isArray(clusters) ? clusters : []
       if (!clusterId.value && dataSources.value.length) {
         const defaultCluster =
@@ -287,17 +309,22 @@ export function useCatalogTree({
         activeSource.value = defaultSource?.id ? String(defaultSource.id) : ''
         if (activeSource.value) {
           const ok = await loadSchemas(activeSource.value)
+          if (sessionSeq !== catalogSessionSeq) return
           if (ok) {
             await nextTick()
+            if (sessionSeq !== catalogSessionSeq) return
             await ensureCatalogPathExpanded(activeSource.value, activeSchema[String(activeSource.value)])
           }
         }
       }
     } catch (error) {
+      if (sessionSeq !== catalogSessionSeq) return
       console.error('加载数据源失败', error)
       notifyError(error, { fallback: '加载数据源失败' })
     } finally {
-      dbLoading.value = false
+      if (sessionSeq === catalogSessionSeq) {
+        dbLoading.value = false
+      }
     }
   }
 
@@ -825,10 +852,46 @@ export function useCatalogTree({
     await focusTableInSidebar(payload, key, dbName, sourceId)
   }
 
+  const clearRecord = (target) => {
+    Object.keys(target).forEach((key) => {
+      delete target[key]
+    })
+  }
+
+  const resetCatalogState = () => {
+    catalogSessionSeq += 1
+    if (schemaCountReloadTimer) {
+      clearTimeout(schemaCountReloadTimer)
+      schemaCountReloadTimer = null
+    }
+    datasourceActivationTasks.clear()
+    dbLoading.value = false
+    dataSources.value = []
+    activeSource.value = ''
+    clearRecord(schemaStore)
+    clearRecord(schemaLoading)
+    clearRecord(schemaCountStore)
+    clearRecord(schemaCountLoading)
+    clearRecord(schemaCountKeyword)
+    clearRecord(schemaCountRequestSeq)
+    clearRecord(activeSchema)
+    clearRecord(tableLoading)
+    clearRecord(tableStore)
+    clearRecord(columnStore)
+    clearRecord(activatedSources)
+    searchKeyword.value = ''
+    selectedTableKey.value = ''
+    tableRefs.value = {}
+  }
+
   watch(searchKeyword, (value) => {
     catalogTreeRef.value?.filter(value)
     if (schemaCountReloadTimer) {
       clearTimeout(schemaCountReloadTimer)
+      schemaCountReloadTimer = null
+    }
+    if (!dataSources.value.length && !Object.keys(schemaStore).length) {
+      return
     }
     schemaCountReloadTimer = setTimeout(() => {
       schemaCountReloadTimer = null
@@ -910,5 +973,6 @@ export function useCatalogTree({
     refreshSchemaNode,
     focusTableInSidebar,
     focusActiveTableInSidebar,
+    resetCatalogState,
   }
 }
