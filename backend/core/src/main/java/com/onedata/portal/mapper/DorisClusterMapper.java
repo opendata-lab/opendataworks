@@ -15,7 +15,7 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
 
     /**
      * 查找与目标连接坐标冲突的未删除数据源。
-     * 规则与 V66 唯一索引 uk_doris_cluster_active_endpoint 保持一致：
+     * 规则与 V67 唯一索引 uk_doris_cluster_active_endpoint 保持一致：
      * 仅约束 deleted = 0 的记录，键为 (source_type, fe_host, fe_port, endpoint_database_name)，
      * 其中仅 POSTGRESQL 区分 database_name，其余引擎统一为空串。
      */

@@ -22,7 +22,7 @@
 
 ## 3. 数据库迁移与索引方案（MySQL 8）
 
-新增 Flyway 迁移 `V66__doris_cluster_active_endpoint_unique_key.sql`：
+新增 Flyway 迁移 `V67__doris_cluster_active_endpoint_unique_key.sql`：
 
 1. 删除旧索引 `uk_cluster_host_port`。
 2. 新增两个 `VIRTUAL` 生成列（不改变 `DorisCluster` 实体映射，MyBatis-Plus 的 `INSERT` / `UPDATE` / `SELECT` 均不受影响）：

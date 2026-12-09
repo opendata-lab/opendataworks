@@ -30,16 +30,16 @@ import java.util.regex.Pattern;
  * 用内存 DuckDB 验证两件事：
  * <ol>
  *   <li>锁死 {@link DorisClusterMapper#findActiveEndpointConflict} 生产注解 SQL 契约；
- *   <li>读取真实 Flyway 迁移 {@code V66__doris_cluster_active_endpoint_unique_key.sql}，
+ *   <li>读取真实 Flyway 迁移 {@code V67__doris_cluster_active_endpoint_unique_key.sql}，
  *       验证其虚拟生成列表达式与「仅活跃行唯一、排除软删除、区分 PostgreSQL 数据库」语义，
  *       并证明存量库存在多条软删除重复记录时唯一索引仍可成功创建。
  * </ol>
  */
-@DisplayName("数据源活跃端点唯一键 SQL 与 V66 迁移语义(DuckDB)")
+@DisplayName("数据源活跃端点唯一键 SQL 与 V67 迁移语义(DuckDB)")
 class DorisClusterEndpointSqlTest {
 
-    private static final String V66_RELATIVE =
-            "app/src/main/resources/db/migration/V66__doris_cluster_active_endpoint_unique_key.sql";
+    private static final String V67_RELATIVE =
+            "app/src/main/resources/db/migration/V67__doris_cluster_active_endpoint_unique_key.sql";
 
     private Connection conn;
 
@@ -128,19 +128,19 @@ class DorisClusterEndpointSqlTest {
     }
 
     @Test
-    @DisplayName("V66 迁移结构与生成列表达式允许存量软删除重复行、区分 PG 数据库并拦截活跃重复")
+    @DisplayName("V67 迁移结构与生成列表达式允许存量软删除重复行、区分 PG 数据库并拦截活跃重复")
     void v66MigrationExpressionsAndActiveOnlyUniqueness() throws Exception {
-        String v66Sql = Files.readString(resolveV66Path(), StandardCharsets.UTF_8);
+        String v67Sql = Files.readString(resolveV67Path(), StandardCharsets.UTF_8);
 
-        assertTrue(v66Sql.contains("DROP INDEX `uk_cluster_host_port`"), "应删除旧唯一索引");
+        assertTrue(v67Sql.contains("DROP INDEX `uk_cluster_host_port`"), "应删除旧唯一索引");
         assertTrue(
-                v66Sql.contains("ADD UNIQUE KEY `uk_doris_cluster_active_endpoint`"),
+                v67Sql.contains("ADD UNIQUE KEY `uk_doris_cluster_active_endpoint`"),
                 "应创建新的活跃端点唯一索引");
 
-        String activeFlagExpr = extractGeneratedExpr(v66Sql, "active_flag");
-        String endpointDbExpr = extractGeneratedExpr(v66Sql, "endpoint_database_name");
+        String activeFlagExpr = extractGeneratedExpr(v67Sql, "active_flag");
+        String endpointDbExpr = extractGeneratedExpr(v67Sql, "endpoint_database_name");
 
-        // 用 V66 的真实生成列表达式在 DuckDB 中物化校验表，模拟存量库（含多条软删除重复行）建唯一索引
+        // 用 V67 的真实生成列表达式在 DuckDB 中物化校验表，模拟存量库（含多条软删除重复行）建唯一索引
         try (Statement st = conn.createStatement()) {
             st.execute(
                     "CREATE TABLE doris_cluster_migrated AS "
@@ -264,17 +264,17 @@ class DorisClusterEndpointSqlTest {
         return String.join("\n", select.value());
     }
 
-    private static Path resolveV66Path() {
-        Path fromCore = Paths.get("..", V66_RELATIVE).normalize();
+    private static Path resolveV67Path() {
+        Path fromCore = Paths.get("..", V67_RELATIVE).normalize();
         if (Files.exists(fromCore)) {
             return fromCore;
         }
-        Path fromBackend = Paths.get(V66_RELATIVE).normalize();
+        Path fromBackend = Paths.get(V67_RELATIVE).normalize();
         if (Files.exists(fromBackend)) {
             return fromBackend;
         }
-        Path fromRepoRoot = Paths.get("backend", V66_RELATIVE).normalize();
-        assertTrue(Files.exists(fromRepoRoot), "找不到迁移文件: " + V66_RELATIVE);
+        Path fromRepoRoot = Paths.get("backend", V67_RELATIVE).normalize();
+        assertTrue(Files.exists(fromRepoRoot), "找不到迁移文件: " + V67_RELATIVE);
         return fromRepoRoot;
     }
 
@@ -286,7 +286,7 @@ class DorisClusterEndpointSqlTest {
                                 + "`\\s+[A-Z]+(?:\\(\\d+\\))?\\s+GENERATED ALWAYS AS \\((.+?)\\)\\s+VIRTUAL",
                         Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
         Matcher matcher = pattern.matcher(sql);
-        assertTrue(matcher.find(), "V66 中未找到虚拟生成列定义: " + columnName);
+        assertTrue(matcher.find(), "V67 中未找到虚拟生成列定义: " + columnName);
         return matcher.group(1).replace("`", "").trim();
     }
 
