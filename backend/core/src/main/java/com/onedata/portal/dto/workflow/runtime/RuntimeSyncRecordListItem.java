@@ -15,6 +15,8 @@ public class RuntimeSyncRecordListItem {
 
     private Long workflowId;
 
+    private Long dolphinConfigId;
+
     private Long projectCode;
 
     private Long workflowCode;

@@ -362,6 +362,7 @@ public class WorkflowRuntimeSyncService {
         RuntimeSyncRecordDetailResponse response = new RuntimeSyncRecordDetailResponse();
         response.setId(record.getId());
         response.setWorkflowId(record.getWorkflowId());
+        response.setDolphinConfigId(record.getDolphinConfigId());
         response.setProjectCode(record.getProjectCode());
         response.setWorkflowCode(record.getWorkflowCode());
         response.setVersionId(record.getVersionId());
@@ -392,6 +393,8 @@ public class WorkflowRuntimeSyncService {
         context.setProjectCode(projectCode);
         context.setWorkflowCode(workflowCode);
         context.setIngestMode(resolveIngestMode());
+        Long effectiveDolphinConfigId = resolveEffectiveDolphinConfigId(dolphinConfigId);
+        context.setDolphinConfigId(effectiveDolphinConfigId);
 
         if (workflowCode == null || workflowCode <= 0) {
             context.getErrors()
@@ -429,8 +432,6 @@ public class WorkflowRuntimeSyncService {
             return context;
         }
 
-        Long effectiveDolphinConfigId = resolveEffectiveDolphinConfigId(dolphinConfigId);
-        context.setDolphinConfigId(effectiveDolphinConfigId);
         context.setDefinition(definition);
         context.setProjectCode(definition.getProjectCode());
         context.setWorkflowCode(definition.getWorkflowCode());
@@ -1336,6 +1337,7 @@ public class WorkflowRuntimeSyncService {
 
         WorkflowRuntimeSyncRecord syncRecord = new WorkflowRuntimeSyncRecord();
         syncRecord.setWorkflowId(workflow.getId());
+        syncRecord.setDolphinConfigId(resolveSyncRecordDolphinConfigId(context, workflow));
         syncRecord.setProjectCode(context.getDefinition().getProjectCode());
         syncRecord.setWorkflowCode(context.getDefinition().getWorkflowCode());
         syncRecord.setSnapshotHash(context.getSnapshot().getSnapshotHash());
@@ -1476,6 +1478,7 @@ public class WorkflowRuntimeSyncService {
         if (context != null && context.getLocalWorkflow() != null) {
             record.setWorkflowId(context.getLocalWorkflow().getId());
         }
+        record.setDolphinConfigId(resolveSyncRecordDolphinConfigId(context, null));
         Long projectCode =
                 context != null && context.getDefinition() != null
                         ? context.getDefinition().getProjectCode()
@@ -1519,62 +1522,52 @@ public class WorkflowRuntimeSyncService {
         return record.getId();
     }
 
+    private Long resolveSyncRecordDolphinConfigId(PreviewContext context, DataWorkflow workflow) {
+        if (context != null && context.getDolphinConfigId() != null) {
+            return context.getDolphinConfigId();
+        }
+        if (workflow != null && workflow.getDolphinConfigId() != null) {
+            return workflow.getDolphinConfigId();
+        }
+        if (context != null && context.getLocalWorkflow() != null) {
+            return context.getLocalWorkflow().getDolphinConfigId();
+        }
+        return null;
+    }
+
     private WorkflowRuntimeSyncRecord findLatestSyncRecord(
             DataWorkflow workflow, Long dolphinConfigId, Long projectCode, Long workflowCode) {
+        Long targetDolphinConfigId =
+                workflow != null && workflow.getDolphinConfigId() != null
+                        ? workflow.getDolphinConfigId()
+                        : dolphinConfigId;
+        if (targetDolphinConfigId == null) {
+            return null;
+        }
         if (workflow != null && workflow.getId() != null) {
             WorkflowRuntimeSyncRecord byWorkflow =
-                    workflowRuntimeSyncRecordMapper.selectOne(
-                            Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
-                                    .eq(WorkflowRuntimeSyncRecord::getWorkflowId, workflow.getId())
-                                    .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
-                                    .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
-                                    .orderByDesc(WorkflowRuntimeSyncRecord::getId)
-                                    .last("LIMIT 1"));
-            if (byWorkflow != null && "success".equalsIgnoreCase(byWorkflow.getStatus())) {
+                    workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(
+                            workflow.getId(), targetDolphinConfigId);
+            if (isValidBaselineRecord(byWorkflow, targetDolphinConfigId)) {
                 return byWorkflow;
             }
-            // 本地工作流已按 dolphinConfigId 定位但暂无成功同步记录时，绝不回落到跨环境的 projectCode/workflowCode 记录
+            // 本地工作流已按 dolphinConfigId 定位但暂无当前环境的成功同步记录时，绝不回落到跨环境的 projectCode/workflowCode 记录
             return null;
         }
         if (projectCode == null || workflowCode == null) {
             return null;
         }
-        if (dolphinConfigId != null) {
-            List<WorkflowRuntimeSyncRecord> candidates =
-                    workflowRuntimeSyncRecordMapper.selectList(
-                            Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
-                                    .eq(WorkflowRuntimeSyncRecord::getProjectCode, projectCode)
-                                    .eq(WorkflowRuntimeSyncRecord::getWorkflowCode, workflowCode)
-                                    .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
-                                    .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
-                                    .orderByDesc(WorkflowRuntimeSyncRecord::getId)
-                                    .last("LIMIT 10"));
-            if (CollectionUtils.isEmpty(candidates)) {
-                return null;
-            }
-            for (WorkflowRuntimeSyncRecord candidate : candidates) {
-                if (candidate == null
-                        || !"success".equalsIgnoreCase(candidate.getStatus())
-                        || candidate.getWorkflowId() == null) {
-                    continue;
-                }
-                DataWorkflow linked = dataWorkflowMapper.selectById(candidate.getWorkflowId());
-                if (linked != null && Objects.equals(dolphinConfigId, linked.getDolphinConfigId())) {
-                    return candidate;
-                }
-            }
-            return null;
-        }
-        WorkflowRuntimeSyncRecord fallback =
-                workflowRuntimeSyncRecordMapper.selectOne(
-                        Wrappers.<WorkflowRuntimeSyncRecord>lambdaQuery()
-                                .eq(WorkflowRuntimeSyncRecord::getProjectCode, projectCode)
-                                .eq(WorkflowRuntimeSyncRecord::getWorkflowCode, workflowCode)
-                                .eq(WorkflowRuntimeSyncRecord::getStatus, "success")
-                                .orderByDesc(WorkflowRuntimeSyncRecord::getCreatedAt)
-                                .orderByDesc(WorkflowRuntimeSyncRecord::getId)
-                                .last("LIMIT 1"));
-        return fallback != null && "success".equalsIgnoreCase(fallback.getStatus()) ? fallback : null;
+        WorkflowRuntimeSyncRecord byCode =
+                workflowRuntimeSyncRecordMapper.selectLatestSuccessByCodeAndConfig(
+                        targetDolphinConfigId, projectCode, workflowCode);
+        return isValidBaselineRecord(byCode, targetDolphinConfigId) ? byCode : null;
+    }
+
+    private boolean isValidBaselineRecord(
+            WorkflowRuntimeSyncRecord record, Long targetDolphinConfigId) {
+        return record != null
+                && "success".equalsIgnoreCase(record.getStatus())
+                && Objects.equals(targetDolphinConfigId, record.getDolphinConfigId());
     }
 
     private DataWorkflow findLocalWorkflow(
@@ -2291,6 +2284,7 @@ public class WorkflowRuntimeSyncService {
         RuntimeSyncRecordListItem item = new RuntimeSyncRecordListItem();
         item.setId(record.getId());
         item.setWorkflowId(record.getWorkflowId());
+        item.setDolphinConfigId(record.getDolphinConfigId());
         item.setProjectCode(record.getProjectCode());
         item.setWorkflowCode(record.getWorkflowCode());
         item.setVersionId(record.getVersionId());
