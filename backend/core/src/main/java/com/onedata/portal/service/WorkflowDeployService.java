@@ -11,6 +11,7 @@ import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowTaskRelation;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -49,6 +50,7 @@ import org.springframework.util.StringUtils;
 public class WorkflowDeployService {
 
     public static final String CODE_BATCH_SYNC_PRECHECK_FAILED = "PUBLISH_BATCH_SYNC_PRECHECK_FAILED";
+    static final String CODE_BATCH_SYNC_PRECHECK_ERROR = "PUBLISH_BATCH_SYNC_PRECHECK_ERROR";
     private static final String RESERVED_PARAM_PREFIX = "ODW_";
 
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
@@ -174,7 +176,7 @@ public class WorkflowDeployService {
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflow.getId()));
         if (CollectionUtils.isEmpty(bindings)) {
-            throw new IllegalStateException("工作流尚未绑定任何任务");
+            throw new BusinessException("工作流尚未绑定任何任务");
         }
         List<Long> taskIds = bindings.stream()
                 .map(WorkflowTaskRelation::getTaskId)
@@ -236,7 +238,11 @@ public class WorkflowDeployService {
                     .map(RuntimeSyncIssue::getMessage)
                     .filter(StringUtils::hasText)
                     .collect(Collectors.joining("；"));
-            throw new IllegalStateException("批同步发布前校验未通过: " + summary);
+            if (batchSyncPrepared.issues.stream()
+                    .anyMatch(issue -> CODE_BATCH_SYNC_PRECHECK_ERROR.equals(issue.getCode()))) {
+                throw new IllegalStateException("批同步发布前校验未通过: " + summary);
+            }
+            throw new BusinessException("批同步发布前校验未通过: " + summary);
         }
 
         Map<Long, DeployedBatchSyncPayload> deployedBatchSyncPayloads = new LinkedHashMap<>();
@@ -246,7 +252,7 @@ public class WorkflowDeployService {
             NodeAttr attr = parseNodeAttr(binding);
             String nodeType = resolveEffectiveNodeType(task, attr);
             if (!StringUtils.hasText(nodeType)) {
-                throw new IllegalStateException(String.format(
+                throw new BusinessException(String.format(
                         "Task '%s' 缺少 dolphinNodeType 元数据，请先保存或修复元数据后再发布",
                         taskLabel(task)));
             }
@@ -258,7 +264,7 @@ public class WorkflowDeployService {
             Integer retryInterval = coalesce(attr.getRetryInterval(), task.getRetryInterval());
             Integer timeoutSeconds = coalesce(attr.getTimeoutSeconds(), task.getTimeoutSeconds());
             if (retryTimes == null || retryInterval == null || timeoutSeconds == null) {
-                throw new IllegalStateException(String.format(
+                throw new BusinessException(String.format(
                         "Task '%s' 缺少重试/超时元数据(retryTimes=%s,retryInterval=%s,timeoutSeconds=%s)，请先保存或修复元数据后再发布",
                         taskLabel(task), retryTimes, retryInterval, timeoutSeconds));
             }
@@ -289,11 +295,11 @@ public class WorkflowDeployService {
             if ("SQL".equalsIgnoreCase(nodeType) && (datasourceId == null || datasourceId <= 0)) {
                 String datasourceName = normalizeText(task.getDatasourceName());
                 if (StringUtils.hasText(datasourceName)) {
-                    throw new IllegalStateException(String.format(
+                    throw new BusinessException(String.format(
                             "Task '%s' 缺少 datasourceId 元数据(数据源=%s)，请确认目标 Dolphin 环境存在同名数据源或先执行“修复元数据”后再发布",
                             taskLabel(task), datasourceName));
                 }
-                throw new IllegalStateException(String.format(
+                throw new BusinessException(String.format(
                         "Task '%s' 缺少 datasourceId 元数据，请先执行“修复元数据”后再发布",
                         taskLabel(task)));
             }
@@ -306,7 +312,7 @@ public class WorkflowDeployService {
                     : workflow.getTaskGroupName();
             Integer taskGroupId = deployMetadata.getTaskGroupId();
             if (StringUtils.hasText(groupName) && (taskGroupId == null || taskGroupId <= 0)) {
-                throw new IllegalStateException(String.format(
+                throw new BusinessException(String.format(
                         "Task '%s' 缺少 taskGroupId 元数据(任务组=%s)，请先执行“修复元数据”后再发布",
                         taskLabel(task), groupName));
             }
@@ -513,7 +519,7 @@ public class WorkflowDeployService {
                 seatunnelEnvCode = envCode;
             }
         } catch (RuntimeException ex) {
-            issues.add(batchSyncError(workflow, null, ex.getMessage()));
+            issues.add(batchSyncFailure(workflow, null, ex.getMessage(), ex));
         }
 
         // 2) 工作流全局参数保留前缀 ODW_ 校验
@@ -541,10 +547,11 @@ public class WorkflowDeployService {
             try {
                 resolved = batchSyncConfigService.resolveAndValidateStored(task.getSyncConfigJson());
             } catch (RuntimeException ex) {
-                issues.add(batchSyncError(
+                issues.add(batchSyncFailure(
                         workflow,
                         task,
-                        String.format("批同步任务[%s] 定义校验失败: %s", taskLabel(task), ex.getMessage())));
+                        String.format("批同步任务[%s] 定义校验失败: %s", taskLabel(task), ex.getMessage()),
+                        ex));
                 continue;
             }
 
@@ -578,10 +585,11 @@ public class WorkflowDeployService {
                         task.getId(),
                         new PreparedSeatunnelTask(rawScript, resolved.getCanonicalJson()));
             } catch (RuntimeException ex) {
-                issues.add(batchSyncError(
+                issues.add(batchSyncFailure(
                         workflow,
                         task,
-                        String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage())));
+                        String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage()),
+                        ex));
             }
 
             boolean referencesBizDate =
@@ -649,7 +657,8 @@ public class WorkflowDeployService {
                                 metadataAccount)));
             }
         } catch (RuntimeException ex) {
-            issues.add(batchSyncError(
+            issues.add(batchSyncIssue(
+                    CODE_BATCH_SYNC_PRECHECK_ERROR,
                     workflow,
                     task,
                     String.format(
@@ -854,7 +863,19 @@ public class WorkflowDeployService {
     }
 
     private RuntimeSyncIssue batchSyncError(DataWorkflow workflow, DataTask task, String message) {
-        RuntimeSyncIssue issue = RuntimeSyncIssue.error(CODE_BATCH_SYNC_PRECHECK_FAILED, message);
+        return batchSyncIssue(CODE_BATCH_SYNC_PRECHECK_FAILED, workflow, task, message);
+    }
+
+    private RuntimeSyncIssue batchSyncFailure(
+            DataWorkflow workflow, DataTask task, String message, RuntimeException cause) {
+        String code = cause instanceof IllegalArgumentException || cause instanceof BusinessException
+                ? CODE_BATCH_SYNC_PRECHECK_FAILED
+                : CODE_BATCH_SYNC_PRECHECK_ERROR;
+        return batchSyncIssue(code, workflow, task, message);
+    }
+
+    private RuntimeSyncIssue batchSyncIssue(String code, DataWorkflow workflow, DataTask task, String message) {
+        RuntimeSyncIssue issue = RuntimeSyncIssue.error(code, message);
         if (workflow != null) {
             issue.setWorkflowCode(workflow.getWorkflowCode());
             issue.setWorkflowName(workflow.getWorkflowName());
@@ -913,7 +934,7 @@ public class WorkflowDeployService {
     private DolphinConfig resolveDeployConfig(DataWorkflow workflow) {
         DolphinConfig config = dolphinSchedulerService.getConfig(workflow.getDolphinConfigId());
         if (config == null || config.getId() == null) {
-            throw new IllegalStateException("未找到可用的 Dolphin 环境，无法发布");
+            throw new BusinessException("未找到可用的 Dolphin 环境，无法发布");
         }
         return config;
     }
@@ -1025,7 +1046,7 @@ public class WorkflowDeployService {
             }
         }
         if (!invalidTasks.isEmpty()) {
-            throw new IllegalStateException("检测到任务缺少 Dolphin 元数据，请先保存/修复后再发布: "
+            throw new BusinessException("检测到任务缺少 Dolphin 元数据，请先保存/修复后再发布: "
                     + String.join(", ", invalidTasks));
         }
     }
@@ -1150,7 +1171,7 @@ public class WorkflowDeployService {
                     .sorted(Comparator.comparing(DataTask::getId))
                     .map(this::taskLabel)
                     .collect(Collectors.joining(", "));
-            throw new IllegalStateException(
+            throw new BusinessException(
                     "检测到任务循环依赖，无法发布。请检查以下任务的读写表关系（可能包含被循环阻塞的下游任务）: "
                             + blockedTasks);
         }
@@ -1160,7 +1181,7 @@ public class WorkflowDeployService {
 
     private String mapPriority(Integer value, DataTask task) {
         if (value == null) {
-            throw new IllegalStateException(String.format(
+            throw new BusinessException(String.format(
                     "Task '%s' 缺少 priority 元数据，请先保存或修复元数据后再发布",
                     taskLabel(task)));
         }

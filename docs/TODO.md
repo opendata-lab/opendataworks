@@ -140,11 +140,6 @@
   - 现状：只有未改动的表标签默认查询用真实表名，其余用 `target_table`。Doris 2.0.15 不返回列的来源表（2026-12-07 实测）。要识别手写单表查询，只能在后端解析 SQL。
   - 2026-12-07 用户选择从简，不做。以后有需要再评估。
 
-## 工作流发布
-
-- **发布校验失败提示重复（2026-12-08 门户冒烟发现）**。切换到缺少任务同名数据源的 Dolphin 环境后，「修复元数据并重试」和「继续发布」各触发两条相同的错误提示。统一错误提示的处理位置，确保单次失败只弹一次，并保留任务和数据源名称。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
-- **发布校验失败按系统错误返回（2026-12-08 Claude 核对冒烟结果时发现，既有行为）**：发布前「缺少 datasourceId」等校验由 `WorkflowDeployService` / `WorkflowPublishService` 抛 `IllegalStateException`，`GlobalExceptionHandler`（L117-121）统一映射为 HTTP 500、消息加「系统状态异常:」前缀并记 error 日志，用户会误以为系统故障。要做：发布校验改用业务异常（4xx，不加系统异常前缀，按 warn 记录），与上一条一并处理。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md)
-
 ## 测试与工程卫生
 
 - **Data Studio浏览器草稿按用户隔离**（2026-11-02服务账号浏览器验收发现）：管理员退出后，同一浏览器登录临时普通用户，编辑器恢复了上一轮测试的连接ID、表标签与SQL草稿（结果未显示，实际查询仍由后端受限账号校验）。需检查本地持久化键和退出清理，按平台用户隔离标签、SQL、详情缓存，避免共用浏览器串出前一账号的编辑上下文；当前服务账号／Token变更不顺带改编辑器持久化。来源：[本轮报告](reports/2026-11-02-service-accounts-verification.md)。
@@ -161,6 +156,9 @@
 - **助手 ID 手填后不做校验**（2026-11-10 评审 PR #512 发现）：「管理中心 / 智能助手」改为直接填写助手 ID、不再请求 DataAgent 助手目录，非空即显示「已配置」；ID 写错时要到实际使用（智能元数据建话题、问数悬浮窗）才由 DataAgent 报 agent not found。若需要提前发现，可在保存时由后端向 DataAgent 校验一次（不在浏览器跨服务调用）。
 
 ## 已完成
+
+- **发布校验失败提示重复（2026-12-08，[PR #562](https://github.com/opendata-lab/opendataworks/pull/562)）**：工作流列表和详情页的发布、预览与元数据修复失败时各显示一次后端消息，保留任务和数据源名称。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
+- **发布校验失败按系统错误返回（2026-12-08，[PR #562](https://github.com/opendata-lab/opendataworks/pull/562)）**：发布、部署与元数据修复的可修正校验通过 `BusinessException` 返回 HTTP 400，按 warn 级别记录，并展示原始业务消息。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
 
 - **Data Studio 结果区（2026-12-08，[PR #559](https://github.com/opendata-lab/opendataworks/pull/559)）**：值查看器、悬浮复制与展开、选区复制、复制为 INSERT / IN / CSV / JSON / Markdown、导出对话框、同名列修复已全部上线。上线模拟验收（Compose 从 `v1.7.0` 升级、Doris / MySQL 8 / PostgreSQL 16 非管理员门户操作、失败场景、回滚演练）通过；唯一未实测项「Excel 原生客户端双击打开 CSV」因验收机无 Excel，以 UTF-8 BOM 与解析校验替代，2026-12-08 用户决定接受。见[设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)、[验收报告](reports/2026-12-08-datastudio-result-grid-verification.md)。
 - **切换 Dolphin 环境后旧数据源 ID 残留（2026-12-08，[PR #556](https://github.com/opendata-lab/opendataworks/pull/556)）**：`WorkflowDefinitionAssembler.resetDefinitionRuntimeBinding`（`resetTaskRuntimeBindings`）在清除 `taskGroupId` 时同步移除 `taskParams.datasourceId`/`datasource`，交由 `enrichMetadataFromCatalog` 仅按 `datasourceName` 在目标环境目录重新解析（去掉同名未命中时回退按 ID 查目录的分支）；无匹配时保持缺失，由 `WorkflowPublishService` / `WorkflowDeployService` 阻断发布并明确提示任务名与数据源名；同环境切换（`WorkflowExecutionService.switchSchedulerEngine`）保持原定义与绑定不变。已核对 `DataTask` 仅存名称/类型、`SEATUNNEL` 节点不携带 Dolphin 数据源 ID。

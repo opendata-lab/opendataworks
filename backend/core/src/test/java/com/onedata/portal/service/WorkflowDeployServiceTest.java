@@ -12,6 +12,7 @@ import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowTaskRelation;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -20,6 +21,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -126,7 +129,7 @@ class WorkflowDeployServiceTest {
         task.setDolphinTaskVersion(null);
         when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
         assertTrue(ex.getMessage().contains("缺少 Dolphin 元数据"));
         verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).syncWorkflow(
@@ -369,7 +372,7 @@ class WorkflowDeployServiceTest {
         when(tableTaskRelationMapper.selectList(any()))
                 .thenReturn(Arrays.asList(writeA, readA, writeB, readB));
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
 
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("task_a"));
@@ -659,7 +662,7 @@ class WorkflowDeployServiceTest {
         when(dorisConnectionService.tableExistsAsSystem(20L, "ads", "ads_summary")).thenReturn(true);
         when(dorisConnectionService.tableExistsAsSystem(30L, "reporting", "order_summary")).thenReturn(false);
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
 
         assertTrue(ex.getMessage().contains("prod-dolphin"), "应指出缺少 Environment 的 Dolphin 环境: " + ex.getMessage());
         assertTrue(ex.getMessage().contains("biz_date") && ex.getMessage().contains("globalParams") && ex.getMessage().contains("sync_export"),
@@ -705,7 +708,7 @@ class WorkflowDeployServiceTest {
                 tableRelation(20L, 202L, "read"),
                 tableRelation(20L, 101L, "write")));
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
 
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("sync_mysql_to_doris"));
@@ -969,15 +972,23 @@ class WorkflowDeployServiceTest {
         return payload;
     }
 
-    @Test
-    void deployShouldRejectMissingDatasourceIdWithTaskAndDatasourceName() {
+    @ParameterizedTest
+    @CsvSource({
+        "SQL, ds_missing, , 5, 1, 缺少 datasourceId 元数据(数据源=ds_missing)",
+        "SQL, , , 5, 1, 缺少 datasourceId 元数据，请",
+        "SHELL, , group_missing, 5, 1, 缺少 taskGroupId 元数据(任务组=group_missing)",
+        "SHELL, , , , 1, 缺少 priority 元数据",
+        "SHELL, , , 5, , 缺少重试/超时元数据",
+        ", , , 5, 1, 缺少 dolphinNodeType 元数据"
+    })
+    void deployShouldReportMissingTaskMetadataAsBusinessError(
+            String nodeType, String datasourceName, String groupName, Integer priority, Integer retryTimes,
+            String message) {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
-        workflow.setWorkflowName("wf_missing_ds");
+        workflow.setWorkflowName("wf_missing_metadata");
         workflow.setProjectCode(22L);
         workflow.setPublishStatus("never");
-        workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":1001,"
-                + "\"taskParams\":{\"datasourceName\":\"ds_missing\",\"datasourceType\":\"MYSQL\"}}]}");
 
         WorkflowTaskRelation relation = new WorkflowTaskRelation();
         relation.setWorkflowId(1L);
@@ -986,24 +997,25 @@ class WorkflowDeployServiceTest {
 
         DataTask task = new DataTask();
         task.setId(10L);
-        task.setTaskName("task_sql_missing_ds");
+        task.setTaskName("task_missing_metadata");
         task.setTaskSql("SELECT 1");
         task.setEngine("dolphin");
-        task.setDolphinNodeType("SQL");
+        task.setDolphinNodeType(nodeType);
         task.setDolphinTaskCode(1001L);
         task.setDolphinTaskVersion(1);
-        task.setDatasourceName("ds_missing");
+        task.setDatasourceName(datasourceName);
+        task.setTaskGroupName(groupName);
         task.setDatasourceType("MYSQL");
-        task.setPriority(5);
-        task.setRetryTimes(1);
+        task.setPriority(priority);
+        task.setRetryTimes(retryTimes);
         task.setRetryInterval(1);
         task.setTimeoutSeconds(60);
         when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
         when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
-        assertTrue(ex.getMessage().contains("task_sql_missing_ds"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("ds_missing"), ex.getMessage());
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
+        assertTrue(ex.getMessage().contains("task_missing_metadata"), ex.getMessage());
+        assertTrue(ex.getMessage().contains(message), ex.getMessage());
         verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).syncWorkflow(
                 any(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
