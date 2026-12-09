@@ -12,6 +12,7 @@ import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
+import com.onedata.portal.util.DolphinTaskCodeGenerator;
 
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +24,6 @@ import org.springframework.web.util.UriComponentsBuilder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,7 +31,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Client wrapper around the DolphinScheduler OpenAPI.
@@ -48,7 +47,7 @@ public class DolphinSchedulerService {
     private final DolphinConfigService dolphinConfigService;
     private final ObjectMapper objectMapper;
     private final DolphinOpenApiClient openApiClient;
-    private final AtomicLong taskCodeSequence = new AtomicLong(System.currentTimeMillis());
+    private final DolphinTaskCodeGenerator taskCodeGenerator = new DolphinTaskCodeGenerator();
 
     // Cache for project code to avoid repeated API calls.
     //
@@ -1463,24 +1462,9 @@ public class DolphinSchedulerService {
         return StringUtils.hasText(config.getWorkerGroup()) ? config.getWorkerGroup() : "default";
     }
 
-    /** Generate the next DolphinScheduler task code locally. */
+    /** Generate the next DolphinScheduler task code locally using Dolphin's algorithm. */
     public long nextTaskCode() {
-        return taskCodeSequence.incrementAndGet();
-    }
-
-    /** Initialise internal sequence to avoid collisions with pre-existing codes. */
-    public void initialiseSequence(long candidate) {
-        taskCodeSequence.updateAndGet(current -> Math.max(current, candidate));
-    }
-
-    public void alignSequenceWithExistingTasks(List<Long> existingCodes) {
-        if (existingCodes == null || existingCodes.isEmpty()) {
-            return;
-        }
-        existingCodes.stream()
-                .filter(Objects::nonNull)
-                .max(Comparator.naturalOrder())
-                .ifPresent(this::initialiseSequence);
+        return taskCodeGenerator.genCode();
     }
 
     /** Build task definition payload for DolphinScheduler SHELL task. */

@@ -418,12 +418,6 @@ public class WorkflowDefinitionAssembler {
                 .anyMatch(StringUtils::hasText)
                         ? loadDatasourceCatalog(dolphinConfigId)
                         : DatasourceCatalog.empty();
-        List<Long> existingDolphinTaskCodes = tasks.stream()
-                .map(DataTask::getDolphinTaskCode)
-                .filter(Objects::nonNull)
-                .filter(code -> code > 0)
-                .collect(Collectors.toList());
-        dolphinSchedulerService.alignSequenceWithExistingTasks(existingDolphinTaskCodes);
         for (DataTask task : tasks) {
             if (task == null || task.getId() == null) {
                 continue;
