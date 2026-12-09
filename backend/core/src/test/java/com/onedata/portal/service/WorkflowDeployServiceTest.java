@@ -968,4 +968,44 @@ class WorkflowDeployServiceTest {
         payload.setY(0);
         return payload;
     }
+
+    @Test
+    void deployShouldRejectMissingDatasourceIdWithTaskAndDatasourceName() {
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(1L);
+        workflow.setWorkflowName("wf_missing_ds");
+        workflow.setProjectCode(22L);
+        workflow.setPublishStatus("never");
+        workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":1001,"
+                + "\"taskParams\":{\"datasourceName\":\"ds_missing\",\"datasourceType\":\"MYSQL\"}}]}");
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setWorkflowId(1L);
+        relation.setTaskId(10L);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(relation));
+
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskName("task_sql_missing_ds");
+        task.setTaskSql("SELECT 1");
+        task.setEngine("dolphin");
+        task.setDolphinNodeType("SQL");
+        task.setDolphinTaskCode(1001L);
+        task.setDolphinTaskVersion(1);
+        task.setDatasourceName("ds_missing");
+        task.setDatasourceType("MYSQL");
+        task.setPriority(5);
+        task.setRetryTimes(1);
+        task.setRetryInterval(1);
+        task.setTimeoutSeconds(60);
+        when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.deploy(workflow));
+        assertTrue(ex.getMessage().contains("task_sql_missing_ds"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("ds_missing"), ex.getMessage());
+        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).syncWorkflow(
+                any(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
+    }
 }
