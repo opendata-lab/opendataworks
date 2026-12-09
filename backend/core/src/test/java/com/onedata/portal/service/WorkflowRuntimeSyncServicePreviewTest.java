@@ -118,7 +118,12 @@ class WorkflowRuntimeSyncServicePreviewTest {
 
         lenient().when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
         lenient().when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
-        lenient().when(workflowRuntimeSyncRecordMapper.selectOne(any())).thenReturn(null);
+        lenient()
+                .when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(any(), any()))
+                .thenReturn(null);
+        lenient()
+                .when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByCodeAndConfig(any(), any(), any()))
+                .thenReturn(null);
         lenient().when(dolphinSchedulerService.listDatasources(any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
     }
@@ -664,6 +669,11 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertEquals(202L, localWorkflow.getCurrentVersionId(), "应保留未发布草稿 currentVersionId");
         assertEquals(201L, localWorkflow.getLastPublishedVersionId(), "应保留已发布基线 lastPublishedVersionId");
         assertTrue(localWorkflow.getGlobalParams().contains("biz_date"), "应保留未发布草稿的全局参数");
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> draftSyncCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(draftSyncCaptor.capture());
+        assertEquals(2L, draftSyncCaptor.getValue().getDolphinConfigId(),
+                "保留未发布草稿的成功同步记录必须持久化 dolphinConfigId");
     }
 
     @Test
@@ -730,26 +740,17 @@ class WorkflowRuntimeSyncServicePreviewTest {
     void previewShouldIgnoreFailedSyncRecordAndCrossDolphinConfigSyncRecordAsDiffBaseline() {
         WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
 
-        // 环境 2 的新工作流（本地不存在），但环境 1 有相同 projectCode/workflowCode 的同步记录（甚至失败记录）
+        // 环境 2 的新工作流（本地不存在），但环境 1 有相同 projectCode/workflowCode 的同步记录
         RuntimeWorkflowDefinition runtimeDef = baseDefinition();
         runtimeDef.setWorkflowName("wf_env2");
         RuntimeTaskDefinition rtSql = sqlTask(5002L, "dwd_orders", "INSERT INTO dwd.orders SELECT * FROM ods.orders", 10L);
         runtimeDef.setTasks(Collections.singletonList(rtSql));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5002L)));
 
-        WorkflowRuntimeSyncRecord failedRecord = new WorkflowRuntimeSyncRecord();
-        failedRecord.setId(999L);
-        failedRecord.setWorkflowId(88L);
-        failedRecord.setProjectCode(1L);
-        failedRecord.setWorkflowCode(1001L);
-        failedRecord.setStatus("failed");
-        failedRecord.setSnapshotHash("hash_foreign_failed");
-        failedRecord.setSnapshotJson(
-                "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_env1_failed\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
-
         WorkflowRuntimeSyncRecord foreignSuccessRecord = new WorkflowRuntimeSyncRecord();
         foreignSuccessRecord.setId(998L);
         foreignSuccessRecord.setWorkflowId(88L);
+        foreignSuccessRecord.setDolphinConfigId(1L);
         foreignSuccessRecord.setProjectCode(1L);
         foreignSuccessRecord.setWorkflowCode(1001L);
         foreignSuccessRecord.setStatus("success");
@@ -757,17 +758,15 @@ class WorkflowRuntimeSyncServicePreviewTest {
         foreignSuccessRecord.setSnapshotJson(
                 "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_env1_success\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
 
-        DataWorkflow foreignWorkflow = localWorkflow(88L, 1L, 1L, 1001L, 101L, 101L);
-
         when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
         when(dolphinSchedulerService.listDatasources(null, null, 2L))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
-        when(dataWorkflowMapper.selectById(88L)).thenReturn(foreignWorkflow);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(workflowRuntimeSyncRecordMapper.selectList(any()))
-                .thenReturn(Arrays.asList(failedRecord, foreignSuccessRecord));
+        // 即使防御性地收到跨环境记录，服务层也应按 dolphinConfigId 二次拦截
+        when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByCodeAndConfig(2L, 1L, 1001L))
+                .thenReturn(foreignSuccessRecord);
 
         RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
         req.setDolphinConfigId(2L);
@@ -778,6 +777,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertTrue(Boolean.TRUE.equals(resp.getCanSync()), "预览应通过: " + resp.getErrors());
         org.junit.jupiter.api.Assertions.assertNull(resp.getDiffSummary().getBaselineHash(),
                 "失败记录或其他 Dolphin 环境的同步记录不得作为运行态差异基线");
+        verify(workflowRuntimeSyncRecordMapper).selectLatestSuccessByCodeAndConfig(2L, 1L, 1001L);
+        verify(dataWorkflowMapper, never()).selectById(any());
     }
 
     @Test
@@ -993,6 +994,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         WorkflowRuntimeSyncRecord staleRecordFromOldEnv = new WorkflowRuntimeSyncRecord();
         staleRecordFromOldEnv.setId(77L);
         staleRecordFromOldEnv.setWorkflowId(50L);
+        staleRecordFromOldEnv.setDolphinConfigId(1L);
         staleRecordFromOldEnv.setStatus("success");
         staleRecordFromOldEnv.setSnapshotJson(
                 "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_old_env\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
@@ -1004,7 +1006,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
         when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
         org.mockito.Mockito.lenient()
-                .when(workflowRuntimeSyncRecordMapper.selectOne(any()))
+                .when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(any(), any()))
                 .thenReturn(staleRecordFromOldEnv);
 
         RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
@@ -1016,6 +1018,151 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertTrue(Boolean.TRUE.equals(resp.getCanSync()), "预览应通过: " + resp.getErrors());
         assertFalse(Boolean.TRUE.equals(resp.getDiffSummary().getChanged()),
                 "存在 lastPublishedVersionId 时应优先使用已发布基线而非旧环境同步记录: " + resp.getDiffSummary());
+        verify(workflowRuntimeSyncRecordMapper, never()).selectLatestSuccessByWorkflowAndConfig(any(), any());
+    }
+
+    @Test
+    void switchEnvironmentWithoutRepublishShouldFilterSyncBaselineByCurrentDolphinConfig() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 工作流 50 从环境 1 切换到环境 2，lastPublishedVersionId 已被清空且尚未在新环境重新发布
+        DataWorkflow switchedWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, null);
+        switchedWorkflow.setPublishStatus("never");
+
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        runtimeDef.setWorkflowName("wf_env2");
+        RuntimeTaskDefinition rtSql =
+                sqlTask(5002L, "dwd_orders", "INSERT INTO dwd.orders SELECT * FROM ods.orders", 10L);
+        runtimeDef.setTasks(Collections.singletonList(rtSql));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5002L)));
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
+        when(dataWorkflowMapper.selectById(50L)).thenReturn(switchedWorkflow);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(switchedWorkflow);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        // 1) 环境 2 尚无同步记录：按 workflowId=50 + dolphinConfigId=2 过滤应为空，不得命中旧环境记录
+        when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(50L, 2L))
+                .thenReturn(null);
+
+        com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDiffResponse diffWithoutEnv2Baseline =
+                realDiffSyncService.runtimeDiff(50L);
+        assertTrue(diffWithoutEnv2Baseline.getErrors().isEmpty(),
+                "切换环境未重发布时 runtimeDiff 不应报错: " + diffWithoutEnv2Baseline.getErrors());
+        org.junit.jupiter.api.Assertions.assertNull(
+                diffWithoutEnv2Baseline.getDiffSummary().getBaselineHash(),
+                "切换环境后尚未在新环境同步/发布时，不得命中旧环境基线");
+        verify(workflowRuntimeSyncRecordMapper).selectLatestSuccessByWorkflowAndConfig(50L, 2L);
+        verify(workflowRuntimeSyncRecordMapper, never())
+                .selectLatestSuccessByCodeAndConfig(any(), any(), any());
+
+        // 2) 防御性校验：即使存量未回填记录 dolphinConfigId=null 被返回，也不得跨环境匹配
+        WorkflowRuntimeSyncRecord nullConfigLegacyRecord = new WorkflowRuntimeSyncRecord();
+        nullConfigLegacyRecord.setId(88L);
+        nullConfigLegacyRecord.setWorkflowId(50L);
+        nullConfigLegacyRecord.setDolphinConfigId(null);
+        nullConfigLegacyRecord.setStatus("success");
+        nullConfigLegacyRecord.setSnapshotJson(
+                "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_legacy\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
+        when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(50L, 2L))
+                .thenReturn(nullConfigLegacyRecord);
+
+        RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
+        previewReq.setDolphinConfigId(2L);
+        previewReq.setProjectCode(1L);
+        previewReq.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse previewWithLegacyNull = realDiffSyncService.preview(previewReq);
+        assertTrue(Boolean.TRUE.equals(previewWithLegacyNull.getCanSync()));
+        org.junit.jupiter.api.Assertions.assertNull(
+                previewWithLegacyNull.getDiffSummary().getBaselineHash(),
+                "dolphin_config_id 为 NULL 的历史记录不得匹配到新环境基线");
+
+        // 3) 当存在当前环境 (dolphinConfigId=2) 的成功同步记录时，应正常作为基线参与比对
+        WorkflowRuntimeDiffService.RuntimeSnapshot env2Snapshot =
+                new WorkflowRuntimeDiffService(new com.fasterxml.jackson.databind.ObjectMapper())
+                        .buildSnapshot(runtimeDef, runtimeDef.getExplicitEdges());
+        WorkflowRuntimeSyncRecord env2SuccessRecord = new WorkflowRuntimeSyncRecord();
+        env2SuccessRecord.setId(89L);
+        env2SuccessRecord.setWorkflowId(50L);
+        env2SuccessRecord.setDolphinConfigId(2L);
+        env2SuccessRecord.setStatus("success");
+        env2SuccessRecord.setSnapshotHash(env2Snapshot.getSnapshotHash());
+        env2SuccessRecord.setSnapshotJson(env2Snapshot.getSnapshotJson());
+        when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByWorkflowAndConfig(50L, 2L))
+                .thenReturn(env2SuccessRecord);
+
+        RuntimeSyncPreviewResponse previewWithEnv2Baseline = realDiffSyncService.preview(previewReq);
+        assertTrue(Boolean.TRUE.equals(previewWithEnv2Baseline.getCanSync()));
+        assertEquals(env2Snapshot.getSnapshotHash(),
+                previewWithEnv2Baseline.getDiffSummary().getBaselineHash(),
+                "同环境的成功同步记录应作为基线命中");
+        assertFalse(Boolean.TRUE.equals(previewWithEnv2Baseline.getDiffSummary().getChanged()),
+                "运行态与同环境基线一致时 diff 应为无变更");
+    }
+
+    @Test
+    void syncShouldPersistDolphinConfigIdOnSuccessAndFailureRecords() {
+        WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
+
+        // 1) 成功同步写入 dolphinConfigId
+        RuntimeWorkflowDefinition runtimeDef = baseDefinition();
+        RuntimeTaskDefinition rtSql =
+                sqlTask(5002L, "dwd_orders", "INSERT INTO dwd.orders SELECT * FROM ods.orders", 10L);
+        runtimeDef.setTasks(Collections.singletonList(rtSql));
+        runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5002L)));
+
+        DataTask createdTask = sqlDataTask(11L, 5002L, "dwd_orders");
+        DataWorkflow createdWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, null);
+
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+        when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
+        when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dataTaskService.create(any(), any(), any())).thenReturn(createdTask);
+        when(workflowService.createWorkflow(any())).thenReturn(createdWorkflow);
+        when(workflowVersionMapper.selectById(201L)).thenReturn(version(201L, 1));
+        when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+
+        RuntimeSyncExecuteRequest successReq = new RuntimeSyncExecuteRequest();
+        successReq.setDolphinConfigId(2L);
+        successReq.setProjectCode(1L);
+        successReq.setWorkflowCode(1001L);
+        successReq.setOperator("tester");
+        RuntimeSyncExecuteResponse successResp = realDiffSyncService.sync(successReq);
+
+        assertTrue(Boolean.TRUE.equals(successResp.getSuccess()), "同步应成功: " + successResp.getErrors());
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> captor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(captor.capture());
+        assertEquals(2L, captor.getValue().getDolphinConfigId(), "成功同步记录必须持久化 dolphinConfigId");
+        assertEquals("success", captor.getValue().getStatus());
+
+        // 2) 导出阶段即失败时也应持久化 dolphinConfigId
+        org.mockito.Mockito.reset(workflowRuntimeSyncRecordMapper);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(3L, 1L, 1002L))
+                .thenThrow(new IllegalStateException("未找到目标工作流"));
+
+        RuntimeSyncExecuteRequest failedReq = new RuntimeSyncExecuteRequest();
+        failedReq.setDolphinConfigId(3L);
+        failedReq.setProjectCode(1L);
+        failedReq.setWorkflowCode(1002L);
+        failedReq.setOperator("tester");
+        RuntimeSyncExecuteResponse failedResp = realDiffSyncService.sync(failedReq);
+
+        assertFalse(Boolean.TRUE.equals(failedResp.getSuccess()));
+        org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> failCaptor =
+                org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);
+        verify(workflowRuntimeSyncRecordMapper).insert(failCaptor.capture());
+        assertEquals(3L, failCaptor.getValue().getDolphinConfigId(), "失败同步记录必须持久化 dolphinConfigId");
+        assertEquals("failed", failCaptor.getValue().getStatus());
     }
 
     @Test
