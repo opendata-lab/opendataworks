@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.model.ConnectionConfig;
@@ -16,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -87,11 +89,16 @@ public class DorisClusterService {
     @Transactional
     public DorisCluster create(DorisCluster cluster) {
         validate(cluster);
+        ensureUniqueActiveEndpoint(cluster, null);
         handleDefaultFlag(cluster, null);
         if (cluster.getAutoSync() != null && cluster.getAutoSync() == 1) {
             cluster.setLastSyncTime(LocalDateTime.now());
         }
-        dorisClusterMapper.insert(cluster);
+        try {
+            dorisClusterMapper.insert(cluster);
+        } catch (DuplicateKeyException e) {
+            throw translateDuplicateEndpoint(cluster, null, e);
+        }
         log.info("Created Doris cluster: {}", cluster.getClusterName());
         return describe(cluster);
     }
@@ -138,13 +145,18 @@ public class DorisClusterService {
         cluster.setSyncCron(exists.getSyncCron());
         cluster.setLastSyncTime(exists.getLastSyncTime());
         validate(cluster);
+        ensureUniqueActiveEndpoint(cluster, id);
         cluster.setId(id);
         handleDefaultFlag(cluster, id);
         // MyBatis-Plus 默认忽略 null 字段，连接更新不写采集配置，避免并发覆盖。
         cluster.setAutoSync(null);
         cluster.setSyncCron(null);
         cluster.setLastSyncTime(null);
-        dorisClusterMapper.updateById(cluster);
+        try {
+            dorisClusterMapper.updateById(cluster);
+        } catch (DuplicateKeyException e) {
+            throw translateDuplicateEndpoint(cluster, id, e);
+        }
         log.info("Updated Doris cluster: {}", cluster.getClusterName());
         return describe(dorisClusterMapper.selectById(id));
     }
@@ -267,5 +279,71 @@ public class DorisClusterService {
             updateWrapper.ne(DorisCluster::getId, excludeId);
         }
         dorisClusterMapper.update(null, updateWrapper);
+    }
+
+    private void ensureUniqueActiveEndpoint(DorisCluster cluster, Long excludeId) {
+        DorisCluster conflict = findActiveEndpointConflict(cluster, excludeId);
+        if (conflict != null) {
+            throw duplicateEndpointException(conflict, null);
+        }
+    }
+
+    private RuntimeException translateDuplicateEndpoint(
+            DorisCluster cluster, Long excludeId, DuplicateKeyException e) {
+        DorisCluster conflict = findActiveEndpointConflict(cluster, excludeId);
+        if (conflict != null) {
+            return duplicateEndpointException(conflict, e);
+        }
+        if (isEndpointUniqueKeyViolation(e)) {
+            return new BusinessException("已存在相同地址的数据源", e);
+        }
+        return e;
+    }
+
+    private DorisCluster findActiveEndpointConflict(DorisCluster cluster, Long excludeId) {
+        return dorisClusterMapper.findActiveEndpointConflict(
+                cluster.getSourceType(),
+                cluster.getFeHost(),
+                cluster.getFePort(),
+                effectiveEndpointDatabaseName(cluster),
+                excludeId);
+    }
+
+    private String effectiveEndpointDatabaseName(DorisCluster cluster) {
+        if (!requiresConnectionDatabase(cluster.getSourceType())) {
+            return "";
+        }
+        return StringUtils.hasText(cluster.getDatabaseName())
+                ? cluster.getDatabaseName().trim()
+                : "";
+    }
+
+    private boolean requiresConnectionDatabase(String sourceType) {
+        return adapterRegistry.require(sourceType).descriptor().getConnectionFields().stream()
+                .anyMatch(field -> "databaseName".equals(field.getKey()) && field.isRequired());
+    }
+
+    private static BusinessException duplicateEndpointException(
+            DorisCluster conflict, Throwable cause) {
+        String name = conflict == null ? null : conflict.getClusterName();
+        String message =
+                StringUtils.hasText(name)
+                        ? "已存在相同地址的数据源：" + name.trim()
+                        : "已存在相同地址的数据源";
+        return cause == null ? new BusinessException(message) : new BusinessException(message, cause);
+    }
+
+    private static boolean isEndpointUniqueKeyViolation(Throwable error) {
+        Throwable cursor = error;
+        while (cursor != null) {
+            String message = cursor.getMessage();
+            if (message != null
+                    && (message.contains("uk_doris_cluster_active_endpoint")
+                            || message.contains("uk_cluster_host_port"))) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 }

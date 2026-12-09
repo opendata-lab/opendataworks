@@ -22,8 +22,6 @@
 
 ### 权限中心剩余验证与边界
 
-- **数据源 host+port 唯一键含已删除记录（2026-11-06 验证时发现）**：`doris_cluster.uk_cluster_host_port` 覆盖软删除行，删除数据源后无法用相同 host:port 重新添加；同一 PostgreSQL 实例上的不同数据库也无法分别登记；报错只显示「数据已存在」。需确定唯一性规则（是否含数据库名、是否排除已删除）并改迁移与错误提示。来源：PG16 MCP 查询验收（端口 55432 复用失败）。
-
 - **PR 3 完整 HTTP／浏览器验证**（2026-11-05）：矩阵、模板编辑与预览已有定向测试，隔离 PostgreSQL 16 服务层预览 → 执行与原生回读通过（平台持久层使用 mock）；按任务约束未重启 8082／3000，未运行完整 HTTP／浏览器闭环。需用新代码部署后补核；见[PR 3 报告](reports/2026-11-05-access-control-matrix-preview.md)。
 
 - **成员部分授权后的角色删除关联（2026-11-04 用户要求精简）**：既有成员失败统一ERROR并刷新页面，不再预写新旧角色并集。若原生GRANT成功而后续失败，新角色可能尚未计入平台memberCount，ERROR状态本身不会阻止该角色删除。当前需先核对授权记录并恢复成员，再删除角色；若后续要自动保护，需另行确定简洁规则。本轮按用户选择不增加保护机制。关联[当前设计](design/2026-11-03-backend-mcp-auth-consolidation-design.md#pr评审后契约修正2026-11-04)与[报告](reports/2026-11-04-backend-pr-review-fixes.md)。
@@ -47,7 +45,6 @@
 - **Doris原生验收**（2026-11-02环境缺口）：已实现统一动作和原生角色适配，2026-11-06 起本机有 Doris 2.0.15 docker（`~/.local/odw-doris/up`），库／表授权、Load_priv、角色继承与回读已实测（见上条）。仍需核验视图授权、EXPLAIN拒绝和只读Agent；[本轮报告](reports/2026-11-02-users-and-permissions-verification.md)。
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
-- **源软删除端点唯一键**（2026-11-01真实验收发现）：doris_cluster按host/port唯一，软删除仍占用该坐标，导致同端点重建冲突。本轮未修改业务删除语义；需设计唯一约束与源恢复／重建的关联数据规则。测试源清理只对自有临时记录改坐标后软删除，见[报告](reports/2026-11-02-users-and-permissions-verification.md)。
 
 ### 主体映射的验证与使用限制
 
@@ -156,6 +153,7 @@
 
 ## 已完成
 
+- **数据源唯一键排除已删除记录并区分数据库（2026-12-09，[PR #567](https://github.com/opendata-lab/opendataworks/pull/567)）**：合并完成「数据源 host+port 唯一键含已删除记录」（2026-11-06）与「源软删除端点唯一键」（2026-11-01）。新增 Flyway `V66__doris_cluster_active_endpoint_unique_key.sql`，以 MySQL 8 `VIRTUAL` 生成列 `active_flag`（`deleted=0` 为 `1`、已删除为 `NULL`）与 `endpoint_database_name`（仅 `POSTGRESQL` 取去空白后的 `database_name`，其余引擎为空串）将 `doris_cluster.uk_cluster_host_port` 替换为 `uk_doris_cluster_active_endpoint (source_type, fe_host, fe_port, endpoint_database_name, active_flag)`，存量软删除重复行可顺利迁移；软删除后重建创建新数据源，不复活旧记录或权限绑定。服务层 `DorisClusterService` 与 `DorisClusterMapper#findActiveEndpointConflict` 预检并兜底并发 `DuplicateKeyException`，以 `BusinessException`（HTTP 400）返回「已存在相同地址的数据源：<name>」。见[设计](design/2026-12-09-datasource-unique-key-design.md)与[计划](plans/2026-12-09-datasource-unique-key-plan.md)。
 - **`workflow_runtime_sync_record` 补充 `dolphin_config_id` 隔离跨环境同步基线（2026-12-09，[PR #566](https://github.com/opendata-lab/opendataworks/pull/566)）**：通过 Flyway V66 新增 `workflow_runtime_sync_record.dolphin_config_id` 列及复合索引，仅在 `(project_code, workflow_code)` 仍与 `data_workflow` 当前绑定一致且 `data_workflow.dolphin_config_id` 非空时回填存量记录，其余保留 `NULL` 且永不跨环境匹配；同步成功与失败记录均持久化 `dolphinConfigId`；`WorkflowRuntimeSyncRecordMapper` 新增显式 `@Select` 查询并在 `WorkflowRuntimeSyncService.findLatestSyncRecord` 按工作流当前 Dolphin 环境过滤，补齐 DuckDB SQL 契约单测与切换环境未重发布服务单测。见[设计](design/2026-12-09-sync-record-dolphin-env-design.md)、[计划](plans/2026-12-09-sync-record-dolphin-env-plan.md)。原来源：2026-12-07 Codex 复审 PR #539。
 - **前端 PR 检查改为运行全部前端测试（2026-12-09，[PR #565](https://github.com/opendata-lab/opendataworks/pull/565)）**：按 2026-12-09 用户决定，将 `.github/workflows/frontend-checks.yml` 中 PR #563 新增的定向前端测试改为运行全部前端 Vitest 套件（`npm --prefix frontend test`，含静态守卫与通知回归用例），并将作业名更新为 `Frontend Tests`，同步更新[计划](plans/2026-12-09-frontend-error-notification-plan.md)与[设计](design/2026-12-09-frontend-error-notification-design.md)。
 - **前端错误提示 #563 复审三处跟进修复（2026-12-09，[PR #564](https://github.com/opendata-lab/opendataworks/pull/564)）**：补齐 `useCatalogTree.js`（`loadTables` / `loadClusters` / `refreshCatalog`）`catch` 中的 `notifyError` 兜底提示，避免本地处理异常静默失败；退出登录改为 `errorNotification: 'caller'`、成功后再清空 `currentUser` 并在 `Layout.vue` 捕获失败弹单次提示且留在当前页；移除 `WorkflowCreateDrawer.vue` 与 `useInlineFieldEditing.js` 加载 Dolphin 任务组失败时的重复 `ElMessage.warning`，仅保留拦截器单条错误提示。来源：2026-12-09 Codex 复审 PR #563（关联[设计](design/2026-12-09-frontend-error-notification-design.md)）。

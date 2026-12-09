@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.adapters.Descriptors;
 import com.onedata.portal.service.datasource.adapters.postgresql.PostgresqlAdapter;
@@ -17,6 +18,7 @@ import com.onedata.portal.service.datasource.spi.DatasourceAdapter;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -378,5 +380,181 @@ class DorisClusterServiceTest {
             DorisCluster parsedJdbc = json.readValue(jdbcJson, DorisCluster.class);
             assertEquals("jdbc_sync", parsedJdbc.getConnectionOptions().get("syncUsername"));
         }
+    }
+
+    @Test
+    void createRejectsDuplicateActiveEndpointNamingConflictingDatasource() {
+        DorisCluster existing = clusterFor("DORIS");
+        existing.setId(1L);
+        existing.setClusterName("生产 Doris");
+        when(mapper.findActiveEndpointConflict("DORIS", "127.0.0.1", 9030, "", null))
+                .thenReturn(existing);
+
+        DorisCluster duplicate = clusterFor("DORIS");
+        duplicate.setClusterName("重复 Doris");
+        duplicate.setIsDefault(1);
+
+        BusinessException ex =
+                assertThrows(BusinessException.class, () -> service.create(duplicate));
+        assertEquals("已存在相同地址的数据源：生产 Doris", ex.getMessage());
+        verify(mapper, never()).insert(any());
+        verify(mapper, never()).update(any(), any());
+    }
+
+    @Test
+    void createAllowsTwoPostgresqlDatabasesOnSameHostPortAndRejectsSameDatabase() {
+        DorisCluster ordersDb = clusterFor("POSTGRESQL");
+        ordersDb.setId(10L);
+        ordersDb.setClusterName("PG 订单库");
+        ordersDb.setDatabaseName("orders");
+
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "orders", null))
+                .thenReturn(null)
+                .thenReturn(ordersDb);
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "analytics", null))
+                .thenReturn(null);
+
+        // 第一个库创建成功
+        service.create(ordersDb);
+        verify(mapper).insert(ordersDb);
+
+        // 同主机同端口第二个不同数据库创建成功
+        DorisCluster analyticsDb = clusterFor("POSTGRESQL");
+        analyticsDb.setClusterName("PG 报表库");
+        analyticsDb.setDatabaseName("analytics");
+        service.create(analyticsDb);
+        verify(mapper).insert(analyticsDb);
+
+        // 同主机同端口同数据库被拒绝并指明已有数据源名
+        DorisCluster duplicateOrders = clusterFor("POSTGRESQL");
+        duplicateOrders.setClusterName("重复订单库");
+        duplicateOrders.setDatabaseName(" orders ");
+        BusinessException ex =
+                assertThrows(BusinessException.class, () -> service.create(duplicateOrders));
+        assertEquals("已存在相同地址的数据源：PG 订单库", ex.getMessage());
+        verify(mapper, never()).insert(duplicateOrders);
+    }
+
+    @Test
+    void createAfterDeleteInsertsNewRecordWithoutRevivingOldRecord() {
+        DorisCluster original = clusterFor("POSTGRESQL");
+        original.setId(21L);
+        original.setClusterName("旧 PG");
+        original.setDatabaseName("app");
+
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "app", null))
+                .thenReturn(null);
+
+        service.delete(21L);
+        verify(mapper).deleteById(21L);
+
+        DorisCluster recreated = clusterFor("POSTGRESQL");
+        recreated.setClusterName("新 PG");
+        recreated.setDatabaseName("app");
+        doAnswer(
+                        invocation -> {
+                            DorisCluster arg = invocation.getArgument(0);
+                            arg.setId(22L);
+                            return 1;
+                        })
+                .when(mapper)
+                .insert(recreated);
+
+        DorisCluster created = service.create(recreated);
+        assertEquals(22L, created.getId());
+        verify(mapper).insert(recreated);
+        verify(mapper, never()).updateById(any());
+    }
+
+    @Test
+    void updateAllowsSelfEndpointAndRejectsCollisionWithAnotherActiveDatasource() {
+        DorisCluster current = clusterFor("POSTGRESQL");
+        current.setId(3L);
+        current.setClusterName("PG 报表库");
+        current.setDatabaseName("analytics");
+        when(mapper.selectById(3L)).thenReturn(current);
+
+        // 更新自身配置，excludeId=3 不冲突
+        DorisCluster selfUpdate = clusterFor("POSTGRESQL");
+        selfUpdate.setClusterName("PG 报表库（已改名）");
+        selfUpdate.setDatabaseName("analytics");
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "analytics", 3L))
+                .thenReturn(null);
+        service.update(3L, selfUpdate);
+        verify(mapper).updateById(selfUpdate);
+
+        // 改为指向另一个活跃数据源的坐标时被拒绝
+        DorisCluster other = clusterFor("POSTGRESQL");
+        other.setId(4L);
+        other.setClusterName("PG 订单库");
+        other.setDatabaseName("orders");
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "orders", 3L))
+                .thenReturn(other);
+
+        DorisCluster conflictingUpdate = clusterFor("POSTGRESQL");
+        conflictingUpdate.setClusterName("PG 报表库");
+        conflictingUpdate.setDatabaseName("orders");
+        BusinessException ex =
+                assertThrows(
+                        BusinessException.class, () -> service.update(3L, conflictingUpdate));
+        assertEquals("已存在相同地址的数据源：PG 订单库", ex.getMessage());
+        verify(mapper, never()).updateById(conflictingUpdate);
+    }
+
+    @Test
+    void mysqlAndDorisIgnoreOptionalDatabaseNameInEndpointUniquenessCheck() {
+        for (String type : Arrays.asList("MYSQL", "DORIS")) {
+            DorisCluster existing = clusterFor(type);
+            existing.setId(30L);
+            existing.setClusterName("已有 " + type);
+            when(mapper.findActiveEndpointConflict(
+                            type, existing.getFeHost(), existing.getFePort(), "", null))
+                    .thenReturn(existing);
+
+            DorisCluster withOptionalDb = clusterFor(type);
+            withOptionalDb.setDatabaseName("some_optional_db");
+            BusinessException ex =
+                    assertThrows(BusinessException.class, () -> service.create(withOptionalDb));
+            assertEquals("已存在相同地址的数据源：已有 " + type, ex.getMessage());
+            verify(mapper)
+                    .findActiveEndpointConflict(
+                            type, existing.getFeHost(), existing.getFePort(), "", null);
+        }
+    }
+
+    @Test
+    void concurrentDuplicateKeyExceptionTranslatesToBusinessException() {
+        // 并发写入时预检为空，落库抛 DuplicateKeyException 后回查到已提交数据源名称
+        DorisCluster winner = clusterFor("MYSQL");
+        winner.setId(40L);
+        winner.setClusterName("并发胜出 MySQL");
+        when(mapper.findActiveEndpointConflict("MYSQL", "127.0.0.1", 3306, "", null))
+                .thenReturn(null)
+                .thenReturn(winner);
+        doThrow(
+                        new DuplicateKeyException(
+                                "Duplicate entry for key"
+                                        + " 'doris_cluster.uk_doris_cluster_active_endpoint'"))
+                .when(mapper)
+                .insert(any(DorisCluster.class));
+
+        BusinessException namedEx =
+                assertThrows(BusinessException.class, () -> service.create(clusterFor("MYSQL")));
+        assertEquals("已存在相同地址的数据源：并发胜出 MySQL", namedEx.getMessage());
+
+        // 若事务快照下回查仍为空，依然返回清晰的 BusinessException 而非系统异常
+        reset(mapper);
+        when(mapper.findActiveEndpointConflict("MYSQL", "127.0.0.1", 3306, "", null))
+                .thenReturn(null);
+        doThrow(
+                        new DuplicateKeyException(
+                                "Duplicate entry for key"
+                                        + " 'doris_cluster.uk_doris_cluster_active_endpoint'"))
+                .when(mapper)
+                .insert(any(DorisCluster.class));
+
+        BusinessException fallbackEx =
+                assertThrows(BusinessException.class, () -> service.create(clusterFor("MYSQL")));
+        assertEquals("已存在相同地址的数据源", fallbackEx.getMessage());
     }
 }
