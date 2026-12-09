@@ -1,7 +1,29 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, unref, watch } from 'vue'
+
+export const LEGACY_WORKSPACE_TABS_STORAGE_KEY = 'odw:datastudio:workspace-tabs:v1'
+export const DEMO_WORKSPACE_TABS_STORAGE_KEY = 'odw:datastudio:workspace-tabs:demo-v1'
+export const WORKSPACE_TABS_STORAGE_KEY_PREFIX = `${LEGACY_WORKSPACE_TABS_STORAGE_KEY}:user:`
+
+export const resolvePlatformUserId = (user) => {
+  const raw = user?.userId ?? user?.id
+  if (raw === null || raw === undefined) return ''
+  return String(raw).trim()
+}
+
+export const buildWorkspaceTabsStorageKey = ({ user, isDemoMode = false } = {}) => {
+  if (isDemoMode) {
+    return DEMO_WORKSPACE_TABS_STORAGE_KEY
+  }
+  const userId = resolvePlatformUserId(user)
+  if (!userId) {
+    return null
+  }
+  return `${WORKSPACE_TABS_STORAGE_KEY_PREFIX}${encodeURIComponent(userId)}`
+}
 
 // Data Studio 工作区 Tab 状态的本地持久化（P2-2 F4）。
-// 从 DataStudioNew.vue 逐字抽出，行为保持不变：
+// - 按平台用户隔离 localStorage 键，未登录时不读写本地存储；
+// - 首次加载清理旧版未隔离键，不迁移他人草稿；
 // - 监听快照变化，去抖（250ms）写入 localStorage；
 // - 恢复时按版本校验，重建 tabStates / openTabs / activeTab / queryTabCounter。
 // 通过参数注入共享响应式状态与 createTabState，保持与组件同一引用，响应式不变。
@@ -12,9 +34,36 @@ export function useTabPersistence({
   queryTabCounter,
   createTabState,
   storageKey,
+  legacyStorageKeys = [],
 }) {
   const isRestoringTabs = ref(false)
   let persistTabsTimer = null
+
+  const resolveStorageKey = () => {
+    const raw = typeof storageKey === 'function' ? storageKey() : unref(storageKey)
+    const normalized = typeof raw === 'string' ? raw.trim() : ''
+    return normalized || null
+  }
+
+  const dropLegacyKeys = () => {
+    const activeKey = resolveStorageKey()
+    const keys = Array.isArray(legacyStorageKeys) ? legacyStorageKeys : []
+    keys.forEach((key) => {
+      if (!key || key === activeKey) return
+      try {
+        localStorage.removeItem(key)
+      } catch (error) {
+        console.warn('清理旧版工作区 Tab 状态失败', error)
+      }
+    })
+  }
+
+  const cancelPendingPersist = () => {
+    if (persistTabsTimer) {
+      clearTimeout(persistTabsTimer)
+      persistTabsTimer = null
+    }
+  }
 
   const tabsPersistSnapshot = computed(() => {
     const tabs = (Array.isArray(openTabs.value) ? openTabs.value : []).map((tab) => {
@@ -41,41 +90,45 @@ export function useTabPersistence({
     }
   })
 
-  const persistTabsNow = (snapshot) => {
+  const persistTabsNow = (snapshot, targetKey = resolveStorageKey()) => {
+    if (!targetKey) return
     try {
       const tabs = snapshot?.tabs || []
       if (!Array.isArray(tabs) || tabs.length === 0) {
-        localStorage.removeItem(storageKey)
+        localStorage.removeItem(targetKey)
         return
       }
-      localStorage.setItem(storageKey, JSON.stringify(snapshot))
+      localStorage.setItem(targetKey, JSON.stringify(snapshot))
     } catch (error) {
       console.warn('保存工作区 Tab 状态失败', error)
     }
   }
 
   const schedulePersistTabs = (snapshot) => {
-    if (persistTabsTimer) {
-      clearTimeout(persistTabsTimer)
-    }
+    cancelPendingPersist()
+    const targetKey = resolveStorageKey()
+    if (!targetKey) return
     persistTabsTimer = setTimeout(() => {
       persistTabsTimer = null
-      persistTabsNow(snapshot)
+      if (resolveStorageKey() !== targetKey) return
+      persistTabsNow(snapshot, targetKey)
     }, 250)
   }
 
-  const flushPersistTabs = () => {
-    if (persistTabsTimer) {
-      clearTimeout(persistTabsTimer)
-      persistTabsTimer = null
-    }
-    persistTabsNow(tabsPersistSnapshot.value)
+  const flushPersistTabs = (targetKey = resolveStorageKey()) => {
+    cancelPendingPersist()
+    if (!targetKey) return
+    persistTabsNow(tabsPersistSnapshot.value, targetKey)
   }
 
   const restoreTabsFromStorage = () => {
+    dropLegacyKeys()
+    const targetKey = resolveStorageKey()
+    if (!targetKey) return false
+
     let parsed = null
     try {
-      const raw = localStorage.getItem(storageKey)
+      const raw = localStorage.getItem(targetKey)
       if (!raw) return false
       parsed = JSON.parse(raw)
     } catch (error) {
@@ -153,8 +206,14 @@ export function useTabPersistence({
       if (isRestoringTabs.value) return
       schedulePersistTabs(snapshot)
     },
-    { deep: true }
+    { deep: true, flush: 'sync' }
   )
 
-  return { isRestoringTabs, tabsPersistSnapshot, flushPersistTabs, restoreTabsFromStorage }
+  return {
+    isRestoringTabs,
+    tabsPersistSnapshot,
+    flushPersistTabs,
+    cancelPendingPersist,
+    restoreTabsFromStorage,
+  }
 }

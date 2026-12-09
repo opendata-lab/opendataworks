@@ -1,10 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { ref, reactive, nextTick } from 'vue'
-import { useTabPersistence } from '../composables/useTabPersistence'
+import {
+  DEMO_WORKSPACE_TABS_STORAGE_KEY,
+  LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+  buildWorkspaceTabsStorageKey,
+  resolvePlatformUserId,
+  useTabPersistence,
+} from '../composables/useTabPersistence'
 
 const KEY = 'odw:test:tabs'
 
-function setup(initialTabs = []) {
+function setup(initialTabs = [], options = {}) {
   const openTabs = ref(initialTabs)
   const activeTab = ref('')
   const tabStates = reactive({})
@@ -16,7 +22,8 @@ function setup(initialTabs = []) {
     tabStates,
     queryTabCounter,
     createTabState,
-    storageKey: KEY,
+    storageKey: options.storageKey !== undefined ? options.storageKey : KEY,
+    legacyStorageKeys: options.legacyStorageKeys || [],
   })
   return { openTabs, activeTab, tabStates, queryTabCounter, api }
 }
@@ -85,6 +92,101 @@ describe('useTabPersistence', () => {
     await nextTick()
     vi.advanceTimersByTime(300)
     expect(localStorage.getItem(KEY)).not.toBeNull()
+  })
+
+  it('builds per-user storage keys from userId or id, returns null when logged out, and keeps demo key in demo mode', () => {
+    expect(resolvePlatformUserId({ userId: '101', username: 'alice' })).toBe('101')
+    expect(resolvePlatformUserId({ id: 42, username: 'bob' })).toBe('42')
+    expect(resolvePlatformUserId(null)).toBe('')
+
+    expect(buildWorkspaceTabsStorageKey({ user: { userId: '101' } })).toBe(
+      `${LEGACY_WORKSPACE_TABS_STORAGE_KEY}:user:101`
+    )
+    expect(buildWorkspaceTabsStorageKey({ user: { userId: 'sso:u/1' } })).toBe(
+      `${LEGACY_WORKSPACE_TABS_STORAGE_KEY}:user:sso%3Au%2F1`
+    )
+    expect(buildWorkspaceTabsStorageKey({ user: null })).toBeNull()
+    expect(buildWorkspaceTabsStorageKey({ user: null, isDemoMode: true })).toBe(
+      DEMO_WORKSPACE_TABS_STORAGE_KEY
+    )
+  })
+
+  it('isolates drafts between user A and user B and ignores storage when storageKey is null', () => {
+    const keyA = buildWorkspaceTabsStorageKey({ user: { userId: '1' } })
+    const keyB = buildWorkspaceTabsStorageKey({ user: { userId: '2' } })
+
+    const userA = setup([{ id: 'q1', kind: 'query', tableName: 'query1', dbName: 'db_a', sourceId: '1' }], {
+      storageKey: ref(keyA),
+    })
+    userA.tabStates.q1 = { table: { dbName: 'db_a', sourceId: '1' }, query: { sql: 'SELECT * FROM admin_only', limit: 100 } }
+    userA.activeTab.value = 'q1'
+    userA.api.flushPersistTabs()
+
+    const userB = setup([], { storageKey: ref(keyB) })
+    expect(userB.api.restoreTabsFromStorage()).toBe(false)
+    expect(userB.openTabs.value).toEqual([])
+
+    userB.openTabs.value = [{ id: 'q2', kind: 'query', tableName: 'query2', dbName: 'db_b', sourceId: '2' }]
+    userB.tabStates.q2 = { table: { dbName: 'db_b', sourceId: '2' }, query: { sql: 'SELECT * FROM user_b', limit: 50 } }
+    userB.activeTab.value = 'q2'
+    userB.api.flushPersistTabs()
+
+    expect(JSON.parse(localStorage.getItem(keyA)).tabs[0].sql).toBe('SELECT * FROM admin_only')
+    expect(JSON.parse(localStorage.getItem(keyB)).tabs[0].sql).toBe('SELECT * FROM user_b')
+
+    const loggedOut = setup([{ id: 'q3', kind: 'query', tableName: 'query3', dbName: '', sourceId: '' }], {
+      storageKey: ref(null),
+    })
+    loggedOut.api.flushPersistTabs()
+    expect(loggedOut.api.restoreTabsFromStorage()).toBe(false)
+    expect(Object.keys(localStorage).sort()).toEqual([keyA, keyB].sort())
+  })
+
+  it('drops legacy un-keyed storage key on first load without migrating its data', () => {
+    const keyB = buildWorkspaceTabsStorageKey({ user: { userId: '2' } })
+    localStorage.setItem(
+      LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        activeTab: '1::admin_db.secret',
+        tabs: [
+          {
+            id: '1::admin_db.secret',
+            kind: 'table',
+            tableName: 'secret',
+            dbName: 'admin_db',
+            sourceId: '1',
+            sql: 'SELECT * FROM secret',
+            limit: 200,
+          },
+        ],
+      })
+    )
+
+    const userB = setup([], {
+      storageKey: ref(keyB),
+      legacyStorageKeys: [LEGACY_WORKSPACE_TABS_STORAGE_KEY],
+    })
+    expect(userB.api.restoreTabsFromStorage()).toBe(false)
+    expect(userB.openTabs.value).toEqual([])
+    expect(localStorage.getItem(LEGACY_WORKSPACE_TABS_STORAGE_KEY)).toBeNull()
+    expect(localStorage.getItem(keyB)).toBeNull()
+  })
+
+  it('does not flush a stale debounced write after the active storageKey changes to null or another user', async () => {
+    vi.useFakeTimers()
+    const keyA = buildWorkspaceTabsStorageKey({ user: { userId: '1' } })
+    const keyB = buildWorkspaceTabsStorageKey({ user: { userId: '2' } })
+    const storageKey = ref(keyA)
+    const session = setup([], { storageKey })
+
+    session.openTabs.value = [{ id: 'q1', kind: 'query', tableName: 'query1', dbName: 'db_a', sourceId: '1' }]
+    session.tabStates.q1 = { table: { dbName: 'db_a', sourceId: '1' }, query: { sql: 'SELECT 1', limit: 200 } }
+
+    storageKey.value = keyB
+    vi.advanceTimersByTime(300)
+    expect(localStorage.getItem(keyA)).toBeNull()
+    expect(localStorage.getItem(keyB)).toBeNull()
   })
 })
 

@@ -183,7 +183,11 @@ import {
   isAggregateTable,
   isReplicaWarning,
 } from './tableFormat'
-import { useTabPersistence } from './composables/useTabPersistence'
+import {
+  LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+  buildWorkspaceTabsStorageKey,
+  useTabPersistence,
+} from './composables/useTabPersistence'
 import { useResizablePanes } from './composables/useResizablePanes'
 import { useSqlCompletion } from './composables/useSqlCompletion'
 import { useTabRouting } from './composables/useTabRouting'
@@ -233,6 +237,9 @@ const createDrawerVisible = ref(false)
 
 const lineageCache = reactive({})
 const suppressRouteSync = ref(false)
+let isMounted = false
+let workspaceHydrated = false
+let workspaceLoadSeq = 0
 
 const openTabs = ref([])
 const activeTab = ref('')
@@ -285,6 +292,7 @@ const {
   refreshSchemaNode,
   focusTableInSidebar,
   focusActiveTableInSidebar,
+  resetCatalogState,
 } = useCatalogTree({
   clusterId,
   tabStates,
@@ -371,6 +379,7 @@ const {
   resetQuery,
   fetchHistory,
   applyHistory,
+  resetQueryExecutionState,
   parseResultTabIndex,
   getResultRowKeyPrefix,
   getResultSetByIndex,
@@ -514,10 +523,13 @@ const getDownstreamCount = (tableId) => {
 
 const loadLineageForTable = async (tableId) => {
   if (!tableId || lineageCache[tableId]) return
+  const seq = workspaceLoadSeq
   try {
     const lineageData = await tableApi.getLineage(tableId)
+    if (seq !== workspaceLoadSeq) return
     lineageCache[tableId] = lineageData || { upstreamTables: [], downstreamTables: [] }
   } catch (error) {
+    if (seq !== workspaceLoadSeq) return
     console.error('加载数据血缘失败', error)
   }
 }
@@ -563,6 +575,7 @@ const {
   openTableTab,
   loadTabData,
   hydrateRestoredTableTabs,
+  disposeTabResources,
   handleTabRemove,
   handleCloseLeft,
   handleCloseRight,
@@ -673,6 +686,7 @@ const loadActiveQueryContext = async () => {
 watch(
   () => activeTab.value,
   (value) => {
+    if (!isDemoMode && !authStore.isLoggedIn) return
     if (!value) {
       if (!openTabs.value.length) {
         clearRouteTabQuery()
@@ -702,7 +716,7 @@ watch(
 watch(
   () => [route.query.clusterId, route.query.database, route.query.tableId, route.query.tableName],
   async () => {
-    if (suppressRouteSync.value) return
+    if (suppressRouteSync.value || (!isDemoMode && !authStore.isLoggedIn)) return
     await syncFromRoute()
   }
 )
@@ -813,51 +827,144 @@ provide('dataStudioCatalogCtx', {
   getDownstreamCount,
 })
 
+const workspaceStorageKey = computed(() =>
+  buildWorkspaceTabsStorageKey({
+    user: authStore.currentUser,
+    isDemoMode,
+  })
+)
+
 // Tab 工作区持久化（P2-2 F4）：在 createTabState 之后装配，依赖共享响应式状态
-const { flushPersistTabs, restoreTabsFromStorage } = useTabPersistence({
+const {
+  isRestoringTabs,
+  flushPersistTabs,
+  cancelPendingPersist,
+  restoreTabsFromStorage,
+} = useTabPersistence({
   openTabs,
   activeTab,
   tabStates,
   queryTabCounter,
   createTabState,
-  storageKey: isDemoMode
-    ? 'odw:datastudio:workspace-tabs:demo-v1'
-    : 'odw:datastudio:workspace-tabs:v1',
+  storageKey: workspaceStorageKey,
+  legacyStorageKeys: isDemoMode ? [] : [LEGACY_WORKSPACE_TABS_STORAGE_KEY],
 })
 
-onMounted(async () => {
-  setupTableObserver()
+const clearRecord = (target) => {
+  if (!target || typeof target !== 'object') return
+  Object.keys(target).forEach((key) => {
+    delete target[key]
+  })
+}
+
+const resetStudioState = () => {
+  cancelPendingPersist()
+  const prevSuppressRouteSync = suppressRouteSync.value
+  const prevRestoring = isRestoringTabs.value
+  suppressRouteSync.value = true
+  isRestoringTabs.value = true
+  try {
+    resetQueryExecutionState()
+    const tabIds = Array.from(
+      new Set([
+        ...openTabs.value.map((tab) => String(tab?.id || '')).filter(Boolean),
+        ...Object.keys(tabStates),
+      ])
+    )
+    openTabs.value = []
+    activeTab.value = ''
+    tabIds.forEach((tabId) => disposeTabResources(tabId))
+    clearRecord(tabStates)
+    clearRecord(leftPaneHeights)
+    leftPaneRefs.value = {}
+    queryTabCounter.value = 1
+    clusterId.value = null
+    createDrawerVisible.value = false
+    clearRecord(lineageCache)
+    resetCatalogState()
+    businessDomainOptions.value = []
+    metadataDialogVisible.value = false
+    metadataResult.value = null
+  } finally {
+    isRestoringTabs.value = prevRestoring
+    suppressRouteSync.value = prevSuppressRouteSync
+  }
+}
+
+const initializeWorkspaceForCurrentUser = async () => {
+  const seq = ++workspaceLoadSeq
   // 缓存激活项不得在异步连接加载期间覆盖传入的目标 URL。
   suppressRouteSync.value = true
   try {
     const restored = restoreTabsFromStorage()
+    workspaceHydrated = Boolean(workspaceStorageKey.value)
     if (restored) {
       hydrateRestoredTableTabs()
     }
+    if (!isDemoMode && !authStore.isLoggedIn) {
+      return
+    }
     loadBusinessDomains()
     await loadClusters()
+    if (seq !== workspaceLoadSeq) return
     fetchHistory()
     await syncFromRoute()
+    if (seq !== workspaceLoadSeq) return
     await nextTick()
   } finally {
-    suppressRouteSync.value = false
+    if (seq === workspaceLoadSeq) {
+      suppressRouteSync.value = false
+    }
   }
+  if (seq !== workspaceLoadSeq) return
   if (!route.query.tableId && !route.query.tableName) {
     const tab = openTabs.value.find((item) => String(item.id) === String(activeTab.value))
     syncRouteWithTab(tab, activeTab.value)
   }
   await focusActiveTableInSidebar()
+  if (seq !== workspaceLoadSeq) return
   await loadActiveQueryContext()
+  if (seq !== workspaceLoadSeq) return
   if (route.query.create) {
     createDrawerVisible.value = true
     clearCreateQuery()
   }
   await nextTick()
+  if (seq !== workspaceLoadSeq) return
   normalizePaneRatios()
+}
+
+watch(
+  workspaceStorageKey,
+  (nextKey, prevKey) => {
+    if (nextKey === prevKey) return
+    if (prevKey && workspaceHydrated) {
+      flushPersistTabs(prevKey)
+    }
+    workspaceLoadSeq += 1
+    workspaceHydrated = false
+    resetStudioState()
+    if (isMounted && nextKey) {
+      void initializeWorkspaceForCurrentUser()
+    }
+  },
+  { flush: 'sync' }
+)
+
+onMounted(async () => {
+  isMounted = true
+  setupTableObserver()
+  await initializeWorkspaceForCurrentUser()
 })
 
 onBeforeUnmount(() => {
-  flushPersistTabs()
+  isMounted = false
+  workspaceLoadSeq += 1
+  if (workspaceHydrated && workspaceStorageKey.value) {
+    flushPersistTabs(workspaceStorageKey.value)
+  } else {
+    cancelPendingPersist()
+  }
   if (tableObserver.value) {
     tableObserver.value.disconnect()
   }
