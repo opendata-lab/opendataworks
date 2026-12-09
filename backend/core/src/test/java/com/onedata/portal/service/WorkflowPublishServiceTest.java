@@ -1150,6 +1150,51 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
+    void repairPublishMetadataShouldClearStaleDatasourceIdWhenFirstDeployHasNoNameMatch() {
+        WorkflowPublishService publishService = buildPreviewServiceWithRealDiff();
+        DataWorkflow workflow = workflow(1L, null, 101L);
+        workflow.setDolphinConfigId(2L);
+        workflow.setPublishStatus("never");
+        workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":10001,"
+                + "\"taskParams\":{\"datasourceId\":501,\"datasource\":501,\"datasourceName\":\"ds_missing\",\"type\":\"MYSQL\"}}]}");
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setWorkflowId(1L);
+        relation.setTaskId(10L);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(relation));
+
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskName("task_a");
+        task.setTaskSql("INSERT INTO dws.t1 SELECT * FROM ods.t1");
+        task.setDolphinNodeType("SQL");
+        task.setDolphinTaskCode(10001L);
+        task.setDatasourceName("ds_missing");
+        when(dataTaskMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(task));
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        DolphinDatasourceOption differentNameSameId = new DolphinDatasourceOption();
+        differentNameSameId.setId(501L);
+        differentNameSameId.setName("ds_other");
+        differentNameSameId.setType("DORIS");
+        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+                .thenReturn(Collections.singletonList(differentNameSameId));
+        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+                .thenReturn(Collections.emptyList());
+
+        WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
+        request.setOperator("tester");
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> publishService.repairPublishMetadata(1L, request));
+
+        assertFalse(workflow.getDefinitionJson().contains("\"datasourceId\":501"));
+        assertFalse(workflow.getDefinitionJson().contains("\"datasource\":501"));
+        assertTrue(exception.getMessage().contains("task_a"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("ds_missing"), exception.getMessage());
+    }
+
+    @Test
     void previewPublishShouldExposeRepairIssueWhenTaskIdsMissing() {
         WorkflowPublishService previewService = buildPreviewServiceWithRealDiff();
         DataWorkflow workflow = workflow(1L, null, 101L);

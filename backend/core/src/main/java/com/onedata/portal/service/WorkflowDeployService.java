@@ -287,6 +287,12 @@ public class WorkflowDeployService {
 
             Long datasourceId = deployMetadata.getDatasourceId();
             if ("SQL".equalsIgnoreCase(nodeType) && (datasourceId == null || datasourceId <= 0)) {
+                String datasourceName = normalizeText(task.getDatasourceName());
+                if (StringUtils.hasText(datasourceName)) {
+                    throw new IllegalStateException(String.format(
+                            "Task '%s' 缺少 datasourceId 元数据(数据源=%s)，请确认目标 Dolphin 环境存在同名数据源或先执行“修复元数据”后再发布",
+                            taskLabel(task), datasourceName));
+                }
                 throw new IllegalStateException(String.format(
                         "Task '%s' 缺少 datasourceId 元数据，请先执行“修复元数据”后再发布",
                         taskLabel(task)));

@@ -858,10 +858,17 @@ public class WorkflowPublishService {
                     issue.setField("task.datasourceId");
                     issue.setTaskCode(task.getTaskCode());
                     issue.setTaskName(task.getTaskName());
-                    issue.setMessage(String.format(
-                            "任务[%s(%s)] 缺少 datasourceId 元数据，建议先修复元数据再发布",
-                            task.getTaskName() == null ? "-" : task.getTaskName(),
-                            task.getTaskCode()));
+                    String datasourceName = normalizeDiffValue(task.getDatasourceName());
+                    issue.setMessage(StringUtils.hasText(datasourceName)
+                            ? String.format(
+                                    "任务[%s(%s)] 缺少 datasourceId 元数据(数据源=%s)，请确认目标 Dolphin 环境存在同名数据源或先修复元数据再发布",
+                                    task.getTaskName() == null ? "-" : task.getTaskName(),
+                                    task.getTaskCode(),
+                                    datasourceName)
+                            : String.format(
+                                    "任务[%s(%s)] 缺少 datasourceId 元数据，建议先修复元数据再发布",
+                                    task.getTaskName() == null ? "-" : task.getTaskName(),
+                                    task.getTaskCode()));
                     addRepairIssue(result, dedupe, issue);
                 }
             }
@@ -1249,6 +1256,9 @@ public class WorkflowPublishService {
                 changed |= putLong(taskParams, "datasource", datasourceOption.getId());
                 changed |= putText(taskParams, "datasourceType", datasourceOption.getType());
                 changed |= putText(taskParams, "type", datasourceOption.getType());
+            } else if (isFirstDeploy(workflow) && StringUtils.hasText(datasourceName)) {
+                changed |= removeField(taskParams, "datasourceId");
+                changed |= removeField(taskParams, "datasource");
             }
             Integer taskGroupId = readInt(taskObject, "taskGroupId");
             String taskGroupName = readText(taskObject, "taskGroupName");
@@ -1526,10 +1536,7 @@ public class WorkflowPublishService {
             String datasourceName) {
         String normalizedName = normalizeText(datasourceName);
         if (StringUtils.hasText(normalizedName)) {
-            DolphinDatasourceOption option = datasourceByName.get(normalizedName);
-            if (option != null) {
-                return option;
-            }
+            return datasourceByName.get(normalizedName);
         }
         if (datasourceId != null && datasourceId > 0) {
             return datasourceById.get(datasourceId);

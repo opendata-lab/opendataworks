@@ -11,6 +11,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -111,6 +112,9 @@ public class WorkflowExecutionService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         Long targetConfigId = request.getDolphinConfigId();
+        if (Objects.equals(workflow.getDolphinConfigId(), targetConfigId)) {
+            return workflow;
+        }
         DolphinConfig targetConfig = dolphinConfigService.getEnabledConfig(targetConfigId);
         if (!dolphinSchedulerService.testConnection(targetConfigId)) {
             throw new IllegalStateException("目标 Dolphin 环境连接失败: " + targetConfig.getConfigName());

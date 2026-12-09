@@ -1287,7 +1287,7 @@ public class WorkflowDefinitionAssembler {
         resetNestedScheduleRuntimeBinding(firstPresent(rootObject, "processDefinition"));
         resetNestedScheduleRuntimeBinding(firstPresent(rootObject, "workflowDefinition"));
         resetNestedScheduleRuntimeBinding(firstPresent(rootObject, "workflow"));
-        resetTaskGroupRuntimeBinding(rootObject.get("taskDefinitionList"));
+        resetTaskRuntimeBindings(rootObject.get("taskDefinitionList"));
     }
 
     private void resetWorkflowDefinitionNode(JsonNode node, Long projectCode) {
@@ -1324,13 +1324,21 @@ public class WorkflowDefinitionAssembler {
         scheduleObject.put("releaseState", "OFFLINE");
     }
 
-    private void resetTaskGroupRuntimeBinding(JsonNode taskListNode) {
+    private void resetTaskRuntimeBindings(JsonNode taskListNode) {
         if (!(taskListNode instanceof ArrayNode)) {
             return;
         }
         for (JsonNode taskNode : (ArrayNode) taskListNode) {
-            if (taskNode instanceof ObjectNode) {
-                ((ObjectNode) taskNode).remove("taskGroupId");
+            if (!(taskNode instanceof ObjectNode)) {
+                continue;
+            }
+            ObjectNode taskObject = (ObjectNode) taskNode;
+            taskObject.remove("taskGroupId");
+            JsonNode taskParamsNode = taskObject.get("taskParams");
+            if (taskParamsNode instanceof ObjectNode) {
+                ObjectNode taskParams = (ObjectNode) taskParamsNode;
+                taskParams.remove("datasourceId");
+                taskParams.remove("datasource");
             }
         }
     }
@@ -1371,10 +1379,7 @@ public class WorkflowDefinitionAssembler {
         }
         String normalizedName = normalizeText(datasourceName);
         if (StringUtils.hasText(normalizedName)) {
-            DolphinDatasourceOption option = datasourceCatalog.byName.get(normalizedName);
-            if (option != null) {
-                return option;
-            }
+            return datasourceCatalog.byName.get(normalizedName);
         }
         if (datasourceId != null && datasourceId > 0) {
             return datasourceCatalog.byId.get(datasourceId);
