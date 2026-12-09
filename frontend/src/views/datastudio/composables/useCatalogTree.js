@@ -264,6 +264,7 @@ export function useCatalogTree({
       return true
     } catch (error) {
       console.error('加载表列表失败', error)
+      notifyError(error, { fallback: '加载表列表失败' })
       return false
     } finally {
       tableLoading[loadingKey] = false
@@ -294,6 +295,7 @@ export function useCatalogTree({
       }
     } catch (error) {
       console.error('加载数据源失败', error)
+      notifyError(error, { fallback: '加载数据源失败' })
     } finally {
       dbLoading.value = false
     }
@@ -750,6 +752,7 @@ export function useCatalogTree({
       }
     } catch (error) {
       console.error('刷新目录失败', error)
+      notifyError(error, { fallback: '刷新目录失败' })
     } finally {
       dbLoading.value = false
     }

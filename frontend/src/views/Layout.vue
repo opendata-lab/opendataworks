@@ -109,6 +109,7 @@ import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
+import { notifyError } from '@/utils/errorNotification'
 import { navigationModules, getModuleMenus, resolveNavigation } from '@/router/navigation'
 
 const workflowPrompts = {
@@ -154,7 +155,12 @@ const passwordRules = {
 
 const handleUserCommand = async (command) => {
   if (command === 'logout') {
-    await authStore.logout()
+    try {
+      await authStore.logout()
+    } catch (error) {
+      notifyError(error, { fallback: '退出登录失败，请重试' })
+      return
+    }
     router.replace('/login')
     return
   }

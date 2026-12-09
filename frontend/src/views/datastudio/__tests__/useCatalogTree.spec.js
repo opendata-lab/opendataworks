@@ -2,19 +2,28 @@ import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { createApp, ref, nextTick } from 'vue'
 
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } }))
-vi.mock('@/api/table', () => ({ tableApi: {} }))
+vi.mock('@/api/table', () => ({ tableApi: { listByDatabase: vi.fn() } }))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: {
-  testConnection: vi.fn(), getDatabases: vi.fn(), getSchemaObjectCounts: vi.fn()
+  list: vi.fn(),
+  testConnection: vi.fn(),
+  getDatabases: vi.fn(),
+  getSchemaObjectCounts: vi.fn(),
+  getTables: vi.fn(),
 } }))
 
 import { useCatalogTree } from '../composables/useCatalogTree'
 import { dorisClusterApi } from '@/api/doris'
+import { tableApi } from '@/api/table'
+import { notifyError } from '@/utils/errorNotification'
 import { ElMessage } from 'element-plus'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  dorisClusterApi.list.mockResolvedValue([])
   dorisClusterApi.getDatabases.mockResolvedValue(['public'])
   dorisClusterApi.getSchemaObjectCounts.mockResolvedValue([])
+  dorisClusterApi.getTables.mockResolvedValue([])
+  tableApi.listByDatabase.mockResolvedValue([])
 })
 
 function withSetup(composable) {
@@ -143,4 +152,64 @@ it('shows activation only after successful connection and Schema object loading'
   expect(api.isCatalogNodeActive({ ...source, status: 'disabled' })).toBe(false)
   expect(api.isCatalogNodeActive(schema)).toBe(false)
   unmount()
+})
+
+describe('useCatalogTree error notifications', () => {
+  it('toasts once when loadTables hits a local processing exception after requests succeed', async () => {
+    const { api, unmount } = setup()
+    api.dataSources.value = [{ id: 1, status: 'active' }]
+    dorisClusterApi.getTables.mockResolvedValueOnce([null])
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await api.loadTables('1', 'public')).toBe(false)
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(consoleError).toHaveBeenCalledWith('加载表列表失败', expect.any(TypeError))
+      expect(api.tableLoading['1::public']).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+      unmount()
+    }
+  })
+
+  it('does not re-toast in loadTables when the request error was already notified by the interceptor', async () => {
+    const { api, unmount } = setup()
+    api.dataSources.value = [{ id: 1, status: 'active' }]
+    const requestError = new Error('后端查询表失败')
+    notifyError(requestError)
+    expect(ElMessage.error).toHaveBeenCalledTimes(1)
+    dorisClusterApi.getTables.mockRejectedValueOnce(requestError)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await api.loadTables('1', 'public')).toBe(false)
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+    } finally {
+      consoleError.mockRestore()
+      unmount()
+    }
+  })
+
+  it('toasts once with fallback when loadClusters or refreshCatalog fails locally', async () => {
+    const { api, unmount } = setup()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      dorisClusterApi.list.mockRejectedValueOnce(new Error(''))
+      await api.loadClusters()
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith('加载数据源失败')
+
+      ElMessage.error.mockClear()
+      dorisClusterApi.list.mockResolvedValueOnce([{ id: 1, status: 'active' }])
+      api.catalogTreeRef.value = {
+        getNode: () => {
+          throw new Error('')
+        }
+      }
+      await api.refreshCatalog()
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith('刷新目录失败')
+    } finally {
+      consoleError.mockRestore()
+      unmount()
+    }
+  })
 })

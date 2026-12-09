@@ -1,7 +1,9 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import request from '@/utils/request'
 
 const routeState = vi.hoisted(() => ({
   path: '/intelligent-query'
@@ -9,11 +11,12 @@ const routeState = vi.hoisted(() => ({
 const preloadRouteComponents = vi.hoisted(() => vi.fn())
 const scheduleRouteWarmup = vi.hoisted(() => vi.fn())
 const routerPush = vi.hoisted(() => vi.fn())
+const routerReplace = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', async (importOriginal) => ({
   ...await importOriginal(),
   useRoute: () => routeState,
-  useRouter: () => ({ push: routerPush })
+  useRouter: () => ({ push: routerPush, replace: routerReplace })
 }))
 
 const getAgentSettings = vi.hoisted(() => vi.fn())
@@ -53,6 +56,8 @@ const stubs = {
   RouterView: { template: '<div />' }
 }
 
+const originalAdapter = request.defaults.adapter
+
 describe('Layout', () => {
   beforeEach(() => {
     routeState.path = '/intelligent-query'
@@ -64,7 +69,13 @@ describe('Layout', () => {
     scheduleRouteWarmup.mockClear()
     preloadRouteComponents.mockClear()
     routerPush.mockReset().mockResolvedValue(undefined)
+    routerReplace.mockReset().mockResolvedValue(undefined)
     getAgentSettings.mockReset().mockResolvedValue({ queryAgentId: 'agent_query' })
+  })
+
+  afterEach(() => {
+    request.defaults.adapter = originalAdapter
+    vi.restoreAllMocks()
   })
 
   it('renames the intelligent query menu entry to 智能问数', () => {
@@ -221,6 +232,100 @@ describe('Layout', () => {
     expect(wrapper.find('[data-command="changePassword"]').exists()).toBe(false)
     expect(wrapper.find('[data-command="logout"]').exists()).toBe(true)
     expect(installWidget).toHaveBeenCalledWith(expect.objectContaining({ userId: 'sso:u-42' }))
+    wrapper.unmount()
+  })
+
+  it('toasts once, preserves currentUser, and stays on page when logout fails', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.currentUser = { username: 'alice', nickname: 'Alice', authSource: 'local' }
+    window.DataAgentWidget = {
+      installWidget: vi.fn(() => ({ destroy: vi.fn(), on: vi.fn(), getPanelLayout: () => ({ side: null, reservedWidth: 0 }) }))
+    }
+
+    request.defaults.adapter = (config) => {
+      if (config.url === '/auth/logout') {
+        const error = Object.assign(new Error(''), {
+          config,
+          response: { status: 500, data: {}, config }
+        })
+        return Promise.reject(error)
+      }
+      return Promise.resolve({ status: 200, config, headers: {}, data: { code: 200, data: null } })
+    }
+
+    const messageError = vi.spyOn(ElMessage, 'error').mockImplementation(() => {})
+    const dropdownStub = {
+      name: 'ElDropdownStub',
+      emits: ['command'],
+      template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>'
+    }
+    const wrapper = mount(Layout, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          ...stubs,
+          'el-dropdown': dropdownStub,
+          'el-dropdown-menu': { template: '<div class="dropdown-menu-stub"><slot /></div>' },
+          'el-dropdown-item': { props: ['command'], template: '<button :data-command="command"><slot /></button>' },
+          'el-dialog': { template: '<div />' }
+        }
+      }
+    })
+
+    wrapper.findComponent(dropdownStub).vm.$emit('command', 'logout')
+    await flushPromises()
+
+    expect(messageError).toHaveBeenCalledTimes(1)
+    expect(messageError).toHaveBeenCalledWith('退出登录失败，请重试')
+    expect(authStore.currentUser).toEqual({ username: 'alice', nickname: 'Alice', authSource: 'local' })
+    expect(routerReplace).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('clears currentUser and navigates to /login when logout succeeds', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.currentUser = { username: 'alice', nickname: 'Alice', authSource: 'local' }
+    window.DataAgentWidget = {
+      installWidget: vi.fn(() => ({ destroy: vi.fn(), on: vi.fn(), getPanelLayout: () => ({ side: null, reservedWidth: 0 }) }))
+    }
+
+    request.defaults.adapter = async (config) => ({
+      status: 200,
+      config,
+      headers: {},
+      data: { code: 200, data: null, message: 'ok' }
+    })
+
+    const messageError = vi.spyOn(ElMessage, 'error').mockImplementation(() => {})
+    const dropdownStub = {
+      name: 'ElDropdownStub',
+      emits: ['command'],
+      template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>'
+    }
+    const wrapper = mount(Layout, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          ...stubs,
+          'el-dropdown': dropdownStub,
+          'el-dropdown-menu': { template: '<div class="dropdown-menu-stub"><slot /></div>' },
+          'el-dropdown-item': { props: ['command'], template: '<button :data-command="command"><slot /></button>' },
+          'el-dialog': { template: '<div />' }
+        }
+      }
+    })
+
+    wrapper.findComponent(dropdownStub).vm.$emit('command', 'logout')
+    await flushPromises()
+
+    expect(messageError).not.toHaveBeenCalled()
+    expect(authStore.currentUser).toBeNull()
+    expect(routerReplace).toHaveBeenCalledTimes(1)
+    expect(routerReplace).toHaveBeenCalledWith('/login')
     wrapper.unmount()
   })
 })
