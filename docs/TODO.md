@@ -143,6 +143,7 @@
 ## 工作流发布
 
 - **发布校验失败提示重复（2026-12-08 门户冒烟发现）**。切换到缺少任务同名数据源的 Dolphin 环境后，「修复元数据并重试」和「继续发布」各触发两条相同的错误提示。统一错误提示的处理位置，确保单次失败只弹一次，并保留任务和数据源名称。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md#发现的问题)
+- **发布校验失败按系统错误返回（2026-12-08 Claude 核对冒烟结果时发现，既有行为）**：发布前「缺少 datasourceId」等校验由 `WorkflowDeployService` / `WorkflowPublishService` 抛 `IllegalStateException`，`GlobalExceptionHandler`（L117-121）统一映射为 HTTP 500、消息加「系统状态异常:」前缀并记 error 日志，用户会误以为系统故障。要做：发布校验改用业务异常（4xx，不加系统异常前缀，按 warn 记录），与上一条一并处理。[冒烟报告](reports/2026-12-08-workflow-fixes-smoke.md)
 
 ## 测试与工程卫生
 
