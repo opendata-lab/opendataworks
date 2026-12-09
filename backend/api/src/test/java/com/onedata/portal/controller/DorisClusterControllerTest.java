@@ -1,5 +1,8 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.exception.BusinessException;
+import com.onedata.portal.exception.GlobalExceptionHandler;
 import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
@@ -10,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -20,9 +24,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -55,7 +63,35 @@ class DorisClusterControllerTest {
                 metadataSyncHistoryService,
                 schemaBackupService,
                 null);
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+    }
+
+    @Test
+    void createReturnsHttp400WithConflictingDatasourceName() throws Exception {
+        when(dorisClusterService.create(any(DorisCluster.class)))
+                .thenThrow(new BusinessException("已存在相同地址的数据源：生产 PG"));
+
+        mockMvc.perform(post("/v1/doris-clusters")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clusterName\":\"新 PG\",\"sourceType\":\"POSTGRESQL\","
+                                + "\"feHost\":\"127.0.0.1\",\"fePort\":5432,\"databaseName\":\"orders\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("已存在相同地址的数据源：生产 PG"));
+    }
+
+    @Test
+    void updateReturnsHttp400WithConflictingDatasourceName() throws Exception {
+        when(dorisClusterService.update(eq(7L), any(DorisCluster.class)))
+                .thenThrow(new BusinessException("已存在相同地址的数据源：PG 订单库"));
+
+        mockMvc.perform(put("/v1/doris-clusters/7")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clusterName\":\"PG 报表库\",\"sourceType\":\"POSTGRESQL\","
+                                + "\"feHost\":\"127.0.0.1\",\"fePort\":5432,\"databaseName\":\"orders\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("已存在相同地址的数据源：PG 订单库"));
     }
 
     @Test

@@ -80,6 +80,9 @@ public class GlobalExceptionHandler {
                 message = "任务编码已存在";
             } else if (e.getMessage().contains("uk_table_name")) {
                 message = "表名已存在";
+            } else if (e.getMessage().contains("uk_doris_cluster_active_endpoint")
+                    || e.getMessage().contains("uk_cluster_host_port")) {
+                message = "已存在相同地址的数据源";
             }
         }
         return Result.fail(message);
