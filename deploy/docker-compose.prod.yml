@@ -55,6 +55,8 @@ services:
       ODW_HTTP_REQUIRE_PRIVATE_NETWORK: ${ODW_HTTP_REQUIRE_PRIVATE_NETWORK:-true}
       ODW_HTTP_TRUSTED_PROXIES: ${ODW_HTTP_TRUSTED_PROXIES:-}
       ODW_CREDENTIAL_KEY: ${ODW_CREDENTIAL_KEY:-}
+      ODW_DATAAGENT_BASE_URL: ${ODW_DATAAGENT_BASE_URL:-}
+      ODW_DATAAGENT_WEBSITE_ID: ${ODW_DATAAGENT_WEBSITE_ID:-opendataworks-portal}
       # 单行 JSON 日志写到挂载的 logs/，每天 UTC 零点轮转、保留 30 天
       LOGGING_FILE_NAME: /var/log/opendataworks-backend/app.log
       ODW_LOG_LEVEL: ${ODW_LOG_LEVEL:-info}
