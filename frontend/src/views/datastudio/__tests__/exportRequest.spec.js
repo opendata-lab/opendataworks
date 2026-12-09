@@ -165,7 +165,37 @@ describe('exportRequest', () => {
 
   it('reads the JSON error message from a Blob error body', async () => {
     const blob = new Blob([JSON.stringify({ code: 400, message: '仅支持只读 SQL' })], { type: 'application/json' })
-    expect(await readBlobErrorMessage({ response: { data: blob } })).toBe('仅支持只读 SQL')
+    expect(await readBlobErrorMessage({ response: { status: 400, data: blob } })).toBe('仅支持只读 SQL')
     expect(await readBlobErrorMessage({ message: 'Network Error' })).toBe('Network Error')
+  })
+
+  it('shows a readable message for non-JSON 413 responses while keeping backend JSON 413 messages', async () => {
+    const backend413 = new Blob(
+      [JSON.stringify({ code: 413, message: '导出请求体超过 32 MiB 上限，请改用重新查询全量' })],
+      { type: 'application/json' }
+    )
+    expect(
+      await readBlobErrorMessage({
+        response: { status: 413, data: backend413 },
+        message: 'Request failed with status code 413'
+      })
+    ).toBe('导出请求体超过 32 MiB 上限，请改用重新查询全量')
+
+    const nginxHtml413 = new Blob(['<html><head><title>413 Request Entity Too Large</title></head></html>'], {
+      type: 'text/html'
+    })
+    expect(
+      await readBlobErrorMessage({
+        response: { status: 413, data: nginxHtml413 },
+        message: 'Request failed with status code 413'
+      })
+    ).toBe('导出请求体超过上限，请改用重新查询全量')
+
+    expect(
+      await readBlobErrorMessage({
+        response: { status: 413, data: '<html>413</html>' },
+        message: 'Request failed with status code 413'
+      })
+    ).toBe('导出请求体超过上限，请改用重新查询全量')
   })
 })

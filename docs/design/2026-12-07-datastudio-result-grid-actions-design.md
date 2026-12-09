@@ -169,7 +169,7 @@
   - MySQL / Doris 另外把反斜杠转义成两个反斜杠。
   - PostgreSQL 按 `standard_conforming_strings=on` 处理，不转义反斜杠。
 - 日期时间按显示文本输出。对象和数组按 JSON 文本输出。
-- 二进制列输出 `NULL`。这是已知限制，在导出对话框的说明里写明，复制时不单独提醒。
+- 二进制列在 SQL INSERT 字面量中输出 `NULL`（已知限制）；CSV / Excel（XLSX）导出及结果网格按 Base64 文本输出。导出对话框按所选格式分别说明，复制时不单独提醒。
 
 ## 5. 前端设计
 

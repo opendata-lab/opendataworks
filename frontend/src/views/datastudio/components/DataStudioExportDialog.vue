@@ -70,7 +70,7 @@
       title="查询结果没有全部返回，这里只导出已返回的行。要更多行请选「重新查询全量」。"
     />
 
-    <p class="export-note">使用你自己的数据库账号执行。二进制列导出为 NULL。</p>
+    <p class="export-note" data-test="export-note">使用你自己的数据库账号执行。{{ binaryExportNote }}。</p>
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
@@ -129,6 +129,9 @@ const canRerun = computed(
   () => !!props.context?.clusterId && !!resolveRerunSql(props.context, props.resultSet)
 )
 const fileExtension = computed(() => getFormatExtension(form.format))
+const binaryExportNote = computed(() =>
+  form.format === 'SQL' ? '二进制列导出为 NULL' : '二进制列按 Base64 文本导出'
+)
 
 const truncatedInScope = computed(() => {
   if (form.range === EXPORT_RANGE_RERUN) return 0
