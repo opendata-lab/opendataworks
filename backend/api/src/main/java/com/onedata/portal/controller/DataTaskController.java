@@ -5,6 +5,7 @@ import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
+import com.onedata.portal.dto.TaskDefinitionRequest;
 import com.onedata.portal.dto.task.TaskLineageResponse;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.service.DataTaskService;
@@ -90,10 +91,7 @@ public class DataTaskController {
     @RequireAuth
     @PutMapping("/{id}")
     public Result<DataTask> update(@PathVariable Long id, @RequestBody TaskUpdateRequest request) {
-        request.getTask().setId(id);
-        DataTask updatedTask =
-                dataTaskService.update(
-                        request.getTask(), request.getInputTableIds(), request.getOutputTableIds());
+        DataTask updatedTask = dataTaskService.updateFromRequest(id, request);
         return Result.success(updatedTask);
     }
 
@@ -131,11 +129,6 @@ public class DataTaskController {
         private List<Long> outputTableIds;
     }
 
-    /** 任务更新请求 */
-    @Data
-    public static class TaskUpdateRequest {
-        private DataTask task;
-        private List<Long> inputTableIds;
-        private List<Long> outputTableIds;
-    }
+    /** 任务更新请求（复用 TaskDefinitionRequest，通过 task 映射键区分 workflowId 省略与显式 null） */
+    public static class TaskUpdateRequest extends TaskDefinitionRequest {}
 }

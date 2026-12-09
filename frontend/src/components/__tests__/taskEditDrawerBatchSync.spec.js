@@ -1074,4 +1074,61 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
 
     wrapper.unmount()
   })
+
+  it('sends explicit null workflowId when user clears workflow binding during edit', async () => {
+    taskApi.getById.mockResolvedValue({
+      id: 77,
+      taskName: 'bound_batch_sync',
+      workflowId: 10,
+      dolphinNodeType: 'SEATUNNEL',
+      dolphinFlag: 'YES',
+      syncConfig: {
+        source: { datasource: 'mysql_order', table: 'shop.orders' },
+        target: { datasource: 'doris_dw', table: 'ods.ods_orders', writeMode: 'append' },
+        columns: [{ source: 'id', target: 'id' }],
+        settings: { parallelism: 1, batchSize: 1000 }
+      }
+    })
+    taskApi.getTaskLineage.mockResolvedValue({
+      inputTableIds: [201],
+      outputTableIds: [301]
+    })
+    tableApi.getById
+      .mockResolvedValueOnce({ id: 201, clusterId: 101, dbName: 'shop', tableName: 'orders', isSynced: 1 })
+      .mockResolvedValueOnce({ id: 301, clusterId: 103, dbName: 'ods', tableName: 'ods_orders', tableModel: 'UNIQUE', isSynced: 1 })
+    tableApi.getFields
+      .mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+      .mockResolvedValueOnce([{ fieldName: 'id', deleted: 0 }])
+
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(77)
+    await flushPromises()
+
+    const workflowSelect = wrapper.findAllComponents({ name: 'ElSelect' })
+      .find((sel) => sel.props('placeholder') === '可选择工作流（可选）')
+    expect(workflowSelect).toBeTruthy()
+    expect(workflowSelect.props('valueOnClear')).toBeNull()
+
+    // 模拟用户点击清除按钮（即使组件发出 undefined，也应归一化为显式 null）
+    workflowSelect.vm.$emit('update:modelValue', undefined)
+    await flushPromises()
+
+    taskApi.update.mockResolvedValueOnce({
+      id: 77,
+      taskName: 'bound_batch_sync',
+      workflowId: null,
+      dolphinNodeType: 'SEATUNNEL'
+    })
+
+    const saveBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '保存')
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(taskApi.update).toHaveBeenCalledTimes(1)
+    const sentPayload = JSON.parse(JSON.stringify(taskApi.update.mock.calls[0][1]))
+    expect(Object.prototype.hasOwnProperty.call(sentPayload.task, 'workflowId')).toBe(true)
+    expect(sentPayload.task.workflowId).toBeNull()
+
+    wrapper.unmount()
+  })
 })

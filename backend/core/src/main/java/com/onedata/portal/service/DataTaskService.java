@@ -320,6 +320,23 @@ public class DataTaskService {
             List<Long> outputTableIds,
             LineageValidationMode validationMode,
             boolean createWorkflowDraftVersion) {
+        return update(
+                task,
+                inputTableIds,
+                outputTableIds,
+                validationMode,
+                createWorkflowDraftVersion,
+                true);
+    }
+
+    @Transactional
+    public DataTask update(
+            DataTask task,
+            List<Long> inputTableIds,
+            List<Long> outputTableIds,
+            LineageValidationMode validationMode,
+            boolean createWorkflowDraftVersion,
+            boolean workflowIdProvided) {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
@@ -334,6 +351,14 @@ public class DataTaskService {
         if (exists == null) {
             throw new BusinessException("任务不存在");
         }
+
+        WorkflowTaskRelation workflowRelation =
+                workflowTaskRelationMapper.selectOne(
+                        Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                                .eq(WorkflowTaskRelation::getTaskId, task.getId()));
+        Long previousWorkflowId =
+                workflowRelation != null ? workflowRelation.getWorkflowId() : null;
+        Long effectiveWorkflowId = workflowIdProvided ? task.getWorkflowId() : previousWorkflowId;
 
         String effectiveNodeType =
                 normalizeText(
@@ -362,7 +387,7 @@ public class DataTaskService {
                         batchSyncConfigService.resolveAndValidateStored(exists.getSyncConfigJson());
                 task.setSyncConfigJson(null);
             }
-            validateWorkflowGlobalParamsForBatchSync(task.getWorkflowId());
+            validateWorkflowGlobalParamsForBatchSync(effectiveWorkflowId);
             finalInputTableIds = Collections.singletonList(resolvedBatchSync.getSourceTableId());
             finalOutputTableIds = Collections.singletonList(resolvedBatchSync.getTargetTableId());
             validateCallerLineageAgainstDerived(
@@ -387,13 +412,6 @@ public class DataTaskService {
         }
 
         validateTask(task, finalInputTableIds, finalOutputTableIds, validationMode, exists);
-
-        WorkflowTaskRelation workflowRelation =
-                workflowTaskRelationMapper.selectOne(
-                        Wrappers.<WorkflowTaskRelation>lambdaQuery()
-                                .eq(WorkflowTaskRelation::getTaskId, task.getId()));
-        Long previousWorkflowId =
-                workflowRelation != null ? workflowRelation.getWorkflowId() : null;
 
         // 检查任务名称是否已被其他任务使用
         if (!StringUtils.hasText(task.getTaskName())) {
@@ -421,16 +439,17 @@ public class DataTaskService {
         }
 
         syncWorkflowRelation(
-                task.getId(), task.getWorkflowId(), workflowRelation, previousWorkflowId);
+                task.getId(), effectiveWorkflowId, workflowRelation, previousWorkflowId);
 
         normalizeTaskMetadataOnPersist(
                 task.getId(),
-                task.getWorkflowId(),
+                effectiveWorkflowId,
                 previousWorkflowId,
                 task.getOwner(),
                 createWorkflowDraftVersion);
         DataTask persisted = dataTaskMapper.selectById(task.getId());
         DataTask result = persisted != null ? persisted : task;
+        result.setWorkflowId(effectiveWorkflowId);
         attachResolvedSyncConfig(result, resolvedBatchSync);
         return result;
     }
@@ -1676,24 +1695,39 @@ public class DataTaskService {
                 LineageValidationMode.STRICT);
     }
 
+    /**
+     * 通过部分更新载荷更新任务（REST {@code PUT /v1/tasks/{id}}）。
+     *
+     * <p>与 MCP {@code odw_update_task} 共用 {@link TaskDefinitionRequest}：
+     * {@code task} 省略 {@code workflowId} 键时保留当前工作流绑定，显式传入 {@code null} 时解绑。
+     */
+    @Transactional
+    public DataTask updateFromRequest(Long taskId, TaskDefinitionRequest request) {
+        return updateWithDefinition(taskId, request, null, LineageValidationMode.LENIENT);
+    }
+
     @Transactional
     public Object updateFromDefinition(
             Long taskId, TaskDefinitionRequest request, String operator) {
+        return updateWithDefinition(taskId, request, operator, LineageValidationMode.STRICT);
+    }
+
+    private DataTask updateWithDefinition(
+            Long taskId,
+            TaskDefinitionRequest request,
+            String operator,
+            LineageValidationMode validationMode) {
+        if (request == null || request.getTask() == null) {
+            throw new IllegalArgumentException("任务不能为空");
+        }
         DataTask task = toTask(request);
         task.setId(taskId);
         // DataTask.workflowId is a relation-management field, not a persisted
         // column: DataTaskService.update() treats a null value as "detach the
-        // task from its workflow". The agent write contract only documents task
-        // fields (see opendataworks-data-dev skill), so agent payloads never
-        // include workflowId; without this, every agent-driven update silently
-        // dropped the task's workflow binding. Preserve the current binding
-        // unless the caller explicitly sets workflowId (including to null).
-        if (!request.getTask().containsKey("workflowId")) {
-            DataTask existing = this.getById(taskId);
-            if (existing != null) {
-                task.setWorkflowId(existing.getWorkflowId());
-            }
-        }
+        // task from its workflow" when workflowIdProvided is true. Preserve the
+        // current binding whenever the payload omits the workflowId key, and
+        // honor explicit values (including null to unbind).
+        boolean workflowIdProvided = request.getTask().containsKey("workflowId");
         applyAuditDefaults(task, operator, false);
         // 血缘列表原样下传，不做 null -> emptyList 转换：
         // null 表示"本次未提供该侧血缘，保留原值"，一旦转成空列表就等于静默清空。
@@ -1701,7 +1735,9 @@ public class DataTaskService {
                 task,
                 request.getInputTableIds(),
                 request.getOutputTableIds(),
-                LineageValidationMode.STRICT);
+                validationMode,
+                true,
+                workflowIdProvided);
     }
 
     public Object getTaskOrThrow(Long taskId) {

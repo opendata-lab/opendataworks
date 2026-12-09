@@ -11,6 +11,11 @@ const normalizeOptionalText = (value) => {
   return trimmed ? trimmed : null
 }
 
+const normalizeWorkflowId = (value) => {
+  if (value === undefined || value === null || value === '') return null
+  return value
+}
+
 export const createDefaultTaskModel = () => ({
   id: null,
   taskName: '',
@@ -70,6 +75,7 @@ export const buildTaskPayload = (task) => {
   const isBatchSync = String(rawTaskPayload.dolphinNodeType || '').trim().toUpperCase() === 'SEATUNNEL'
   const payload = {
     ...rawTaskPayload,
+    workflowId: normalizeWorkflowId(rawTaskPayload.workflowId),
     dolphinFlag: normalizeDolphinFlag(rawTaskPayload.dolphinFlag),
     datasourceName: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceName),
     datasourceType: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceType),

@@ -104,6 +104,33 @@ describe('taskEditForm', () => {
     expect(buildTaskPayload(task).datasourceType).toBeNull()
   })
 
+  it('normalizes cleared workflowId to explicit null in save payload so backend unbinds it', () => {
+    const undefinedPayload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'task_unbind_undefined',
+      workflowId: undefined
+    })
+    const emptyPayload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'task_unbind_empty',
+      workflowId: ''
+    })
+    const boundPayload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'task_bound',
+      workflowId: 42
+    })
+
+    expect(Object.prototype.hasOwnProperty.call(undefinedPayload, 'workflowId')).toBe(true)
+    expect(undefinedPayload.workflowId).toBeNull()
+    expect(JSON.parse(JSON.stringify(undefinedPayload))).toHaveProperty('workflowId', null)
+
+    expect(emptyPayload.workflowId).toBeNull()
+    expect(JSON.parse(JSON.stringify(emptyPayload))).toHaveProperty('workflowId', null)
+
+    expect(boundPayload.workflowId).toBe(42)
+  })
+
   it('resolves workflowId from saved response, payload, or draft task', () => {
     expect(resolveTaskWorkflowId({ workflowId: 12 }, {}, {})).toBe(12)
     expect(resolveTaskWorkflowId({ task: { workflowId: 13 } }, {}, {})).toBe(13)

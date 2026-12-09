@@ -209,6 +209,165 @@ class DataTaskServiceWorkflowMetadataTest {
     }
 
     @Test
+    void updateFromRequestOmittingWorkflowIdPreservesExistingWorkflowBinding() {
+        DataTask existing = new DataTask();
+        existing.setId(1L);
+        existing.setTaskName("existing");
+        existing.setDolphinNodeType("SQL");
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setId(99L);
+        relation.setTaskId(1L);
+        relation.setWorkflowId(10L);
+        relation.setNodeAttrs("{\"x\":10}");
+        relation.setIsEntry(true);
+
+        com.onedata.portal.dto.TaskDefinitionRequest request =
+                new com.onedata.portal.dto.TaskDefinitionRequest();
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("taskName", "renamed");
+        request.setTask(fields);
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(1L)).thenReturn(existing);
+        when(dataTaskMapper.selectCount(any())).thenReturn(0L);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
+        when(dataTaskMapper.updateById(any(DataTask.class))).thenReturn(1);
+        stubExistingLineage(1L, 11L, 12L);
+
+        DataTask result = dataTaskService.updateFromRequest(1L, request);
+
+        assertEquals(10L, result.getWorkflowId());
+        assertEquals(10L, relation.getWorkflowId());
+        assertEquals("{\"x\":10}", relation.getNodeAttrs());
+        assertEquals(true, relation.getIsEntry());
+        verify(workflowTaskRelationMapper, never()).hardDeleteByTaskId(anyLong());
+        verify(workflowTaskRelationMapper).updateById(relation);
+        verify(workflowService).refreshTaskRelations(10L);
+        verify(workflowService).normalizeAndPersistMetadata(10L, "system");
+    }
+
+    @Test
+    void updateFromRequestExplicitNullWorkflowIdUnbindsWorkflow() {
+        DataTask existing = new DataTask();
+        existing.setId(1L);
+        existing.setTaskName("existing");
+        existing.setDolphinNodeType("SQL");
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setId(99L);
+        relation.setTaskId(1L);
+        relation.setWorkflowId(10L);
+
+        com.onedata.portal.dto.TaskDefinitionRequest request =
+                new com.onedata.portal.dto.TaskDefinitionRequest();
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("taskName", "existing");
+        fields.put("workflowId", null);
+        request.setTask(fields);
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(1L)).thenReturn(existing);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
+        when(dataTaskMapper.updateById(any(DataTask.class))).thenReturn(1);
+        stubExistingLineage(1L, 11L, 12L);
+
+        DataTask result = dataTaskService.updateFromRequest(1L, request);
+
+        assertNull(result.getWorkflowId());
+        verify(workflowTaskRelationMapper).hardDeleteByTaskId(1L);
+        verify(workflowTaskRelationMapper, never()).updateById(any());
+        verify(workflowService).refreshTaskRelations(10L);
+        verify(workflowService).normalizeAndPersistMetadata(10L, "system");
+    }
+
+    @Test
+    void updateFromRequestExplicitWorkflowIdRebindsWorkflowAndRefreshesBoth() {
+        DataTask existing = new DataTask();
+        existing.setId(1L);
+        existing.setTaskName("existing");
+        existing.setDolphinNodeType("SQL");
+
+        WorkflowTaskRelation relation = new WorkflowTaskRelation();
+        relation.setId(99L);
+        relation.setTaskId(1L);
+        relation.setWorkflowId(10L);
+        relation.setNodeAttrs("{\"x\":10}");
+        relation.setIsEntry(true);
+        relation.setIsExit(true);
+        relation.setVersionId(5L);
+
+        com.onedata.portal.dto.TaskDefinitionRequest request =
+                new com.onedata.portal.dto.TaskDefinitionRequest();
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("workflowId", 20L);
+        request.setTask(fields);
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(1L)).thenReturn(existing);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
+        when(dataTaskMapper.updateById(any(DataTask.class))).thenReturn(1);
+        stubExistingLineage(1L, 11L, 12L);
+
+        DataTask result = dataTaskService.updateFromRequest(1L, request);
+
+        assertEquals(20L, result.getWorkflowId());
+        assertEquals(20L, relation.getWorkflowId());
+        assertNull(relation.getNodeAttrs());
+        assertNull(relation.getIsEntry());
+        assertNull(relation.getIsExit());
+        assertNull(relation.getVersionId());
+        verify(workflowTaskRelationMapper, never()).hardDeleteByTaskId(anyLong());
+        verify(workflowTaskRelationMapper).updateById(relation);
+        verify(workflowService).refreshTaskRelations(20L);
+        verify(workflowService).refreshTaskRelations(10L);
+        verify(workflowService).normalizeAndPersistMetadata(20L, "system");
+        verify(workflowService).normalizeAndPersistMetadata(10L, "system");
+    }
+
+    @Test
+    void updateFromRequestOmittingWorkflowIdOnSeaTunnelTaskPreservesBindingAndValidatesBoundWorkflow() {
+        String storedJson = "{\"source\":{\"tableId\":41},\"target\":{\"tableId\":42,\"writeMode\":\"append\"}}";
+        BatchSyncConfig hydrated = sampleSyncConfig("mysql_order", "shop.orders", "doris_dw", "ods.ods_orders");
+        when(batchSyncConfigService.resolveAndValidateStored(storedJson))
+                .thenReturn(resolvedConfig(41L, 42L, storedJson, hydrated));
+
+        DataTask existing = new DataTask();
+        existing.setId(308L);
+        existing.setTaskName("sync_orders");
+        existing.setEngine("dolphin");
+        existing.setDolphinNodeType("SEATUNNEL");
+        existing.setSyncConfigJson(storedJson);
+
+        WorkflowTaskRelation wfRel = relation(308L, 88L);
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(88L);
+        workflow.setGlobalParams("[{\"prop\":\"biz_date\",\"value\":\"$[yyyy-MM-dd-1]\"}]");
+
+        com.onedata.portal.dto.TaskDefinitionRequest request =
+                new com.onedata.portal.dto.TaskDefinitionRequest();
+        java.util.Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("taskDesc", "updated description");
+        request.setTask(fields);
+
+        when(dataTaskMapper.selectOne(any())).thenReturn(existing);
+        when(dataTaskMapper.selectById(308L)).thenReturn(existing);
+        when(workflowTaskRelationMapper.selectOne(any())).thenReturn(wfRel);
+        when(dataWorkflowMapper.selectById(88L)).thenReturn(workflow);
+        when(dataTaskMapper.updateById(any(DataTask.class))).thenReturn(1);
+        stubExistingLineage(308L, 41L, 42L);
+
+        DataTask result = dataTaskService.updateFromRequest(308L, request);
+
+        assertEquals(88L, result.getWorkflowId());
+        verify(dataWorkflowMapper, atLeastOnce()).selectById(88L);
+        verify(workflowTaskRelationMapper, never()).hardDeleteByTaskId(anyLong());
+        verify(workflowTaskRelationMapper).updateById(wfRel);
+        verify(workflowService).refreshTaskRelations(88L);
+        verify(workflowService).normalizeAndPersistMetadata(88L, "system");
+    }
+
+    @Test
     void createShouldAllocateTaskCodeDirectlyFromDolphinSchedulerService() {
         DataTask input = new DataTask();
         input.setTaskName("task-create-null-row");
@@ -628,10 +787,14 @@ class DataTaskServiceWorkflowMetadataTest {
                 "createFromDefinition", com.onedata.portal.dto.TaskDefinitionRequest.class, String.class);
         Method updateMethod = DataTaskService.class.getMethod(
                 "updateFromDefinition", Long.class, com.onedata.portal.dto.TaskDefinitionRequest.class, String.class);
+        Method restUpdateMethod = DataTaskService.class.getMethod(
+                "updateFromRequest", Long.class, com.onedata.portal.dto.TaskDefinitionRequest.class);
         assertTrue(createMethod.isAnnotationPresent(Transactional.class),
                 "createFromDefinition 必须声明 @Transactional 以经过 Spring 事务代理");
         assertTrue(updateMethod.isAnnotationPresent(Transactional.class),
                 "updateFromDefinition 必须声明 @Transactional 以经过 Spring 事务代理");
+        assertTrue(restUpdateMethod.isAnnotationPresent(Transactional.class),
+                "updateFromRequest 必须声明 @Transactional 以经过 Spring 事务代理");
     }
 
     @Test
