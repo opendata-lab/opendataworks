@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  error-notification-guard:
-    name: Frontend Error Notification Guard & Regressions
+  frontend-tests:
+    name: Frontend Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,15 +36,5 @@ jobs:
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
-      - name: Run static guard and notification regressions
-        run: >-
-          npm --prefix frontend test --
-          request.spec.js
-          errorNotification
-          errorNotificationGuard
-          WorkflowDetail
-          WorkflowBackfillDialog
-          DataStudioExportDialog
-          useQueryExecution
-          DataStudioRightPanel
-          DatasourcePermissionCenter
+      - name: Run frontend tests
+        run: npm --prefix frontend test

@@ -32,7 +32,7 @@
 - `getErrorMessage` 统一取非空的后端 `response.data.message`、错误自身消息和兜底。允许局部展示提供最终 `message`、`fallback` 和已有的 Element Plus 显示选项。异步解析 Blob 后把原错误对象与解析出的消息一起传入；独立 DataAgent 的 `detail` 解读留在其客户端。局部错误也由这个入口展示，可以保留剪贴板、文件读取和前端校验的专用提示。
 - `request.js` 两个失败分支交给同一个通知决策。HTTP 错误保留 Axios 原有对象、`response`、`config`、错误码以及现有的后端消息写回行为。HTTP 200 里的业务失败生成一个 Error，传同一个给通知入口和拒绝分支。HTTP 状态与信封状态各自判断。成功继续解包 `res.data`，`rawResponse` 继续返回含头部的原响应。
 - 迁移后移除旧的 `skipErrorMessage`、请求配置上的 `silent` 别名以及三个工作流 `getErrorMessage` 实现和调度表单的函数透传。普通请求优先展示后端原文，保留有助于操作的上下文和专用反馈。混合 catch 在确实需要兜住本地异常时可调用共享入口，已经由拦截器处理的对象会被跳过。
-- 用 Vitest 静态守卫解析生产 JS 和 Vue 的脚本，约束 Element Plus 错误 toast 只从共享模块发出。覆盖 `ElMessage.error`、导入别名和 `ElMessage({ type: 'error' })`，成功、警告和 `ElMessageBox` 继续走原有渠道。静态检查约束调用入口，真实 Axios adapter 回归用例验证展示次数、静默和错误传播。
+- 用 Vitest 静态守卫解析生产 JS 和 Vue 的脚本，约束 Element Plus 错误 toast 只从共享模块发出。覆盖 `ElMessage.error`、导入别名和 `ElMessage({ type: 'error' })`，成功、警告和 `ElMessageBox` 继续走原有渠道。静态检查约束调用入口，真实 Axios adapter 回归用例验证展示次数、静默和错误传播；前端 PR 检查按 2026-12-09 用户决定运行全部前端 Vitest 测试套件（包含上述静态守卫与回归用例）。
 
 ## 后端响应
 
