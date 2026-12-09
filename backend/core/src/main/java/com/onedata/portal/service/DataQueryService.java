@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.DatasourceResolutionDto;
 import com.onedata.portal.dto.ReadOnlyQueryRequest;
 import com.onedata.portal.dto.ReadOnlyQueryResponse;
@@ -43,6 +44,8 @@ import net.sf.jsqlparser.statement.update.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -448,12 +451,16 @@ public class DataQueryService {
                             analyzed.getStatementIndex(),
                             abbreviate(sql),
                             e);
+                    String errorMessage =
+                            isPermissionDenied(e)
+                                    ? permissionMessage(e)
+                                    : "执行 SQL 失败: " + e.getMessage();
                     addControlResult(
                             resultSets,
                             analyzed,
                             ERROR,
                             ERROR_STATUS,
-                            "执行 SQL 失败: " + e.getMessage(),
+                            errorMessage,
                             System.currentTimeMillis() - statementStart);
                     haltIndex = analyzed.getStatementIndex();
                     skipReason = "前序语句执行失败，后续语句未执行";
@@ -480,6 +487,9 @@ public class DataQueryService {
                 for (AnalyzedStatement analyzed : analyzedStatements) {
                     addControlResult(resultSets, analyzed, SKIPPED, SKIPPED_STATUS, "查询已停止", 0L);
                 }
+            } else if (isPermissionDenied(e)) {
+                log.warn("Execute SQL query permission denied", e);
+                throw new ForbiddenException(permissionMessage(e));
             } else {
                 log.error("Execute SQL query failed", e);
                 throw new RuntimeException("执行 SQL 失败: " + e.getMessage(), e);
@@ -911,7 +921,7 @@ public class DataQueryService {
                 Map<String, Object> row = new LinkedHashMap<>();
                 for (int i = 1; i <= columnCount; i++) {
                     String key = columns.get(i - 1);
-                    Object value = JdbcValues.read(resultSet, i);
+                    Object value = preserveJsonNumericPrecision(JdbcValues.read(resultSet, i));
                     if (value instanceof String text) {
                         TruncatedText truncated = truncateUtf8(text, MAX_CELL_UTF8_BYTES);
                         if (truncated != null) {
@@ -1714,31 +1724,109 @@ public class DataQueryService {
         }
     }
 
+    private static final long MAX_SAFE_JSON_INTEGER = 9_007_199_254_740_991L; // 2^53 - 1
+    private static final long MIN_SAFE_JSON_INTEGER = -MAX_SAFE_JSON_INTEGER;
+    private static final BigInteger MAX_SAFE_JSON_BIG_INTEGER =
+            BigInteger.valueOf(MAX_SAFE_JSON_INTEGER);
+    private static final BigInteger MIN_SAFE_JSON_BIG_INTEGER =
+            BigInteger.valueOf(MIN_SAFE_JSON_INTEGER);
+    private static final int MAX_SAFE_JSON_DECIMAL_DIGITS = 15;
+
+    /**
+     * 网页查询 JSON 序列化保真：超出 JS 安全整数范围（±(2^53−1)）的 Long/BigInteger 和有效数字超过
+     * 15 位的 BigDecimal 转为十进制字符串，避免浏览器 {@code JSON.parse} 舍入；其余数值保留为 JSON 数值以兼容图表。
+     */
+    static Object preserveJsonNumericPrecision(Object value) {
+        if (value instanceof Long l) {
+            return (l > MAX_SAFE_JSON_INTEGER || l < MIN_SAFE_JSON_INTEGER)
+                    ? Long.toString(l)
+                    : l;
+        }
+        if (value instanceof BigInteger bi) {
+            return (bi.compareTo(MAX_SAFE_JSON_BIG_INTEGER) > 0
+                            || bi.compareTo(MIN_SAFE_JSON_BIG_INTEGER) < 0)
+                    ? bi.toString()
+                    : bi;
+        }
+        if (value instanceof BigDecimal bd) {
+            return exceedsSafeJsonDecimalPrecision(bd) ? bd.toPlainString() : bd;
+        }
+        return value;
+    }
+
+    private static boolean exceedsSafeJsonDecimalPrecision(BigDecimal bd) {
+        if (bd.signum() == 0) {
+            return false;
+        }
+        BigDecimal normalized = bd.stripTrailingZeros();
+        int significantDigits = normalized.precision();
+        if (significantDigits > MAX_SAFE_JSON_DECIMAL_DIGITS) {
+            return true;
+        }
+        return normalized.scale() < 0
+                && (long) significantDigits - normalized.scale() > MAX_SAFE_JSON_DECIMAL_DIGITS;
+    }
+
     private static final java.util.regex.Pattern DENIED_TABLE =
             java.util.regex.Pattern.compile(
-                    "(?i)(?:for table|for relation|permission denied for (?:table|relation|schema))\\s+'?\"?(?:default_cluster:)?([\\w.$-]+)");
+                    "(?i)(?:for table|for relation|permission denied for (?:table|relation))\\s+['\"`]?(?:default_cluster:)?([\\w.$-]+)");
 
-    /** MySQL 1142/1143/1044 and PostgreSQL 42501 mean the subject lacks a grant. */
+    private static final java.util.regex.Pattern DENIED_DATABASE =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:to database|permission denied for (?:database|schema))\\s+['\"`]?(?:default_cluster:)?([\\w.$-]+)");
+
+    private static final java.util.regex.Pattern ACCESS_DENIED_MESSAGE =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:^|detailMessage\\s*=\\s*)access denied for user\\b");
+
+    /**
+     * MySQL/Doris 1142/1143/1044/1045, Doris 1105/HY000 {@code Access denied for user ...}, and
+     * PostgreSQL 42501 mean the subject lacks a grant or database access.
+     */
     static boolean isPermissionDenied(SQLException e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof SQLException s
-                    && ("42501".equals(s.getSQLState())
-                            || s.getErrorCode() == 1142
-                            || s.getErrorCode() == 1143
-                            || s.getErrorCode() == 1044)) {
-                return true;
+            if (t instanceof SQLException s) {
+                if ("42501".equals(s.getSQLState())
+                        || s.getErrorCode() == 1142
+                        || s.getErrorCode() == 1143
+                        || s.getErrorCode() == 1044
+                        || s.getErrorCode() == 1045) {
+                    return true;
+                }
+                if ((s.getErrorCode() == 1105 || "HY000".equalsIgnoreCase(s.getSQLState()))
+                        && s.getMessage() != null
+                        && ACCESS_DENIED_MESSAGE.matcher(s.getMessage()).find()) {
+                    return true;
+                }
             }
         }
         return false;
     }
 
     /**
-     * Names the table but not the native account or host from the driver message. Doris 2.0 reports
-     * {@code for table 'default_cluster:db.t'}; the cluster prefix is not part of the name.
+     * Names only the table or database — never the native/managed account ({@code odw_m_*},
+     * {@code default_cluster:}) or host from the driver message. Doris 2.0 reports
+     * {@code for table 'default_cluster:db.t'} and {@code to database 'default_cluster:db'}; the
+     * cluster prefix is stripped.
      */
     static String permissionMessage(SQLException e) {
-        var matcher = DENIED_TABLE.matcher(String.valueOf(e.getMessage()));
-        String table = matcher.find() ? "表 " + matcher.group(1) + " " : "所查询的对象";
-        return "没有读取权限：" + table + "未授权给当前身份，请联系数据源管理员授权";
+        String target = "所查询的对象";
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (!(t instanceof SQLException s) || s.getMessage() == null) {
+                continue;
+            }
+            String message = s.getMessage();
+            var tableMatcher = DENIED_TABLE.matcher(message);
+            if (tableMatcher.find()) {
+                target = "表 " + tableMatcher.group(1) + " ";
+                break;
+            }
+            var dbMatcher = DENIED_DATABASE.matcher(message);
+            if (dbMatcher.find()) {
+                target = "数据库 " + dbMatcher.group(1) + " ";
+                break;
+            }
+        }
+        return "没有读取权限：" + target + "未授权给当前身份，请联系数据源管理员授权";
     }
 }

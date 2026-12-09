@@ -193,6 +193,29 @@ class DataExportServiceTest {
     }
 
     @Test
+    void rerunConnectTimeDoris1105DatabaseDenyThrowsSanitizedForbidden() throws Exception {
+        when(datasourceAccess.openPrincipalConnection(1L, "ds_e2e_db", true))
+                .thenThrow(
+                        new SQLException(
+                                "errCode = 2, detailMessage = Access denied for user"
+                                        + " 'default_cluster:odw_m_2_0bae195e25c6' to database"
+                                        + " 'default_cluster:ds_e2e_db'",
+                                "HY000",
+                                1105));
+
+        SqlExportRequest req =
+                rerunRequest(1L, "ds_e2e_db", "SELECT * FROM ds_e2e_db.public_dummy", "CSV");
+        ForbiddenException ex =
+                assertThrows(
+                        ForbiddenException.class,
+                        () -> exportService.export(req, m -> new ByteArrayOutputStream()));
+
+        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", ex.getMessage());
+        assertFalse(ex.getMessage().contains("odw_m_"));
+        assertFalse(ex.getMessage().contains("default_cluster:"));
+    }
+
+    @Test
     void rowsModeRejectsOver5000Rows() {
         List<Map<String, Object>> rows = new ArrayList<>(5001);
         for (int i = 0; i < 5001; i++) {

@@ -4,10 +4,12 @@ import {
   EXPORT_RANGE_RETURNED,
   EXPORT_RANGE_SELECTED,
   buildExportRequest,
+  buildExportSuccessNotice,
   countTruncatedInScope,
   parseContentDispositionFileName,
   readBlobErrorMessage,
   readExportResponseMeta,
+  resolveRerunSql,
   resolveResultColumns,
   resolveStatementSql,
   sliceSelection
@@ -65,6 +67,65 @@ describe('exportRequest', () => {
     })
     expect(built.body).toMatchObject({ mode: 'RERUN', limit: 10000, sql: 'select * from orders where x = \';\'' })
     expect(built.body.rows).toBeUndefined()
+  })
+
+  it('uses whole-table SELECT for unmodified table-tab RERUN quoted per sourceType', () => {
+    const dorisBuilt = buildExportRequest({
+      form: { ...baseForm, range: EXPORT_RANGE_RERUN },
+      resultSet,
+      context: {
+        ...context,
+        executedSql: 'SELECT *\nFROM `ds_db`.`orders`\nLIMIT 200;',
+        sourceTable: { dbName: 'ds_db', tableName: 'orders' },
+        sourceType: 'DORIS'
+      }
+    })
+    expect(dorisBuilt.ok).toBe(true)
+    expect(dorisBuilt.body).toMatchObject({
+      mode: 'RERUN',
+      limit: 10000,
+      sql: 'SELECT * FROM `ds_db`.`orders`'
+    })
+
+    const pgBuilt = buildExportRequest({
+      form: { ...baseForm, range: EXPORT_RANGE_RERUN },
+      resultSet,
+      context: {
+        ...context,
+        executedSql: 'SELECT *\nFROM "public"."my""orders"\nLIMIT 200;',
+        sourceTable: { dbName: 'public', tableName: 'my"orders' },
+        sourceType: 'POSTGRESQL'
+      }
+    })
+    expect(pgBuilt.ok).toBe(true)
+    expect(pgBuilt.body.sql).toBe('SELECT * FROM "public"."my""orders"')
+
+    // Non-table-tab SQL (or edited SQL where sourceTable is null) keeps LIMIT verbatim
+    expect(
+      resolveRerunSql(
+        { executedSql: 'SELECT * FROM ds_db.orders LIMIT 50;', sourceTable: null, sourceType: 'DORIS' },
+        resultSet
+      )
+    ).toBe('SELECT * FROM ds_db.orders LIMIT 50')
+  })
+
+  it('builds combined warning when both row cap and cell cap headers are present', () => {
+    expect(buildExportSuccessNotice({ rowsTruncated: false, cellsTruncated: 0 })).toEqual({
+      type: 'success',
+      message: '导出完成'
+    })
+    expect(buildExportSuccessNotice({ rowsTruncated: true, cellsTruncated: 0 })).toEqual({
+      type: 'warning',
+      message: '已达 10,000 行上限，只导出了前 10,000 行'
+    })
+    expect(buildExportSuccessNotice({ rowsTruncated: false, cellsTruncated: 2 })).toEqual({
+      type: 'warning',
+      message: '有 2 个单元格超过 Excel 单格上限，已截断'
+    })
+    expect(buildExportSuccessNotice({ rowsTruncated: true, cellsTruncated: 3 })).toEqual({
+      type: 'warning',
+      message: '已达 10,000 行上限，只导出了前 10,000 行；另有 3 个单元格超过 Excel 单格上限，已截断'
+    })
   })
 
   it('requires a target table for SQL format and drops CSV options for other formats', () => {

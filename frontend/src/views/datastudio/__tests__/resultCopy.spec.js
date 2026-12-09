@@ -228,6 +228,37 @@ describe('resultCopy formatters', () => {
       ok: true,
       text: `${PLACEHOLDER_COMMENT}\nINSERT INTO ${PLACEHOLDER_TABLE} ("id", "path") VALUES (1, 'C:\\a''b');`
     })
+
+    // Precision-preserved string BIGINT (> 2^53-1) and high-precision NUMERIC remain unquoted
+    const precisionInsert = formatSqlInsert(
+      [
+        { key: 'big_id', label: 'big_id', typeName: 'BIGINT' },
+        { key: 'pg_big', label: 'pg_big', typeName: 'int8' },
+        { key: 'amount', label: 'amount', typeName: 'NUMERIC(38, 10)' }
+      ],
+      [
+        {
+          big_id: '9223372036854775807',
+          pg_big: '-9007199254740995',
+          amount: '12345678901234567890.1234567890'
+        }
+      ],
+      { sourceType: 'POSTGRESQL', targetTable: { dbName: 'public', tableName: 'ledger' } }
+    )
+    expect(precisionInsert).toEqual({
+      ok: true,
+      text: 'INSERT INTO "public"."ledger" ("big_id", "pg_big", "amount") VALUES (9223372036854775807, -9007199254740995, 12345678901234567890.1234567890);'
+    })
+
+    const precisionIn = formatInList(
+      [{ key: 'big_id', label: 'big_id', typeName: 'BIGINT' }],
+      [{ big_id: '9007199254740993' }, { big_id: '9223372036854775807' }, { big_id: '-9007199254740995' }],
+      { sourceType: 'DORIS' }
+    )
+    expect(precisionIn).toEqual({
+      ok: true,
+      text: '(9007199254740993, 9223372036854775807, -9007199254740995)'
+    })
   })
 
   it('formats IN list from the first selected column, distinct, skipping NULL', () => {

@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
 import com.onedata.portal.dto.SqlAnalyzeResponse;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
@@ -31,11 +32,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.Arrays;
@@ -227,8 +231,245 @@ class DataQueryServiceTest {
                 "没有读取权限：表 odw_chk.secret 未授权给当前身份，请联系数据源管理员授权",
                 DataQueryService.permissionMessage(doris));
 
+        // Exact Doris 2.0.15 database-level deny message at JDBC connect time (errCode 1105 / HY000).
+        var dorisDbDeny =
+                new SQLException(
+                        "errCode = 2, detailMessage = Access denied for user"
+                                + " 'default_cluster:odw_m_2_0bae195e25c6' to database"
+                                + " 'default_cluster:ds_e2e_db'",
+                        "HY000",
+                        1105);
+        assertTrue(DataQueryService.isPermissionDenied(dorisDbDeny));
+        String dorisDbMessage = DataQueryService.permissionMessage(dorisDbDeny);
+        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", dorisDbMessage);
+        assertFalse(dorisDbMessage.contains("odw_m_"));
+        assertFalse(dorisDbMessage.contains("default_cluster:"));
+
+        // Generic connect-time Access denied for user (Doris 1105/HY000 & MySQL 1045/28000).
+        var dorisConnectDeny =
+                new SQLException(
+                        "errCode = 2, detailMessage = Access denied for user"
+                                + " 'default_cluster:odw_m_2_0bae195e25c6'@'172.30.80.1' (using"
+                                + " password: YES)",
+                        "HY000",
+                        1105);
+        assertTrue(DataQueryService.isPermissionDenied(dorisConnectDeny));
+        String connectMsg = DataQueryService.permissionMessage(dorisConnectDeny);
+        assertEquals("没有读取权限：所查询的对象未授权给当前身份，请联系数据源管理员授权", connectMsg);
+        assertFalse(connectMsg.contains("odw_m_") || connectMsg.contains("172.30.80.1"));
+
+        var mysqlConnectDeny =
+                new SQLException(
+                        "Access denied for user 'odw_m_1_abc'@'10.0.0.5' (using password: YES)",
+                        "28000",
+                        1045);
+        assertTrue(DataQueryService.isPermissionDenied(mysqlConnectDeny));
+        assertEquals(
+                "没有读取权限：所查询的对象未授权给当前身份，请联系数据源管理员授权",
+                DataQueryService.permissionMessage(mysqlConnectDeny));
+
+        var pgSchemaDeny =
+                new SQLException("ERROR: permission denied for schema analytics", "42501", 0);
+        assertTrue(DataQueryService.isPermissionDenied(pgSchemaDeny));
+        assertEquals(
+                "没有读取权限：数据库 analytics 未授权给当前身份，请联系数据源管理员授权",
+                DataQueryService.permissionMessage(pgSchemaDeny));
+
         var syntax = new java.sql.SQLException("You have an error in your SQL syntax", "42000", 1064);
         assertFalse(DataQueryService.isPermissionDenied(syntax));
+
+        var dorisSyntaxWithText =
+                new SQLException(
+                        "errCode = 2, detailMessage = Syntax error in line 1: SELECT 'Access"
+                                + " denied for user'",
+                        "HY000",
+                        1105);
+        assertFalse(DataQueryService.isPermissionDenied(dorisSyntaxWithText));
+    }
+
+    @Test
+    void webQuerySanitizesPermissionDeniedOnConnectAndStatementExecution() throws Exception {
+        DorisConnectionService connections = mock(DorisConnectionService.class);
+        when(connections.getConnection(1L, "ds_e2e_db"))
+                .thenThrow(
+                        new SQLException(
+                                "errCode = 2, detailMessage = Access denied for user"
+                                        + " 'default_cluster:odw_m_2_0bae195e25c6' to database"
+                                        + " 'default_cluster:ds_e2e_db'",
+                                "HY000",
+                                1105));
+        DataQueryService queries =
+                new DataQueryService(
+                        connections,
+                        mock(DorisClusterService.class),
+                        mock(DataQueryHistoryMapper.class),
+                        new ObjectMapper(),
+                        mock(DatasourceSubjectAccessService.class));
+
+        SqlQueryRequest connectReq = new SqlQueryRequest();
+        connectReq.setClusterId(1L);
+        connectReq.setDatabase("ds_e2e_db");
+        connectReq.setSql("SELECT 1");
+
+        ForbiddenException ex =
+                assertThrows(ForbiddenException.class, () -> queries.executeQuery(connectReq));
+        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", ex.getMessage());
+        assertFalse(ex.getMessage().contains("odw_m_"));
+        assertFalse(ex.getMessage().contains("default_cluster:"));
+
+        // Statement-level permission denied also uses sanitized message in statement error result.
+        Connection conn = mock(Connection.class);
+        DatabaseMetaData dbMeta = mock(DatabaseMetaData.class);
+        Statement stmt = mock(Statement.class);
+        when(connections.getConnection(1L, "demo")).thenReturn(conn);
+        when(conn.getMetaData()).thenReturn(dbMeta);
+        when(dbMeta.getUserName()).thenReturn("odw_m_2_0bae195e25c6");
+        when(conn.createStatement()).thenReturn(stmt);
+        when(stmt.execute("SELECT * FROM demo.secret"))
+                .thenThrow(
+                        new SQLException(
+                                "errCode = 2, detailMessage = SELECT command denied to user"
+                                        + " 'default_cluster:odw_m_2_0bae195e25c6'@'172.30.80.1'"
+                                        + " for table 'default_cluster:demo.secret'",
+                                "42000",
+                                1142));
+
+        SqlQueryResponse resp = queries.executeQuery(buildQueryRequest("SELECT * FROM demo.secret"));
+        assertEquals(1, resp.getResultSets().size());
+        SqlQueryResultSet errRs = resp.getResultSets().get(0);
+        assertEquals("ERROR", errRs.getStatus());
+        assertEquals("没有读取权限：表 demo.secret 未授权给当前身份，请联系数据源管理员授权", errRs.getMessage());
+        assertFalse(errRs.getMessage().contains("odw_m_"));
+        assertFalse(errRs.getMessage().contains("172.30.80.1"));
+    }
+
+    @Test
+    void webQuerySerializesLargeIntegersAndHighPrecisionDecimalsAsStringsWhileKeepingSmallNumbers()
+            throws Exception {
+        DorisConnectionService connections = mock(DorisConnectionService.class);
+        ObjectMapper mapper = new ObjectMapper();
+        String sql =
+                "SELECT safe_max, safe_min, unsafe_pos, unsafe_neg, long_max, long_min,"
+                        + " safe_bi, unsafe_bi, small_dec, padded_dec, exact15_dec, big_dec,"
+                        + " sci_dec, zero_dec FROM t";
+
+        BigDecimal smallDec = new BigDecimal("-123.45");
+        BigDecimal paddedDec = new BigDecimal("123456.7800000000");
+        BigDecimal exact15Dec = new BigDecimal("123456789012345");
+        BigDecimal bigDec = new BigDecimal("12345678901234567890.1234567890");
+        BigDecimal sciDec = new BigDecimal("1E+16");
+        BigDecimal zeroDec = new BigDecimal("0.0000000000");
+
+        mockJdbcQuery(
+                connections,
+                sql,
+                List.of(
+                        "safe_max",
+                        "safe_min",
+                        "unsafe_pos",
+                        "unsafe_neg",
+                        "long_max",
+                        "long_min",
+                        "safe_bi",
+                        "unsafe_bi",
+                        "small_dec",
+                        "padded_dec",
+                        "exact15_dec",
+                        "big_dec",
+                        "sci_dec",
+                        "zero_dec"),
+                List.of(
+                        "BIGINT",
+                        "BIGINT",
+                        "BIGINT",
+                        "BIGINT",
+                        "BIGINT",
+                        "BIGINT",
+                        "BIGINT UNSIGNED",
+                        "BIGINT UNSIGNED",
+                        "DECIMAL",
+                        "NUMERIC",
+                        "DECIMAL",
+                        "NUMERIC",
+                        "DECIMAL",
+                        "NUMERIC"),
+                List.of(
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.BIGINT,
+                        Types.DECIMAL,
+                        Types.NUMERIC,
+                        Types.DECIMAL,
+                        Types.NUMERIC,
+                        Types.DECIMAL,
+                        Types.NUMERIC),
+                List.of(
+                        List.of(
+                                9_007_199_254_740_991L,
+                                -9_007_199_254_740_991L,
+                                9_007_199_254_740_993L,
+                                -9_007_199_254_740_995L,
+                                Long.MAX_VALUE,
+                                Long.MIN_VALUE,
+                                BigInteger.valueOf(9_007_199_254_740_991L),
+                                new BigInteger("18446744073709551615"),
+                                smallDec,
+                                paddedDec,
+                                exact15Dec,
+                                bigDec,
+                                sciDec,
+                                zeroDec)));
+
+        DataQueryService queries =
+                new DataQueryService(
+                        connections,
+                        mock(DorisClusterService.class),
+                        mock(DataQueryHistoryMapper.class),
+                        mapper,
+                        mock(DatasourceSubjectAccessService.class));
+
+        SqlQueryResultSet rs = queries.executeQuery(buildQueryRequest(sql)).getResultSets().get(0);
+        Map<String, Object> row = rs.getRows().get(0);
+
+        assertEquals(9_007_199_254_740_991L, row.get("safe_max"));
+        assertEquals(-9_007_199_254_740_991L, row.get("safe_min"));
+        assertEquals("9007199254740993", row.get("unsafe_pos"));
+        assertEquals("-9007199254740995", row.get("unsafe_neg"));
+        assertEquals("9223372036854775807", row.get("long_max"));
+        assertEquals("-9223372036854775808", row.get("long_min"));
+        assertEquals(BigInteger.valueOf(9_007_199_254_740_991L), row.get("safe_bi"));
+        assertEquals("18446744073709551615", row.get("unsafe_bi"));
+        assertEquals(smallDec, row.get("small_dec"));
+        assertEquals(paddedDec, row.get("padded_dec"));
+        assertEquals(exact15Dec, row.get("exact15_dec"));
+        assertEquals("12345678901234567890.1234567890", row.get("big_dec"));
+        assertEquals("10000000000000000", row.get("sci_dec"));
+        assertEquals(zeroDec, row.get("zero_dec"));
+
+        var jsonRow = mapper.readTree(mapper.writeValueAsString(rs)).at("/rows/0");
+        assertTrue(jsonRow.get("safe_max").isNumber());
+        assertTrue(jsonRow.get("safe_min").isNumber());
+        assertTrue(jsonRow.get("unsafe_pos").isTextual());
+        assertEquals("9007199254740993", jsonRow.get("unsafe_pos").asText());
+        assertTrue(jsonRow.get("long_max").isTextual());
+        assertEquals("9223372036854775807", jsonRow.get("long_max").asText());
+        assertTrue(jsonRow.get("long_min").isTextual());
+        assertEquals("-9223372036854775808", jsonRow.get("long_min").asText());
+        assertTrue(jsonRow.get("safe_bi").isNumber());
+        assertTrue(jsonRow.get("unsafe_bi").isTextual());
+        assertTrue(jsonRow.get("small_dec").isNumber());
+        assertTrue(jsonRow.get("padded_dec").isNumber());
+        assertTrue(jsonRow.get("exact15_dec").isNumber());
+        assertTrue(jsonRow.get("big_dec").isTextual());
+        assertEquals("12345678901234567890.1234567890", jsonRow.get("big_dec").asText());
+        assertTrue(jsonRow.get("sci_dec").isTextual());
+        assertEquals("10000000000000000", jsonRow.get("sci_dec").asText());
+        assertTrue(jsonRow.get("zero_dec").isNumber());
     }
 
     @Test

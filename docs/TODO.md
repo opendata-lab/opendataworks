@@ -38,6 +38,8 @@
 - **平台用户与服务账号功能权限模型（RBAC）**（2026-11-03 用户决策登记）：在尚未设计平台级用户功能权限的前提下，23 个 MCP 工具（含工作流/任务查询、SQL 分析、表设计、草稿编辑及执行时重新预检的发布/上线）对已通过认证的服务账号保持可用，不再硬编码拦截为 403（数据源原生库/表/列权限与物理 DDL 映射账号校验仍严格生效）。后续需独立设计平台级功能权限体系（涵盖门户用户与服务账号对工作流、任务、建表、元数据修改等平台资源与 MCP 工具动作的细粒度授权与审计）。关联：[主收敛设计 §2.2](design/2026-11-03-backend-mcp-auth-consolidation-design.md#22-非目标与待办边界out-of-scope)、[历史验证报告](reports/2026-11-03-dataagent-widget-question-verification.md)、[设计11](design/2026-10-26-dataagent-datasource-identity-design.md#service-accounts)。
 - **工作流发布审批只有骨架（2026-12-01 核对 PR #527 评审时发现）**：现状：后端发布接口支持 `requireApproval`，另有 `POST /v1/workflows/{id}/publish/{recordId}/approve`（`WorkflowController`），但前端所有发布入口都传 `requireApproval: false`（`WorkflowDetail.vue`、`WorkflowList.vue` 共 8 处），从不进入待审批；审批接口没有角色检查，审批人取自请求体；审批通过后按当前任务表部署，而不是按发布记录里的版本（`WorkflowPublishService.performDeploy` 调 `workflowDeployService.deploy(workflow)`）。要做：决定补全（审批人角色、按版本部署、前端入口）还是删除这套骨架。与上条平台功能权限模型一并考虑。
 - **切换 Dolphin 环境后旧数据源 ID 残留（2026-12-01 Codex 评审 PR #529 发现）**：现状：工作流从 Dolphin 环境 A 切换到环境 B 时，`WorkflowDefinitionAssembler.refreshRuntimeBindings`（经 `resetDefinitionRuntimeBinding`，约 L1037）清除了任务组 ID，却保留了定义中的 `datasourceId`/`datasource`；若 B 中没有同名数据源，旧的 A 数据源 ID 可能误命中 B 中另一数据源，或原样留在部署载荷中（`WorkflowDeployService` 约 L157 仅校验 `datasourceId > 0`）。要做：切换环境时清除源环境的数据源 ID，按名称在目标目录重新解析；无法匹配时保持缺失状态，交由现有发布校验拦截。来源：PR #529 Codex 评审（2026-12-01）。
+- **多门户共用同一 Dolphin 实例时本地生成的 taskCode 可能冲突（2026-12-08）**：现状：`DolphinSchedulerService.nextTaskCode()` 基于进程内 `AtomicLong taskCodeSequence = new AtomicLong(System.currentTimeMillis())`（L51、L1467）在本地递增发号，多个门户实例共用同一个 DolphinScheduler 时可能生成冲突的任务编码。要做：改由 DolphinScheduler `gen-task-codes` 接口向调度端申请全局唯一任务编码（并评估批量预取与失败处理）。来源：2026-12-08。
+- **从 Dolphin 运行态回拉入口已移除且发布差异对同名异码任务展示为删+增（2026-12-08）**：现状：commit `da5dfe49`（2026-02-26）移除了从 Dolphin 运行态同步回门户的入口（`WorkflowRuntimeSyncController`），因此在 Dolphin 侧直接修改或由另一套门户发布的变更无法拉回；发布预览对比时，同名但 `taskCode` 不同的任务会展示为「删除 + 新增」。要做：评估是否补充运行态回拉能力，或在发布差异中对同名异码任务增加显式提示。来源：2026-12-08。
 - **PG／Doris服务Token真实回归**（2026-11-02验证范围）：本轮服务账号Bearer到MCP与原生库的完整验收使用MySQL；PG此前原生角色／问数已验收，但新SERVICE身份与Token链路未在本轮重新建立真实PG环境，Doris仍无实例。需在对应环境复跑服务账号查询、视图、撤销和只读拒绝（2026-11-09 起 MCP 不再做人交集）；当前不将SQL契约及MySQL结果记作这些引擎的真实验收。[报告](reports/2026-11-02-service-accounts-verification.md)。
 
 用户管理和源内多角色中心已实现并完成本机验收，结果移至「已完成」。当前模型以[设计第10节](design/2026-10-26-dataagent-datasource-identity-design.md#implementation-contract)为准，历史单角色／共享角色账号草案不适用。
@@ -140,6 +142,9 @@
 - **复制为 INSERT 识别手写单表查询（不做）**：
   - 现状：只有未改动的表标签默认查询用真实表名，其余用 `target_table`。Doris 2.0.15 不返回列的来源表（2026-12-07 实测）。要识别手写单表查询，只能在后端解析 SQL。
   - 2026-12-07 用户选择从简，不做。以后有需要再评估。
+- **Data Studio 结果区与导出浏览器验收未覆盖项（2026-12-08）**：
+  - 现状：2026-12-08 首轮浏览器验收基于本机 Doris 2.0.15 完成，以下场景暂未在真实浏览器/容器链路中实测（其中 PostgreSQL 16 与同名列 JOIN 计划在本轮修复复验补测）：MySQL 数据源实测方言与导出；Nginx 托管构建后的 `frontend/dist` 静态资源及超过 33 MiB 请求体拦截；单次复制超过 2,000 行前端拦截；二进制列（`VARBINARY`/`BLOB`/`BYTEA`）导出为 `NULL`。
+  - 要做：后续在对应引擎及完整 Nginx 生产拓扑中补齐上述场景回归验证。关联：[结果区设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。来源：2026-12-08 浏览器验收。
 
 ## 测试与工程卫生
 

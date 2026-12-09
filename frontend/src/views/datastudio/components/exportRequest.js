@@ -1,4 +1,5 @@
 import { splitSqlStatements } from '../sqlStatements'
+import { quoteQualifiedTable } from './resultCopy'
 
 // 导出对话框的纯函数：组装 POST /v1/data-query/export 请求体、解析响应头。
 // 接口契约见 docs/design/2026-12-07-datastudio-result-grid-actions-design.md §4.2。
@@ -77,10 +78,22 @@ export const resolveStatementSql = (executedSql, statementIndex) => {
 export const formatSourceTableName = (sourceTable) =>
   sourceTable?.dbName && sourceTable?.tableName ? `${sourceTable.dbName}.${sourceTable.tableName}` : ''
 
+// 未改动的表标签默认查询（带有 sourceTable）重新查询全量时，忽略默认 LIMIT 200，按数据源方言导出整表（后端受 10,000 行上限保护）。
+// 其他查询（含改过 SQL 的表标签、自定义 SQL）原样重跑当前语句。
+export const resolveRerunSql = (context, resultSet) => {
+  if (context?.sourceTable?.dbName && context?.sourceTable?.tableName) {
+    const quotedTable = quoteQualifiedTable(context.sourceTable, context?.sourceType || 'MYSQL')
+    if (quotedTable) {
+      return `SELECT * FROM ${quotedTable}`
+    }
+  }
+  return resolveStatementSql(context?.executedSql, resultSet?.statementIndex)
+}
+
 /**
  * 组装导出请求体。返回 { ok: true, body } 或 { ok: false, message }。
  * form: { format, range, targetTable, includeHeader, bom, fileName }
- * context: { clusterId, database, executedSql }
+ * context: { clusterId, database, executedSql, sourceTable, sourceType }
  */
 export const buildExportRequest = ({ form, resultSet, selectionRange, context }) => {
   const format = form?.format
@@ -104,9 +117,10 @@ export const buildExportRequest = ({ form, resultSet, selectionRange, context })
   }
 
   if (form?.range === EXPORT_RANGE_RERUN) {
-    if (!statementSql) return { ok: false, message: '找不到这个结果对应的 SQL，无法重新查询' }
+    const rerunSql = resolveRerunSql(context, resultSet)
+    if (!rerunSql) return { ok: false, message: '找不到这个结果对应的 SQL，无法重新查询' }
     if (!body.clusterId) return { ok: false, message: '缺少数据源，无法重新查询' }
-    return { ok: true, body: { ...body, mode: 'RERUN', limit: RERUN_MAX_ROWS } }
+    return { ok: true, body: { ...body, sql: rerunSql, mode: 'RERUN', limit: RERUN_MAX_ROWS } }
   }
 
   let scope
@@ -163,6 +177,24 @@ export const readExportResponseMeta = (headers) => ({
   rowsTruncated: String(readHeader(headers, 'x-odw-export-truncated') || '').toLowerCase() === 'true',
   cellsTruncated: Number(readHeader(headers, 'x-odw-export-cell-truncated') || 0) || 0
 })
+
+export const buildExportSuccessNotice = (meta) => {
+  const rowsTruncated = !!meta?.rowsTruncated
+  const cellsTruncated = Number(meta?.cellsTruncated || 0) || 0
+  if (rowsTruncated && cellsTruncated > 0) {
+    return {
+      type: 'warning',
+      message: `已达 10,000 行上限，只导出了前 10,000 行；另有 ${cellsTruncated} 个单元格超过 Excel 单格上限，已截断`
+    }
+  }
+  if (rowsTruncated) {
+    return { type: 'warning', message: '已达 10,000 行上限，只导出了前 10,000 行' }
+  }
+  if (cellsTruncated > 0) {
+    return { type: 'warning', message: `有 ${cellsTruncated} 个单元格超过 Excel 单格上限，已截断` }
+  }
+  return { type: 'success', message: '导出完成' }
+}
 
 const readBlobText = (blob) => {
   if (typeof blob.text === 'function') return blob.text()

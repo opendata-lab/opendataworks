@@ -125,12 +125,58 @@ describe('DataStudioExportDialog', () => {
   it('sends RERUN and reports the 10000 row cap from the response header', async () => {
     const wrapper = mountDialog()
     await nextTick()
+    expect(wrapper.find('[data-test="export-rerun-hint"]').text()).toBe(
+      '按当前 SQL 重新执行，SQL 里的 LIMIT 仍然生效'
+    )
     wrapper.vm.$.setupState.form.range = 'rerun'
     await nextTick()
     exportFileMock.mockResolvedValue({ data: new Blob(['x']), headers: { 'x-odw-export-truncated': 'true' } })
     await clickSubmit(wrapper)
     expect(exportFileMock.mock.calls[0][0]).toMatchObject({ mode: 'RERUN', limit: 10000, sql: 'select * from orders', clusterId: 3 })
     expect(messageWarning).toHaveBeenCalledWith('已达 10,000 行上限，只导出了前 10,000 行')
+  })
+
+  it('sends whole-table SELECT for unmodified table-tab RERUN and hides the LIMIT hint', async () => {
+    const wrapper = mountDialog({
+      context: {
+        clusterId: '3',
+        database: 'odw',
+        executedSql: 'SELECT *\nFROM `odw`.`orders`\nLIMIT 200;',
+        sourceTable: { dbName: 'odw', tableName: 'orders' },
+        sourceType: 'DORIS'
+      }
+    })
+    await nextTick()
+    expect(wrapper.find('[data-test="export-rerun-hint"]').exists()).toBe(false)
+    wrapper.vm.$.setupState.form.range = 'rerun'
+    await nextTick()
+    exportFileMock.mockResolvedValue({ data: new Blob(['x']), headers: {} })
+    await clickSubmit(wrapper)
+    expect(exportFileMock.mock.calls[0][0]).toMatchObject({
+      mode: 'RERUN',
+      limit: 10000,
+      sql: 'SELECT * FROM `odw`.`orders`',
+      clusterId: 3
+    })
+  })
+
+  it('shows one combined warning when both row cap and cell cap headers are returned', async () => {
+    const wrapper = mountDialog()
+    await nextTick()
+    wrapper.vm.$.setupState.form.range = 'rerun'
+    await nextTick()
+    exportFileMock.mockResolvedValue({
+      data: new Blob(['x']),
+      headers: {
+        'x-odw-export-truncated': 'true',
+        'x-odw-export-cell-truncated': '2'
+      }
+    })
+    await clickSubmit(wrapper)
+    expect(messageWarning).toHaveBeenCalledTimes(1)
+    expect(messageWarning).toHaveBeenCalledWith(
+      '已达 10,000 行上限，只导出了前 10,000 行；另有 2 个单元格超过 Excel 单格上限，已截断'
+    )
   })
 
   it('shows the backend message from a Blob error body', async () => {
