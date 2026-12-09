@@ -708,6 +708,7 @@ import { taskApi } from '@/api/task'
 import { dorisClusterApi } from '@/api/doris'
 import { workflowApi } from '@/api/workflow'
 import { tableApi } from '@/api/table'
+import { notifyError } from '@/utils/errorNotification'
 import TextCodeEditor from '@/components/TextCodeEditor.vue'
 import {
   BATCH_SYNC_NODE_TYPE,
@@ -1493,7 +1494,7 @@ const handleBatchSyncModeSwitch = async (nextMode) => {
   const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
   if (!parsed.ok) {
     batchSyncCodeError.value = parsed.error
-    ElMessage.error(`定义存在语法或结构错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列），请修正后再切换`)
+    notifyError(`定义存在语法或结构错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列），请修正后再切换`)
     return
   }
 
@@ -2009,7 +2010,6 @@ const open = async (id = null, initialData = {}) => {
         }
       } catch (error) {
         console.error(error)
-        ElMessage.error('加载任务详情失败')
       }
     } else {
       if (initialData.taskSql) form.task.taskSql = initialData.taskSql
@@ -2168,7 +2168,7 @@ const handleSave = async () => {
   if (!formRef.value || drawerOpening.value || loading.value) return
 
   if (taskNameError.value) {
-    ElMessage.error('请解决任务名称重复问题')
+    notifyError('请解决任务名称重复问题')
     return
   }
 
@@ -2178,7 +2178,7 @@ const handleSave = async () => {
       const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
       if (!parsed.ok) {
         batchSyncCodeError.value = parsed.error
-        ElMessage.error(`同步定义存在错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列）：${parsed.error.message}`)
+        notifyError(`同步定义存在错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列）：${parsed.error.message}`)
         return
       }
       batchSyncCodeError.value = null
@@ -2202,7 +2202,7 @@ const handleSave = async () => {
         return
       }
       if (sourceMetaError.value || targetMetaError.value) {
-        ElMessage.error(sourceMetaError.value || targetMetaError.value)
+        notifyError(sourceMetaError.value || targetMetaError.value)
         return
       }
     }
@@ -2224,7 +2224,7 @@ const handleSave = async () => {
       targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
     })
     if (validationError) {
-      ElMessage.error(validationError)
+      notifyError(validationError)
       return
     }
   }
@@ -2267,7 +2267,6 @@ const handleSave = async () => {
     await promptWorkflowPublishAfterSave(workflowId, saveOptions)
   } catch (error) {
     console.error(error)
-    ElMessage.error(isEdit.value ? '更新失败' : '创建失败')
   } finally {
     loading.value = false
   }

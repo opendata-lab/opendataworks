@@ -564,7 +564,6 @@ const handleSubmit = async () => {
     emit('created', result)
   } catch (error) {
     console.error('创建失败', error)
-    ElMessage.error(error?.message || '创建表失败，请稍后重试')
   } finally {
     submitting.value = false
   }

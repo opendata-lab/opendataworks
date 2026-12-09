@@ -6,7 +6,7 @@ export const authApi = {
         return request({
             url: '/auth/options',
             method: 'get',
-            skipErrorMessage: true,
+            errorNotification: 'silent',
             skipAuthRedirect: true
         })
     },
@@ -25,7 +25,7 @@ export const authApi = {
         return request({
             url: '/auth/logout',
             method: 'post',
-            skipErrorMessage: true
+            errorNotification: 'silent'
         })
     },
 
@@ -34,7 +34,7 @@ export const authApi = {
         return request({
             url: '/auth/me',
             method: 'get',
-            skipErrorMessage: true,
+            errorNotification: 'silent',
             skipAuthRedirect: true
         })
     },

@@ -26,6 +26,8 @@ vi.mock('@/api/table', () => ({ tableApi: apiStub() }))
 vi.mock('@/utils/loadEcharts', () => ({ loadEcharts: vi.fn(() => Promise.resolve({})) }))
 vi.mock('@/demo/runtime', () => ({ isDemoMode: false, showDemoReadonlyMessage: vi.fn() }))
 
+import { ElMessage } from 'element-plus'
+import request from '@/utils/request'
 import DataStudioRightPanel from '../components/DataStudioRightPanel.vue'
 import DataStudioRightPanelBasic from '../components/DataStudioRightPanelBasic.vue'
 import DataStudioRightPanelColumns from '../components/DataStudioRightPanelColumns.vue'
@@ -598,7 +600,7 @@ describe('DataStudioRightPanel mount smoke', () => {
     })
     await flushPromises()
 
-    expect(listPartitionsMock).toHaveBeenCalledWith(1, 's1', { skipErrorMessage: true })
+    expect(listPartitionsMock).toHaveBeenCalledWith(1, 's1', { errorNotification: 'silent' })
     expect(wrapper.text()).toContain('共 2 个分区')
     wrapper.unmount()
   })
@@ -672,11 +674,11 @@ describe('DataStudioRightPanel mount smoke', () => {
       },
     })
     await flushPromises()
-    expect(listPartitionsMock).toHaveBeenCalledWith(1, 's1', { skipErrorMessage: true })
+    expect(listPartitionsMock).toHaveBeenCalledWith(1, 's1', { errorNotification: 'silent' })
 
     ctx.activeTab.value = 't2'
     await flushPromises()
-    expect(listPartitionsMock).toHaveBeenCalledWith(2, 's1', { skipErrorMessage: true })
+    expect(listPartitionsMock).toHaveBeenCalledWith(2, 's1', { errorNotification: 'silent' })
     expect(wrapper.text()).toContain('共 2 个分区')
 
     rejectA(new Error('A 超时'))
@@ -724,7 +726,7 @@ describe('DataStudioRightPanel mount smoke', () => {
     })
     let wrapper = mountPane()
     await flushPromises()
-    expect(listPartitionsMock).toHaveBeenCalledWith(1, 'object-source', { skipErrorMessage: true })
+    expect(listPartitionsMock).toHaveBeenCalledWith(1, 'object-source', { errorNotification: 'silent' })
     expect(ctx.tabStates.t1.partitionList).toBeUndefined()
     wrapper.unmount()
     wrapper = mountPane()
@@ -732,6 +734,38 @@ describe('DataStudioRightPanel mount smoke', () => {
     expect(listPartitionsMock).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('共 1 个分区')
     wrapper.unmount()
+  })
+
+  it('真实分区请求失败时只展示行内错误，不弹全局错误 toast', async () => {
+    const actualTableModule = await vi.importActual('@/api/table')
+    const originalAdapter = request.defaults.adapter
+    const errorSpy = vi.spyOn(ElMessage, 'error').mockImplementation(() => {})
+    listPartitionsMock.mockImplementationOnce((...args) => actualTableModule.tableApi.listPartitions(...args))
+    request.defaults.adapter = (config) => {
+      const err = new Error('Request failed with status code 400')
+      err.config = config
+      err.response = { status: 400, data: { code: 500, message: 'Doris 分区查询超时' }, config }
+      return Promise.reject(err)
+    }
+
+    const ctx = buildCtx()
+    const wrapper = shallowMount(DataStudioRightPanelDoris, {
+      global: {
+        provide: { dataStudioCtx: ctx },
+        stubs: { ElScrollbar: { template: '<div><slot /></div>' } },
+        config: { warnHandler: () => {} },
+        directives: { loading: {} },
+      },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.html()).toContain('Doris 分区查询超时')
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      request.defaults.adapter = originalAdapter
+      errorSpy.mockRestore()
+      wrapper.unmount()
+    }
   })
 
 })

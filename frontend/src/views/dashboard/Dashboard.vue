@@ -334,7 +334,6 @@ const loadStatistics = async () => {
     statistics.value = res
   } catch (error) {
     console.error('Failed to load statistics:', error)
-    ElMessage.error('加载统计数据失败: ' + error.message)
   } finally {
     loading.value = false
   }

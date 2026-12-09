@@ -175,6 +175,7 @@
 import { computed, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { copyText } from '@/utils/clipboard'
+import { notifyError } from '@/utils/errorNotification'
 import {
   formatCsv,
   formatGridCellText,
@@ -445,8 +446,8 @@ const runCopyResult = async (result, truncatedCount = 0) => {
   try {
     await copyText(result.text)
     notifyCopied(truncatedCount)
-  } catch {
-    ElMessage.error('复制失败，请检查剪贴板权限')
+  } catch (error) {
+    notifyError(error, { message: '复制失败，请检查剪贴板权限' })
   }
 }
 
@@ -457,8 +458,8 @@ const copySingleCell = async (rowIndex, colIndex) => {
   try {
     await copyText(formatRawValue(row[col.key]))
     notifyCopied(truncatedCellMap.value.get(`${rowIndex}::${col.key}`) ? 1 : 0)
-  } catch {
-    ElMessage.error('复制失败，请检查剪贴板权限')
+  } catch (error) {
+    notifyError(error, { message: '复制失败，请检查剪贴板权限' })
   }
 }
 

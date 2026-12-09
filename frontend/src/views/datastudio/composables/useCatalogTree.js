@@ -2,6 +2,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tableApi } from '@/api/table'
 import { dorisClusterApi } from '@/api/doris'
+import { notifyError } from '@/utils/errorNotification'
 
 const EMPTY_SCHEMA_COUNTS = Object.freeze({ tableCount: 0, viewCount: 0, totalCount: 0 })
 
@@ -95,7 +96,7 @@ export function useCatalogTree({
         return true
       } catch (error) {
         activatedSources[key] = false
-        ElMessage.error(error?.message || '数据源连接失败')
+        notifyError(error, { fallback: '数据源连接失败' })
         return false
       } finally {
         datasourceActivationTasks.delete(key)
@@ -195,7 +196,7 @@ export function useCatalogTree({
       }
       return true
     } catch (error) {
-      ElMessage.error(error.message || '加载数据库列表失败')
+      notifyError(error, { fallback: '加载数据库列表失败' })
       return false
     } finally {
       schemaLoading[key] = false
@@ -262,7 +263,7 @@ export function useCatalogTree({
       }
       return true
     } catch (error) {
-      ElMessage.error(error.message || '加载表列表失败')
+      console.error('加载表列表失败', error)
       return false
     } finally {
       tableLoading[loadingKey] = false
@@ -291,8 +292,8 @@ export function useCatalogTree({
           }
         }
       }
-    } catch {
-      ElMessage.error('加载数据源失败')
+    } catch (error) {
+      console.error('加载数据源失败', error)
     } finally {
       dbLoading.value = false
     }
@@ -747,8 +748,8 @@ export function useCatalogTree({
           }
         }
       }
-    } catch {
-      ElMessage.error('刷新目录失败')
+    } catch (error) {
+      console.error('刷新目录失败', error)
     } finally {
       dbLoading.value = false
     }

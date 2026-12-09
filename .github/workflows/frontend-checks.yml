@@ -1,0 +1,50 @@
+name: Frontend Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.nvmrc'
+      - '.github/workflows/frontend-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  error-notification-guard:
+    name: Frontend Error Notification Guard & Regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: 'frontend/package-lock.json'
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Run static guard and notification regressions
+        run: >-
+          npm --prefix frontend test --
+          request.spec.js
+          errorNotification
+          errorNotificationGuard
+          WorkflowDetail
+          WorkflowBackfillDialog
+          DataStudioExportDialog
+          useQueryExecution
+          DataStudioRightPanel
+          DatasourcePermissionCenter

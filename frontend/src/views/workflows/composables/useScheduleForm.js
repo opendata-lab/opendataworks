@@ -6,13 +6,12 @@ import { workflowApi } from '@/api/workflow'
 
 // WorkflowDetail 调度表单/选项/预览/上下线（W5，同 composable 套路）。
 // 从 WorkflowDetail.vue 逐字抽出，行为保持不变。调度态由本 composable 拥有并返回；
-// workflow/activeTab 注入，buildDolphinConfigParams/loadWorkflowDetail/getErrorMessage 惰性前向引用。
+// workflow/activeTab 注入，buildDolphinConfigParams/loadWorkflowDetail 惰性前向引用。
 export function useScheduleForm({
   workflow,
   activeTab,
   buildDolphinConfigParams,
   loadWorkflowDetail,
-  getErrorMessage,
 }) {
   const scheduleFormRef = ref(null)
   const savingSchedule = ref(false)
@@ -285,7 +284,6 @@ export function useScheduleForm({
       loadWorkflowDetail()
     } catch (error) {
       console.error('保存调度配置失败', error)
-      ElMessage.error(getErrorMessage(error))
     } finally {
       savingSchedule.value = false
     }
@@ -320,7 +318,6 @@ export function useScheduleForm({
       loadWorkflowDetail()
     } catch (error) {
       console.error('切换调度状态失败', error)
-      ElMessage.error(getErrorMessage(error))
       scheduleEnabled.value = !val
     } finally {
       scheduleSwitchLoading.value = false

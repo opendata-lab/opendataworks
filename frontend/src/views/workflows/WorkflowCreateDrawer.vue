@@ -112,6 +112,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { workflowApi } from '@/api/workflow'
 import { taskApi } from '@/api/task'
+import { notifyError } from '@/utils/errorNotification'
 
 const props = defineProps({
   modelValue: {
@@ -222,7 +223,6 @@ const loadTaskOptions = async () => {
     taskOptions.value = res.records || []
   } catch (error) {
     console.error('加载任务列表失败', error)
-    ElMessage.error('加载任务列表失败，请稍后重试')
   } finally {
     tasksLoading.value = false
   }
@@ -285,7 +285,7 @@ const loadWorkflowForEdit = async (workflowId) => {
   try {
     const detail = await workflowApi.detail(workflowId)
     if (!detail?.workflow) {
-      ElMessage.error('未找到工作流详情')
+      notifyError('未找到工作流详情')
       return
     }
     form.workflowName = detail.workflow.workflowName || ''
@@ -299,7 +299,6 @@ const loadWorkflowForEdit = async (workflowId) => {
     await ensureTaskOptionsLoaded(taskIds)
   } catch (error) {
     console.error('加载工作流详情失败', error)
-    ElMessage.error('加载工作流详情失败，请稍后重试')
   }
 }
 
@@ -337,9 +336,6 @@ const handleSubmit = async () => {
     closeDrawer()
   } catch (error) {
     console.error('创建工作流失败', error)
-    const fallback = isEditMode.value ? '更新工作流失败' : '创建工作流失败'
-    const message = error.response?.data?.message || error.message || fallback
-    ElMessage.error(message)
   } finally {
     submitting.value = false
   }

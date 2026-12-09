@@ -170,7 +170,6 @@ const loadConfigs = async () => {
     configs.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载 MinIO 配置失败:', error)
-    ElMessage.error('加载 MinIO 配置失败: ' + (error.message || '未知错误'))
   } finally {
     loading.value = false
   }
@@ -233,7 +232,6 @@ const saveConfig = async () => {
     await loadConfigs()
   } catch (error) {
     console.error('保存 MinIO 配置失败:', error)
-    ElMessage.error('保存 MinIO 配置失败: ' + (error.message || '未知错误'))
   } finally {
     saving.value = false
   }
@@ -246,7 +244,6 @@ const setDefault = async row => {
     await loadConfigs()
   } catch (error) {
     console.error('设置默认 MinIO 环境失败:', error)
-    ElMessage.error('设置默认失败: ' + (error.message || '未知错误'))
   }
 }
 
@@ -267,7 +264,6 @@ const removeConfig = async row => {
     await loadConfigs()
   } catch (error) {
     console.error('删除 MinIO 环境失败:', error)
-    ElMessage.error('删除失败: ' + (error.message || '未知错误'))
   }
 }
 

@@ -5,8 +5,8 @@ export const tableDesignerApi = {
     return request.post('/v1/table-designer/table-name', data)
   },
 
-  preview(data) {
-    return request.post('/v1/table-designer/preview', data)
+  preview(data, config = {}) {
+    return request.post('/v1/table-designer/preview', data, { errorNotification: 'silent', ...config })
   },
 
   create(data) {

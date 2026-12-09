@@ -205,6 +205,7 @@ import { Plus } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
 import { workflowApi } from '@/api/workflow'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
+import { notifyError } from '@/utils/errorNotification'
 import TaskEditDrawer from '@/components/TaskEditDrawer.vue'
 import { buildRelationCountFilter } from './taskListFilters'
 
@@ -473,14 +474,13 @@ const handleDelete = async (id) => {
     return
   }
   try {
-    await taskApi.delete(id)
+    await taskApi.delete(id, { errorNotification: 'caller' })
     ElMessage.success('删除成功')
     loadData()
   } catch (error) {
     console.error('删除失败:', error)
-    const errorMessage = error.response?.data?.message || error.message || '删除失败，请稍后重试'
-    ElMessage.error({
-      message: errorMessage,
+    notifyError(error, {
+      fallback: '删除失败，请稍后重试',
       duration: 6000,
       showClose: true
     })

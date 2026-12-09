@@ -106,17 +106,29 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
     vm.drafts[10] = [1, 2]
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.save(access().sources[0])
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'USER', '2', {
-      roleIds: [1, 2],
-      expectedRevision: 4,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'USER',
+      '2',
+      {
+        roleIds: [1, 2],
+        expectedRevision: 4,
+      },
+      { errorNotification: 'silent' }
+    )
     vm.drafts[11] = [5]
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.save(access().sources[1])
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(11, 'USER', '2', {
-      roleIds: [5],
-      expectedRevision: 0,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(
+      11,
+      'USER',
+      '2',
+      {
+        roleIds: [5],
+        expectedRevision: 0,
+      },
+      { errorNotification: 'silent' }
+    )
     expect(wrapper.emitted('changed')).toHaveLength(2)
   })
 
@@ -127,8 +139,8 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
       .mockResolvedValueOnce({})
     await wrapper.vm.revokeAll()
     await flushPromises()
-    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2')
-    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(12, 'USER', '2')
+    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2', { errorNotification: 'silent' })
+    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(12, 'USER', '2', { errorNotification: 'silent' })
     expect(permissionsApiMock.removeMember).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('MySQL A：锁超时')
   })

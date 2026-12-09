@@ -4,6 +4,7 @@ import { tableApi } from '@/api/table'
 import { getObjectSourceId } from '../objectSource'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
 import { copyText } from '@/utils/clipboard'
+import { notifyError } from '@/utils/errorNotification'
 
 // 表操作与详情加载（P2-2 F15）：建表/删表/元数据同步、DDL 与访问统计加载、
 // 任务抽屉与血缘跳转从 DataStudioNew.vue 抽离。共享状态所有权仍归组件。
@@ -119,7 +120,7 @@ export function useTableActions({
       handleTabRemove(active)
     } catch (error) {
       if (error !== 'cancel' && error !== 'close') {
-        ElMessage.error('删除表失败')
+        console.error('删除表失败', error)
       }
     }
   }
@@ -178,7 +179,7 @@ export function useTableActions({
         : await tableApi.getTableDdlByName(sourceId || null, dbName, tableName)
       state.ddl = ddl || ''
     } catch (error) {
-      ElMessage.error('加载 DDL 失败')
+      console.error('加载 DDL 失败', error)
     } finally {
       state.ddlLoading = false
     }
@@ -221,7 +222,7 @@ export function useTableActions({
       await copyText(state.ddl)
       ElMessage.success('已复制')
     } catch (error) {
-      ElMessage.error('复制失败')
+      notifyError(error, { message: '复制失败' })
     }
   }
 

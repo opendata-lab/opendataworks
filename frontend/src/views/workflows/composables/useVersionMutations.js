@@ -65,7 +65,6 @@ export function useVersionMutations({
       await loadWorkflowDetail()
     } catch (error) {
       console.error('恢复版本失败', error)
-      ElMessage.error(error.message || '恢复版本失败')
     } finally {
       rollbackLoadingVersionId.value = null
     }
@@ -104,7 +103,6 @@ export function useVersionMutations({
       await loadWorkflowDetail()
     } catch (error) {
       console.error('删除版本失败', error)
-      ElMessage.error(error.message || '删除版本失败')
     } finally {
       deleteLoadingVersionId.value = null
     }

@@ -72,12 +72,12 @@ describe('useTableActions', () => {
     expect(tableApi.getTableDdlByName).toHaveBeenCalledWith('s1', 'db', 't2')
   })
 
-  it('loadDdl surfaces API failure via ElMessage and resets loading', async () => {
+  it('loadDdl delegates API error toast to interceptor and resets loading', async () => {
     const { api, tabStates } = setup()
     tabStates.t1 = { table: { id: 5, sourceId: 's1', typeDefinition: definition('MYSQL'), dbName: 'db', tableName: 't' }, ddl: '', ddlLoading: false }
     tableApi.getTableDdl.mockRejectedValue(new Error('boom'))
     await api.loadDdl('t1')
-    expect(ElMessage.error).toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalled()
     expect(tabStates.t1.ddlLoading).toBe(false)
   })
 

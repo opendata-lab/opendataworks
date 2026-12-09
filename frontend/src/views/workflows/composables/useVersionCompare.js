@@ -67,7 +67,6 @@ export function useVersionCompare({ workflow, versionList, changeMode }) {
       changeMode.value = 'compare'
     } catch (error) {
       console.error('加载版本差异失败', error)
-      ElMessage.error(error.message || '加载版本差异失败')
     } finally {
       compareLoading.value = false
     }

@@ -12,7 +12,12 @@ export async function revokeAllAccess(access) {
   const failures = []
   for (const source of sourcesWithAccess(access)) {
     try {
-      await permissionsApi.removeMember(source.sourceId, access.accountType, String(access.userId))
+      await permissionsApi.removeMember(
+        source.sourceId,
+        access.accountType,
+        String(access.userId),
+        { errorNotification: 'silent' }
+      )
     } catch (error) {
       failures.push({
         sourceId: source.sourceId,

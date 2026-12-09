@@ -217,7 +217,7 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     await vm.submitAuthorize()
     expect(vm.authorizeError).toContain('操作123 UNKNOWN')
     expect(wrapper.vm.overview.members.some((m) => m.status === 'ERROR')).toBe(true)
-    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10)
+    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10, { errorNotification: 'silent' })
     expect(vm.authorizeDialogVisible).toBe(true)
     expect(messagesMock.success).not.toHaveBeenCalled()
   })
@@ -239,7 +239,13 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     expect(vm.roleAssignTarget.revision).toBe(5)
     expect(wrapper.text()).toContain('状态异常')
     await vm.submitRoleAssign()
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(10, 'USER', '2', { roleIds: [101, 102], expectedRevision: 5 })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(
+      10,
+      'USER',
+      '2',
+      { roleIds: [101, 102], expectedRevision: 5 },
+      { errorNotification: 'silent' }
+    )
   })
 
   it('移除成员失败已撤销原生角色时刷新并展示数据库错误', async () => {
@@ -250,11 +256,38 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     permissionsApiMock.getOverview.mockResolvedValueOnce(failed)
     permissionsApiMock.removeMember.mockRejectedValueOnce(new Error('操作125 PARTIAL：登录仍拥有对象 2BP01'))
     await feature(wrapper, 'memberState').handleRemoveMember(wrapper.vm.overview.members[0])
+    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2', { errorNotification: 'caller' })
+    expect(messagesMock.error).toHaveBeenCalledTimes(1)
     expect(messagesMock.error).toHaveBeenCalledWith(expect.stringContaining('2BP01'))
     expect(messagesMock.success).not.toHaveBeenCalled()
     expect(wrapper.vm.overview.members[0].status).toBe('ERROR')
-    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10)
+    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10, { errorNotification: 'silent' })
     expect(wrapper.text()).toContain('状态异常')
+  })
+
+  it('切换数据源后旧源移除成员失败不弹错误提示', async () => {
+    let rejectRemove
+    confirmMock.mockResolvedValue('confirm')
+    permissionsApiMock.removeMember.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectRemove = reject })
+    )
+    const clusters = [
+      { id: 10, clusterName: '旧源 PG', sourceType: 'POSTGRESQL' },
+      { id: 20, clusterName: '新源', sourceType: 'MYSQL' },
+    ]
+    const wrapper = await mountCenter(clusters[0], clusters)
+    const removing = feature(wrapper, 'memberState').handleRemoveMember(wrapper.vm.overview.members[0])
+    await flushPromises()
+    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2', { errorNotification: 'caller' })
+
+    permissionsApiMock.getOverview.mockResolvedValueOnce(makeOverview(20))
+    wrapper.vm.handleSourceSwitch(20)
+    await flushPromises()
+
+    rejectRemove(new Error('旧源移除失败'))
+    await removing
+    expect(messagesMock.error).not.toHaveBeenCalled()
+    expect(wrapper.vm.overview.sourceId).toBe(20)
   })
 
   it('APPLYING 成员显示执行中且不会进入正常筛选', async () => {
@@ -310,13 +343,13 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     await flushPromises()
     expect(wrapper.vm.activeTab).toBe('operations')
     expect(feature(wrapper, 'operationState').operationDetailVisible).toBe(false)
-    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10)
+    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10, { errorNotification: 'silent' })
   })
 
   it('打开及切换角色时定位已授权库和资源类型，刷新后仍展示对象', async () => {
     const wrapper = await mountCenter()
     expect(feature(wrapper, 'matrixState').selectedDatabase).toBe('public')
-    expect(permissionsApiMock.listResources).toHaveBeenCalledWith(10, { database: 'public' })
+    expect(permissionsApiMock.listResources).toHaveBeenCalledWith(10, { database: 'public' }, { errorNotification: 'silent' })
     feature(wrapper, 'matrixState').selectRole(102)
     await flushPromises()
     expect(feature(wrapper, 'matrixState').currentResourceType).toBe('TABLE')
@@ -381,10 +414,16 @@ describe('DatasourcePermissionCenter 组件测试', () => {
 
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.submitRoleAssign()
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'USER', '2', {
-      roleIds: [101, 102, 103],
-      expectedRevision: 4,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'USER',
+      '2',
+      {
+        roleIds: [101, 102, 103],
+        expectedRevision: 4,
+      },
+      { errorNotification: 'silent' }
+    )
 
     // 服务账号写权限由所分配的原生角色决定
     const agentMember = wrapper.vm.overview.members[1]
@@ -393,7 +432,13 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     await vm.submitRoleAssign()
     expect(vm.roleAssignError).toBe('')
     expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledTimes(2)
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(10, 'SERVICE', agentMember.subjectId, { roleIds: [101, 103], expectedRevision: agentMember.revision ?? 0 })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(
+      10,
+      'SERVICE',
+      agentMember.subjectId,
+      { roleIds: [101, 103], expectedRevision: agentMember.revision ?? 0 },
+      { errorNotification: 'silent' }
+    )
   })
 
   it('授权用户支持新建用户两步提交：创建用户成功但分配角色失败时明确提示已创建用户并切回已有用户', async () => {
@@ -420,12 +465,19 @@ describe('DatasourcePermissionCenter 组件测试', () => {
         username: 'wangning',
         nickname: '王宁',
         password: 'initPass123',
-      })
+      }),
+      { errorNotification: 'silent' }
     )
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'USER', 99, {
-      roleIds: [101, 102],
-      expectedRevision: 0,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'USER',
+      99,
+      {
+        roleIds: [101, 102],
+        expectedRevision: 0,
+      },
+      { errorNotification: 'silent' }
+    )
     // 密码已清空不回显，且明确说明用户已创建并切换至已有用户模式
     expect(vm.authorizeForm.password).toBe('')
     expect(vm.authorizeForm.mode).toBe('existing')
@@ -434,7 +486,7 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     expect(vm.authorizeError).toContain('原生 ROLE 授权超时')
     expect(messagesMock.warning).toHaveBeenCalled()
     expect(permissionsApiMock.getOverview).toHaveBeenCalledTimes(2)
-    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10)
+    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10, { errorNotification: 'silent' })
   })
 
   it('授权服务账号使用平台数值 ID，不访问 DataAgent，拒绝停用账号及用户类型混用', async () => {
@@ -451,10 +503,16 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     }
     vm.authorizeForm.serviceAccountId = '7'
     await vm.submitAuthorize()
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'SERVICE', '7', {
-      roleIds: [101],
-      expectedRevision: 1,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'SERVICE',
+      '7',
+      {
+        roleIds: [101],
+        expectedRevision: 1,
+      },
+      { errorNotification: 'silent' }
+    )
     vm.openAuthorizeDialog('existing')
     vm.authorizeForm.userId = '7'
     vm.authorizeForm.roleIds = [101]
@@ -481,11 +539,17 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     // 原账号留空密码可直接保存
     permissionsApiMock.bindMemberAccount.mockResolvedValueOnce({})
     await vm.submitAccountBind()
-    expect(permissionsApiMock.bindMemberAccount).toHaveBeenCalledWith(10, 'USER', '2', {
-      username: 'db_zhangming',
-      password: '',
-      expectedRevision: 4,
-    })
+    expect(permissionsApiMock.bindMemberAccount).toHaveBeenCalledWith(
+      10,
+      'USER',
+      '2',
+      {
+        username: 'db_zhangming',
+        password: '',
+        expectedRevision: 4,
+      },
+      { errorNotification: 'silent' }
+    )
 
     // 更换账号但未填密码必须拒绝
     vm.openAccountDialog(userMember)
@@ -632,14 +696,14 @@ describe('DatasourcePermissionCenter 组件测试', () => {
 
     await vm.openInspectDialog(wrapper.vm.overview.members[0])
     await flushPromises()
-    expect(permissionsApiMock.inspectMember).toHaveBeenCalledWith(10, 'USER', '2')
+    expect(permissionsApiMock.inspectMember).toHaveBeenCalledWith(10, 'USER', '2', { errorNotification: 'silent' })
     expect(wrapper.find('[data-testid="inspect-notice"]').text()).toContain(
       'DBA 直接授予的外部权限'
     )
 
     wrapper.vm.switchTab('operations')
     await flushPromises()
-    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10)
+    expect(permissionsApiMock.listOperations).toHaveBeenCalledWith(10, { errorNotification: 'silent' })
     expect(feature(wrapper, 'operationState').operationsState.list[0].id).toBe('OP-9001')
   })
   it('拆分后的成员表单通过实际控件编辑并保存，筛选仍作用于列表', async () => {
@@ -648,20 +712,32 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     await wrapper.find('[data-testid="member-role-check-102"]').setValue(true)
     await wrapper.find('[data-testid="save-member-roles-btn"]').trigger('click')
     await flushPromises()
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'USER', '2', {
-      roleIds: [101, 102],
-      expectedRevision: 4,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'USER',
+      '2',
+      {
+        roleIds: [101, 102],
+        expectedRevision: 4,
+      },
+      { errorNotification: 'silent' }
+    )
     await wrapper.find('[data-testid="bind-account-link"]').trigger('click')
     await wrapper.find('input[aria-label="成员数据库账号"]').setValue('db_new_reader')
     await wrapper.find('input[aria-label="成员数据库密码"]').setValue('synthetic-password')
     await wrapper.find('[data-testid="save-member-account-btn"]').trigger('click')
     await flushPromises()
-    expect(permissionsApiMock.bindMemberAccount).toHaveBeenCalledWith(10, 'USER', '2', {
-      username: 'db_new_reader',
-      password: 'synthetic-password',
-      expectedRevision: 4,
-    })
+    expect(permissionsApiMock.bindMemberAccount).toHaveBeenCalledWith(
+      10,
+      'USER',
+      '2',
+      {
+        username: 'db_new_reader',
+        password: 'synthetic-password',
+        expectedRevision: 4,
+      },
+      { errorNotification: 'silent' }
+    )
     expect(feature(wrapper, 'memberState').accountForm.password).toBe('')
     await wrapper.find('input[aria-label="搜索成员"]').setValue('零售')
     expect(wrapper.find('.members-panel .el-table').text()).toContain('零售问数助手')
@@ -702,10 +778,16 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     vm.authorizeForm.userId = String(member.subjectId)
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.submitAuthorize()
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(10, 'USER', String(member.subjectId), {
-      roleIds: [...member.roleIds, 102],
-      expectedRevision: member.revision,
-    })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      10,
+      'USER',
+      String(member.subjectId),
+      {
+        roleIds: [...member.roleIds, 102],
+        expectedRevision: member.revision,
+      },
+      { errorNotification: 'silent' }
+    )
   })
 
   it('授权服务账号时可就地新建；分配失败后选中新账号重试，成功后打开 Token 签发', async () => {
@@ -722,7 +804,10 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     usersApiMock.list.mockResolvedValue([...(await usersApiMock.list()), createdSvc])
     permissionsApiMock.assignMemberRoles.mockRejectedValueOnce(new Error('锁超时'))
     await vm.submitAuthorize()
-    expect(usersApiMock.create).toHaveBeenCalledWith({ accountType: 'SERVICE', nickname: '新问数服务', description: '报表', enabled: true })
+    expect(usersApiMock.create).toHaveBeenCalledWith(
+      { accountType: 'SERVICE', nickname: '新问数服务', description: '报表', enabled: true },
+      { errorNotification: 'silent' }
+    )
     expect(vm.authorizeError).toContain('已创建服务账号「新问数服务」')
     expect(vm.authorizeForm.serviceCreate).toBe(false)
     expect(vm.authorizeForm.serviceAccountId).toBe('50')
@@ -731,7 +816,13 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.submitAuthorize()
     expect(usersApiMock.create).toHaveBeenCalledTimes(1)
-    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(10, 'SERVICE', '50', { roleIds: [101], expectedRevision: 0 })
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenLastCalledWith(
+      10,
+      'SERVICE',
+      '50',
+      { roleIds: [101], expectedRevision: 0 },
+      { errorNotification: 'silent' }
+    )
     expect(vm.authorizeDialogVisible).toBe(false)
     expect(vm.createdServiceAccount).toEqual(createdSvc)
     // 切换数据源等重置会关闭 Token 窗口并清空就地新建表单

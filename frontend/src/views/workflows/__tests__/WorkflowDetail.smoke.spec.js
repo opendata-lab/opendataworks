@@ -49,9 +49,11 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import { ElMessage, ElMessageBox } from 'element-plus'
+import dayjs from 'dayjs'
 import request from '@/utils/request'
 import WorkflowDetail from '../WorkflowDetail.vue'
 import WorkflowList from '../WorkflowList.vue'
+import WorkflowBackfillDialog from '../WorkflowBackfillDialog.vue'
 
 class NoopObserver {
   observe() {}
@@ -172,6 +174,132 @@ describe.each([
       expect(failedRequest).toHaveBeenCalledTimes(1)
       expect(ElMessage.error).toHaveBeenCalledTimes(1)
       expect(ElMessage.error).toHaveBeenCalledWith(message)
+    } finally {
+      consoleError.mockRestore()
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('Workflow real-adapter single-toast and loading recovery regressions', () => {
+  it('shows one toast and clears loading when WorkflowDetail execute fails', async () => {
+    const wrapper = mountDetail()
+    const handleMountRequest = request.defaults.adapter
+    const message = '工作流执行失败：Dolphin 节点不可达'
+    request.defaults.adapter = async (config) => {
+      if (config.url === '/v1/workflows/1/execute') {
+        throw Object.assign(new Error('Request failed with status code 400'), {
+          config,
+          response: { status: 400, data: { code: 500, message }, config },
+        })
+      }
+      return handleMountRequest(config)
+    }
+
+    await flushPromises()
+    ElMessage.error.mockClear()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await wrapper.vm.handleExecute({ id: 1, status: 'online' })
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith(message)
+      expect(wrapper.vm.getActionLoading(1, 'execute')).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('shows one toast and clears loading when WorkflowDetail saveGlobalParams fails', async () => {
+    const wrapper = mountDetail()
+    const handleMountRequest = request.defaults.adapter
+    const message = '全局变量格式不合法'
+    request.defaults.adapter = async (config) => {
+      if (config.url === '/v1/workflows/1' && config.method === 'put') {
+        throw Object.assign(new Error('Request failed with status code 400'), {
+          config,
+          response: { status: 400, data: { code: 500, message }, config },
+        })
+      }
+      return handleMountRequest(config)
+    }
+
+    await flushPromises()
+    ElMessage.error.mockClear()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await wrapper.vm.saveGlobalParams()
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith(message)
+      expect(wrapper.vm.savingParams).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('shows one toast and clears loading when WorkflowList execute fails', async () => {
+    const wrapper = shallowMount(WorkflowList, {
+      global: { config: { warnHandler: () => {} }, directives: { loading: {} } },
+    })
+    const handleMountRequest = request.defaults.adapter
+    const message = '列表触发执行失败：调度器繁忙'
+    request.defaults.adapter = async (config) => {
+      if (config.url === '/v1/workflows/1/execute') {
+        throw Object.assign(new Error('Request failed with status code 400'), {
+          config,
+          response: { status: 400, data: { code: 500, message }, config },
+        })
+      }
+      return handleMountRequest(config)
+    }
+
+    await flushPromises()
+    ElMessage.error.mockClear()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await wrapper.vm.handleExecute({ id: 1, status: 'online' })
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith(message)
+      expect(wrapper.vm.getActionLoading(1, 'execute')).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('shows one toast and clears submitting when WorkflowBackfillDialog submit fails through real workflowApi', async () => {
+    const message = '补数失败：时间范围超出允许窗口'
+    request.defaults.adapter = async (config) => {
+      if (config.url === '/v1/workflows/1/backfill') {
+        throw Object.assign(new Error('Request failed with status code 400'), {
+          config,
+          response: { status: 400, data: { code: 500, message }, config },
+        })
+      }
+      return respond(config, {})
+    }
+
+    const wrapper = shallowMount(WorkflowBackfillDialog, {
+      props: {
+        modelValue: true,
+        workflow: { id: 1, workflowName: 'wf_demo', workflowCode: 1001, status: 'online' },
+      },
+      global: { config: { warnHandler: () => {} } },
+    })
+
+    const format = 'YYYY-MM-DD HH:mm:ss'
+    wrapper.vm.form.dateRange = [
+      dayjs().subtract(2, 'day').format(format),
+      dayjs().subtract(1, 'day').format(format),
+    ]
+    ElMessage.error.mockClear()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await wrapper.vm.handleSubmit()
+      expect(ElMessage.error).toHaveBeenCalledTimes(1)
+      expect(ElMessage.error).toHaveBeenCalledWith(message)
+      expect(wrapper.vm.submitting).toBe(false)
     } finally {
       consoleError.mockRestore()
       wrapper.unmount()

@@ -78,7 +78,12 @@ describe('PR 3 role matrix and preview', () => {
     roles.openRenameRoleDialog({ id: 1, name: 'Reader', template: 'READONLY' })
     roles.renameRoleForm.template = 'READWRITE'
     await roles.submitRenameRole()
-    expect(permissionsApi.updateRole).toHaveBeenCalledWith(1, 1, { name: 'Reader', template: 'READWRITE' })
+    expect(permissionsApi.updateRole).toHaveBeenCalledWith(
+      1,
+      1,
+      { name: 'Reader', template: 'READWRITE' },
+      { errorNotification: 'silent' }
+    )
     expect(loadAllForSource).not.toHaveBeenCalled()
     expect(overview.roles[0]).toMatchObject({ template: 'READWRITE', revision: 9 })
     expect(overview.roles[0].grants).toHaveLength(2)
