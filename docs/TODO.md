@@ -129,7 +129,10 @@
 
 来源：2026-12-07 用户提出，要求先调研同类产品交互再完善需求。[调研报告](reports/2026-12-07-datastudio-table-actions-research.md)（含官方文档截图直链）。
 
-- **结果区（进行中）**：值查看器、悬浮复制与展开、选区复制、复制为 INSERT / IN / CSV / JSON / Markdown、导出对话框、同名列修复。用户 2026-12-07 已确认范围与原型，2026-12-08 确认不为导出单独建审计表。见[设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。
+- **结果区（进行中）**：值查看器、悬浮复制与展开、选区复制、复制为 INSERT / IN / CSV / JSON / Markdown、导出对话框、同名列修复。用户 2026-12-07 已确认范围与原型，2026-12-08 确认不为导出单独建审计表。2026-12-08 已按 Docker Compose 从 `v1.7.0` 升级至 `0853aac4` 完成 Doris / MySQL 8 / PostgreSQL 16 非管理员门户 UI 上线模拟验收与回滚演练（见[上线模拟验收报告](reports/2026-12-08-datastudio-result-grid-verification.md)），除下方 Excel 原生客户端打开 CSV 项外其余全部通过；待该项补测后移入「已完成」。见[设计](design/2026-12-07-datastudio-result-grid-actions-design.md)、[计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md)。
+- **结果区上线模拟验收未通过项：Microsoft Excel 原生客户端直接打开导出 CSV 不乱码（2026-12-08）**：
+  - 现状：验收机未安装 Microsoft Excel 或 LibreOffice，2026-12-08 验收仅核验了 CSV 文件头的 UTF-8 BOM（`0xEF 0xBB 0xBF`）、Python `csv` 解码与 `openpyxl 3.1.5` 打开 XLSX，未在真实 Excel 客户端双击打开含中文的导出 CSV，按验收约定记为 `NOT PASSED`。
+  - 要做：在安装有 Microsoft Excel 的环境（Windows / macOS）双击打开从 Data Studio 导出的含中文 CSV，确认无乱码且公式前缀（`=`、`+`、`@`）正常按文本显示，随后将「结果区」移至「已完成」。来源：[上线模拟验收报告](reports/2026-12-08-datastudio-result-grid-verification.md)。
 - **平台操作审计（待设计，2026-12-08 用户决定）**：
   - 现状：平台尚未建设统一的操作审计记录（覆盖数据导出、删除表、权限变更等操作），2026-12-08 用户决定不为 Data Studio 导出单独建表。
   - 要做：另行设计平台级统一操作审计模型、采集点与查询界面。关联：[结果区设计](design/2026-12-07-datastudio-result-grid-actions-design.md)。
