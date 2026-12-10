@@ -166,7 +166,7 @@ class DataExportServiceTest {
     }
 
     @Test
-    void rerunPermissionDeniedSanitizesManagedLoginAndIp() throws Exception {
+    void rerunPermissionDeniedReturnsDriverMessageWithoutDorisPrefix() throws Exception {
         Connection conn = mock(Connection.class);
         Statement stmt = mock(Statement.class);
         when(datasourceAccess.openPrincipalConnection(1L, "sales", true)).thenReturn(conn);
@@ -187,13 +187,14 @@ class DataExportServiceTest {
                         ForbiddenException.class,
                         () -> exportService.export(req, m -> new ByteArrayOutputStream()));
 
-        assertEquals("没有读取权限：表 sales.secret 未授权给当前身份，请联系数据源管理员授权", ex.getMessage());
-        assertFalse(ex.getMessage().contains("odw_m_42_x"));
-        assertFalse(ex.getMessage().contains("172.30.80.1"));
+        assertEquals(
+                "没有权限：SELECT command denied to user 'default_cluster:odw_m_42_x'@'172.30.80.1'"
+                        + " for table 'default_cluster:sales.secret'（请联系数据源管理员授权）",
+                ex.getMessage());
     }
 
     @Test
-    void rerunConnectTimeDoris1105DatabaseDenyThrowsSanitizedForbidden() throws Exception {
+    void rerunConnectTimeDoris1105DatabaseDenyThrowsForbiddenWithDriverMessage() throws Exception {
         when(datasourceAccess.openPrincipalConnection(1L, "ds_e2e_db", true))
                 .thenThrow(
                         new SQLException(
@@ -210,9 +211,10 @@ class DataExportServiceTest {
                         ForbiddenException.class,
                         () -> exportService.export(req, m -> new ByteArrayOutputStream()));
 
-        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", ex.getMessage());
-        assertFalse(ex.getMessage().contains("odw_m_"));
-        assertFalse(ex.getMessage().contains("default_cluster:"));
+        assertEquals(
+                "没有权限：Access denied for user 'default_cluster:odw_m_2_0bae195e25c6' to"
+                        + " database 'default_cluster:ds_e2e_db'（请联系数据源管理员授权）",
+                ex.getMessage());
     }
 
     @Test

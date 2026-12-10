@@ -233,8 +233,11 @@ class DataQueryControllerTest {
 
     @Test
     void exportReturns403OnPermissionDeniedAnd400OnValidationErrors() throws Exception {
+        String denialMessage =
+                "没有权限：SELECT command denied to user 'default_cluster:odw_m_1'@'127.0.0.1'"
+                        + " for table 'default_cluster:sales.secret'（请联系数据源管理员授权）";
         when(dataExportService.export(any(SqlExportRequest.class), any()))
-                .thenThrow(new ForbiddenException("没有读取权限：表 secret 未授权给当前身份，请联系数据源管理员授权"));
+                .thenThrow(new ForbiddenException(denialMessage));
 
         mockMvc.perform(
                         post("/v1/data-query/export")
@@ -243,7 +246,7 @@ class DataQueryControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.code").value(403))
-                .andExpect(jsonPath("$.message", containsString("表 secret")));
+                .andExpect(jsonPath("$.message").value(denialMessage));
 
         when(dataExportService.export(any(SqlExportRequest.class), any()))
                 .thenThrow(new IllegalArgumentException("仅支持只读 SQL"));

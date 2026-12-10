@@ -41,6 +41,7 @@
 
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
+- **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09 环境缺口验收发现）**：现状：启用 Doris 数据源后，定时任务 `DorisAuditAccessSyncTask.syncAuditAccess` 调用 `DorisAuditAccessSyncService.resolveAuditSource` → `DorisConnectionService.getConnection`，因后台线程无登录主体而持续抛 `NullPointerException: 缺少认证主体`。要做：改用平台采集/系统连接路径执行后台审计同步并补单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 - **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09 环境缺口验收发现）**：现状：仅具 `Select_priv` 的 Doris 账号在 Data Studio 执行 `INSERT` 时会被 Doris 正确拒绝，但 `DataQueryService.permissionMessage` 固定输出「没有读取权限」且正则将 Doris 2.0 `internal.<db>.<table>` 截断为 `internal`。要做：区分读/写拒绝文案并修正 Doris `internal.` 三段对象名解析（不泄露托管账号与主机）。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
 
 ### 主体映射的验证与使用限制
@@ -150,6 +151,7 @@
 
 ## 已完成
 
+- **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09，[PR #574](https://github.com/opendata-lab/opendataworks/pull/574)）**：查询、重新执行导出与 MCP 只读查询显示数据库驱动的原始拒权消息，仅去掉 Doris 的前缀 `errCode = 2, detailMessage = `。按用户 2026-12-09 的决定，移除 12-08 加入的脱敏，保留驱动消息中的托管账号与客户端主机。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
 - **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09，[PR #573](https://github.com/opendata-lab/opendataworks/pull/573)）**：DDL 页新增「刷新」按钮，保存字段或表信息后清除缓存，切回 DDL 页时重新加载。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
 - **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09，[PR #572](https://github.com/opendata-lab/opendataworks/pull/572)）**：审计表探测、源时间读取和事件批量查询均使用数据源系统连接，单测覆盖无认证主体的同步。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 - **Doris 原生验收（2026-12-09，环境缺口专项验收）**：在 Doris 2.0.15 上通过门户权限中心与 Data Studio 完成仅视图授权（不授底表可查视图且直查底表被拒）、`EXPLAIN` 拒绝无权对象（有权视图通过）、`Select_priv` 只读账号 `INSERT` 被拒、`information_schema.columns` 仅返回有权字段、托管登录自动建号与原生回读及只读服务账号 MCP 查询。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-users-and-permissions-verification.md)）。
