@@ -56,12 +56,14 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ secrets.DOCKER_USERNAME }}/${{ matrix.service.image }}
+          flavor: |
+            latest=auto
           tags: |
             type=ref,event=branch
             type=ref,event=pr
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-            type=raw,value=${{ github.event.inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && (github.event.inputs.version != 'latest' || github.ref == 'refs/heads/main') }}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ github.event.inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version != '' && github.event.inputs.version != 'latest' }}
 
       - name: Login to Docker Hub
         if: github.event_name != 'pull_request'
@@ -106,13 +108,13 @@ jobs:
             --tag "$VERSION" \
             --output "opendataworks-deployment-${VERSION}.tar.xz" \
             --platform linux/amd64
-          echo "PACKAGE_PATH=opendataworks-deployment-${VERSION}.tar.xz" >> $GITHUB_ENV
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+          echo "PACKAGE_PATH=opendataworks-deployment-${VERSION}.tar.xz" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
       - name: Generate checksum
         run: |
           sha256sum "$PACKAGE_PATH" > "${PACKAGE_PATH}.sha256"
-          echo "PACKAGE_SHA=${PACKAGE_PATH}.sha256" >> $GITHUB_ENV
+          echo "PACKAGE_SHA=${PACKAGE_PATH}.sha256" >> "$GITHUB_ENV"
 
       - name: Create Release Body
         run: |
@@ -137,33 +139,35 @@ jobs:
             echo "docker pull ${NS}/opendataworks-backend:${VERSION}"
             echo '```'
           } > release_body.md
-          echo "RELEASE_BODY_FILE=release_body.md" >> $GITHUB_ENV
+          echo "RELEASE_BODY_FILE=release_body.md" >> "$GITHUB_ENV"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: false
+          make_latest: 'true'
           body_path: release_body.md
           files: |
             ${{ env.PACKAGE_PATH }}
             ${{ env.PACKAGE_SHA }}
 
-  create-latest-release:
+  create-nightly-release:
     needs: build-and-push
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency:
-      group: create-latest-release
+      group: create-nightly-release
       cancel-in-progress: true
     env:
-      RELEASE_TAG: latest
-      IMAGE_TAG: latest
-      RELEASE_NAME: OpenDataWorks latest
+      RELEASE_TAG: nightly
+      IMAGE_TAG: main
+      RELEASE_NAME: OpenDataWorks nightly
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Create latest offline deployment package
+      - name: Create nightly offline deployment package
         run: |
           chmod +x scripts/create-offline-package.sh
           scripts/create-offline-package.sh \
@@ -171,20 +175,22 @@ jobs:
             --tag "${IMAGE_TAG}" \
             --output "opendataworks-deployment-${RELEASE_TAG}.tar.xz" \
             --platform linux/amd64
-          echo "PACKAGE_PATH=opendataworks-deployment-${RELEASE_TAG}.tar.xz" >> $GITHUB_ENV
+          echo "PACKAGE_PATH=opendataworks-deployment-${RELEASE_TAG}.tar.xz" >> "$GITHUB_ENV"
 
       - name: Generate checksum
         run: |
           sha256sum "$PACKAGE_PATH" > "${PACKAGE_PATH}.sha256"
-          echo "PACKAGE_SHA=${PACKAGE_PATH}.sha256" >> $GITHUB_ENV
+          echo "PACKAGE_SHA=${PACKAGE_PATH}.sha256" >> "$GITHUB_ENV"
 
-      - name: Create latest release body
+      - name: Create nightly release body
         run: |
           REPO="${{ github.repository }}"
           TAG="${RELEASE_TAG}"
           NS="${{ secrets.DOCKER_USERNAME }}"
           {
             echo "## OpenDataWorks ${TAG}"
+            echo ""
+            echo "基于 \`main\` 分支自动构建的预发布版本（pre-release），仅供测试使用；正式环境请使用最新稳定版 \`vX.Y.Z\`。"
             echo ""
             echo "Source commit: \`${{ github.sha }}\`"
             echo ""
@@ -201,9 +207,9 @@ jobs:
             echo "docker pull ${NS}/opendataworks-frontend:${IMAGE_TAG}"
             echo "docker pull ${NS}/opendataworks-backend:${IMAGE_TAG}"
             echo '```'
-          } > latest_release_body.md
+          } > nightly_release_body.md
 
-      - name: Reset latest release and tag
+      - name: Reset nightly release and tag
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -217,13 +223,15 @@ jobs:
           # Ensure stale tag is removed even if no release exists.
           gh api -X DELETE "repos/${REPO}/git/refs/tags/${RELEASE_TAG}" >/dev/null 2>&1 || true
 
-      - name: Create or update latest release
+      - name: Create or update nightly release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_NAME }}
           target_commitish: ${{ github.sha }}
-          body_path: latest_release_body.md
+          prerelease: true
+          make_latest: 'false'
+          body_path: nightly_release_body.md
           files: |
             ${{ env.PACKAGE_PATH }}
             ${{ env.PACKAGE_SHA }}
@@ -234,21 +242,31 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - name: Create summary
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          echo "## 🐳 Docker Images Built Successfully!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Images pushed to Docker Hub:" >> $GITHUB_STEP_SUMMARY
-          echo "- \`${{ secrets.DOCKER_USERNAME }}/opendataworks-frontend\`" >> $GITHUB_STEP_SUMMARY
-          echo "- \`${{ secrets.DOCKER_USERNAME }}/opendataworks-backend\`" >> $GITHUB_STEP_SUMMARY
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_VERSION}" && "${INPUT_VERSION}" != "latest" ]]; then
+            PULL_TAG="${INPUT_VERSION}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            PULL_TAG="${GITHUB_REF_NAME#v}"
+          else
+            PULL_TAG="${GITHUB_REF_NAME}"
+          fi
 
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Platforms supported:" >> $GITHUB_STEP_SUMMARY
-          echo "- linux/amd64 (x86_64)" >> $GITHUB_STEP_SUMMARY
-          echo "- linux/arm64 (aarch64)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Pull commands:" >> $GITHUB_STEP_SUMMARY
-          echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ secrets.DOCKER_USERNAME }}/opendataworks-frontend:latest" >> $GITHUB_STEP_SUMMARY
-          echo "docker pull ${{ secrets.DOCKER_USERNAME }}/opendataworks-backend:latest" >> $GITHUB_STEP_SUMMARY
-
-          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🐳 Docker Images Built Successfully!"
+            echo ""
+            echo "### Images pushed to Docker Hub:"
+            echo "- \`${{ secrets.DOCKER_USERNAME }}/opendataworks-frontend\`"
+            echo "- \`${{ secrets.DOCKER_USERNAME }}/opendataworks-backend\`"
+            echo ""
+            echo "### Platforms supported:"
+            echo "- linux/amd64 (x86_64)"
+            echo "- linux/arm64 (aarch64)"
+            echo ""
+            echo "### Pull commands:"
+            echo '```bash'
+            echo "docker pull ${{ secrets.DOCKER_USERNAME }}/opendataworks-frontend:${PULL_TAG}"
+            echo "docker pull ${{ secrets.DOCKER_USERNAME }}/opendataworks-backend:${PULL_TAG}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
