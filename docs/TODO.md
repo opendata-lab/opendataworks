@@ -42,7 +42,6 @@
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
 - **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09 环境缺口验收发现）**：现状：仅具 `Select_priv` 的 Doris 账号在 Data Studio 执行 `INSERT` 时会被 Doris 正确拒绝，但 `DataQueryService.permissionMessage` 固定输出「没有读取权限」且正则将 Doris 2.0 `internal.<db>.<table>` 截断为 `internal`。要做：区分读/写拒绝文案并修正 Doris `internal.` 三段对象名解析（不泄露托管账号与主机）。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
-- **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09 环境缺口验收发现）**：现状：启用 Doris 数据源后，定时任务 `DorisAuditAccessSyncTask.syncAuditAccess` 调用 `DorisAuditAccessSyncService.resolveAuditSource` → `DorisConnectionService.getConnection`，因后台线程无登录主体而持续抛 `NullPointerException: 缺少认证主体`。要做：改用平台采集/系统连接路径执行后台审计同步并补单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 
 ### 主体映射的验证与使用限制
 
@@ -152,6 +151,7 @@
 
 ## 已完成
 
+- **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09，PR 待开）**：审计表探测、源时间读取和事件批量查询均使用数据源系统连接，单测覆盖无认证主体的同步。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 - **Doris 原生验收（2026-12-09，环境缺口专项验收）**：在 Doris 2.0.15 上通过门户权限中心与 Data Studio 完成仅视图授权（不授底表可查视图且直查底表被拒）、`EXPLAIN` 拒绝无权对象（有权视图通过）、`Select_priv` 只读账号 `INSERT` 被拒、`information_schema.columns` 仅返回有权字段、托管登录自动建号与原生回读及只读服务账号 MCP 查询。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-users-and-permissions-verification.md)）。
 - **PG／Doris 服务 Token 真实回归（2026-12-09，环境缺口专项验收）**：在 PostgreSQL 16 与 Doris 2.0.15 上通过门户 UI 创建服务账号与 Bearer Token（`odw_sa_*`）、授予只读角色，并经 HTTP MCP `/api/mcp/` 验证授权表查询、视图查询、无权表脱敏拒权、写操作（`INSERT` / CTE `DELETE`）拒绝，以及 UI 撤销 Token 后立即返回 HTTP 401。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-service-accounts-verification.md)）。
 - **PR 3 完整 HTTP／浏览器验证（2026-12-09，环境缺口专项验收）**：在全新 Compose 部署的 PostgreSQL 16 环境下完成浏览器闭环验证：角色矩阵资源计数与「仅看已授权/变更」筛选、模板编辑（只读 → 读写 → 授权 WRITE → 降级只读被阻断 → 撤销 WRITE → 降级只读）、可读预览与原生 SQL 展开 → 执行 → 权限诊断原生回读及 `psql` 交叉核验。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[PR 3 报告](reports/2026-11-05-access-control-matrix-preview.md)）。

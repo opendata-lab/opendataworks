@@ -2,12 +2,19 @@ package com.onedata.portal.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
@@ -136,6 +143,18 @@ class DorisConnectionServiceTest {
         IllegalArgumentException nonDorisEx =
                 assertThrows(IllegalArgumentException.class, () -> dorisConnectionService.queryDorisTimeZoneAsSystem(2L));
         assertTrue(nonDorisEx.getMessage().contains("MYSQL"));
+    }
+
+    @Test
+    void getSystemConnectionUsesSourceCredentialsWithoutPrincipal() throws Exception {
+        PrincipalContextHolder.clear();
+        assertNull(PrincipalContextHolder.getContext());
+
+        Connection systemConn = dorisConnectionService.getSystemConnection(1L);
+
+        assertSame(connection, systemConn);
+        verify(userMappingService, never())
+                .openPrincipalConnection(anyLong(), any(), anyBoolean());
     }
 
     private static final class TestDriver implements Driver {

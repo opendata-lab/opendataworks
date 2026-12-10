@@ -214,7 +214,7 @@ public class DorisAuditAccessSyncService {
     }
 
     private LocalDateTime queryAuditSourceNow(Long clusterId) throws SQLException {
-        try (Connection connection = dorisConnectionService.getConnection(clusterId);
+        try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
                 Statement statement = connection.createStatement();
                 ResultSet resultSet = statement.executeQuery("SELECT NOW() AS source_now")) {
             LocalDateTime sourceNow = resultSet.next()
@@ -266,7 +266,7 @@ public class DorisAuditAccessSyncService {
                 + " ORDER BY " + wrapIdentifier(source.timeColumn) + " ASC, " + cursorExpression + " ASC"
                 + " LIMIT " + safeBatchSize();
 
-        try (Connection connection = dorisConnectionService.getConnection(clusterId);
+        try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
                 PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setTimestamp(1, Timestamp.valueOf(cursorTime));
             statement.setTimestamp(2, Timestamp.valueOf(cursorTime));
@@ -311,7 +311,7 @@ public class DorisAuditAccessSyncService {
     }
 
     private AuditSource resolveAuditSource(Long clusterId) throws SQLException {
-        try (Connection connection = dorisConnectionService.getConnection(clusterId);
+        try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
                 Statement statement = connection.createStatement()) {
             String[][] candidates = {
                     {"__internal_schema", "audit_log"},
