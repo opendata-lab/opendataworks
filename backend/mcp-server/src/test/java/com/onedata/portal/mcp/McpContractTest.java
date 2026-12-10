@@ -176,6 +176,21 @@ class McpContractTest {
     }
 
     @Test
+    void queryReadonlyErrorPreservesDatabaseReason() {
+        when(queries.readQuery(any()))
+                .thenThrow(
+                        new IllegalArgumentException(
+                                "主体数据库查询失败：Unknown column 'bad_col' in 'field list'"));
+        var response =
+                handlers.call(
+                        "odw_query_readonly",
+                        Map.of("database", "sample", "sql", "SELECT bad_col FROM orders"));
+        assertTrue(response.isError());
+        var text = ((io.modelcontextprotocol.spec.McpSchema.TextContent) response.content().get(0)).text();
+        assertEquals("工具调用失败：主体数据库查询失败：Unknown column 'bad_col' in 'field list'", text);
+    }
+
+    @Test
     void oversizedWriteResultIsAnErrorAndDoesNotRepeatOperation() {
         // Read list can also exceed the transport budget; no rows are silently removed.
         var result =
