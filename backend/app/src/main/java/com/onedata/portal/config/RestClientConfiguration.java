@@ -13,12 +13,28 @@ import java.time.Duration;
 public class RestClientConfiguration {
     @Bean
     RestClient.Builder dolphinRestClientBuilder() {
-        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+        return createRestClientBuilder(Duration.ofSeconds(30), Duration.ofSeconds(60));
+    }
+
+    @Bean("dataAgentRestClient")
+    RestClient dataAgentRestClient(DataAgentProperties properties) {
+        int connectSeconds = properties == null ? 5 : Math.max(1, properties.getConnectTimeoutSeconds());
+        int readSeconds = properties == null ? 10 : Math.max(1, properties.getReadTimeoutSeconds());
+        return dataAgentRestClientBuilder(Duration.ofSeconds(connectSeconds), Duration.ofSeconds(readSeconds))
+                .build();
+    }
+
+    RestClient.Builder dataAgentRestClientBuilder(Duration connectTimeout, Duration readTimeout) {
+        return createRestClientBuilder(connectTimeout, readTimeout);
+    }
+
+    private RestClient.Builder createRestClientBuilder(Duration connectTimeout, Duration readTimeout) {
+        var client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         var factory = new JdkClientHttpRequestFactory(client);
-        factory.setReadTimeout(Duration.ofSeconds(60));
+        factory.setReadTimeout(readTimeout);
         return RestClient.builder()
                 .requestFactory(factory)
-                // Carry the caller's request id to DolphinScheduler; read per
+                // Carry the caller's request id to downstream services; read per
                 // request, never baked into a cached client's default headers.
                 .requestInterceptor((request, body, execution) -> {
                     String requestId = MDC.get(RequestLoggingFilter.MDC_KEY);

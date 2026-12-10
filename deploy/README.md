@@ -371,7 +371,7 @@ DataAgent 镜像由 [opendataagent](https://github.com/opendata-lab/opendataagen
    注意：因为没有站点访问密钥，浏览器或任何能访问 DataAgent API 的内网调用方都可为已登记站点宣称任意用户名（仅影响 DataAgent 会话归属，不影响 ODW MCP 的服务账号数据权限）。只在可信内网使用，并保证 DataAgent 的 8900 端口不对外暴露（风险已记入 `docs/TODO.md`）。
 3. 在OpenDataWorks「管理中心 → 账号管理」创建服务账号、生成Token，并在数据源权限页按用途分配最小权限角色（问数仅需只读），平台自动创建受限数据库账号。MCP 只按该 Token 授权：使用该智能体的所有人看到同一范围，需要不同范围时为每个智能体各建一个服务账号，并在 DataAgent 中为每个范围配置一条 MCP 记录。DataAgent或其他外部应用配置普通HTTP MCP，URL为`http://<OpenDataWorks 主机>:8080/api/mcp/`，header为`Authorization: Bearer <服务账号Token>`。工具名`odw_*`不变，凭据只存调用方安全配置，不放提示词或模型环境。
 4. 用 DataAgent 已有的 Skill 导入功能导入并启用本仓库 `odw-skills/` 下所需目录；新建智能体并绑定 MCP 与 Skills。
-   在门户「配置管理 → 智能助手」把「智能问数助手」选为这个智能体；未选择时，门户问数页会提示先配置，不会自动挑选。
+   在 `deploy/.env` 中配置 `ODW_DATAAGENT_BASE_URL=http://<DataAgent 主机>:8900`（并重启 `backend`），使门户后端可达 DataAgent；随后在门户「配置管理 → 智能助手」填写「智能问数助手」与「智能元数据助手」ID 并保存，后端会在保存时向 DataAgent 校验助手存在性（未配置或 DataAgent 不可达时拒绝保存非空 ID）。未配置时，门户问数页会提示先配置，不会自动挑选。
 5. 平台根据服务Token识别服务账号，只按该服务账号自身的权限查询，不查询外部助手目录。调用方上报的`X-Agent-Id`、`X-Agent-User-Id`未经认证，只写入查询历史供审计，不收窄也不扩大权限；谁可以使用哪个智能体由DataAgent（智能体可见范围、Widget站点登记）控制。按人隔离留待OAuth访问令牌模式（见`docs/TODO.md`）。
 6. DataAgent侧应使用普通可编辑的HTTP MCP记录（configured），管理员更新MCP地址、Authorization头和提示词中的工具名。本机旧portal种子仍标记为plugin，需由DataAgent运维备份并转为configured后再编辑；不要通过平台访问外部助手目录或修改DataAgent源码来鉴别服务账号。
 

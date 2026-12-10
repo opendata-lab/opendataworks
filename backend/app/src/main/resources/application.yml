@@ -103,6 +103,11 @@ odw:
     allowed-origins: ${ODW_HTTP_ALLOWED_ORIGINS:}
     require-private-network: ${ODW_HTTP_REQUIRE_PRIVATE_NETWORK:true}
     trusted-proxies: ${ODW_HTTP_TRUSTED_PROXIES:}
+  dataagent:
+    base-url: ${ODW_DATAAGENT_BASE_URL:http://localhost:8900}
+    website-id: ${ODW_DATAAGENT_WEBSITE_ID:opendataworks-portal}
+    connect-timeout-seconds: ${ODW_DATAAGENT_CONNECT_TIMEOUT_SECONDS:5}
+    read-timeout-seconds: ${ODW_DATAAGENT_READ_TIMEOUT_SECONDS:10}
 
 workflow:
   runtime-sync:
