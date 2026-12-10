@@ -1,0 +1,29 @@
+{
+  "item3": {
+    "metadata_sync_history_present": true,
+    "table_preview": {
+      "has_rows": true,
+      "snippet": "执行信息\n结果 1\n查询历史\n已完成\n3 行\n41ms\n表格\n图表\n值查看器\n导出\n1001\n2026-12-01\nAlice\n120.5\neast\n1002\n2026-12-01\nBob\n250\nwest\n1003\n2026-12-02\nCarol\n380.25\nnorth\norder_id\nbiz_date\ncustomer_name\namount\nregion\n1\n2\n3\n#"
+    },
+    "ddl_view": {
+      "has_create_table": true,
+      "ddl_before": "1\nCREATE TABLE `odw_acc_env_orders` (\n2\n  `order_id` bigint NOT NULL COMMENT '订单ID',\n3\n  `biz_date` date NOT NULL COMMENT '业务日期',\n4\n  `customer_name` varchar(64) NULL COMMENT '客户名称',\n5\n  `amount` decimal(12,2) NULL COMMENT '金额',\n6\n  `region` varchar(32) NULL COMMENT '大区'\n7\n) ENGINE=OLAP\n8\nDUPLICATE KEY(`order_id`, `biz_date`)\n9\nCOMMENT '环境缺口验收订单表'\n10\nPARTITION BY RANGE(`biz_date`)\n11\n(PARTITION p20261201 VALUES [('2026-12-01'), ('2026-12-02')),\n12\nPARTITION p20261202 VALUES [('2026-12-02'), ('2026-12-03')))\n13\nDISTRIBUTED BY HASH(`order_id`) BUCKETS 1\n14\nPROPERTIES (\n15\n\"replication_allocation\" = \"tag.location.default: 1\",\n16\n\"is_being_synced\" = \"false\",\n17\n\"storage_medium\" = \"hdd\",\n18\n\"storage_format\" = \"V2\",\n19\n\"light_schema_change\" = \"true\",\n20\n\"disable_auto_compaction\" = \"false\",\n21\n\"enable_single_replica_compaction\" = \"false\",\n22\n\"enable_mow_light_delete\" = \"false\"\n23\n);"
+    },
+    "partitions": {
+      "has_p20261201_and_p20261202": true,
+      "snippet": "odw_acc_env_orders\nodw_acc_env_doris / odw_acc_env_db\n\n环境缺口验收订单表\n\nDORIS\nODS\n完善度 100%\n智能元数据\n编辑\n引擎配置\n概览\n字段\nDDL\n血缘\n数据新鲜度\nDoris 配置\nDORIS\n表模型\nDUPLICATE\n\n主键列\n`order_id`, `biz_date`\n\n分区字段\nbiz_date\n\n分桶字段\n`order_id`\n\n分桶数\n1\n\n副本数\n1\n分区列表\n共 2 个分区\n刷新\n\t\n分区\n\t\n行数\n\t\n大小\n\t\np20261201\n\t\n-\n\t\n1.066 KB\n\n\n范围\n[types: [DATEV2]; keys: [2026-12-01]; ..types: [DATEV2]; keys: [2026-12-02]; )\n分桶 / 副本\n1 / 1\n状态\nNORMAL\n\n\n\t\np20261202\n\t\n-\n\t\n1.055 KB"
+    },
+    "freshness": {
+      "checked": true,
+      "snippet": "odw_acc_env_orders\nodw_acc_env_doris / odw_acc_env_db\n\n环境缺口验收订单表\n\nDORIS\nODS\n完善度 100%\n智能元数据\n更多\n概览\n字段\nDDL\n血缘\n数据新鲜度\n数据新鲜度\n立即检查\n历史\n编辑\n状态\n预警\n数据年龄 8 天\n\n\n时间来源\n表字段biz_date\n\n时限\n预警 7 天 ·过期 30 天\n\n最新数据时间\n2026-12-02 00:00:00\n\n检查时间\n2026-12-10 08:38:12"
+    },
+    "ddl_after_physical_edit": {
+      "has_remark_column": false,
+      "ddl_after": "1\nCREATE TABLE `odw_acc_env_orders` (\n2\n  `order_id` bigint NOT NULL COMMENT '订单ID',\n3\n  `biz_date` date NOT NULL COMMENT '业务日期',\n4\n  `customer_name` varchar(64) NULL COMMENT '客户名称',\n5\n  `amount` decimal(12,2) NULL COMMENT '金额',\n6\n  `region` varchar(32) NULL COMMENT '大区'\n7\n) ENGINE=OLAP\n8\nDUPLICATE KEY(`order_id`, `biz_date`)\n9\nCOMMENT '环境缺口验收订单表'\n10\nPARTITION BY RANGE(`biz_date`)\n11\n(PARTITION p20261201 VALUES [('2026-12-01'), ('2026-12-02')),\n12\nPARTITION p20261202 VALUES [('2026-12-02'), ('2026-12-03')))\n13\nDISTRIBUTED BY HASH(`order_id`) BUCKETS 1\n14\nPROPERTIES (\n15\n\"replication_allocation\" = \"tag.location.default: 1\",\n16\n\"is_being_synced\" = \"false\",\n17\n\"storage_medium\" = \"hdd\",\n18\n\"storage_format\" = \"V2\",\n19\n\"light_schema_change\" = \"true\",\n20\n\"disable_auto_compaction\" = \"false\",\n21\n\"enable_single_replica_compaction\" = \"false\",\n22\n\"enable_mow_light_delete\" = \"false\"\n23\n);"
+    },
+    "doris_physical_describe": "Field\tType\tNull\tKey\tDefault\tExtra\norder_id\tbigint\tNo\ttrue\tNULL\t\nbiz_date\tdate\tNo\ttrue\tNULL\t\ncustomer_name\tvarchar(64)\tYes\tfalse\tNULL\tNONE\namount\tdecimal(12,2)\tYes\tfalse\tNULL\tNONE\nregion\tvarchar(32)\tYes\tfalse\tNULL\tNONE\nremark\tvarchar(100)\tYes\tfalse\tNULL\tNONE\n",
+    "physical_column_verified_in_doris": true
+  },
+  "page_errors": [],
+  "console_errors": []
+}

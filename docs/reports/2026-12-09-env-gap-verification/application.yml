@@ -1,0 +1,2 @@
+# Spring Boot 外部配置（只读挂载到容器内 /app/config/application.yml）
+# 默认全部注释（仅密码登录）；启用 Keycloak OIDC 验证时复制 application-keycloak.yml 覆写本文件并重启 backend。

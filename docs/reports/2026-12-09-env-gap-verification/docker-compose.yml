@@ -1,0 +1,140 @@
+# OpenDataWorks 环境缺口专项验收 Compose 配置（前缀 odw-acc-env-，端口 127.0.0.1:183xx + 18180）
+# 镜像基于 origin/main HEAD (c367dea7) 本地构建；挂载方式与 deploy/docker-compose.prod.yml 保持一致。
+
+name: odw-acc-env
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: odw-acc-env-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:18306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../../../deploy/database/mysql:/docker-entrypoint-initdb.d:ro
+    networks:
+      - odw-acc-env-net
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -uroot"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+
+  backend:
+    image: ${OPENDATAWORKS_BACKEND_IMAGE}
+    container_name: odw-acc-env-backend
+    restart: unless-stopped
+    env_file:
+      - ./env.verification
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      ODW_HTTP_ALLOWED_ORIGINS: ${ODW_HTTP_ALLOWED_ORIGINS:-}
+      ODW_HTTP_REQUIRE_PRIVATE_NETWORK: ${ODW_HTTP_REQUIRE_PRIVATE_NETWORK:-true}
+      ODW_HTTP_TRUSTED_PROXIES: ${ODW_HTTP_TRUSTED_PROXIES:-}
+      ODW_CREDENTIAL_KEY: ${ODW_CREDENTIAL_KEY}
+      ODW_DATAAGENT_BASE_URL: ${ODW_DATAAGENT_BASE_URL:-}
+      ODW_DATAAGENT_WEBSITE_ID: ${ODW_DATAAGENT_WEBSITE_ID:-opendataworks-portal}
+      LOGGING_FILE_NAME: /var/log/opendataworks-backend/app.log
+      ODW_LOG_LEVEL: ${ODW_LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:18380:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - odw-acc-env-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    volumes:
+      - backend-logs:/var/log/opendataworks-backend
+      - ./application.yml:/app/config/application.yml:ro
+
+  frontend:
+    image: ${OPENDATAWORKS_FRONTEND_IMAGE}
+    container_name: odw-acc-env-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18381:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - odw-acc-env-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./frontend.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: odw-acc-env-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-pgadmin123}
+      POSTGRES_DB: ${PG_DATABASE:-odw_acc_env_db}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:18354:5432"
+    networks:
+      - odw-acc-env-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_ADMIN_USER:-postgres} -d ${PG_DATABASE:-odw_acc_env_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: odw-acc-env-keycloak
+    restart: unless-stopped
+    command: ["start-dev"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME: "http://127.0.0.1:18180"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports:
+      - "127.0.0.1:18180:8080"
+    networks:
+      - odw-acc-env-net
+
+networks:
+  odw-acc-env-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.73.183.0/24
+          gateway: 10.73.183.1
+
+volumes:
+  mysql-data:
+    driver: local
+  backend-logs:
+    driver: local

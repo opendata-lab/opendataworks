@@ -1,0 +1,169 @@
+{
+  "pg_metadata_synced": true,
+  "mcp": {
+    "initialize": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "logging": {},
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "serverInfo": {
+            "name": "opendataworks",
+            "version": "1.6.0"
+          }
+        }
+      }
+    },
+    "table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"kind\":\"query_result\",\"database\":\"odw_acc_env_s1\",\"engine\":\"postgresql\",\"sql\":\"SELECT item_id, item_name, price FROM odw_acc_env_s1.odw_acc_env_items ORDER BY item_id\",\"limit\":1000,\"notice\":null,\"rows\":[{\"item_id\":1,\"item_name\":\"Widget Alpha\",\"price\":19.90},{\"item_id\":2,\"item_name\":\"Widget Beta\",\"price\":49.50},{\"item_id\":3,\"item_name\":\"Widget Gamma\",\"price\":120.00}],\"row_count\":3,\"has_more\":false,\"duration_ms\":14,\"truncated_by_size\":false}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "kind": "query_result",
+            "database": "odw_acc_env_s1",
+            "engine": "postgresql",
+            "sql": "SELECT item_id, item_name, price FROM odw_acc_env_s1.odw_acc_env_items ORDER BY item_id",
+            "limit": 1000,
+            "notice": null,
+            "rows": [
+              {
+                "item_id": 1,
+                "item_name": "Widget Alpha",
+                "price": 19.9
+              },
+              {
+                "item_id": 2,
+                "item_name": "Widget Beta",
+                "price": 49.5
+              },
+              {
+                "item_id": 3,
+                "item_name": "Widget Gamma",
+                "price": 120.0
+              }
+            ],
+            "row_count": 3,
+            "has_more": false,
+            "duration_ms": 14,
+            "truncated_by_size": false
+          }
+        }
+      }
+    },
+    "view_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"kind\":\"query_result\",\"database\":\"odw_acc_env_s1\",\"engine\":\"postgresql\",\"sql\":\"SELECT item_id, item_name, price FROM odw_acc_env_s1.odw_acc_env_items_v ORDER BY item_id\",\"limit\":1000,\"notice\":null,\"rows\":[{\"item_id\":1,\"item_name\":\"Widget Alpha\",\"price\":19.90},{\"item_id\":2,\"item_name\":\"Widget Beta\",\"price\":49.50},{\"item_id\":3,\"item_name\":\"Widget Gamma\",\"price\":120.00}],\"row_count\":3,\"has_more\":false,\"duration_ms\":5,\"truncated_by_size\":false}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "kind": "query_result",
+            "database": "odw_acc_env_s1",
+            "engine": "postgresql",
+            "sql": "SELECT item_id, item_name, price FROM odw_acc_env_s1.odw_acc_env_items_v ORDER BY item_id",
+            "limit": 1000,
+            "notice": null,
+            "rows": [
+              {
+                "item_id": 1,
+                "item_name": "Widget Alpha",
+                "price": 19.9
+              },
+              {
+                "item_id": 2,
+                "item_name": "Widget Beta",
+                "price": 49.5
+              },
+              {
+                "item_id": 3,
+                "item_name": "Widget Gamma",
+                "price": 120.0
+              }
+            ],
+            "row_count": 3,
+            "has_more": false,
+            "duration_ms": 5,
+            "truncated_by_size": false
+          }
+        }
+      }
+    },
+    "unauth_table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：没有读取权限：表 odw_acc_env_audit 未授权给当前身份，请联系数据源管理员授权"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "write_attempt_insert": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：仅支持只读 SQL"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "write_attempt_with_cte_delete": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：仅支持只读 SQL"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "after_revoke": {
+      "status": 401,
+      "body": "{\"code\":401,\"message\":\"服务账号Token无效、已过期或账号已停用\",\"data\":null}"
+    }
+  },
+  "page_errors": [],
+  "token_prefix": "odw_sa_OD6ztnElt..."
+}

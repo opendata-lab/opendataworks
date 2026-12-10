@@ -1,0 +1,42 @@
+# 隔离 Doris 2.0.15（仅因共享 odw-doris-be-1 在双验收并发时内存退出且规则禁止重启共享容器而启用）
+# 前缀 odw-acc-env-doris，端口绑定 127.0.0.1:18430 (FE HTTP) / 127.0.0.1:18490 (FE MySQL)
+name: odw-acc-env-doris
+
+networks:
+  doris:
+    ipam:
+      config:
+        - subnet: 172.30.184.0/24
+
+services:
+  fe:
+    image: selectdb/doris.fe-ubuntu:2.0.15
+    container_name: odw-acc-env-doris-fe
+    hostname: fe
+    mem_limit: 1280m
+    entrypoint: ["bash", "-c", "sed -i 's/-Xmx8192m/-Xmx768m/' /opt/apache-doris/fe/conf/fe.conf && exec bash /usr/local/bin/init_fe.sh"]
+    environment:
+      FE_SERVERS: fe1:172.30.184.2:9010
+      FE_ID: "1"
+    ports:
+      - "127.0.0.1:18490:9030"
+      - "127.0.0.1:18430:8030"
+    networks:
+      doris:
+        ipv4_address: 172.30.184.2
+
+  be:
+    image: selectdb/doris.be-ubuntu:2.0.15
+    container_name: odw-acc-env-doris-be
+    hostname: be
+    mem_limit: 2048m
+    entrypoint: ["bash", "-c", "sed -i 's/-Xmx1024m/-Xmx256m/' /opt/apache-doris/be/conf/be.conf && grep -q '^mem_limit' /opt/apache-doris/be/conf/be.conf || printf '\\nmem_limit = 1536M\\n' >> /opt/apache-doris/be/conf/be.conf; exec bash /usr/local/bin/entry_point.sh"]
+    environment:
+      FE_SERVERS: fe1:172.30.184.2:9010
+      BE_ADDR: 172.30.184.3:9050
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    depends_on: [fe]
+    networks:
+      doris:
+        ipv4_address: 172.30.184.3

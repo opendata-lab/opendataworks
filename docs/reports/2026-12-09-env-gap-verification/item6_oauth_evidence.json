@@ -1,0 +1,45 @@
+{
+  "page_errors": [],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 ()"
+  ],
+  "auth_options": {
+    "code": 200,
+    "message": "success",
+    "data": {
+      "localLogin": true,
+      "oauth": [
+        {
+          "id": "keycloak",
+          "name": "Keycloak"
+        }
+      ]
+    }
+  },
+  "login_redirect_url": "http://127.0.0.1:18381/login?redirect=/workflows",
+  "keycloak_auth_url": "http://127.0.0.1:18180/realms/odw/protocol/openid-connect/auth?response_type=code&client_id=odw-portal&scope=openid%20profile%20email&state=egW6TMSwa_CKgAfe6TAPoLxMJbKP_N5GDkiCFtbCWqA%3D&redirect_uri=http://127.0.0.1:18381/api/login/oauth2/code/keycloak&nonce=NbUdOoFtd3Xz0jnUnC2oJzV5HbymaL_inE-7-nqgMuA",
+  "post_login_url": "http://127.0.0.1:18381/workflows?tab=workflows",
+  "auth_me_status": 200,
+  "auth_me": {
+    "code": 200,
+    "message": "success",
+    "data": {
+      "userId": "4",
+      "username": "odw_acc_env_kc_alice",
+      "nickname": "Alice EnvGap",
+      "role": "user",
+      "authSource": "keycloak"
+    }
+  },
+  "user_menu_text": "退出登录",
+  "change_password_hidden": true,
+  "oauth_change_password_response": {
+    "status": 200,
+    "body": {
+      "code": 400,
+      "message": "第三方账号请在身份提供方修改密码",
+      "data": null
+    }
+  },
+  "local_admin_still_works": true
+}

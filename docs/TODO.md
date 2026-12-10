@@ -22,15 +22,13 @@
 
 ### 权限中心剩余验证与边界
 
-- **PR 3 完整 HTTP／浏览器验证**（2026-11-05）：矩阵、模板编辑与预览已有定向测试，隔离 PostgreSQL 16 服务层预览 → 执行与原生回读通过（平台持久层使用 mock）；按任务约束未重启 8082／3000，未运行完整 HTTP／浏览器闭环。需用新代码部署后补核；见[PR 3 报告](reports/2026-11-05-access-control-matrix-preview.md)。
-
 - **成员部分授权后的角色删除关联（2026-11-04 用户要求精简）**：既有成员失败统一ERROR并刷新页面，不再预写新旧角色并集。若原生GRANT成功而后续失败，新角色可能尚未计入平台memberCount，ERROR状态本身不会阻止该角色删除。当前需先核对授权记录并恢复成员，再删除角色；若后续要自动保护，需另行确定简洁规则。本轮按用户选择不增加保护机制。关联[当前设计](design/2026-11-03-backend-mcp-auth-consolidation-design.md#pr评审后契约修正2026-11-04)与[报告](reports/2026-11-04-backend-pr-review-fixes.md)。
 
 
-- **托管数据库登录的部署验收（2026-11-04）**：MySQL8／PG16真实自动建号、重试、权限核验及移除已通过。Doris 2.0.15（本机 docker，`~/.local/odw-doris`，2026-11-06）已通过平台 HTTP 全流程：保存管理账号、建角色、表级 SELECT 与库级 SELECT＋LOAD 授权并回读核验、分配成员（自动建 `odw_m_*` 登录）、诊断、撤销角色、删除登录与角色。过程中修复：CREATE／DROP ROLE 改用标识符（#503）；2.0 回读的用户／角色／库名带 `default_cluster:` 前缀、多个权限以空格分隔。剩余：Doris 2.1+／3.x 未实测（源码显示 2.1 起不再生成该前缀，去前缀对其无影响）。来源：[建号报告](reports/2026-11-04-managed-database-accounts-validation.md)、[评审修复报告](reports/2026-11-04-backend-pr-review-fixes.md)。
+- **托管数据库登录的部署验收（2026-11-04，2026-12-09 更新）**：MySQL8／PG16真实自动建号、重试、权限核验及移除已通过；Doris 2.0.15 已于 2026-11-06 通过平台 HTTP 全流程，并于 2026-12-09 在浏览器端闭环验证自动建 `odw_m_*` 登录、仅视图/只读角色授权与权限诊断原生回读（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：Doris 2.1+／3.x 未实测（源码显示 2.1 起不再生成 `default_cluster:` 前缀，去前缀对其无影响）。来源：[建号报告](reports/2026-11-04-managed-database-accounts-validation.md)、[评审修复报告](reports/2026-11-04-backend-pr-review-fixes.md)。
 
 
-- **本轮后端收敛的外部完整链路覆盖（2026-11-03）**：真实 MySQL、Dolphin 3.2.2 与全部 23 个 HTTP MCP handler 已验证；本机当前没有可调用的独立 DataAgent 8900 服务或 Doris 实例，本轮未复跑真实模型最终消息和 PostgreSQL/Doris 权限、DDL 全流程。需在独立 DataAgent 完成 MCP URL/Schema 刷新后验证完整问答及消息持久化，在 PostgreSQL/Doris 环境复跑原生权限与 DDL；生产快照升级、生产代理拓扑也需部署环境验收。没有将这些路径计为本轮通过。来源：[实施报告](reports/2026-11-03-backend-consolidation-validation.md)，关联[主计划](plans/2026-11-03-backend-mcp-auth-consolidation-plan.md)。
+- **本轮后端收敛的外部完整链路覆盖（2026-11-03，2026-12-09 更新）**：真实 MySQL、Dolphin 3.2.2 与全部 23 个 HTTP MCP handler 已验证；2026-12-09 已在独立 DataAgent 上完成 ODW MCP 23 工具检测、门户「智能问数」真实模型（`deepseek-flash`）最终回答及刷新后消息持久化验证，并完成 PostgreSQL 16 / Doris 2.0.15 原生权限与 Doris 物理 DDL 闭环（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：生产快照升级、生产代理拓扑部署环境验收。来源：[实施报告](reports/2026-11-03-backend-consolidation-validation.md)，关联[主计划](plans/2026-11-03-backend-mcp-auth-consolidation-plan.md)。
 
 
 - **平台用户与服务账号功能权限模型（RBAC）**（2026-11-03 用户决策登记）：在尚未设计平台级用户功能权限的前提下，23 个 MCP 工具（含工作流/任务查询、SQL 分析、表设计、草稿编辑及执行时重新预检的发布/上线）对已通过认证的服务账号保持可用，不再硬编码拦截为 403（数据源原生库/表/列权限与物理 DDL 映射账号校验仍严格生效）。后续需独立设计平台级功能权限体系（涵盖门户用户与服务账号对工作流、任务、建表、元数据修改等平台资源与 MCP 工具动作的细粒度授权与审计）。关联：[主收敛设计 §2.2](design/2026-11-03-backend-mcp-auth-consolidation-design.md#22-非目标与待办边界out-of-scope)、[历史验证报告](reports/2026-11-03-dataagent-widget-question-verification.md)、[设计11](design/2026-10-26-dataagent-datasource-identity-design.md#service-accounts)。
@@ -38,13 +36,13 @@
 - **从 Dolphin 运行态回拉入口已移除且发布差异对同名异码任务展示为删+增（不做）**：
   - 现状：commit `da5dfe49`（2026-02-26）移除了从 Dolphin 运行态同步回门户的入口（`WorkflowRuntimeSyncController`），因此在 Dolphin 侧直接修改或由另一套门户发布的变更无法拉回；发布预览对比时，同名但 `taskCode` 不同的任务会展示为「删除 + 新增」。
   - 2026-12-08 用户决定不需要，不做。以后有需要再评估。
-- **PG／Doris服务Token真实回归**（2026-11-02验证范围）：本轮服务账号Bearer到MCP与原生库的完整验收使用MySQL；PG此前原生角色／问数已验收，但新SERVICE身份与Token链路未在本轮重新建立真实PG环境，Doris仍无实例。需在对应环境复跑服务账号查询、视图、撤销和只读拒绝（2026-11-09 起 MCP 不再做人交集）；当前不将SQL契约及MySQL结果记作这些引擎的真实验收。[报告](reports/2026-11-02-service-accounts-verification.md)。
 
 用户管理和源内多角色中心已实现并完成本机验收，结果移至「已完成」。当前模型以[设计第10节](design/2026-10-26-dataagent-datasource-identity-design.md#implementation-contract)为准，历史单角色／共享角色账号草案不适用。
 
-- **Doris原生验收**（2026-11-02环境缺口）：已实现统一动作和原生角色适配，2026-11-06 起本机有 Doris 2.0.15 docker（`~/.local/odw-doris/up`），库／表授权、Load_priv、角色继承与回读已实测（见上条）。仍需核验视图授权、EXPLAIN拒绝和只读Agent；[本轮报告](reports/2026-11-02-users-and-permissions-verification.md)。
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
+- **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09 环境缺口验收发现）**：现状：仅具 `Select_priv` 的 Doris 账号在 Data Studio 执行 `INSERT` 时会被 Doris 正确拒绝，但 `DataQueryService.permissionMessage` 固定输出「没有读取权限」且正则将 Doris 2.0 `internal.<db>.<table>` 截断为 `internal`。要做：区分读/写拒绝文案并修正 Doris `internal.` 三段对象名解析（不泄露托管账号与主机）。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
+- **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09 环境缺口验收发现）**：现状：启用 Doris 数据源后，定时任务 `DorisAuditAccessSyncTask.syncAuditAccess` 调用 `DorisAuditAccessSyncService.resolveAuditSource` → `DorisConnectionService.getConnection`，因后台线程无登录主体而持续抛 `NullPointerException: 缺少认证主体`。要做：改用平台采集/系统连接路径执行后台审计同步并补单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 
 ### 主体映射的验证与使用限制
 
@@ -52,7 +50,7 @@
 
 
 - **MySQL 仅视图权限**（来源：2026-10-27 真实 MySQL 8.0.45 HTTP 权限矩阵；2026-11-09 起 MCP 不再做代人 EXPLAIN，此项只剩人在门户内的查询）：人的账号只有视图 SELECT / SHOW VIEW 而无底表 SELECT 时，EXPLAIN 拒绝，代人问数也拒绝；PostgreSQL 16 同场景通过。本轮严格使用 EXPLAIN，不增加回退或自动扩权。若业务必须只授权视图，需要另行评估方案；[设计](design/2026-10-26-dataagent-datasource-identity-design.md#3-代人问数的-explain-检查)、[报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
-- **Doris 内网验证**（来源：2026-10-26 决策，2026-10-27 环境延续）：本机没有 Doris；需验证 EXPLAIN 对无权对象拒绝、仅视图授权、Select_priv 只读隔离，以及 `information_schema.columns` 只返回账号有权限的字段（元数据交集依赖这一点）。保持 applyReadOnly 空实现，不增加 LIMIT 0 或引擎禁用分支。真实第三方 OAuth 提供方与浏览器完整操作也未接入本机验证；目前覆盖带来源前缀的 Java HTTP 用户解析和本地真实登录问数。见上述报告。
+- **Doris 内网验证**（来源：2026-10-26 决策，2026-12-09 更新）：2026-12-09 已在本地 Doris 2.0.15 验证通过全部权限隔离项（仅视图授权无底表可查且直查底表被拒、`EXPLAIN` 拒绝无权对象且有权视图通过、`Select_priv` 账号写入被拒、`information_schema.columns` 仅返回有权字段）及 Compose Keycloak 浏览器登录（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余仅限真实内网现场部分：生产内网 Doris 集群与现场第三方 OAuth 提供方回归。
 
 ### PostgreSQL 数据源的后续支持
 
@@ -90,8 +88,9 @@
 
 - **现状**（2026-10-26）：阶段一至三、Java 阶段四、能力目录和额外连接字段已实施，已完成部分移至文末。见 [设计](design/2026-10-22-datasource-adapter-design.md)、[计划](plans/2026-10-22-datasource-adapter-plan.md)、[验证报告](reports/2026-10-25-datasource-adapter-verification.md)。
 - **驱动已决定、加载待实施**（2026-10-25 决策；2026-10-26 确认本轮不纳入）：内置为主，保留 Doris/MySQL/PostgreSQL 驱动；外置目录仅可选新增 JDBC 数据库或覆盖内置版本。当前只检查驱动类可用性；后续需 manifest、独立 ClassLoader、Java/依赖/校验和检查、driverId 持久绑定与选择器，并验证双版本隔离不影响平台连接。升级仍无需目录或旧源版本绑定迁移。
-- **Python 与模型全链路**：2026-10-27 已删除未使用的 Python 直连 resolver/tool，模型账号已可用；本地 Pi / MCP / Java / MySQL、PostgreSQL 多轮问数、事件与消息持久化已通过。生产子容器跳转仍未验证，见[主体映射报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
-- **验证补齐**（2026-10-25 发现，2026-10-26 延续）：PG/MySQL Java agent HTTP 及结构编辑能力门禁已验证；完整 Data Studio 字段/DDL/查询结果浏览器闭环仍未重跑。本机无真实 Doris 实例，需补同步、预览、DDL、分区、新鲜度及物理编辑回归；按上述身份设计保持 `DorisAdapter.applyReadOnly` 空实现，智能体只读靠账号的 `Select_priv`；补测 Doris EXPLAIN 对无权对象报错、视图权限不依赖底表（2026-10-26 决定）。DolphinScheduler 不可达的既有集成用例需在环境恢复后复跑。原因与结果见上述报告。
+- **Python 与模型全链路（2026-12-09 更新）**：2026-10-27 已删除未使用的 Python 直连 resolver/tool，模型账号已可用；2026-12-09 已在 Compose 门户内嵌独立 DataAgent（`deepseek-flash` + ODW MCP 服务令牌）完成 PostgreSQL 完整问数与刷新后消息持久化验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：生产子容器跳转未验证，见[主体映射报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
+- **验证补齐**（2026-10-25 发现，2026-12-09 更新）：PG/MySQL Java agent HTTP 及结构编辑能力门禁已验证；2026-12-09 已补齐真实 Doris 2.0.15 的 Data Studio 浏览器闭环（元数据采集、表预览、DDL 查看、分区列表、数据新鲜度、物理加列编辑）以及 Doris `EXPLAIN` 拒无权对象与仅视图授权不依赖底表（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：DolphinScheduler 不可达的既有集成用例需在环境恢复后复跑；本次新发现的 Data Studio 物理改列后 DDL 缓存未失效另记下方条目。
+- **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09 环境缺口验收发现）**：现状：`DataStudioNew.vue` 加载 DDL 时因 `if (state.ddlLoading || state.ddl) return` 命中缓存，在同表标签页保存物理字段新增/修改后未清空 `state.ddl`，切回「DDL」仍显示修改前的建表语句。要做：物理结构/表注释保存成功后清空 `state.ddl`（若当前在 DDL 页则立即重拉）并补前端单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
 
 
 ## 采集账号一致性与局部功能整理
@@ -139,9 +138,11 @@
 
 ## 测试与工程卫生
 
-- **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 OAuth 登录验证发现）：本地已用 Keycloak（OIDC、`issuer-uri`、`id_token`）与 Playwright 浏览器全流程验证通过；尚未用现场身份提供方验证，也未在 Compose 容器中实际挂载 `/app/config/application.yml` 运行。现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。见[验证报告](reports/2026-11-16-oauth-login-verification.md)。
+- **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 发现，2026-12-09 更新）：2026-12-09 已在 Compose 环境中实际只读挂载 `/app/config/application.yml` 并接入 Keycloak 26.0.7 完成浏览器跳转登录、`/api/auth/me` 与本地登录并存验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。**剩余未验证**：现场真实身份提供方接入；现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。历史参考：[2026-11-16 验证报告](reports/2026-11-16-oauth-login-verification.md)。
 
 ## 门户内嵌问数的用户身份
+
+- **门户前端硬编码 Widget 站点 ID 与后端 `ODW_DATAAGENT_WEBSITE_ID` 脱节（2026-12-09 环境缺口验收发现）**：现状：`deploy/docker-compose.prod.yml` 与后端 `DataAgentProperties` 支持通过 `ODW_DATAAGENT_WEBSITE_ID` 自定义站点标识，但前端 `frontend/src/utils/dataagentWidgetLoader.js` 将 `PORTAL_WIDGET_SITE_ID` 硬编码为 `'opendataworks-portal'`；修改后端环境变量会导致后端助手校验与前端内嵌请求的站点标识不一致。要做：由后端设置接口（或运行期配置）向前端下发同一站点标识，或在确定不开放自定义时移除后端多余环境变量。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-2门户前端硬编码-widget-站点-id-与后端-odw_dataagent_website_id-脱节)。
 
 - **OAuth 访问令牌模式：聊天中授权后继续问数**（2026-11-09 用户决定，2026-11-16 用户补充流程）：MCP 现只按服务账号 Token 授权，使用同一智能体的所有人看到同一范围（[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)）。要按人隔离，调用方改为传入用户本人的 OAuth 访问令牌，平台验证后以该用户为主体按其角色授权。取代原「签名身份断言／可信自然人委托」方案（[原设计 9.9](design/2026-10-26-dataagent-datasource-identity-design.md#trusted-identity)）。
   - **目标流程**：用户在聊天中提问 → 智能体调用 OpenDataWorks MCP，平台返回 401 并指明授权方式 → 聊天中显示“授权 OpenDataWorks”→ 用户在 OpenDataWorks 登录（本地账号或 SSO，见 [OAuth 登录设计](design/2026-11-16-oauth-login-design.md)）并同意授权 → 回到聊天，客户端取得该用户的访问令牌，重试工具调用并继续对话；之后的调用都以该用户身份执行，令牌过期用刷新令牌续期。
@@ -151,6 +152,9 @@
 
 ## 已完成
 
+- **Doris 原生验收（2026-12-09，环境缺口专项验收）**：在 Doris 2.0.15 上通过门户权限中心与 Data Studio 完成仅视图授权（不授底表可查视图且直查底表被拒）、`EXPLAIN` 拒绝无权对象（有权视图通过）、`Select_priv` 只读账号 `INSERT` 被拒、`information_schema.columns` 仅返回有权字段、托管登录自动建号与原生回读及只读服务账号 MCP 查询。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-users-and-permissions-verification.md)）。
+- **PG／Doris 服务 Token 真实回归（2026-12-09，环境缺口专项验收）**：在 PostgreSQL 16 与 Doris 2.0.15 上通过门户 UI 创建服务账号与 Bearer Token（`odw_sa_*`）、授予只读角色，并经 HTTP MCP `/api/mcp/` 验证授权表查询、视图查询、无权表脱敏拒权、写操作（`INSERT` / CTE `DELETE`）拒绝，以及 UI 撤销 Token 后立即返回 HTTP 401。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-service-accounts-verification.md)）。
+- **PR 3 完整 HTTP／浏览器验证（2026-12-09，环境缺口专项验收）**：在全新 Compose 部署的 PostgreSQL 16 环境下完成浏览器闭环验证：角色矩阵资源计数与「仅看已授权/变更」筛选、模板编辑（只读 → 读写 → 授权 WRITE → 降级只读被阻断 → 撤销 WRITE → 降级只读）、可读预览与原生 SQL 展开 → 执行 → 权限诊断原生回读及 `psql` 交叉核验。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[PR 3 报告](reports/2026-11-05-access-control-matrix-preview.md)）。
 - **Doris 2.0.15 Stream Load 同步 PostgreSQL `TIMESTAMPTZ` 时区偏移（2026-12-09，[PR #570](https://github.com/opendata-lab/opendataworks/pull/570)）**：在 `DorisConnectionService.queryDorisTimeZoneAsSystem` 中直读目标 Doris `@@global.time_zone`，由 `WorkflowDeployService`（复用 `PrecheckCacheScope` 缓存）在预检、发布预览与部署阶段统一传给 `SeaTunnelConfigRenderer`，在 Doris Sink `doris.config` 中透传 `timezone = "<dorisTimeZone>"`（SeaTunnel 2.3.13 `HttpPutBuilder` 映射为 Stream Load HTTP `timezone` 请求头），并同步更新 `deploy/README.md`。后端单测与本地 Doris 2.0.15（`Etc/UTC`）实测通过；完整 `PG TIMESTAMPTZ -> SeaTunnel 2.3.13 -> Doris` 作业待合并后综合验收复核。见[设计](design/2026-12-09-doris-streamload-timezone-design.md)、[计划](plans/2026-12-09-doris-streamload-timezone-plan.md)、原来源[任务 9b 验收报告](reports/2026-12-01-seatunnel-batch-sync-verification.md)。
 - **智能助手 ID 保存时校验（2026-12-09，[PR #569](https://github.com/opendata-lab/opendataworks/pull/569)）**：保存 `PUT /v1/settings/agent` 时由后端（`AgentSettingsService` / `DataAgentClient`）携带门户 Widget 站点标识与当前登录用户名（服务端调用不带 `Origin`）向 DataAgent `GET /api/v1/dataagent/agents/{agent_id}` 校验每个去重后的非空助手 ID（允许空串清空且不调远程）；不存在抛 `BusinessException` 返回 HTTP 400「助手 ID 不存在：`<id>`」，DataAgent 不可达或未配置 `ODW_DATAAGENT_BASE_URL` 时返回 HTTP 400 明确提示并阻断保存；前端沿用默认请求通知单次提示并保持已保存状态不变。关联[设计](design/2026-12-09-assistant-id-validation-design.md)、[计划](plans/2026-12-09-assistant-id-validation-plan.md)。原来源：2026-11-10 评审 PR #512。
 

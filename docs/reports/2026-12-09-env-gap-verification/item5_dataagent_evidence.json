@@ -1,0 +1,61 @@
+{
+  "mcp_detection": {
+    "status": 200,
+    "body": {
+      "server_id": "odw-acc-env-mcp",
+      "status": "verified",
+      "message": "MCP 检测通过，发现 23 个工具",
+      "tool_count": 23,
+      "tool_names": [
+        "odw_search_tables",
+        "odw_get_lineage",
+        "odw_resolve_datasource",
+        "odw_export_metadata",
+        "odw_get_table_ddl",
+        "odw_query_readonly",
+        "odw_preview_create_table",
+        "odw_create_table",
+        "odw_update_table_metadata",
+        "odw_create_task",
+        "odw_update_task",
+        "odw_get_task",
+        "odw_list_tasks",
+        "odw_create_workflow",
+        "odw_update_workflow",
+        "odw_get_workflow",
+        "odw_list_workflows",
+        "odw_preview_publish",
+        "odw_publish_workflow",
+        "odw_upsert_schedule",
+        "odw_workflow_schedule_online",
+        "odw_workflow_schedule_offline",
+        "odw_analyze_sql"
+      ],
+      "latency_ms": 46,
+      "checked_at": "2026-12-10T00:22:01+00:00"
+    }
+  },
+  "agent_id": "agent_5ad09a60508d481da007a333",
+  "invalid_agent_rejected": true,
+  "agent_settings_saved": true,
+  "widget_loaded": true,
+  "question_asked": "请调用 odw_query_readonly 工具（database=\"odw_acc_env_s1\", preferredEngine=\"postgresql\"）查询 odw_acc_env_s1.odw_acc_env_items 表，告诉我总共有几条记录，列出每条的 item_name 和 price，并计算总金额。",
+  "final_answer_snippet": "",
+  "answer_contains_expected_values": false,
+  "persisted_after_reload": false,
+  "persisted_messages_count": 0,
+  "topic_id": null,
+  "cleanup": {
+    "restore_widget_sites": 200,
+    "delete_agent": 400,
+    "delete_mcp": 200,
+    "delete_admin_user_api": 405
+  },
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 400 ()",
+    "保存智能助手设置失败: A"
+  ],
+  "page_errors": [],
+  "agent_published": true,
+  "invalid_agent_error_text": "助手 ID 不存在：odw-acc-env-does-not-exist-999"
+}
