@@ -40,9 +40,22 @@ public class SeaTunnelConfigRenderer {
     private static final Map<EnginePair, PairRenderer> RENDERERS = buildRendererRegistry();
 
     /**
-     * 将已校验的批同步定义渲染为 SeaTunnel 2.3.13 HOCON 原文。
+     * 将已校验的批同步定义渲染为 SeaTunnel 2.3.13 HOCON 原文（非 Doris 目标便捷入口；Doris 目标需传目标库时区）。
      */
     public String render(Long taskId, BatchSyncConfigService.ResolvedBatchSyncConfig resolved) {
+        return render(taskId, resolved, null);
+    }
+
+    /**
+     * 将已校验的批同步定义渲染为 SeaTunnel 2.3.13 HOCON 原文。
+     *
+     * @param targetDorisTimeZone 目标 Doris 集群的 {@code @@global.time_zone}；目标引擎为 {@code DORIS} 时必填，
+     *                            通过 {@code doris.config.timezone} 透传为 Stream Load HTTP {@code timezone} 请求头。
+     */
+    public String render(
+            Long taskId,
+            BatchSyncConfigService.ResolvedBatchSyncConfig resolved,
+            String targetDorisTimeZone) {
         if (taskId == null || taskId <= 0) {
             throw new IllegalArgumentException("批同步渲染缺少有效的 taskId");
         }
@@ -74,6 +87,11 @@ public class SeaTunnelConfigRenderer {
         if (pairRenderer == null) {
             throw new IllegalArgumentException(
                     "不支持的同步引擎方向: " + sourceEngine + " -> " + targetEngine);
+        }
+
+        String normalizedDorisTimeZone = null;
+        if ("DORIS".equals(targetEngine)) {
+            normalizedDorisTimeZone = validateDorisTimeZone(targetDorisTimeZone);
         }
 
         BatchSyncConfigService.CanonicalConfig canonical = resolved.getCanonicalConfig();
@@ -153,7 +171,8 @@ public class SeaTunnelConfigRenderer {
                         effectiveColumns,
                         parallelism,
                         batchSize,
-                        hasFieldMapper);
+                        hasFieldMapper,
+                        normalizedDorisTimeZone);
 
         StringBuilder hocon = new StringBuilder(1024);
         appendEnvBlock(hocon, parallelism);
@@ -459,6 +478,7 @@ public class SeaTunnelConfigRenderer {
         out.append("    doris.config {\n");
         out.append("      format = \"json\"\n");
         out.append("      read_json_by_line = \"true\"\n");
+        out.append("      timezone = ").append(hoconQuote(ctx.targetDorisTimeZone)).append('\n');
         out.append("    }\n");
         out.append("  }\n");
         out.append("}\n");
@@ -724,6 +744,21 @@ public class SeaTunnelConfigRenderer {
         return mode;
     }
 
+    private static String validateDorisTimeZone(String rawTimeZone) {
+        String timeZone = normalizeBlankToNull(rawTimeZone);
+        if (timeZone == null) {
+            throw new IllegalArgumentException("Doris 目标缺少目标库时区(timezone)");
+        }
+        rejectSchedulerParamSyntax(timeZone, "目标 Doris 时区");
+        for (int i = 0; i < timeZone.length(); i++) {
+            char ch = timeZone.charAt(i);
+            if (ch < 0x20 || ch == 0x7f) {
+                throw new IllegalArgumentException("目标 Doris 时区包含非法控制字符");
+            }
+        }
+        return timeZone;
+    }
+
     private static String normalizeBlankToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
@@ -789,5 +824,6 @@ public class SeaTunnelConfigRenderer {
         int parallelism;
         int batchSize;
         boolean hasFieldMapper;
+        String targetDorisTimeZone;
     }
 }

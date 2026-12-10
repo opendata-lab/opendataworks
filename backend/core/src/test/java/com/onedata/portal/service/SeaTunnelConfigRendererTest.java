@@ -38,7 +38,7 @@ class SeaTunnelConfigRendererTest {
                 mysql, doris, src, tgt, "status = 1 AND biz_date = '${biz_date}'",
                 "append", null, null, cols, 2, 500);
 
-        String hocon = renderer.render(42L, resolved);
+        String hocon = renderer.render(42L, resolved, "Asia/Shanghai");
 
         assertTrue(hocon.contains("job.mode = \"BATCH\""));
         assertTrue(hocon.contains("parallelism = 2"));
@@ -68,6 +68,7 @@ class SeaTunnelConfigRendererTest {
         assertTrue(hocon.contains("doris.batch.size = 500"));
         assertTrue(hocon.contains("format = \"json\""));
         assertTrue(hocon.contains("read_json_by_line = \"true\""));
+        assertTrue(hocon.contains("timezone = \"Asia/Shanghai\""));
 
         assertFalse(hocon.contains("MYSQL_PLAIN_SECRET_123"));
         assertFalse(hocon.contains("DORIS_PLAIN_SECRET_456"));
@@ -90,7 +91,7 @@ class SeaTunnelConfigRendererTest {
         BatchSyncConfigService.ResolvedBatchSyncConfig resolved = buildResolved(
                 pg, doris, src, tgt, "region = 'East'", "append", null, null, cols, 1, 1000);
 
-        String hocon = renderer.render(99L, resolved);
+        String hocon = renderer.render(99L, resolved, "Etc/UTC");
 
         assertTrue(hocon.contains("url = \"jdbc:postgresql://10.0.3.30:5432/biz_db\""));
         assertTrue(hocon.contains("driver = \"org.postgresql.Driver\""));
@@ -110,6 +111,7 @@ class SeaTunnelConfigRendererTest {
         assertTrue(hocon.contains("fenodes = \"10.0.2.20:18030\""));
         assertTrue(hocon.contains("query-port = 19030"));
         assertTrue(hocon.contains("sink.label-prefix = \"odw_99\""));
+        assertTrue(hocon.contains("timezone = \"Etc/UTC\""));
     }
 
     @Test
@@ -216,7 +218,8 @@ class SeaTunnelConfigRendererTest {
 
         String hocon = renderer.render(
                 8L,
-                buildResolved(pg, doris, src, tgt, "note = 'say \"hi\" \\ test'", "append", null, null, cols, 1, 1000));
+                buildResolved(pg, doris, src, tgt, "note = 'say \"hi\" \\ test'", "append", null, null, cols, 1, 1000),
+                "Etc/UTC");
 
         assertTrue(hocon.contains("user = \"sync\\\"user\\\\1\""));
         // SQL identifier quotes " as "", then HOCON quotes " as \" -> \"\" inside outer \"
@@ -238,26 +241,34 @@ class SeaTunnelConfigRendererTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> renderer.render(
-                        1L, buildResolved(mysql, doris, src, tgt, "status = '${other_param}'", "append", null, null, cols, 1, 1000)));
+                        1L,
+                        buildResolved(mysql, doris, src, tgt, "status = '${other_param}'", "append", null, null, cols, 1, 1000),
+                        "Asia/Shanghai"));
 
         // Dolphin time expression in where
         assertThrows(
                 IllegalArgumentException.class,
                 () -> renderer.render(
-                        1L, buildResolved(mysql, doris, src, tgt, "dt = '$[yyyy-MM-dd-1]'", "append", null, null, cols, 1, 1000)));
+                        1L,
+                        buildResolved(mysql, doris, src, tgt, "dt = '$[yyyy-MM-dd-1]'", "append", null, null, cols, 1, 1000),
+                        "Asia/Shanghai"));
 
         // ODW_ placeholder in where
         assertThrows(
                 IllegalArgumentException.class,
                 () -> renderer.render(
-                        1L, buildResolved(mysql, doris, src, tgt, "token = '${ODW_DS_10_SYNC_PWD}'", "append", null, null, cols, 1, 1000)));
+                        1L,
+                        buildResolved(mysql, doris, src, tgt, "token = '${ODW_DS_10_SYNC_PWD}'", "append", null, null, cols, 1, 1000),
+                        "Asia/Shanghai"));
 
         // Placeholder in syncUsername
         DorisCluster badUser = cluster(10L, "mysql_order", "MYSQL", "10.0.1.10", 3306, null, "${ODW_DS_10_SYNC_PWD}", null);
         assertThrows(
                 IllegalArgumentException.class,
                 () -> renderer.render(
-                        1L, buildResolved(badUser, doris, src, tgt, null, "append", null, null, cols, 1, 1000)));
+                        1L,
+                        buildResolved(badUser, doris, src, tgt, null, "append", null, null, cols, 1, 1000),
+                        "Asia/Shanghai"));
     }
 
     @Test
@@ -318,7 +329,8 @@ class SeaTunnelConfigRendererTest {
                 88L,
                 buildResolved(
                         mysql, doris, mysqlSrc, dorisDupTgt, "status = 1 OR status = 2",
-                        "overwrite", "biz_date", null, cols, 2, 500));
+                        "overwrite", "biz_date", null, cols, 2, 500),
+                "Etc/UTC");
         assertTrue(mysqlToDoris.contains(
                 "query = \"SELECT `biz_date`, `order_id`, `amt` FROM `shop`.`orders` WHERE (status = 1 OR status = 2) AND `biz_date` = '${biz_date}'\""));
         assertTrue(mysqlToDoris.contains("transform {\n  FieldMapper {"));
@@ -331,6 +343,7 @@ class SeaTunnelConfigRendererTest {
                 "custom_sql = \"DELETE FROM `ods`.`ods_orders_dup` WHERE `biz_date` = '${biz_date}'\""));
         assertFalse(mysqlToDoris.contains("data_save_mode = \"APPEND_DATA\""));
         assertTrue(mysqlToDoris.contains("doris.batch.size = 500"));
+        assertTrue(mysqlToDoris.contains("timezone = \"Etc/UTC\""));
 
         // 2) PostgreSQL -> Doris UNIQUE overwrite without where clause (same-name columns, no FieldMapper)
         List<BatchSyncConfig.ColumnMapping> sameCols = Arrays.asList(
@@ -340,13 +353,15 @@ class SeaTunnelConfigRendererTest {
                 89L,
                 buildResolved(
                         pg, doris, pgSrc, dorisUniqTgt, null,
-                        "overwrite", "biz_date", null, sameCols, 1, 1000));
+                        "overwrite", "biz_date", null, sameCols, 1, 1000),
+                "Etc/UTC");
         assertTrue(pgToDoris.contains(
                 "query = \"SELECT \\\"biz_date\\\", \\\"order_id\\\" FROM \\\"biz_schema\\\".\\\"pg_orders\\\" WHERE \\\"biz_date\\\" = '${biz_date}'\""));
         assertFalse(pgToDoris.contains("FieldMapper"));
         assertTrue(pgToDoris.contains("data_save_mode = \"CUSTOM_PROCESSING\""));
         assertTrue(pgToDoris.contains(
                 "custom_sql = \"DELETE FROM `ods`.`ods_orders_uniq` WHERE `biz_date` = '${biz_date}'\""));
+        assertTrue(pgToDoris.contains("timezone = \"Etc/UTC\""));
 
         // 3) Identifier quoting + HOCON escaping in Doris custom_sql
         DataTable specialDorisTgt = table(204L, 20L, "ods\"db", "ods`tbl", "DUPLICATE");
@@ -354,9 +369,48 @@ class SeaTunnelConfigRendererTest {
                 90L,
                 buildResolved(
                         mysql, doris, mysqlSrc, specialDorisTgt, null,
-                        "overwrite", "biz_date", null, sameCols, 1, 1000));
+                        "overwrite", "biz_date", null, sameCols, 1, 1000),
+                "+08:00");
         assertTrue(escapedHocon.contains(
                 "custom_sql = \"DELETE FROM `ods\\\"db`.`ods``tbl` WHERE `biz_date` = '${biz_date}'\""));
+        assertTrue(escapedHocon.contains("timezone = \"+08:00\""));
+    }
+
+    @Test
+    void rendersDorisSinkTimezoneHeaderAndRejectsMissingOrUnsafeTimezone() {
+        DorisCluster pg = cluster(30L, "pg_biz", "POSTGRESQL", "10.0.3.30", 5432, "biz_db", "pg_sync", null);
+        DorisCluster doris = cluster(20L, "doris_dw", "DORIS", "10.0.2.20", 9030, null, "doris_sync", 8030);
+        DataTable pgSrc = table(301L, 30L, "biz_schema", "pg_sales", null);
+        DataTable dorisTgt = table(202L, 20L, "ods", "ods_pg_sales", "UNIQUE");
+        List<BatchSyncConfig.ColumnMapping> cols = Collections.singletonList(
+                new BatchSyncConfig.ColumnMapping("created_at", "created_at"));
+        BatchSyncConfigService.ResolvedBatchSyncConfig resolved = buildResolved(
+                pg, doris, pgSrc, dorisTgt, null, "append", null, null, cols, 1, 1000);
+
+        String trimmedHocon = renderer.render(77L, resolved, "  Etc/UTC  ");
+        assertTrue(
+                trimmedHocon.contains(
+                        "    doris.config {\n"
+                                + "      format = \"json\"\n"
+                                + "      read_json_by_line = \"true\"\n"
+                                + "      timezone = \"Etc/UTC\"\n"
+                                + "    }\n"),
+                "doris.config 应原样输出去空白后的 timezone 头: " + trimmedHocon);
+
+        IllegalArgumentException missingDefaultEx = assertThrows(
+                IllegalArgumentException.class, () -> renderer.render(77L, resolved));
+        assertTrue(missingDefaultEx.getMessage().contains("timezone"));
+
+        IllegalArgumentException blankEx = assertThrows(
+                IllegalArgumentException.class, () -> renderer.render(77L, resolved, "   "));
+        assertTrue(blankEx.getMessage().contains("timezone"));
+
+        assertThrows(
+                IllegalArgumentException.class, () -> renderer.render(77L, resolved, "${biz_date}"));
+        assertThrows(
+                IllegalArgumentException.class, () -> renderer.render(77L, resolved, "$[yyyy-MM-dd]"));
+        assertThrows(
+                IllegalArgumentException.class, () -> renderer.render(77L, resolved, "Etc/UTC\r\nX-Injected: 1"));
     }
 
     @Test
@@ -376,7 +430,10 @@ class SeaTunnelConfigRendererTest {
 
         IllegalArgumentException upsertEx = assertThrows(
                 IllegalArgumentException.class,
-                () -> renderer.render(1L, buildResolved(mysql1, doris, t1, t3, null, "upsert", null, Collections.singletonList("biz_date"), cols, 1, 1000)));
+                () -> renderer.render(
+                        1L,
+                        buildResolved(mysql1, doris, t1, t3, null, "upsert", null, Collections.singletonList("biz_date"), cols, 1, 1000),
+                        "Asia/Shanghai"));
         assertTrue(upsertEx.getMessage().contains("upsert"));
     }
 

@@ -1,6 +1,8 @@
 package com.onedata.portal.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
@@ -24,6 +26,7 @@ import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Properties;
 import java.util.logging.Logger;
@@ -38,6 +41,8 @@ class DorisConnectionServiceTest {
     @Mock private Connection connection;
 
     @Mock private PreparedStatement preparedStatement;
+
+    @Mock private Statement statement;
 
     @Mock private ResultSet resultSet;
 
@@ -73,11 +78,11 @@ class DorisConnectionServiceTest {
         cluster.setFePort(9030);
         cluster.setUsername("root");
         cluster.setPassword("root");
-        when(dorisClusterMapper.selectById(1L)).thenReturn(cluster);
+        org.mockito.Mockito.lenient().when(dorisClusterMapper.selectById(1L)).thenReturn(cluster);
 
-        when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
-        when(preparedStatement.executeQuery()).thenReturn(resultSet);
-        when(resultSet.next()).thenReturn(false);
+        org.mockito.Mockito.lenient().when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
+        org.mockito.Mockito.lenient().when(preparedStatement.executeQuery()).thenReturn(resultSet);
+        org.mockito.Mockito.lenient().when(resultSet.next()).thenReturn(false);
 
         testDriver = new TestDriver(connection);
         DriverManager.registerDriver(testDriver);
@@ -105,6 +110,32 @@ class DorisConnectionServiceTest {
 
         verify(preparedStatement).setString(1, "sales_2024");
         verify(preparedStatement).setString(2, "sales_2024");
+    }
+
+    @Test
+    void queryDorisTimeZoneAsSystemReadsGlobalTimeZoneAndRejectsNonDorisOrBlank() throws Exception {
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery("SELECT @@global.time_zone")).thenReturn(resultSet);
+        when(resultSet.next()).thenReturn(true);
+        when(resultSet.getString(1)).thenReturn("  Etc/UTC  ");
+
+        String tz = dorisConnectionService.queryDorisTimeZoneAsSystem(1L);
+        assertEquals("Etc/UTC", tz);
+        verify(statement).setQueryTimeout(10);
+
+        when(resultSet.getString(1)).thenReturn("   ");
+        RuntimeException emptyEx =
+                assertThrows(RuntimeException.class, () -> dorisConnectionService.queryDorisTimeZoneAsSystem(1L));
+        assertTrue(emptyEx.getMessage().contains("test-cluster"));
+
+        DorisCluster mysql = new DorisCluster();
+        mysql.setId(2L);
+        mysql.setClusterName("mysql-order");
+        mysql.setSourceType("MYSQL");
+        when(dorisClusterMapper.selectById(2L)).thenReturn(mysql);
+        IllegalArgumentException nonDorisEx =
+                assertThrows(IllegalArgumentException.class, () -> dorisConnectionService.queryDorisTimeZoneAsSystem(2L));
+        assertTrue(nonDorisEx.getMessage().contains("MYSQL"));
     }
 
     private static final class TestDriver implements Driver {
