@@ -401,6 +401,93 @@ class DataQueryServiceTest {
     }
 
     @Test
+    void mcpReadQueryReturnsDriverErrorMessageAndStripsOnlyDorisPrefix() throws Exception {
+        DatasourceSubjectAccessService access = mock(DatasourceSubjectAccessService.class);
+        DataQueryService queries =
+                new DataQueryService(
+                        mock(DorisConnectionService.class),
+                        mock(DorisClusterService.class),
+                        mock(DataQueryHistoryMapper.class),
+                        new ObjectMapper(),
+                        access);
+
+        // MySQL 1054 unknown column
+        assertMcpReadSqlError(
+                queries,
+                access,
+                "MYSQL",
+                "mysql",
+                "SELECT bad_col FROM demo.orders",
+                new SQLException("Unknown column 'bad_col' in 'field list'", "42S22", 1054),
+                "主体数据库查询失败：Unknown column 'bad_col' in 'field list'");
+
+        // PostgreSQL 42703 undefined column
+        assertMcpReadSqlError(
+                queries,
+                access,
+                "POSTGRESQL",
+                "postgresql",
+                "SELECT bad_col FROM demo.orders",
+                new SQLException(
+                        "ERROR: column \"bad_col\" does not exist\n  Position: 8", "42703", 0),
+                "主体数据库查询失败：ERROR: column \"bad_col\" does not exist\n  Position: 8");
+
+        // Doris 1105 syntax error strips leading errCode = 2, detailMessage =
+        assertMcpReadSqlError(
+                queries,
+                access,
+                "DORIS",
+                "doris",
+                "SELECT FROM demo.orders",
+                new SQLException(
+                        "errCode = 2, detailMessage = Syntax error in line 1: SELECT FROM"
+                                + " demo.orders",
+                        "HY000",
+                        1105),
+                "主体数据库查询失败：Syntax error in line 1: SELECT FROM demo.orders");
+
+        // Blank driver message falls back cleanly without dangling separator
+        assertMcpReadSqlError(
+                queries,
+                access,
+                "MYSQL",
+                "mysql",
+                "SELECT 1",
+                new SQLException((String) null, "HY000", 0),
+                "主体数据库查询失败");
+    }
+
+    private void assertMcpReadSqlError(
+            DataQueryService queries,
+            DatasourceSubjectAccessService access,
+            String sourceType,
+            String engine,
+            String sql,
+            SQLException failure,
+            String expectedMessage)
+            throws Exception {
+        var ds = new com.onedata.portal.dto.DatasourceResolutionDto();
+        ds.setClusterId(1L);
+        ds.setDatabase("demo");
+        ds.setEngine(engine);
+        ds.setSourceType(sourceType);
+        when(access.resolveDatasource("demo", null)).thenReturn(ds);
+        Connection conn = mock(Connection.class);
+        Statement stmt = mock(Statement.class);
+        when(access.openPrincipalConnection(1L, "demo", true)).thenReturn(conn);
+        when(conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
+                .thenReturn(stmt);
+        when(stmt.executeQuery(sql)).thenThrow(failure);
+
+        var req = new com.onedata.portal.dto.ReadOnlyQueryRequest();
+        req.setDatabase("demo");
+        req.setSql(sql);
+        IllegalArgumentException ex =
+                assertThrows(IllegalArgumentException.class, () -> queries.readQuery(req));
+        assertEquals(expectedMessage, ex.getMessage());
+    }
+
+    @Test
     void webQuerySerializesLargeIntegersAndHighPrecisionDecimalsAsStringsWhileKeepingSmallNumbers()
             throws Exception {
         DorisConnectionService connections = mock(DorisConnectionService.class);

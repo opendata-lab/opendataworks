@@ -157,6 +157,8 @@
 
 ## 已完成
 
+- **MCP 只读查询及主体数据库操作报错缺少原因（2026-12-09，[PR #577](https://github.com/opendata-lab/opendataworks/pull/577)）**：`DataQueryService.executeReadOnlyRows`（`odw_query_readonly`）及 `DatasourceSubjectAccessService.fetchTableDdl`（`odw_get_table_ddl`）、`executeAsPrincipal`（`odw_create_table` / `odw_update_table_metadata`）遇到非权限 `SQLException` 时改为附带数据库驱动原始报错（仅去掉 Doris 的 `errCode = 2, detailMessage = ` 前缀），权限拒绝统一复用 `permissionMessage`，便于智能体据此自行修正 SQL。
+
 - **门户前端硬编码 Widget 站点 ID 与后端 `ODW_DATAAGENT_WEBSITE_ID` 脱节（2026-12-09 环境缺口验收发现）**。悬浮助手和内联问数页均使用设置接口返回的站点标识，缺失时提示未配置。[PR #575](https://github.com/opendata-lab/opendataworks/pull/575)。见[设计](design/2026-12-09-widget-site-id-from-backend-design.md)和[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-2门户前端硬编码-widget-站点-id-与后端-odw_dataagent_website_id-脱节)。
 
 - **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09，[PR #574](https://github.com/opendata-lab/opendataworks/pull/574)）**：查询、重新执行导出与 MCP 只读查询显示数据库驱动的原始拒权消息，仅去掉 Doris 的前缀 `errCode = 2, detailMessage = `。按用户 2026-12-09 的决定，移除 12-08 加入的脱敏，保留驱动消息中的托管账号与客户端主机。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。

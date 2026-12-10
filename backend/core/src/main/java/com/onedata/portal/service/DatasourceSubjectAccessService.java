@@ -118,7 +118,11 @@ public class DatasourceSubjectAccessService {
                 java.sql.Statement st = c.createStatement()) {
             st.execute(sql);
         } catch (SQLException e) {
-            throw new IllegalArgumentException("主体数据库操作失败", e);
+            if (DataQueryService.isPermissionDenied(e)) {
+                throw new IllegalArgumentException(DataQueryService.permissionMessage(e), e);
+            }
+            throw new IllegalArgumentException(
+                    DataQueryService.sqlErrorMessage("主体数据库操作失败", e), e);
         }
     }
 
@@ -206,7 +210,11 @@ public class DatasourceSubjectAccessService {
         try (Connection c = openPrincipalConnection(ds.getClusterId(), database, true)) {
             return reader.referenceDdl(c, database, table, timeout);
         } catch (SQLException e) {
-            throw new IllegalArgumentException("读取表结构失败", e);
+            if (DataQueryService.isPermissionDenied(e)) {
+                throw new IllegalArgumentException(DataQueryService.permissionMessage(e), e);
+            }
+            throw new IllegalArgumentException(
+                    DataQueryService.sqlErrorMessage("读取表结构失败", e), e);
         }
     }
 

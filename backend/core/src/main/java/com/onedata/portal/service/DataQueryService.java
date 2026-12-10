@@ -1720,7 +1720,7 @@ public class DataQueryService {
             if (isPermissionDenied(e)) {
                 throw new IllegalArgumentException(permissionMessage(e), e);
             }
-            throw new IllegalArgumentException("主体数据库查询失败", e);
+            throw new IllegalArgumentException(sqlErrorMessage("主体数据库查询失败", e), e);
         }
     }
 
@@ -1797,6 +1797,25 @@ public class DataQueryService {
         return false;
     }
 
+    static String stripDorisDetailPrefix(String message) {
+        if (message != null && message.startsWith(DORIS_DETAIL_PREFIX)) {
+            return message.substring(DORIS_DETAIL_PREFIX.length());
+        }
+        return message;
+    }
+
+    static String sqlErrorMessage(String prefix, SQLException e) {
+        String detail = null;
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String candidate = stripDorisDetailPrefix(t.getMessage());
+            if (StringUtils.hasText(candidate)) {
+                detail = candidate;
+                break;
+            }
+        }
+        return StringUtils.hasText(detail) ? prefix + "：" + detail : prefix;
+    }
+
     static String permissionMessage(SQLException e) {
         String message = null;
         for (Throwable t = e; t != null; t = t.getCause()) {
@@ -1808,9 +1827,7 @@ public class DataQueryService {
                 message = s.getMessage();
             }
         }
-        if (message != null && message.startsWith(DORIS_DETAIL_PREFIX)) {
-            message = message.substring(DORIS_DETAIL_PREFIX.length());
-        }
+        message = stripDorisDetailPrefix(message);
         if (!StringUtils.hasText(message)) {
             return "没有权限（请联系数据源管理员授权）";
         }
