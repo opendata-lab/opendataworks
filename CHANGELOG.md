@@ -6,6 +6,46 @@
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-10
+
+### Added
+- Data Studio 结果网格支持按住鼠标拖动框选单元格、整行与整列（#580）。
+
+### Changed
+- 发布渠道：Docker `latest` 只指向最新稳定版（另打 `X.Y` 标签），`main` 构建改推 `:main` 镜像并发布为 `nightly` 预发布，不再抢占 GitHub Latest 标记（#578）。
+- 版本号与 Compose 默认镜像更新为 1.8.1；1.7.0/1.8.0 发布时这些字段遗留为 1.6.0。
+
+### Fixed
+- MCP 只读查询、读取 DDL、建表与更新表元数据遇到数据库报错时附带数据库原始原因，不再只返回「主体数据库查询失败」（#577）。
+
+## [1.8.0] - 2026-12-10
+
+### Added
+- SeaTunnel 批同步：支持数据源批同步能力声明、Dolphin SeaTunnel Environment 绑定、HOCON 渲染与发布预检、Doris 目标覆盖写（overwrite）模式、版本快照与运行态同步（#530–#544）。
+- Data Studio 结果区增强：修复同名列与结果元数据，新增网格选区与「复制为」、长字段值查看器、结果导出接口与导出对话框，以及 DDL 页签刷新（#546–#554、#573）。
+- 平台配置与隔离：新增 `ODW_DATAAGENT_BASE_URL` 校验智能助手 ID（#569）；Data Studio 草稿按平台用户隔离（#568）。
+
+### Changed
+- **升级须知**：包含数据库迁移 V62–V67，升级前请完整备份平台库；迁移 V64 移除 DataX 旧列（#541）。
+- **行为与配置变更**：DataAgent Widget 站点标识改为由后端按 `ODW_DATAAGENT_WEBSITE_ID` 下发（#575）；数据源唯一键排除已删除记录并按数据库区分（#567）；Data Studio、导出重查与 MCP 只读查询被拒时直接显示数据库原始报错（#574）。
+- 统一前端错误提示避免重复弹窗（#562–#564）；运行态同步基线按 Dolphin 环境隔离（#566）；Dolphin 任务编码改用 Dolphin 同款生成算法（#553）。
+
+### Fixed
+- 修复 Doris 目标批同步 Stream Load 未透传目标 Doris 时区导致 PostgreSQL `TIMESTAMPTZ` 偏移 8 小时的问题（需重新发布对应工作流生效，#570）。
+- 修复切换 Dolphin 环境时数据源按名称解析、省略 `workflowId` 时保留工作流绑定、工作流补数记录 `trigger_type` 与 Doris 审计访问同步连接问题（#529、#542、#556、#558、#572）。
+
+## [1.7.0] - 2026-11-27
+
+### Added
+- 支持基于 Spring Security OAuth2 Client 的 OAuth/SSO 登录，按 OIDC `name` claim 填充显示名并向 DataAgent Widget 透传当前登录用户名（#517、#520–#522）。
+- 全部内置 MCP 工具补齐中文 `title`（#525）；后端引入 Maven Wrapper（固定 Maven 3.9.11，#524）。
+
+### Changed
+- 后端日志改为单行 JSON 输出至 `deploy/logs/opendataworks-backend`，移除 `log-collector` 组件（#518）。
+
+### Fixed
+- 修复升级时保留站点 Nginx 与 OAuth 配置（#523）、演示模式 Data Studio 与 Widget 处理（#516），以及 CI 后端 Docker 构建依赖拉取稳定性（#519）。
+
 ## [1.6.0] - 2026-11-10
 
 ### Added
