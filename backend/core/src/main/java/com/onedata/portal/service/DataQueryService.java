@@ -1767,17 +1767,11 @@ public class DataQueryService {
                 && (long) significantDigits - normalized.scale() > MAX_SAFE_JSON_DECIMAL_DIGITS;
     }
 
-    private static final java.util.regex.Pattern DENIED_TABLE =
-            java.util.regex.Pattern.compile(
-                    "(?i)(?:for table|for relation|permission denied for (?:table|relation))\\s+['\"`]?(?:default_cluster:)?([\\w.$-]+)");
-
-    private static final java.util.regex.Pattern DENIED_DATABASE =
-            java.util.regex.Pattern.compile(
-                    "(?i)(?:to database|permission denied for (?:database|schema))\\s+['\"`]?(?:default_cluster:)?([\\w.$-]+)");
-
     private static final java.util.regex.Pattern ACCESS_DENIED_MESSAGE =
             java.util.regex.Pattern.compile(
                     "(?i)(?:^|detailMessage\\s*=\\s*)access denied for user\\b");
+
+    private static final String DORIS_DETAIL_PREFIX = "errCode = 2, detailMessage = ";
 
     /**
      * MySQL/Doris 1142/1143/1044/1045, Doris 1105/HY000 {@code Access denied for user ...}, and
@@ -1803,30 +1797,23 @@ public class DataQueryService {
         return false;
     }
 
-    /**
-     * Names only the table or database — never the native/managed account ({@code odw_m_*},
-     * {@code default_cluster:}) or host from the driver message. Doris 2.0 reports
-     * {@code for table 'default_cluster:db.t'} and {@code to database 'default_cluster:db'}; the
-     * cluster prefix is stripped.
-     */
     static String permissionMessage(SQLException e) {
-        String target = "所查询的对象";
+        String message = null;
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (!(t instanceof SQLException s) || s.getMessage() == null) {
-                continue;
-            }
-            String message = s.getMessage();
-            var tableMatcher = DENIED_TABLE.matcher(message);
-            if (tableMatcher.find()) {
-                target = "表 " + tableMatcher.group(1) + " ";
-                break;
-            }
-            var dbMatcher = DENIED_DATABASE.matcher(message);
-            if (dbMatcher.find()) {
-                target = "数据库 " + dbMatcher.group(1) + " ";
-                break;
+            if (t instanceof SQLException s) {
+                // Once this suffix has no denial, none of its remaining causes can have one.
+                if (!isPermissionDenied(s)) {
+                    break;
+                }
+                message = s.getMessage();
             }
         }
-        return "没有读取权限：" + target + "未授权给当前身份，请联系数据源管理员授权";
+        if (message != null && message.startsWith(DORIS_DETAIL_PREFIX)) {
+            message = message.substring(DORIS_DETAIL_PREFIX.length());
+        }
+        if (!StringUtils.hasText(message)) {
+            return "没有权限（请联系数据源管理员授权）";
+        }
+        return "没有权限：" + message + "（请联系数据源管理员授权）";
     }
 }

@@ -203,33 +203,60 @@ class DataQueryServiceTest {
     }
 
     @Test
-    void permissionDenialsSayNoPermissionAndNameOnlyTheTable() {
+    void permissionDenialsReturnDriverMessageAndStripOnlyDorisPrefix() {
         var mysql =
                 new java.sql.SQLException(
                         "SELECT command denied to user 'svc_native'@'10.0.0.5' for table 'sys_user'",
                         "42000",
                         1142);
         assertTrue(DataQueryService.isPermissionDenied(mysql));
-        String message = DataQueryService.permissionMessage(mysql);
-        assertEquals("没有读取权限：表 sys_user 未授权给当前身份，请联系数据源管理员授权", message);
-        assertFalse(message.contains("svc_native") || message.contains("10.0.0.5"));
+        assertEquals(
+                "没有权限：SELECT command denied to user 'svc_native'@'10.0.0.5' for table"
+                        + " 'sys_user'（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(mysql));
 
         var postgres =
-                new java.sql.SQLException("ERROR: permission denied for table orders", "42501", 0);
+                new java.sql.SQLException("permission denied for table t", "42501", 0);
         assertTrue(DataQueryService.isPermissionDenied(postgres));
-        assertTrue(DataQueryService.permissionMessage(postgres).contains("表 orders "));
+        assertEquals(
+                "没有权限：permission denied for table t（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(postgres));
 
-        // Exact Doris 2.0.15 message (2026-11-06, local docker).
-        var doris =
+        var postgresWithPrefix =
+                new SQLException("ERROR: permission denied for table orders\n", "42501", 0);
+        assertTrue(DataQueryService.isPermissionDenied(postgresWithPrefix));
+        assertEquals(
+                "没有权限：ERROR: permission denied for table orders\n（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(postgresWithPrefix));
+
+        // Exact Doris 2.0.15 LOAD denied message when Select_priv-only user runs INSERT.
+        var dorisLoadDeny =
+                new java.sql.SQLException(
+                        "errCode = 2, detailMessage = LOAD command denied to user"
+                                + " 'default_cluster:odw_x'@'127.0.0.1' for table"
+                                + " 'internal: default_cluster:db: tbl'",
+                        "42000",
+                        1142,
+                        new SQLException("Unrelated JDBC cause"));
+        assertTrue(DataQueryService.isPermissionDenied(dorisLoadDeny));
+        assertEquals(
+                "没有权限：LOAD command denied to user 'default_cluster:odw_x'@'127.0.0.1' for table"
+                        + " 'internal: default_cluster:db: tbl'（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(dorisLoadDeny));
+
+        // Exact Doris 2.0.15 SELECT denied message.
+        var dorisSelectDeny =
                 new java.sql.SQLException(
                         "errCode = 2, detailMessage = SELECT command denied to user"
                                 + " 'default_cluster:odw_m_9_x'@'172.30.80.1' for table"
-                                + " 'default_cluster:odw_chk.secret'",
+                                + " 'default_cluster:db.t'",
                         "42000",
                         1142);
+        assertTrue(DataQueryService.isPermissionDenied(dorisSelectDeny));
         assertEquals(
-                "没有读取权限：表 odw_chk.secret 未授权给当前身份，请联系数据源管理员授权",
-                DataQueryService.permissionMessage(doris));
+                "没有权限：SELECT command denied to user 'default_cluster:odw_m_9_x'@'172.30.80.1'"
+                        + " for table 'default_cluster:db.t'（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(dorisSelectDeny));
 
         // Exact Doris 2.0.15 database-level deny message at JDBC connect time (errCode 1105 / HY000).
         var dorisDbDeny =
@@ -240,10 +267,10 @@ class DataQueryServiceTest {
                         "HY000",
                         1105);
         assertTrue(DataQueryService.isPermissionDenied(dorisDbDeny));
-        String dorisDbMessage = DataQueryService.permissionMessage(dorisDbDeny);
-        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", dorisDbMessage);
-        assertFalse(dorisDbMessage.contains("odw_m_"));
-        assertFalse(dorisDbMessage.contains("default_cluster:"));
+        assertEquals(
+                "没有权限：Access denied for user 'default_cluster:odw_m_2_0bae195e25c6' to"
+                        + " database 'default_cluster:ds_e2e_db'（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(dorisDbDeny));
 
         // Generic connect-time Access denied for user (Doris 1105/HY000 & MySQL 1045/28000).
         var dorisConnectDeny =
@@ -254,9 +281,11 @@ class DataQueryServiceTest {
                         "HY000",
                         1105);
         assertTrue(DataQueryService.isPermissionDenied(dorisConnectDeny));
-        String connectMsg = DataQueryService.permissionMessage(dorisConnectDeny);
-        assertEquals("没有读取权限：所查询的对象未授权给当前身份，请联系数据源管理员授权", connectMsg);
-        assertFalse(connectMsg.contains("odw_m_") || connectMsg.contains("172.30.80.1"));
+        assertEquals(
+                "没有权限：Access denied for user"
+                        + " 'default_cluster:odw_m_2_0bae195e25c6'@'172.30.80.1' (using password:"
+                        + " YES)（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(dorisConnectDeny));
 
         var mysqlConnectDeny =
                 new SQLException(
@@ -265,15 +294,24 @@ class DataQueryServiceTest {
                         1045);
         assertTrue(DataQueryService.isPermissionDenied(mysqlConnectDeny));
         assertEquals(
-                "没有读取权限：所查询的对象未授权给当前身份，请联系数据源管理员授权",
+                "没有权限：Access denied for user 'odw_m_1_abc'@'10.0.0.5' (using password:"
+                        + " YES)（请联系数据源管理员授权）",
                 DataQueryService.permissionMessage(mysqlConnectDeny));
 
         var pgSchemaDeny =
                 new SQLException("ERROR: permission denied for schema analytics", "42501", 0);
         assertTrue(DataQueryService.isPermissionDenied(pgSchemaDeny));
         assertEquals(
-                "没有读取权限：数据库 analytics 未授权给当前身份，请联系数据源管理员授权",
+                "没有权限：ERROR: permission denied for schema analytics（请联系数据源管理员授权）",
                 DataQueryService.permissionMessage(pgSchemaDeny));
+
+        // Wrapped SQLException uses the innermost permission-denied driver message.
+        var wrapped = new SQLException("outer wrapper", "HY000", 0, dorisLoadDeny);
+        assertTrue(DataQueryService.isPermissionDenied(wrapped));
+        assertEquals(
+                "没有权限：LOAD command denied to user 'default_cluster:odw_x'@'127.0.0.1' for table"
+                        + " 'internal: default_cluster:db: tbl'（请联系数据源管理员授权）",
+                DataQueryService.permissionMessage(wrapped));
 
         var syntax = new java.sql.SQLException("You have an error in your SQL syntax", "42000", 1064);
         assertFalse(DataQueryService.isPermissionDenied(syntax));
@@ -288,8 +326,9 @@ class DataQueryServiceTest {
     }
 
     @Test
-    void webQuerySanitizesPermissionDeniedOnConnectAndStatementExecution() throws Exception {
+    void webQueryAndMcpReadQueryReturnDriverPermissionMessage() throws Exception {
         DorisConnectionService connections = mock(DorisConnectionService.class);
+        DatasourceSubjectAccessService access = mock(DatasourceSubjectAccessService.class);
         when(connections.getConnection(1L, "ds_e2e_db"))
                 .thenThrow(
                         new SQLException(
@@ -304,7 +343,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        access);
 
         SqlQueryRequest connectReq = new SqlQueryRequest();
         connectReq.setClusterId(1L);
@@ -313,11 +352,12 @@ class DataQueryServiceTest {
 
         ForbiddenException ex =
                 assertThrows(ForbiddenException.class, () -> queries.executeQuery(connectReq));
-        assertEquals("没有读取权限：数据库 ds_e2e_db 未授权给当前身份，请联系数据源管理员授权", ex.getMessage());
-        assertFalse(ex.getMessage().contains("odw_m_"));
-        assertFalse(ex.getMessage().contains("default_cluster:"));
+        assertEquals(
+                "没有权限：Access denied for user 'default_cluster:odw_m_2_0bae195e25c6' to"
+                        + " database 'default_cluster:ds_e2e_db'（请联系数据源管理员授权）",
+                ex.getMessage());
 
-        // Statement-level permission denied also uses sanitized message in statement error result.
+        // Statement-level permission denied also returns driver message in statement error result.
         Connection conn = mock(Connection.class);
         DatabaseMetaData dbMeta = mock(DatabaseMetaData.class);
         Statement stmt = mock(Statement.class);
@@ -325,22 +365,39 @@ class DataQueryServiceTest {
         when(conn.getMetaData()).thenReturn(dbMeta);
         when(dbMeta.getUserName()).thenReturn("odw_m_2_0bae195e25c6");
         when(conn.createStatement()).thenReturn(stmt);
-        when(stmt.execute("SELECT * FROM demo.secret"))
-                .thenThrow(
-                        new SQLException(
-                                "errCode = 2, detailMessage = SELECT command denied to user"
-                                        + " 'default_cluster:odw_m_2_0bae195e25c6'@'172.30.80.1'"
-                                        + " for table 'default_cluster:demo.secret'",
-                                "42000",
-                                1142));
+        String sql = "SELECT * FROM demo.secret";
+        String detail = "SELECT command denied to user"
+                + " 'default_cluster:odw_m_2_0bae195e25c6'@'172.30.80.1'"
+                + " for table 'default_cluster:demo.secret'";
+        var denial = new SQLException("errCode = 2, detailMessage = " + detail, "42000", 1142);
+        String expectedMessage = "没有权限：" + detail + "（请联系数据源管理员授权）";
+        when(stmt.execute(sql)).thenThrow(denial);
 
-        SqlQueryResponse resp = queries.executeQuery(buildQueryRequest("SELECT * FROM demo.secret"));
+        SqlQueryResponse resp = queries.executeQuery(buildQueryRequest(sql));
         assertEquals(1, resp.getResultSets().size());
         SqlQueryResultSet errRs = resp.getResultSets().get(0);
         assertEquals("ERROR", errRs.getStatus());
-        assertEquals("没有读取权限：表 demo.secret 未授权给当前身份，请联系数据源管理员授权", errRs.getMessage());
-        assertFalse(errRs.getMessage().contains("odw_m_"));
-        assertFalse(errRs.getMessage().contains("172.30.80.1"));
+        assertEquals(expectedMessage, errRs.getMessage());
+
+        // MCP read-only query path uses the same raw permissionMessage.
+        var ds = new com.onedata.portal.dto.DatasourceResolutionDto();
+        ds.setClusterId(1L);
+        ds.setDatabase("demo");
+        ds.setEngine("doris");
+        ds.setSourceType("DORIS");
+        when(access.resolveDatasource("demo", null)).thenReturn(ds);
+        Connection mcpConn = mock(Connection.class);
+        Statement mcpStmt = mock(Statement.class);
+        when(access.openPrincipalConnection(1L, "demo", true)).thenReturn(mcpConn);
+        when(mcpConn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
+                .thenReturn(mcpStmt);
+        when(mcpStmt.executeQuery(sql)).thenThrow(denial);
+        var mcpReq = new com.onedata.portal.dto.ReadOnlyQueryRequest();
+        mcpReq.setDatabase("demo");
+        mcpReq.setSql(sql);
+        IllegalArgumentException mcpEx =
+                assertThrows(IllegalArgumentException.class, () -> queries.readQuery(mcpReq));
+        assertEquals(expectedMessage, mcpEx.getMessage());
     }
 
     @Test
