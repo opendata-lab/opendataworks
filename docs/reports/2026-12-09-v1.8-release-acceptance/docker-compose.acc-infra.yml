@@ -1,0 +1,98 @@
+name: odw-acc-rel-infra
+
+networks:
+  odw-doris_doris:
+    external: true
+
+services:
+  rel-mysql:
+    image: mysql:8.0
+    container_name: odw-acc-rel-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${REL_MYSQL_ROOT_PWD:-RelMysqlRoot2026}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:18206:3306"
+    volumes:
+      - ./acc-init-mysql.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+      - --default-time-zone=+00:00
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  rel-pg:
+    image: postgres:16
+    container_name: odw-acc-rel-pg
+    environment:
+      POSTGRES_DB: odw_acc_rel_pgdb1
+      POSTGRES_USER: odw_acc_rel_pgadmin
+      POSTGRES_PASSWORD: ${REL_PG_ROOT_PWD:-RelPgRoot2026}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:18232:5432"
+    volumes:
+      - ./acc-init-pg.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - odw-doris_doris
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odw_acc_rel_pgadmin -d odw_acc_rel_pgdb1"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  rel-dolphin-a:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: odw-acc-rel-dolphin-a
+    ports:
+      - "127.0.0.1:18245:12345"
+    environment:
+      SEATUNNEL_HOME: /opt/seatunnel
+      TZ: UTC
+      JAVA_OPTS: "-server -Xms256m -Xmx640m"
+      MASTER_SERVER_LOAD_PROTECTION_ENABLED: "false"
+      WORKER_SERVER_LOAD_PROTECTION_ENABLED: "false"
+    volumes:
+      - ${SEATUNNEL_DIR}:/opt/seatunnel
+      - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
+      - ${SECRETS_FILE}:/etc/odw-sync-secrets.env:ro
+      - ${MYSQL_DRIVER_JAR}:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
+    networks:
+      - odw-doris_doris
+    depends_on:
+      rel-mysql:
+        condition: service_healthy
+      rel-pg:
+        condition: service_healthy
+
+  rel-dolphin-b:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: odw-acc-rel-dolphin-b
+    ports:
+      - "127.0.0.1:18246:12345"
+    environment:
+      SEATUNNEL_HOME: /opt/seatunnel
+      TZ: UTC
+      JAVA_OPTS: "-server -Xms256m -Xmx640m"
+      MASTER_SERVER_LOAD_PROTECTION_ENABLED: "false"
+      WORKER_SERVER_LOAD_PROTECTION_ENABLED: "false"
+    volumes:
+      - ${SEATUNNEL_DIR}:/opt/seatunnel
+      - ./dolphinscheduler_env.sh:/opt/dolphinscheduler/conf/dolphinscheduler_env.sh:ro
+      - ${SECRETS_FILE}:/etc/odw-sync-secrets.env:ro
+      - ${MYSQL_DRIVER_JAR}:/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar:ro
+    networks:
+      - odw-doris_doris
+    depends_on:
+      rel-mysql:
+        condition: service_healthy
+      rel-pg:
+        condition: service_healthy
