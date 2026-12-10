@@ -1,5 +1,6 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.config.DataAgentProperties;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.service.dataagent.DataAgentClient;
 import lombok.RequiredArgsConstructor;
@@ -34,14 +35,17 @@ public class AgentSettingsService {
 
     private static final String FIELD_QUERY_AGENT_ID = "queryAgentId";
     private static final String FIELD_METADATA_AGENT_ID = "metadataAgentId";
+    private static final String FIELD_WIDGET_SITE_ID = "widgetSiteId";
 
     private final SysConfigService sysConfigService;
     private final DataAgentClient dataAgentClient;
+    private final DataAgentProperties dataAgentProperties;
 
     public Map<String, String> getSettings() {
         Map<String, String> payload = new HashMap<>();
         payload.put(FIELD_METADATA_AGENT_ID, sysConfigService.get(METADATA_AGENT_ID_KEY));
         payload.put(FIELD_QUERY_AGENT_ID, sysConfigService.get(QUERY_AGENT_ID_KEY));
+        payload.put(FIELD_WIDGET_SITE_ID, normalizeValue(dataAgentProperties.getWebsiteId()));
         return payload;
     }
 

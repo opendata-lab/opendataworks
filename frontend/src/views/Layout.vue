@@ -104,7 +104,7 @@ import { ElMessage } from 'element-plus'
 import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
-import { loadDataAgentWidgetScript, loadQueryAgentId, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
+import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
 import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { useAuthStore } from '@/stores/auth'
@@ -249,7 +249,7 @@ const installFloatingWidget = () => {
   if (isDemoMode) return Promise.resolve(null)
   if (_widgetInstallPromise) return _widgetInstallPromise
   _widgetInstallPromise = (async () => {
-    const [widget, agentId] = await Promise.all([loadDataAgentWidgetScript(), loadQueryAgentId()])
+    const [widget, { agentId, websiteId }] = await Promise.all([loadDataAgentWidgetScript(), loadPortalWidgetConfig()])
     if (_layoutUnmounted) throw new Error('页面已关闭')
     _widgetCtrl = widget.installWidget({
       displayMode: 'floating',
@@ -257,7 +257,7 @@ const installFloatingWidget = () => {
       projectName: '智能助手',
       projectColor: '#3B82F6',
       agentId,
-      ...portalWidgetIdentity(),
+      ...portalWidgetIdentity(websiteId),
       apiBaseUrl: '',
       onFullscreen: async ({ topicId }) => {
         const failure = await router.push({

@@ -70,7 +70,10 @@ describe('Layout', () => {
     preloadRouteComponents.mockClear()
     routerPush.mockReset().mockResolvedValue(undefined)
     routerReplace.mockReset().mockResolvedValue(undefined)
-    getAgentSettings.mockReset().mockResolvedValue({ queryAgentId: 'agent_query' })
+    getAgentSettings.mockReset().mockResolvedValue({
+      queryAgentId: 'agent_query',
+      widgetSiteId: 'custom-portal'
+    })
   })
 
   afterEach(() => {
@@ -99,6 +102,7 @@ describe('Layout', () => {
       global: { plugins: [createPinia()], stubs }
     })
 
+    await flushPromises()
     const script = document.querySelector('script[data-odw-dataagent-widget-script]')
     expect(script).toBeTruthy()
     expect(script.src).toBe('http://localhost:3000/dataagent/widget/dataagent-widget.bundle.js')
@@ -111,7 +115,7 @@ describe('Layout', () => {
       displayMode: 'floating',
       position: 'bottom-right',
       agentId: 'agent_query',
-      websiteId: 'opendataworks-portal',
+      websiteId: 'custom-portal',
       apiBaseUrl: ''
     }))
 
@@ -152,6 +156,7 @@ describe('Layout', () => {
       }
     })
     await wrapper.find('.portal-page-content .ai-assistant-trigger').trigger('click')
+    await flushPromises()
     window.DataAgentWidget = { installWidget, open: globalOpen }
     document.querySelector('script[data-odw-dataagent-widget-script]').dispatchEvent(new Event('load'))
     await new Promise(resolve => setTimeout(resolve, 0))

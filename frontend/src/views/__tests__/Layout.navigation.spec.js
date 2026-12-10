@@ -6,7 +6,8 @@ vi.mock('@/demo/runtime', () => ({ isDemoMode: false }))
 vi.mock('@/router/routeWarmup', () => ({ preloadRouteComponents: vi.fn(), scheduleRouteWarmup: vi.fn() }))
 vi.mock('@/utils/dataagentWidgetLoader', () => ({
   loadDataAgentWidgetScript: () => Promise.resolve({ installWidget: () => ({ destroy() {}, on() {}, getPanelLayout: () => ({ side: null, reservedWidth: 0 }) }) }),
-  loadQueryAgentId: () => Promise.resolve('test'), portalWidgetIdentity: () => ({})
+  loadPortalWidgetConfig: () => Promise.resolve({ agentId: 'test', websiteId: 'custom-portal' }),
+  portalWidgetIdentity: (websiteId) => ({ websiteId })
 }))
 import Layout from '../Layout.vue'
 it('顶部和侧栏真实菜单切换路由，问数不显示侧栏，管理 query 正确高亮', async () => {

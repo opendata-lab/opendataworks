@@ -150,7 +150,8 @@ describe('demoAdapter DataStudio endpoints', () => {
       code: 200,
       data: {
         metadataAgentId: 'agent_default',
-        queryAgentId: 'agent_default'
+        queryAgentId: 'agent_default',
+        widgetSiteId: 'opendataworks-portal'
       }
     })
   })
