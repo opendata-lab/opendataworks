@@ -192,6 +192,7 @@ export function useTableMetaEditing({
         replicaNum: state.metaForm.replicaNum
       }
       await tableApi.update(tableId, payload, sourceId)
+      state.ddl = ''
       const updated = await tableApi.getById(tableId)
       state.table = { ...state.table, ...updated }
       state.metaForm = {
@@ -370,6 +371,7 @@ export function useTableMetaEditing({
         await tableApi.deleteField(tableId, id, sourceId)
       }
       await refreshFields(tabId)
+      state.ddl = ''
       state.fieldsEditing = false
       state.fieldsDraft = []
       state.fieldsRemoved = []

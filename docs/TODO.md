@@ -89,7 +89,6 @@
 - **驱动已决定、加载待实施**（2026-10-25 决策；2026-10-26 确认本轮不纳入）：内置为主，保留 Doris/MySQL/PostgreSQL 驱动；外置目录仅可选新增 JDBC 数据库或覆盖内置版本。当前只检查驱动类可用性；后续需 manifest、独立 ClassLoader、Java/依赖/校验和检查、driverId 持久绑定与选择器，并验证双版本隔离不影响平台连接。升级仍无需目录或旧源版本绑定迁移。
 - **Python 与模型全链路（2026-12-09 更新）**：2026-10-27 已删除未使用的 Python 直连 resolver/tool，模型账号已可用；2026-12-09 已在 Compose 门户内嵌独立 DataAgent（`deepseek-flash` + ODW MCP 服务令牌）完成 PostgreSQL 完整问数与刷新后消息持久化验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：生产子容器跳转未验证，见[主体映射报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
 - **验证补齐**（2026-10-25 发现，2026-12-09 更新）：PG/MySQL Java agent HTTP 及结构编辑能力门禁已验证；2026-12-09 已补齐真实 Doris 2.0.15 的 Data Studio 浏览器闭环（元数据采集、表预览、DDL 查看、分区列表、数据新鲜度、物理加列编辑）以及 Doris `EXPLAIN` 拒无权对象与仅视图授权不依赖底表（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：DolphinScheduler 不可达的既有集成用例需在环境恢复后复跑；本次新发现的 Data Studio 物理改列后 DDL 缓存未失效另记下方条目。
-- **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09 环境缺口验收发现）**：现状：`DataStudioNew.vue` 加载 DDL 时因 `if (state.ddlLoading || state.ddl) return` 命中缓存，在同表标签页保存物理字段新增/修改后未清空 `state.ddl`，切回「DDL」仍显示修改前的建表语句。要做：物理结构/表注释保存成功后清空 `state.ddl`（若当前在 DDL 页则立即重拉）并补前端单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
 
 
 ## 采集账号一致性与局部功能整理
@@ -151,6 +150,7 @@
 
 ## 已完成
 
+- **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09，[PR #573](https://github.com/opendata-lab/opendataworks/pull/573)）**：DDL 页新增「刷新」按钮，保存字段或表信息后清除缓存，切回 DDL 页时重新加载。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
 - **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09，[PR #572](https://github.com/opendata-lab/opendataworks/pull/572)）**：审计表探测、源时间读取和事件批量查询均使用数据源系统连接，单测覆盖无认证主体的同步。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 - **Doris 原生验收（2026-12-09，环境缺口专项验收）**：在 Doris 2.0.15 上通过门户权限中心与 Data Studio 完成仅视图授权（不授底表可查视图且直查底表被拒）、`EXPLAIN` 拒绝无权对象（有权视图通过）、`Select_priv` 只读账号 `INSERT` 被拒、`information_schema.columns` 仅返回有权字段、托管登录自动建号与原生回读及只读服务账号 MCP 查询。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-users-and-permissions-verification.md)）。
 - **PG／Doris 服务 Token 真实回归（2026-12-09，环境缺口专项验收）**：在 PostgreSQL 16 与 Doris 2.0.15 上通过门户 UI 创建服务账号与 Bearer Token（`odw_sa_*`）、授予只读角色，并经 HTTP MCP `/api/mcp/` 验证授权表查询、视图查询、无权表脱敏拒权、写操作（`INSERT` / CTE `DELETE`）拒绝，以及 UI 撤销 Token 后立即返回 HTTP 401。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-service-accounts-verification.md)）。

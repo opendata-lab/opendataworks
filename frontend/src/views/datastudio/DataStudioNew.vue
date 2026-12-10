@@ -758,6 +758,7 @@ watch(
   saveFieldsEdit,
   addField,
   removeField,
+    loadDdl,
     copyDdl,
     loadAccessStats,
     formatDuration,

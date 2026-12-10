@@ -88,6 +88,7 @@ const buildCtx = () => {
     saveFieldsEdit: fn(),
     addField: fn(),
     removeField: fn(),
+    loadDdl: fn(),
     copyDdl: fn(),
     loadAccessStats: fn(),
     formatDuration: (v) => String(v ?? '-'),
@@ -766,6 +767,45 @@ describe('DataStudioRightPanel mount smoke', () => {
       errorSpy.mockRestore()
       wrapper.unmount()
     }
+  })
+
+  it('DDL 标签页点击「刷新」调用 loadDdl，加载中禁用', async () => {
+    const ctx = buildCtx()
+    ctx.tabStates.t1.metaTab = 'ddl'
+    ctx.tabStates.t1.ddl = 'CREATE TABLE demo_t (id INT)'
+    const ButtonStub = {
+      props: ['disabled', 'loading', 'type', 'size', 'text'],
+      emits: ['click'],
+      template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+    }
+    const wrapper = shallowMount(DataStudioRightPanel, {
+      global: {
+        provide: { dataStudioCtx: ctx },
+        stubs: {
+          DataStudioRightPanelLineage: true,
+          SmartMetadataDialog: true,
+          ElTabs: { template: '<div><slot /></div>' },
+          ElTabPane: { template: '<div><slot /></div>' },
+          ElButton: ButtonStub,
+          ElScrollbar: { template: '<div><slot /></div>' },
+        },
+        config: { warnHandler: () => {} },
+        directives: { loading: {} },
+      },
+    })
+    const refreshBtn = wrapper.find('[data-test="action-refresh-ddl"]')
+    expect(refreshBtn.exists()).toBe(true)
+    expect(refreshBtn.text()).toBe('刷新')
+    expect(refreshBtn.attributes('disabled')).toBeUndefined()
+
+    await refreshBtn.trigger('click')
+    expect(ctx.loadDdl).toHaveBeenCalledTimes(1)
+    expect(ctx.loadDdl).toHaveBeenCalledWith('t1')
+
+    ctx.tabStates.t1.ddlLoading = true
+    await nextTick()
+    expect(wrapper.find('[data-test="action-refresh-ddl"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
   })
 
 })

@@ -9,11 +9,14 @@ import { createPinia, setActivePinia } from 'pinia'
 
 // 所有被访问的方法都返回一个稳定的空响应，避免 onMounted 内的接口调用抛错。
 // 用 vi.hoisted 让工厂可在被提升的 vi.mock 中安全引用。
-const { apiStub, routeState, replaceRoute, listClusters, getTable, queryHistory, logoutApi } = vi.hoisted(() => {
+const { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, logoutApi } = vi.hoisted(() => {
   const routeState = { query: {}, params: {}, path: '/datastudio', fullPath: '/datastudio' }
   const replaceRoute = vi.fn()
   const listClusters = vi.fn(() => Promise.resolve([]))
   const getTable = vi.fn(() => Promise.resolve({}))
+  const getTableDdl = vi.fn(() => Promise.resolve(''))
+  const createField = vi.fn(() => Promise.resolve({}))
+  const getFields = vi.fn(() => Promise.resolve([]))
   const queryHistory = vi.fn(() => Promise.resolve({ records: [], total: 0 }))
   const logoutApi = vi.fn(() => Promise.resolve())
   const apiStub = (overrides = {}) =>
@@ -24,11 +27,11 @@ const { apiStub, routeState, replaceRoute, listClusters, getTable, queryHistory,
           Promise.resolve({ data: [], records: [], total: 0, code: 0, success: true })),
       }
     )
-  return { apiStub, routeState, replaceRoute, listClusters, getTable, queryHistory, logoutApi }
+  return { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, logoutApi }
 })
 
 vi.mock('@/api/auth', () => ({ authApi: apiStub({ logout: logoutApi }) }))
-vi.mock('@/api/table', () => ({ tableApi: apiStub({ getById: getTable }) }))
+vi.mock('@/api/table', () => ({ tableApi: apiStub({ getById: getTable, getTableDdl, createField, getFields }) }))
 vi.mock('@/api/lineage', () => ({ lineageApi: apiStub() }))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: apiStub({ list: listClusters, getDatabases: () => Promise.resolve([]) }) }))
 vi.mock('@/api/query', () => ({ dataQueryApi: apiStub({ history: queryHistory }) }))
@@ -108,6 +111,9 @@ describe('DataStudioNew runtime mount smoke', () => {
     replaceRoute.mockClear()
     listClusters.mockReset().mockResolvedValue([])
     getTable.mockReset().mockResolvedValue({})
+    getTableDdl.mockReset().mockResolvedValue('')
+    createField.mockReset().mockResolvedValue({})
+    getFields.mockReset().mockResolvedValue([])
     queryHistory.mockReset().mockResolvedValue({ records: [], total: 0 })
     logoutApi.mockReset().mockResolvedValue(undefined)
     vi.stubGlobal('IntersectionObserver', NoopObserver)
@@ -425,6 +431,60 @@ describe('DataStudioNew runtime mount smoke', () => {
     expect(state.activeTab).toBe('query:b1')
     expect(state.tabStates['query:b1'].query.sql).toBe('SELECT * FROM bob_saved')
     expect(state.tabStates['query:a1']).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('reloads DDL when switching back to the DDL tab after saving physical field edits', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
+    getTableDdl
+      .mockResolvedValueOnce('CREATE TABLE orders (id BIGINT)')
+      .mockResolvedValueOnce('CREATE TABLE orders (id BIGINT, note VARCHAR(64))')
+    getFields.mockResolvedValue([
+      { id: 1, fieldName: 'id', fieldType: 'BIGINT' },
+      { id: 2, fieldName: 'note', fieldType: 'VARCHAR(64)' },
+    ])
+
+    const wrapper = mountStudio()
+    await flushPromises()
+
+    const state = wrapper.vm.$.setupState
+    const tabId = '3::db.orders'
+    const table = {
+      id: 20,
+      tableName: 'orders',
+      dbName: 'db',
+      sourceId: '3',
+      sourceType: 'DORIS',
+      typeDefinition: definition('DORIS'),
+      isSynced: 1,
+    }
+    state.openTabs = [{ id: tabId, kind: 'table', tableName: 'orders', dbName: 'db', sourceId: '3' }]
+    state.tabStates[tabId] = state.createTabState(table)
+    state.tabStates[tabId].fields = [{ id: 1, fieldName: 'id', fieldType: 'BIGINT' }]
+    state.tabStates[tabId].dataLoaded = true
+    state.activeTab = tabId
+    await flushPromises()
+
+    state.tabStates[tabId].metaTab = 'ddl'
+    await flushPromises()
+    expect(getTableDdl).toHaveBeenCalledTimes(1)
+    expect(state.tabStates[tabId].ddl).toBe('CREATE TABLE orders (id BIGINT)')
+
+    state.tabStates[tabId].metaTab = 'columns'
+    await flushPromises()
+    state.startFieldsEdit(tabId)
+    state.addField(tabId)
+    state.tabStates[tabId].fieldsDraft[0].fieldName = 'note'
+    state.tabStates[tabId].fieldsDraft[0].fieldType = 'VARCHAR(64)'
+    await state.saveFieldsEdit(tabId)
+    expect(createField).toHaveBeenCalledTimes(1)
+    expect(state.tabStates[tabId].ddl).toBe('')
+
+    state.tabStates[tabId].metaTab = 'ddl'
+    await flushPromises()
+    expect(getTableDdl).toHaveBeenCalledTimes(2)
+    expect(state.tabStates[tabId].ddl).toBe('CREATE TABLE orders (id BIGINT, note VARCHAR(64))')
     wrapper.unmount()
   })
 
