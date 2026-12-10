@@ -88,6 +88,7 @@
                 <div class="section-header">
                   <div class="section-title">建表语句</div>
                   <div class="section-actions">
+                    <el-button data-test="action-refresh-ddl" size="small" :disabled="state.ddlLoading" @click="loadDdl(activeTabId)">刷新</el-button>
                     <el-button size="small" :disabled="!state.ddl" @click="copyDdl(activeTabId)">复制</el-button>
                   </div>
                 </div>
@@ -195,6 +196,7 @@ const {
   isPlatformMetadataMissing,
   canCollectMetadata,
   goToMetadataCollection,
+  loadDdl,
   copyDdl,
   goLineage,
   goCreateRelatedTask,

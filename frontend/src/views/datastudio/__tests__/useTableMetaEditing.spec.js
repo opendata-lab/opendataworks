@@ -180,3 +180,19 @@ it('comment-only field edits preserve null defaults and leave untouched fields u
   expect(tableApi.updateField).toHaveBeenCalledTimes(1)
   expect(tableApi.updateField).toHaveBeenCalledWith(9, 1, expect.objectContaining({ fieldComment: 'new', defaultValue: null }), 3)
 })
+
+it('clears cached DDL after table info is saved', async () => {
+  const table = { id: 9, clusterId: 3, dbName: 'db', tableName: 't', layer: 'ODS', tableComment: 'old', isSynced: 1 }
+  tableApi.update.mockResolvedValueOnce({ ...table, tableComment: 'new comment' })
+  tableApi.getById.mockResolvedValueOnce({ ...table, tableComment: 'new comment' })
+  const { tabStates, api } = setup(table)
+  Object.assign(tabStates.t1, {
+    ddl: 'CREATE TABLE t COMMENT "old"',
+    metaEditing: true,
+    metaForm: { tableName: 't', layer: 'ODS', tableComment: 'new comment' },
+  })
+
+  await api.saveMetaEdit('t1')
+  expect(tabStates.t1.metaEditing).toBe(false)
+  expect(tabStates.t1.ddl).toBe('')
+})
