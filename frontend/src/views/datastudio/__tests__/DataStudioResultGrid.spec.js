@@ -434,4 +434,109 @@ describe('DataStudioResultGrid', () => {
     windowAddSpy.mockRestore()
     docAddSpy.mockRestore()
   })
+
+  it('supports mouse drag rectangle selection across cells, keeps range on mouseup/click, and copies as TSV', async () => {
+    wrapper = mountGrid()
+
+    const startCell = wrapper.find('[data-row-index="0"][data-col-index="0"]')
+    const endCell = wrapper.find('[data-row-index="2"][data-col-index="1"]')
+    const outsideCell = wrapper.find('[data-row-index="2"][data-col-index="3"]')
+
+    await startCell.trigger('mousedown', { button: 0 })
+    await endCell.trigger('mouseenter')
+    await endCell.trigger('mousemove')
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    await nextTick()
+
+    // Click immediately following mouseup must not collapse the dragged rectangle
+    await endCell.trigger('click', { button: 0 })
+
+    expect(wrapper.vm.getSelectionRange()).toMatchObject({
+      startRow: 0,
+      endRow: 2,
+      startCol: 0,
+      endCol: 1,
+      rowCount: 3,
+      colCount: 2
+    })
+    const emitted = wrapper.emitted('selection-change')
+    expect(emitted[emitted.length - 1][0]).toMatchObject({
+      selectedRowCount: 3,
+      selectedColCount: 2,
+      summary: '已选 3 行 × 2 列'
+    })
+
+    // Moving over another cell after mouseup does not extend selection
+    await outsideCell.trigger('mouseenter')
+    await outsideCell.trigger('mousemove')
+    expect(wrapper.vm.getSelectionRange()).toMatchObject({
+      startRow: 0,
+      endRow: 2,
+      startCol: 0,
+      endCol: 1
+    })
+
+    // Ctrl+C copies the dragged 3x2 rectangle as TSV
+    await wrapper.find('.result-grid').trigger('keydown', { key: 'c', ctrlKey: true })
+    expect(copyTextMock).toHaveBeenLastCalledWith(
+      '101\t"line1\nline2"\n102\t\n103\tO\'Brien\\x'
+    )
+  })
+
+  it('supports mouse drag on row-index cells (1->3) and headers while keeping resizer and hover actions separate', async () => {
+    const base = defaultProps()
+    wrapper = mountGrid({
+      rows: [
+        ...base.rows,
+        { id: 104, note: 'row4', payload: { c: 3 }, empty_col: 'done' }
+      ]
+    })
+
+    // Row-index drag 1 -> 3 selects whole rows 1..3
+    const rowIndices = wrapper.findAll('.result-grid__row-index[data-row-index]')
+    await rowIndices[1].trigger('mousedown', { button: 0 })
+    await rowIndices[3].trigger('mouseenter')
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    await nextTick()
+    expect(wrapper.vm.getSelectionRange()).toMatchObject({
+      startRow: 1,
+      endRow: 3,
+      startCol: 0,
+      endCol: 3,
+      rowCount: 3,
+      colCount: 4
+    })
+
+    // Header drag 1 -> 3 selects whole columns 1..3
+    const headers = wrapper.findAll('.result-grid__header[data-col-index]')
+    await headers[1].trigger('mousedown', { button: 0 })
+    await headers[3].trigger('mousemove')
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    await nextTick()
+    expect(wrapper.vm.getSelectionRange()).toMatchObject({
+      startRow: 0,
+      endRow: 3,
+      startCol: 1,
+      endCol: 3,
+      rowCount: 4,
+      colCount: 3
+    })
+
+    // Mousedown on column resizer does not start header drag selection
+    wrapper.vm.clearSelection()
+    await nextTick()
+    await headers[0].find('.result-grid__resizer').trigger('mousedown', { button: 0, clientX: 100 })
+    await headers[2].trigger('mouseenter')
+    document.dispatchEvent(new MouseEvent('mouseup', { clientX: 140 }))
+    expect(wrapper.vm.getSelectionRange()).toBeNull()
+
+    // Mousedown on hover action button does not start cell drag selection
+    const copyAction = wrapper
+      .find('[data-row-index="0"][data-col-index="1"]')
+      .findAll('.result-grid__cell-action')[0]
+    await copyAction.trigger('mousedown', { button: 0 })
+    await wrapper.find('[data-row-index="2"][data-col-index="2"]').trigger('mouseenter')
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    expect(wrapper.vm.getSelectionRange()).toBeNull()
+  })
 })

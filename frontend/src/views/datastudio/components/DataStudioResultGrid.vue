@@ -2,8 +2,11 @@
   <div
     ref="gridRef"
     class="result-grid"
+    :class="{ 'is-dragging': isDragging }"
     tabindex="0"
     @keydown="handleKeydown"
+    @mouseover="handleGridPointerOver"
+    @mousemove="handleGridPointerOver"
   >
     <div v-if="!gridColumns.length || !gridRows.length" class="result-grid__empty">
       {{ emptyText }}
@@ -344,6 +347,7 @@ watch(normalizedRange, () => {
 watch(
   [() => props.rows, () => props.columns],
   () => {
+    stopDrag({ resetSuppressClick: true })
     selection.value = null
     closeContextMenu()
     emitSelectionChange()
@@ -352,6 +356,104 @@ watch(
 
 const focusGrid = () => {
   gridRef.value?.focus?.({ preventScroll: true })
+}
+
+const applySelection = (mode, rowIndex, colIndex, shiftKey) => {
+  const opts = { shiftKey, rowCount: gridRows.value.length, colCount: gridColumns.value.length }
+  const next =
+    mode === 'row'
+      ? selectRowRange(selection.value, rowIndex, opts)
+      : mode === 'col'
+        ? selectColumnRange(selection.value, colIndex, opts)
+        : selectCellRange(selection.value, rowIndex, colIndex, opts)
+  const prev = selection.value
+  if (
+    prev === next ||
+    (prev &&
+      next &&
+      prev.anchorRow === next.anchorRow &&
+      prev.anchorCol === next.anchorCol &&
+      prev.focusRow === next.focusRow &&
+      prev.focusCol === next.focusCol &&
+      prev.mode === next.mode)
+  ) {
+    return
+  }
+  selection.value = next
+}
+
+const isDragging = ref(false)
+let dragState = null
+let suppressDragClick = false
+let suppressDragClickTimer = null
+
+const handleDragMouseUp = () => stopDrag()
+
+const stopDrag = ({ resetSuppressClick = false } = {}) => {
+  const active = dragState
+  dragState = null
+  isDragging.value = false
+  if (typeof document !== 'undefined') document.removeEventListener('mouseup', handleDragMouseUp)
+  if (suppressDragClickTimer !== null) {
+    clearTimeout(suppressDragClickTimer)
+    suppressDragClickTimer = null
+  }
+  suppressDragClick = false
+  if (!resetSuppressClick && active && (active.moved || active.startedWithShift)) {
+    suppressDragClick = true
+    suppressDragClickTimer = setTimeout(() => {
+      suppressDragClick = false
+      suppressDragClickTimer = null
+    }, 0)
+  }
+}
+
+const beginSelectionDrag = (event, mode, rowIndex, colIndex) => {
+  event.preventDefault()
+  closeContextMenu()
+  stopDrag({ resetSuppressClick: true })
+  applySelection(mode, rowIndex, colIndex, event.shiftKey)
+  dragState = { mode, lastRow: rowIndex, lastCol: colIndex, moved: false, startedWithShift: !!event.shiftKey }
+  isDragging.value = true
+  if (typeof document !== 'undefined') document.addEventListener('mouseup', handleDragMouseUp)
+  focusGrid()
+}
+
+const extendDrag = (rowIndex, colIndex) => {
+  if (!dragState) return
+  const { mode } = dragState
+  if (mode === 'cell') {
+    if (rowIndex < 0 || colIndex < 0 || (dragState.lastRow === rowIndex && dragState.lastCol === colIndex)) return
+    dragState.lastRow = rowIndex
+    dragState.lastCol = colIndex
+  } else if (mode === 'row') {
+    if (rowIndex < 0 || dragState.lastRow === rowIndex) return
+    dragState.lastRow = rowIndex
+  } else if (mode === 'col') {
+    if (colIndex < 0 || dragState.lastCol === colIndex) return
+    dragState.lastCol = colIndex
+  } else {
+    return
+  }
+  dragState.moved = true
+  applySelection(mode, rowIndex, colIndex, true)
+}
+
+const readIndex = (el, attr) => {
+  const raw = el?.getAttribute?.(attr)
+  return raw !== null && raw !== undefined && raw !== '' && /^\d+$/.test(raw) ? Number(raw) : -1
+}
+
+const handleGridPointerOver = (event) => {
+  if (!dragState || typeof event.target?.closest !== 'function') return
+  if (dragState.mode === 'cell') {
+    const cell = event.target.closest('.result-grid__cell[data-row-index][data-col-index]')
+    extendDrag(readIndex(cell, 'data-row-index'), readIndex(cell, 'data-col-index'))
+  } else if (dragState.mode === 'row') {
+    extendDrag(readIndex(event.target.closest('[data-row-index]'), 'data-row-index'), -1)
+  } else if (dragState.mode === 'col') {
+    extendDrag(-1, readIndex(event.target.closest('[data-col-index]'), 'data-col-index'))
+  }
 }
 
 let activeResizeCleanup = null
@@ -371,6 +473,7 @@ const clearResizeState = () => {
 }
 
 onBeforeUnmount(() => {
+  stopDrag({ resetSuppressClick: true })
   clearResizeState()
 })
 
@@ -379,6 +482,7 @@ onBeforeUnmount(() => {
 const startColumnResize = (event, column) => {
   event.preventDefault()
   event.stopPropagation()
+  stopDrag({ resetSuppressClick: true })
   clearResizeState()
   suppressHeaderClick = true
   const startX = event.clientX
@@ -516,24 +620,21 @@ const openContextMenuAt = (event) => {
   submenuOpen.value = false
 }
 
+const handleCellMouseDown = (event, rowIndex, colIndex) => {
+  if (event.button !== 0 || event.target?.closest?.('.result-grid__cell-action')) return
+  beginSelectionDrag(event, 'cell', rowIndex, colIndex)
+}
+
 const handleCellClick = (event, rowIndex, colIndex) => {
-  if (event.button !== 0) return
+  if (event.button !== 0 || suppressDragClick) return
   closeContextMenu()
-  selection.value = selectCellRange(selection.value, rowIndex, colIndex, {
-    shiftKey: event.shiftKey,
-    rowCount: gridRows.value.length,
-    colCount: gridColumns.value.length
-  })
+  applySelection('cell', rowIndex, colIndex, event.shiftKey)
   focusGrid()
 }
 
 const handleCellDblClick = (rowIndex, colIndex) => {
   closeContextMenu()
-  selection.value = selectCellRange(selection.value, rowIndex, colIndex, {
-    shiftKey: false,
-    rowCount: gridRows.value.length,
-    colCount: gridColumns.value.length
-  })
+  applySelection('cell', rowIndex, colIndex, false)
   emitOpenViewer('cell', rowIndex, colIndex)
 }
 
@@ -549,14 +650,15 @@ const handleCellContextMenu = (event, rowIndex, colIndex) => {
   openContextMenuAt(event)
 }
 
-const handleRowIndexClick = (event, rowIndex) => {
+const handleRowIndexMouseDown = (event, rowIndex) => {
   if (event.button !== 0) return
+  beginSelectionDrag(event, 'row', rowIndex, -1)
+}
+
+const handleRowIndexClick = (event, rowIndex) => {
+  if (event.button !== 0 || suppressDragClick) return
   closeContextMenu()
-  selection.value = selectRowRange(selection.value, rowIndex, {
-    shiftKey: event.shiftKey,
-    rowCount: gridRows.value.length,
-    colCount: gridColumns.value.length
-  })
+  applySelection('row', rowIndex, -1, event.shiftKey)
   focusGrid()
 }
 
@@ -580,14 +682,16 @@ const handleRowIndexContextMenu = (event, rowIndex) => {
   openContextMenuAt(event)
 }
 
+const handleHeaderMouseDown = (event, colIndex) => {
+  if (event.button !== 0 || suppressHeaderClick || activeResizeCleanup) return
+  if (event.target?.closest?.('.result-grid__resizer')) return
+  beginSelectionDrag(event, 'col', -1, colIndex)
+}
+
 const handleHeaderClick = (event, colIndex) => {
-  if (event.button !== 0 || suppressHeaderClick) return
+  if (event.button !== 0 || suppressHeaderClick || suppressDragClick) return
   closeContextMenu()
-  selection.value = selectColumnRange(selection.value, colIndex, {
-    shiftKey: event.shiftKey,
-    rowCount: gridRows.value.length,
-    colCount: gridColumns.value.length
-  })
+  applySelection('col', -1, colIndex, event.shiftKey)
   focusGrid()
 }
 
@@ -724,6 +828,8 @@ const renderHeaderCell = ({ column }) => {
     {
       class: ['result-grid__header', { 'is-selected': colSelected }],
       'data-col-index': colIndex,
+      onMousedown: (event) => handleHeaderMouseDown(event, colIndex),
+      onMouseenter: () => extendDrag(-1, colIndex),
       onClick: (event) => handleHeaderClick(event, colIndex),
       onContextmenu: (event) => handleHeaderContextMenu(event, colIndex)
     },
@@ -870,6 +976,8 @@ const renderCell = ({ cellData, column, rowIndex }) => {
       ],
       'data-row-index': rowIndex,
       'data-col-index': colIndex,
+      onMousedown: (event) => handleCellMouseDown(event, rowIndex, colIndex),
+      onMouseenter: () => extendDrag(rowIndex, colIndex),
       onClick: (event) => handleCellClick(event, rowIndex, colIndex),
       onDblclick: () => handleCellDblClick(rowIndex, colIndex),
       onContextmenu: (event) => handleCellContextMenu(event, rowIndex, colIndex)
@@ -896,6 +1004,8 @@ const renderRowIndexCell = ({ rowIndex }) => {
     {
       class: ['result-grid__row-index', { 'is-selected': rowSelected }],
       'data-row-index': rowIndex,
+      onMousedown: (event) => handleRowIndexMouseDown(event, rowIndex),
+      onMouseenter: () => extendDrag(rowIndex, -1),
       onClick: (event) => handleRowIndexClick(event, rowIndex),
       onContextmenu: (event) => handleRowIndexContextMenu(event, rowIndex)
     },
@@ -938,6 +1048,7 @@ defineExpose({
   doLayout: () => {},
   getSelectionRange: () => normalizedRange.value,
   clearSelection: () => {
+    stopDrag({ resetSuppressClick: true })
     selection.value = null
     closeContextMenu()
   }
@@ -1112,6 +1223,10 @@ defineExpose({
 
 .result-grid :deep(.result-grid__cell:hover .result-grid__cell-actions) {
   display: inline-flex;
+}
+
+.result-grid.is-dragging :deep(.result-grid__cell-actions) {
+  display: none;
 }
 
 .result-grid :deep(.result-grid__cell-action) {
