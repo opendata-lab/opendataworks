@@ -5,8 +5,6 @@
     :class="{ 'is-dragging': isDragging }"
     tabindex="0"
     @keydown="handleKeydown"
-    @mouseover="handleGridPointerOver"
-    @mousemove="handleGridPointerOver"
   >
     <div v-if="!gridColumns.length || !gridRows.length" class="result-grid__empty">
       {{ emptyText }}
@@ -347,7 +345,7 @@ watch(normalizedRange, () => {
 watch(
   [() => props.rows, () => props.columns],
   () => {
-    stopDrag({ resetSuppressClick: true })
+    stopDrag(true)
     selection.value = null
     closeContextMenu()
     emitSelectionChange()
@@ -360,26 +358,12 @@ const focusGrid = () => {
 
 const applySelection = (mode, rowIndex, colIndex, shiftKey) => {
   const opts = { shiftKey, rowCount: gridRows.value.length, colCount: gridColumns.value.length }
-  const next =
+  selection.value =
     mode === 'row'
       ? selectRowRange(selection.value, rowIndex, opts)
       : mode === 'col'
         ? selectColumnRange(selection.value, colIndex, opts)
         : selectCellRange(selection.value, rowIndex, colIndex, opts)
-  const prev = selection.value
-  if (
-    prev === next ||
-    (prev &&
-      next &&
-      prev.anchorRow === next.anchorRow &&
-      prev.anchorCol === next.anchorCol &&
-      prev.focusRow === next.focusRow &&
-      prev.focusCol === next.focusCol &&
-      prev.mode === next.mode)
-  ) {
-    return
-  }
-  selection.value = next
 }
 
 const isDragging = ref(false)
@@ -389,17 +373,15 @@ let suppressDragClickTimer = null
 
 const handleDragMouseUp = () => stopDrag()
 
-const stopDrag = ({ resetSuppressClick = false } = {}) => {
+const stopDrag = (resetSuppress = false) => {
   const active = dragState
   dragState = null
   isDragging.value = false
   if (typeof document !== 'undefined') document.removeEventListener('mouseup', handleDragMouseUp)
-  if (suppressDragClickTimer !== null) {
-    clearTimeout(suppressDragClickTimer)
-    suppressDragClickTimer = null
-  }
+  clearTimeout(suppressDragClickTimer)
+  suppressDragClickTimer = null
   suppressDragClick = false
-  if (!resetSuppressClick && active && (active.moved || active.startedWithShift)) {
+  if (!resetSuppress && active && (active.moved || active.startedWithShift)) {
     suppressDragClick = true
     suppressDragClickTimer = setTimeout(() => {
       suppressDragClick = false
@@ -411,7 +393,7 @@ const stopDrag = ({ resetSuppressClick = false } = {}) => {
 const beginSelectionDrag = (event, mode, rowIndex, colIndex) => {
   event.preventDefault()
   closeContextMenu()
-  stopDrag({ resetSuppressClick: true })
+  stopDrag(true)
   applySelection(mode, rowIndex, colIndex, event.shiftKey)
   dragState = { mode, lastRow: rowIndex, lastCol: colIndex, moved: false, startedWithShift: !!event.shiftKey }
   isDragging.value = true
@@ -439,23 +421,6 @@ const extendDrag = (rowIndex, colIndex) => {
   applySelection(mode, rowIndex, colIndex, true)
 }
 
-const readIndex = (el, attr) => {
-  const raw = el?.getAttribute?.(attr)
-  return raw !== null && raw !== undefined && raw !== '' && /^\d+$/.test(raw) ? Number(raw) : -1
-}
-
-const handleGridPointerOver = (event) => {
-  if (!dragState || typeof event.target?.closest !== 'function') return
-  if (dragState.mode === 'cell') {
-    const cell = event.target.closest('.result-grid__cell[data-row-index][data-col-index]')
-    extendDrag(readIndex(cell, 'data-row-index'), readIndex(cell, 'data-col-index'))
-  } else if (dragState.mode === 'row') {
-    extendDrag(readIndex(event.target.closest('[data-row-index]'), 'data-row-index'), -1)
-  } else if (dragState.mode === 'col') {
-    extendDrag(-1, readIndex(event.target.closest('[data-col-index]'), 'data-col-index'))
-  }
-}
-
 let activeResizeCleanup = null
 let suppressHeaderClick = false
 let suppressHeaderTimer = null
@@ -473,7 +438,7 @@ const clearResizeState = () => {
 }
 
 onBeforeUnmount(() => {
-  stopDrag({ resetSuppressClick: true })
+  stopDrag(true)
   clearResizeState()
 })
 
@@ -482,7 +447,7 @@ onBeforeUnmount(() => {
 const startColumnResize = (event, column) => {
   event.preventDefault()
   event.stopPropagation()
-  stopDrag({ resetSuppressClick: true })
+  stopDrag(true)
   clearResizeState()
   suppressHeaderClick = true
   const startX = event.clientX
@@ -1048,7 +1013,7 @@ defineExpose({
   doLayout: () => {},
   getSelectionRange: () => normalizedRange.value,
   clearSelection: () => {
-    stopDrag({ resetSuppressClick: true })
+    stopDrag(true)
     selection.value = null
     closeContextMenu()
   }

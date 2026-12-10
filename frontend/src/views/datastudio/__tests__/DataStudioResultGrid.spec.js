@@ -510,7 +510,7 @@ describe('DataStudioResultGrid', () => {
     // Header drag 1 -> 3 selects whole columns 1..3
     const headers = wrapper.findAll('.result-grid__header[data-col-index]')
     await headers[1].trigger('mousedown', { button: 0 })
-    await headers[3].trigger('mousemove')
+    await headers[3].trigger('mouseenter')
     document.dispatchEvent(new MouseEvent('mouseup'))
     await nextTick()
     expect(wrapper.vm.getSelectionRange()).toMatchObject({
