@@ -17,7 +17,13 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { isDemoMode } from '@/demo/runtime'
-import { QUERY_AGENT_MISSING_MESSAGE, loadDataAgentWidgetScript, loadQueryAgentId, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
+import {
+  QUERY_AGENT_MISSING_MESSAGE,
+  WIDGET_SITE_ID_MISSING_MESSAGE,
+  loadDataAgentWidgetScript,
+  loadPortalWidgetConfig,
+  portalWidgetIdentity
+} from '@/utils/dataagentWidgetLoader'
 
 const INLINE_CONTAINER_ID = 'odw-dataagent-inline-widget'
 
@@ -29,7 +35,7 @@ let unmounted = false
 const installInlineWidget = async () => {
   if (isDemoMode) return
   try {
-    const [widget, agentId] = await Promise.all([loadDataAgentWidgetScript(), loadQueryAgentId()])
+    const [widget, { agentId, websiteId }] = await Promise.all([loadDataAgentWidgetScript(), loadPortalWidgetConfig()])
     if (unmounted) return
     widgetController = widget.installWidget({
       displayMode: 'inline',
@@ -37,7 +43,7 @@ const installInlineWidget = async () => {
       projectName: '智能问数',
       projectColor: '#3B82F6',
       agentId,
-      ...portalWidgetIdentity(),
+      ...portalWidgetIdentity(websiteId),
       apiBaseUrl: '',
     })
     if (typeof route.query.topicId === 'string' && route.query.topicId) {
@@ -45,9 +51,10 @@ const installInlineWidget = async () => {
     }
   } catch (error) {
     console.warn('[OpenDataWorks] failed to install inline DataAgent widget:', error)
-    errorText.value = error?.message === QUERY_AGENT_MISSING_MESSAGE
-      ? QUERY_AGENT_MISSING_MESSAGE
-      : '智能问数加载失败，请检查 DataAgent 转发配置。'
+    errorText.value =
+      error?.message === QUERY_AGENT_MISSING_MESSAGE || error?.message === WIDGET_SITE_ID_MISSING_MESSAGE
+        ? error.message
+        : '智能问数加载失败，请检查 DataAgent 转发配置。'
   }
 }
 

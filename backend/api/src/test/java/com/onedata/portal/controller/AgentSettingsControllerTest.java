@@ -2,9 +2,12 @@ package com.onedata.portal.controller;
 
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.portal.config.DataAgentProperties;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.exception.GlobalExceptionHandler;
 import com.onedata.portal.service.AgentSettingsService;
+import com.onedata.portal.service.SysConfigService;
+import com.onedata.portal.service.dataagent.DataAgentClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -20,8 +23,10 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -41,14 +46,25 @@ class AgentSettingsControllerTest {
     }
 
     @Test
-    void returnsBothAssistantSelections() {
-        when(agentSettingsService.getSettings())
-                .thenReturn(Map.of("metadataAgentId", "agent_meta", "queryAgentId", "agent_query"));
+    void returnsBothAssistantSelectionsAndWidgetSiteId() throws Exception {
+        DataAgentProperties properties = new DataAgentProperties();
+        properties.setWebsiteId("custom-portal");
+        SysConfigService sysConfigService = mock(SysConfigService.class);
+        when(sysConfigService.get(AgentSettingsService.METADATA_AGENT_ID_KEY)).thenReturn("agent_meta");
+        when(sysConfigService.get(AgentSettingsService.QUERY_AGENT_ID_KEY)).thenReturn("agent_query");
+        AgentSettingsService service = new AgentSettingsService(
+                sysConfigService, mock(DataAgentClient.class), properties);
 
-        Map<String, String> settings = controller.getSettings().getData();
+        MockMvc mockMvc =
+                MockMvcBuilders.standaloneSetup(new AgentSettingsController(service))
+                        .setControllerAdvice(new GlobalExceptionHandler())
+                        .build();
 
-        assertEquals("agent_meta", settings.get("metadataAgentId"));
-        assertEquals("agent_query", settings.get("queryAgentId"));
+        mockMvc.perform(get("/v1/settings/agent"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.metadataAgentId").value("agent_meta"))
+                .andExpect(jsonPath("$.data.queryAgentId").value("agent_query"))
+                .andExpect(jsonPath("$.data.widgetSiteId").value("custom-portal"));
     }
 
     @Test

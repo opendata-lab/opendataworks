@@ -2394,7 +2394,8 @@ export const demoAdapter = async (config) => {
   if (method === 'get' && pathname === '/v1/settings/agent') {
     return createResponse(config, {
       metadataAgentId: 'agent_default',
-      queryAgentId: 'agent_default'
+      queryAgentId: 'agent_default',
+      widgetSiteId: 'opendataworks-portal'
     })
   }
 

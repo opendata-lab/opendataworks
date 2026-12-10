@@ -19,7 +19,10 @@ describe('IntelligentQueryRemoteEmbed', () => {
     delete window.DataAgentWidget
     delete window.__ODW_DATAAGENT_WIDGET_SCRIPT_PROMISE__
     routeState.query = {}
-    getAgentSettings.mockReset().mockResolvedValue({ queryAgentId: 'agent_query' })
+    getAgentSettings.mockReset().mockResolvedValue({
+      queryAgentId: 'agent_query',
+      widgetSiteId: 'custom-portal'
+    })
     setActivePinia(createPinia())
     useAuthStore().currentUser = { username: 'alice', authSource: 'local' }
   })
@@ -32,6 +35,7 @@ describe('IntelligentQueryRemoteEmbed', () => {
     const container = wrapper.find('#odw-dataagent-inline-widget')
     expect(container.exists()).toBe(true)
 
+    await flushPromises()
     const script = document.querySelector('script[data-odw-dataagent-widget-script]')
     expect(script).toBeTruthy()
     expect(script.src).toBe('http://localhost:3000/dataagent/widget/dataagent-widget.bundle.js')
@@ -44,7 +48,7 @@ describe('IntelligentQueryRemoteEmbed', () => {
       displayMode: 'inline',
       containerId: 'odw-dataagent-inline-widget',
       agentId: 'agent_query',
-      websiteId: 'opendataworks-portal',
+      websiteId: 'custom-portal',
       userId: 'alice',
       apiBaseUrl: ''
     }))
@@ -62,7 +66,7 @@ describe('IntelligentQueryRemoteEmbed', () => {
     await flushPromises()
 
     expect(installWidget).toHaveBeenCalledWith(expect.objectContaining({
-      websiteId: 'opendataworks-portal',
+      websiteId: 'custom-portal',
       userId: 'sso:u-42'
     }))
 
@@ -90,6 +94,7 @@ describe('IntelligentQueryRemoteEmbed', () => {
     routeState.query = { topicId: 'topic-old' }
     const selectConversation = vi.fn(), destroy = vi.fn()
     const wrapper = mount(IntelligentQueryRemoteEmbed)
+    await flushPromises()
     routeState.query = { topicId: 'topic-latest' }
     window.DataAgentWidget = { installWidget: vi.fn(() => ({ selectConversation, destroy })) }
     document.querySelector('script[data-odw-dataagent-widget-script]').dispatchEvent(new Event('load'))
@@ -100,13 +105,21 @@ describe('IntelligentQueryRemoteEmbed', () => {
   })
 
   it('asks for the query assistant to be configured instead of guessing one', async () => {
-    getAgentSettings.mockResolvedValue({ queryAgentId: '' })
+    getAgentSettings.mockResolvedValue({ queryAgentId: '', widgetSiteId: 'custom-portal' })
     const installWidget = vi.fn()
     window.DataAgentWidget = { installWidget }
     const wrapper = mount(IntelligentQueryRemoteEmbed)
     await flushPromises()
     expect(installWidget).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('尚未配置智能问数助手')
+    wrapper.unmount()
+  })
+
+  it('shows a not-configured error when backend widgetSiteId is blank', async () => {
+    getAgentSettings.mockResolvedValue({ queryAgentId: 'agent_query', widgetSiteId: '   ' })
+    const wrapper = mount(IntelligentQueryRemoteEmbed)
+    await flushPromises()
+    expect(wrapper.find('.dataagent-embed-error').text()).toContain('尚未配置 DataAgent Widget 站点标识')
     wrapper.unmount()
   })
 

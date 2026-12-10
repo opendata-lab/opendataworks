@@ -141,8 +141,6 @@
 
 ## 门户内嵌问数的用户身份
 
-- **门户前端硬编码 Widget 站点 ID 与后端 `ODW_DATAAGENT_WEBSITE_ID` 脱节（2026-12-09 环境缺口验收发现）**：现状：`deploy/docker-compose.prod.yml` 与后端 `DataAgentProperties` 支持通过 `ODW_DATAAGENT_WEBSITE_ID` 自定义站点标识，但前端 `frontend/src/utils/dataagentWidgetLoader.js` 将 `PORTAL_WIDGET_SITE_ID` 硬编码为 `'opendataworks-portal'`；修改后端环境变量会导致后端助手校验与前端内嵌请求的站点标识不一致。要做：由后端设置接口（或运行期配置）向前端下发同一站点标识，或在确定不开放自定义时移除后端多余环境变量。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-2门户前端硬编码-widget-站点-id-与后端-odw_dataagent_website_id-脱节)。
-
 - **OAuth 访问令牌模式：聊天中授权后继续问数**（2026-11-09 用户决定，2026-11-16 用户补充流程）：MCP 现只按服务账号 Token 授权，使用同一智能体的所有人看到同一范围（[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)）。要按人隔离，调用方改为传入用户本人的 OAuth 访问令牌，平台验证后以该用户为主体按其角色授权。取代原「签名身份断言／可信自然人委托」方案（[原设计 9.9](design/2026-10-26-dataagent-datasource-identity-design.md#trusted-identity)）。
   - **目标流程**：用户在聊天中提问 → 智能体调用 OpenDataWorks MCP，平台返回 401 并指明授权方式 → 聊天中显示“授权 OpenDataWorks”→ 用户在 OpenDataWorks 登录（本地账号或 SSO，见 [OAuth 登录设计](design/2026-11-16-oauth-login-design.md)）并同意授权 → 回到聊天，客户端取得该用户的访问令牌，重试工具调用并继续对话；之后的调用都以该用户身份执行，令牌过期用刷新令牌续期。
   - **待设计**：按 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)，OpenDataWorks 作为授权服务器（优先评估 Java 标准实现 Spring Authorization Server）与 MCP 资源服务器：受保护资源元数据（RFC 9728）与 `WWW-Authenticate`、授权服务器元数据（RFC 8414）、客户端注册方式、授权码 + PKCE、同意页、访问与刷新令牌、令牌受众绑定 MCP 地址、撤销与用户授权管理；服务账号 Token 继续可用。DataAgent 侧（[opendataagent](https://github.com/opendata-lab/opendataagent)）要实现 MCP 客户端授权：按用户保存令牌、聊天中展示授权入口并在授权后续跑，现有 MCP 配置的 `oauth_required` 与“OAuth 授权”按钮只是占位（`McpConfig.vue` 的 `handleOAuth` 仅弹提示）。与 OntoFoundry SL-16（MCP 客户端浏览器授权，见其外部智能体接入设计）对齐。跨仓库、涉及认证与数据权限，属大型变更，先写设计与计划。
@@ -150,6 +148,8 @@
 - **用户看不到智能体代其执行的查询历史**（2026-11-10 评审 PR #511 发现）：服务令牌模式下 MCP 查询历史的 `executed_by` 为空，只写 `reported_user_id`（未认证）；查询历史列表对非管理员按 `executed_by` 过滤（`DataQueryService` 查询历史分页），所以普通用户看不到智能体替自己跑的查询，只有管理员可见。需决定是否按 `reported_user_id` 展示（它可被调用方改写，只能作展示，不能当作归属依据），或等 OAuth 访问令牌模式落地后以真实主体记录。见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
 
 ## 已完成
+
+- **门户前端硬编码 Widget 站点 ID 与后端 `ODW_DATAAGENT_WEBSITE_ID` 脱节（2026-12-09 环境缺口验收发现）**。悬浮助手和内联问数页均使用设置接口返回的站点标识，缺失时提示未配置。PR 待开。见[设计](design/2026-12-09-widget-site-id-from-backend-design.md)和[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-2门户前端硬编码-widget-站点-id-与后端-odw_dataagent_website_id-脱节)。
 
 - **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09，[PR #574](https://github.com/opendata-lab/opendataworks/pull/574)）**：查询、重新执行导出与 MCP 只读查询显示数据库驱动的原始拒权消息，仅去掉 Doris 的前缀 `errCode = 2, detailMessage = `。按用户 2026-12-09 的决定，移除 12-08 加入的脱敏，保留驱动消息中的托管账号与客户端主机。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
 - **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09，[PR #573](https://github.com/opendata-lab/opendataworks/pull/573)）**：DDL 页新增「刷新」按钮，保存字段或表信息后清除缓存，切回 DDL 页时重新加载。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。

@@ -46,22 +46,22 @@ export function loadDataAgentWidgetScript() {
 }
 
 export const QUERY_AGENT_MISSING_MESSAGE = '尚未配置智能问数助手，请在「管理中心 → 智能助手」中填写助手 ID'
+export const WIDGET_SITE_ID_MISSING_MESSAGE = '尚未配置 DataAgent Widget 站点标识，请检查后端 ODW_DATAAGENT_WEBSITE_ID 配置'
 
-// 门户问数使用的助手由管理员在「智能助手」设置中填写；DataAgent 没有固定的平台助手 ID。
-export async function loadQueryAgentId() {
+// 助手由管理员在「智能助手」设置中填写，站点标识来自后端 ODW_DATAAGENT_WEBSITE_ID。
+export async function loadPortalWidgetConfig() {
   const settings = await settingsApi.getAgentSettings()
   const agentId = String(settings?.queryAgentId || '').trim()
   if (!agentId) throw new Error(QUERY_AGENT_MISSING_MESSAGE)
-  return agentId
+  const websiteId = String(settings?.widgetSiteId || '').trim()
+  if (!websiteId) throw new Error(WIDGET_SITE_ID_MISSING_MESSAGE)
+  return { agentId, websiteId }
 }
 
-// 门户在 DataAgent「Widget 接入」中登记的站点标识，管理员需把门户来源加入该站点的允许来源。
-export const PORTAL_WIDGET_SITE_ID = 'opendataworks-portal'
-
-// 门户内嵌时直接上报 /auth/me 的 username（OAuth 用户名与 DataAgent 同规则，见 OAuth 登录设计 OA-08），
+// 门户内嵌时使用后端下发的站点标识，并直接上报 /auth/me 的 username（OAuth 用户名与 DataAgent 同规则，见 OAuth 登录设计 OA-08），
 // DataAgent 对已登记站点且来源在白名单内的请求，把它对应到同名账号（无站点访问密钥，仅限可信内网）；
 // ODW 的 MCP 只按服务账号令牌授权，不据此收窄数据权限。
-export function portalWidgetIdentity() {
+export function portalWidgetIdentity(websiteId) {
   const username = String(useAuthStore().currentUser?.username || '').trim()
-  return username ? { websiteId: PORTAL_WIDGET_SITE_ID, userId: username } : { websiteId: PORTAL_WIDGET_SITE_ID }
+  return username ? { websiteId, userId: username } : { websiteId }
 }

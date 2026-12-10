@@ -1,10 +1,11 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.config.DataAgentProperties;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.service.dataagent.DataAgentClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -32,11 +33,19 @@ class AgentSettingsServiceTest {
     @Mock
     private DataAgentClient dataAgentClient;
 
-    @InjectMocks
+    private DataAgentProperties dataAgentProperties;
+
     private AgentSettingsService service;
 
+    @BeforeEach
+    void setUp() {
+        dataAgentProperties = new DataAgentProperties();
+        service = new AgentSettingsService(sysConfigService, dataAgentClient, dataAgentProperties);
+    }
+
     @Test
-    void returnsBothAssistantSelections() {
+    void returnsBothAssistantSelectionsAndWidgetSiteIdFromProperties() {
+        dataAgentProperties.setWebsiteId("  custom-portal-site  ");
         when(sysConfigService.get(AgentSettingsService.METADATA_AGENT_ID_KEY)).thenReturn("agent_meta");
         when(sysConfigService.get(AgentSettingsService.QUERY_AGENT_ID_KEY)).thenReturn("agent_query");
 
@@ -44,6 +53,33 @@ class AgentSettingsServiceTest {
 
         assertEquals("agent_meta", settings.get("metadataAgentId"));
         assertEquals("agent_query", settings.get("queryAgentId"));
+        assertEquals("custom-portal-site", settings.get("widgetSiteId"));
+    }
+
+    @Test
+    void returnsEmptyWidgetSiteIdWhenPropertyBlankOrNull() {
+        dataAgentProperties.setWebsiteId("   ");
+        when(sysConfigService.get(AgentSettingsService.METADATA_AGENT_ID_KEY)).thenReturn("");
+        when(sysConfigService.get(AgentSettingsService.QUERY_AGENT_ID_KEY)).thenReturn("");
+
+        assertEquals("", service.getSettings().get("widgetSiteId"));
+
+        dataAgentProperties.setWebsiteId(null);
+        assertEquals("", service.getSettings().get("widgetSiteId"));
+    }
+
+    @Test
+    void ignoresReadOnlyWidgetSiteIdOnUpdate() {
+        dataAgentProperties.setWebsiteId("configured-site");
+        when(sysConfigService.get(AgentSettingsService.METADATA_AGENT_ID_KEY)).thenReturn("");
+        when(sysConfigService.get(AgentSettingsService.QUERY_AGENT_ID_KEY)).thenReturn("");
+
+        Map<String, String> updated =
+                service.updateSettings(Collections.singletonMap("widgetSiteId", "spoofed-site"), "admin");
+
+        verifyNoInteractions(dataAgentClient);
+        verify(sysConfigService, never()).set(anyString(), anyString(), anyString());
+        assertEquals("configured-site", updated.get("widgetSiteId"));
     }
 
     @Test
