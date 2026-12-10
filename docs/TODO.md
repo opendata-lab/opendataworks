@@ -151,7 +151,6 @@
 ## 已完成
 
 - **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09，[PR #573](https://github.com/opendata-lab/opendataworks/pull/573)）**：DDL 页新增「刷新」按钮，保存字段或表信息后清除缓存，切回 DDL 页时重新加载。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
-- **Data Studio 物理修改字段后右侧「DDL」标签页展示旧缓存（2026-12-09，PR 待开）**：DDL 页新增「刷新」按钮，保存字段或表信息后清除缓存，切回 DDL 页时重新加载。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-3data-studio-物理编辑字段后右侧ddl标签页展示旧缓存)。
 - **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09，[PR #572](https://github.com/opendata-lab/opendataworks/pull/572)）**：审计表探测、源时间读取和事件批量查询均使用数据源系统连接，单测覆盖无认证主体的同步。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 - **Doris 原生验收（2026-12-09，环境缺口专项验收）**：在 Doris 2.0.15 上通过门户权限中心与 Data Studio 完成仅视图授权（不授底表可查视图且直查底表被拒）、`EXPLAIN` 拒绝无权对象（有权视图通过）、`Select_priv` 只读账号 `INSERT` 被拒、`information_schema.columns` 仅返回有权字段、托管登录自动建号与原生回读及只读服务账号 MCP 查询。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-users-and-permissions-verification.md)）。
 - **PG／Doris 服务 Token 真实回归（2026-12-09，环境缺口专项验收）**：在 PostgreSQL 16 与 Doris 2.0.15 上通过门户 UI 创建服务账号与 Bearer Token（`odw_sa_*`）、授予只读角色，并经 HTTP MCP `/api/mcp/` 验证授权表查询、视图查询、无权表脱敏拒权、写操作（`INSERT` / CTE `DELETE`）拒绝，以及 UI 撤销 Token 后立即返回 HTTP 401。见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)（原来源：[2026-11-02 报告](reports/2026-11-02-service-accounts-verification.md)）。
