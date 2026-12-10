@@ -1,0 +1,32 @@
+# Minimal Compose override layered on top of deploy/docker-compose.prod.yml
+# ONLY for shared-host acceptance isolation (non-default 127.0.0.1 ports in 181xx,
+# odw-acc-rel-portal-* container names, and external Doris/DataAgent networks).
+services:
+  mysql:
+    container_name: odw-acc-rel-portal-mysql
+    ports: !override
+      - "127.0.0.1:18106:3306"
+
+  backend:
+    container_name: odw-acc-rel-portal-backend
+    ports: !override
+      - "127.0.0.1:18182:8080"
+    networks:
+      opendataworks-network: {}
+      odw-doris_doris:
+        ipv4_address: 172.30.80.115
+      opendataagent_default: {}
+
+  frontend:
+    container_name: odw-acc-rel-portal-frontend
+    ports: !override
+      - "127.0.0.1:18181:80"
+    networks:
+      - opendataworks-network
+      - opendataagent_default
+
+networks:
+  odw-doris_doris:
+    external: true
+  opendataagent_default:
+    external: true

@@ -70,6 +70,8 @@
 
 ### 统一 SQL 执行路径（网页查询、MCP、表数据预览）
 
+- **删除数据源后 MCP 按库名查询解析到已删除数据源；删除数据源不检查引用、不清理表元数据（2026-12-09 v1.8 发版验收发现）**：现状：`DatasourceSubjectAccessService.resolveClusterIdFromTables` 按库名在 `data_table` 里找数据源，未排除已删除数据源；`DorisClusterService.delete` 只软删除数据源本身，名下表元数据保留，也不检查引用。删除数据源后用同一地址重新添加（#567 起允许），服务账号经 MCP 查询该库报「cluster_id `3` 不存在」，再采集元数据后报「命中了多个 cluster_id」；Data Studio 带数据源 ID 查询不受影响。v1.7.0 起即存在（删除后新建含同名库的数据源同样触发）。要做（2026-12-09 与用户讨论的方案，用户决定暂不做）：数据源仍被任务引用（任务输入输出表关系、批同步 `sync_config_json` 源／目标）时拒绝删除并列出任务名；无引用时同一事务软删除数据源及其表元数据；迁移清理已删除数据源残留的表元数据。涉及数据迁移，先写设计与计划。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
+
 - **现状（2026-11-06 核实）**：同一 `DataQueryService` 里有两套执行代码，表预览（`DorisConnectionService.previewTableData`）是第三套。网页查询（`/v1/data-query/execute` → `executeQuery`/`executeStatement`）与 MCP `odw_query_readonly`（`readQuery`/`executeReadOnlyRows`）的差异：
   - 权限拒绝：网页直接返回驱动原文，**会泄露托管登录名与内部 IP**（Doris 2.0.15 实测：`denied to user 'default_cluster:odw_m_9_…'@'172.30.80.1'`）；MCP 只返回「没有读取权限：表 …」。
   - 读取结果：网页自写循环、无大小上限；MCP 用 `BoundedJdbcRows`（128 KiB 完整行预算）。
@@ -122,6 +124,8 @@
 
 ## Data Studio 右键操作与长字段查看
 
+- **执行信息「结果信息」列过窄，权限拒绝原文看不全（2026-12-09 v1.8 发版验收发现）**：现状：#574 起权限拒绝显示数据库原文（含账号、主机、表名），默认宽度下该列只露出「没有权限：」前缀，需横向滚动或悬停查看。要做：加宽该列或给错误行展开全文。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
+
 来源：2026-12-07 用户提出，要求先调研同类产品交互再完善需求。[调研报告](reports/2026-12-07-datastudio-table-actions-research.md)（含官方文档截图直链）。
 
 - **平台操作审计（待设计，2026-12-08 用户决定）**：
@@ -137,9 +141,13 @@
 
 ## 测试与工程卫生
 
+- **v1.8 发版验收未覆盖项（2026-12-09）**：（1）共享 Doris 2.0.15 未开启审计日志表，#572 只验证到后台同步不再报「缺少认证主体」、能用系统账号连上 Doris，访问统计写入未在真实审计日志上验证；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
+
 - **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 发现，2026-12-09 更新）：2026-12-09 已在 Compose 环境中实际只读挂载 `/app/config/application.yml` 并接入 Keycloak 26.0.7 完成浏览器跳转登录、`/api/auth/me` 与本地登录并存验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。**剩余未验证**：现场真实身份提供方接入；现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。历史参考：[2026-11-16 验证报告](reports/2026-11-16-oauth-login-verification.md)。
 
 ## 门户内嵌问数的用户身份
+
+- **智能问数浮动按钮遮挡右侧抽屉底部按钮（2026-12-09 v1.8 发版验收发现）**：现状：右下角常驻浮动按钮会盖住抽屉底部右侧的主按钮（如「新建工作流」的「创建」），v1.7.0 已有。用户判断可拖动按钮绕开，暂不处理；以后可在抽屉打开时让开或避开该区域。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)，截图 `bug-floating-widget-blocks-drawer-footer.png`。
 
 - **OAuth 访问令牌模式：聊天中授权后继续问数**（2026-11-09 用户决定，2026-11-16 用户补充流程）：MCP 现只按服务账号 Token 授权，使用同一智能体的所有人看到同一范围（[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)）。要按人隔离，调用方改为传入用户本人的 OAuth 访问令牌，平台验证后以该用户为主体按其角色授权。取代原「签名身份断言／可信自然人委托」方案（[原设计 9.9](design/2026-10-26-dataagent-datasource-identity-design.md#trusted-identity)）。
   - **目标流程**：用户在聊天中提问 → 智能体调用 OpenDataWorks MCP，平台返回 401 并指明授权方式 → 聊天中显示“授权 OpenDataWorks”→ 用户在 OpenDataWorks 登录（本地账号或 SSO，见 [OAuth 登录设计](design/2026-11-16-oauth-login-design.md)）并同意授权 → 回到聊天，客户端取得该用户的访问令牌，重试工具调用并继续对话；之后的调用都以该用户身份执行，令牌过期用刷新令牌续期。
