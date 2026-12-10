@@ -116,6 +116,12 @@ public class DorisConnectionService {
         return getConnection(cluster, database);
     }
 
+    /** 获取系统连接（后台同步/运维显式使用源账号；人工请求永不回退到该账号） */
+    public Connection getSystemConnection(Long clusterId) throws SQLException {
+        DorisCluster cluster = resolveCluster(clusterId);
+        return getSystemConnection(cluster, null);
+    }
+
     /** 系统同步/运维显式使用源账号；人工请求永不回退到该账号。 */
     private Connection getSystemConnection(DorisCluster cluster, String database)
             throws SQLException {
