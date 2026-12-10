@@ -1,0 +1,113 @@
+{
+  "item4": {
+    "datasource_created": true,
+    "management_connection_configured": true,
+    "matrix_counts_before_apply": {
+      "table_tab": "表 · 1 已授权 / 0 待变更",
+      "view_tab": "视图 · 1 已授权 / 0 待变更",
+      "savebar": "(already applied)"
+    },
+    "only_granted_view_rows": 1,
+    "preview_rw_sql": "GRANT INSERT ON TABLE \"odw_acc_env_s1\".\"odw_acc_env_items\" TO \"odw_2_09325e2f6745\"\nGRANT UPDATE ON TABLE \"odw_acc_env_s1\".\"odw_acc_env_items\" TO \"odw_2_09325e2f6745\"\nGRANT DELETE ON TABLE \"odw_acc_env_s1\".\"odw_acc_env_items\" TO \"odw_2_09325e2f6745\"",
+    "template_downgrade_blocked_error": "参数错误: 请先移除已保存的写入／结构权限，再切换为只读模板",
+    "preview_revoke_write_sql": "",
+    "template_downgraded_after_revoke": true,
+    "native_readback_dialog_text": "管理员 · odw_acc_env_pg · 权限诊断与实际权限\n数据源：\nodw_acc_env_pg\n成员状态：\n正常\n绑定账号：\nodw_m_2_53a362698f5e\n平台自动创建\n原生身份：\n\"odw_m_2_53a362698f5e\"\n平台期望权限（来自所属角色）\n资源\n\t\n权限\n\t\n来源角色\nodw_acc_env_s1.odw_acc_env_items\n\t\n查询数据\n\t\nodw_acc_env_pg_matrix\n\n\nodw_acc_env_s1.odw_acc_env_items_v\n\t\n查询数据\n\t\nodw_acc_env_pg_matrix\n数据库实际回读\n回读记录\n\t\n权限\n\t\n来源\n{rolname=odw_m_2_53a362698f5e, rolsuper=false, rolcreaterole=false, rolcreatedb=false, rolbypassrls=false}\n\t\n-\n\t\n原生回读\n\n\n{grantee=odw_2_09325e2f6745, table_schema=odw_acc_env_s1, table_name=odw_acc_env_items, privilege_type=SELECT}\n\t\n-\n\t\n原生回读\n\n\n{grantee=odw_2_09325e2f6745, table_schema=odw_acc_env_s1, table_name=odw_acc_env_items_v, privilege_type=SELECT}\n\t\n-\n\t\n原生回读\n\n\n原生角色：odw_2_09325e2f6745\n\t\n-\n\t\n原生回读\n\n使用成员绑定账号的新连接读取原生授权；MySQL展开当前连接已激活角色，PostgreSQL包含经继承角色获得的表授权；未激活角色不计为当前有效权限。平台只管理本平台创建的角色，账号可能另有直接授权、外部角色或所有权。\n\n关闭"
+  },
+  "item2_pg": {
+    "token_prefix": "odw_sa_3UdPwMmVs...",
+    "mcp_initialize": {
+      "status": 200,
+      "session_id": null,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "logging": {},
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "serverInfo": {
+            "name": "opendataworks",
+            "version": "1.6.0"
+          }
+        }
+      }
+    },
+    "mcp_table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：未找到 namespace 对应的数据源，请先同步元数据"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "mcp_view_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：未找到 namespace 对应的数据源，请先同步元数据"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "mcp_unauth_table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：未找到 namespace 对应的数据源，请先同步元数据"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "mcp_write_attempt": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：仅支持只读 SQL"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "mcp_after_revoke": {
+      "status": 401,
+      "body": "{\"code\":401,\"message\":\"服务账号Token无效、已过期或账号已停用\",\"data\":null}"
+    }
+  },
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 400 ()"
+  ],
+  "page_errors": []
+}

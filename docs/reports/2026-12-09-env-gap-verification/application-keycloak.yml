@@ -1,0 +1,23 @@
+# Spring Boot 外部配置（只读挂载到容器内 /app/config/application.yml）
+# 按 deploy/README.md「配置 OAuth 单点登录」挂载至 backend 容器验证 Keycloak OIDC 登录
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          keycloak:
+            client-name: Keycloak
+            client-id: odw-portal
+            client-secret: odw-acc-env-kc-secret-2026
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: http://127.0.0.1:18381/api/login/oauth2/code/keycloak
+            scope: openid,profile,email
+        provider:
+          keycloak:
+            authorization-uri: http://127.0.0.1:18180/realms/odw/protocol/openid-connect/auth
+            token-uri: http://keycloak:8080/realms/odw/protocol/openid-connect/token
+            jwk-set-uri: http://keycloak:8080/realms/odw/protocol/openid-connect/certs
+            user-info-uri: http://keycloak:8080/realms/odw/protocol/openid-connect/userinfo
+            user-info-authentication-method: header
+            user-name-attribute: sub

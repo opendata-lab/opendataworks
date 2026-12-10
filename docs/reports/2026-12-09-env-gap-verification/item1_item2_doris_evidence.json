@@ -1,0 +1,185 @@
+{
+  "item1": {
+    "view_user_native_readback": "DorisViewUser · odw_acc_env_doris · 权限诊断与实际权限\n数据源：\nodw_acc_env_doris\n成员状态：\n正常\n绑定账号：\nodw_m_3_8f04f7efb0af\n平台自动创建\n原生身份：\n'odw_m_3_8f04f7efb0af'@'%'\n平台期望权限（来自所属角色）\n资源\n\t\n权限\n\t\n来源角色\nodw_acc_env_db.odw_acc_env_orders_v\n\t\n查询数据\n\t\nodw_acc_env_doris_view_only\n数据库实际回读\n回读记录\n\t\n权限\n\t\n来源\n{useridentity='odw_m_3_8f04f7efb0af'@'%', roles=odw_3_6b9d7d0ec6ef, globalprivs=null, catalogprivs=null, databaseprivs=internal.information_schema: Select_priv ; internal.mysql: Select_priv , tableprivs=internal.odw_acc_env_db.odw_acc_env_orders_v: Select_priv , colprivs=null, resourceprivs=null, workloadgroupprivs=normal: Usage_priv }\n\t\n-\n\t\n原生回读\n\n使用成员绑定账号的新连接读取原生授权；MySQL展开当前连接已激活角色，PostgreSQL包含经继承角色获得的表授权；未激活角色不计为当前有效权限。平台只管理本平台创建的角色，账号可能另有直接授权、外部角色或所有权。\n\n关闭",
+    "view_without_base_table": {
+      "success": true,
+      "result_snippet": "执行信息\n结果 1\n查询历史\n已完成\n3 行\n17ms\n表格\n图表\n值查看器\n导出\n1001\n2026-12-01\neast\n120.5\n1002\n2026-12-01\nwest\n250\n1003\n2026-12-02\nnorth\n380.25\norder_id\nbiz_date\nregion\namount\n1\n2\n3\n#",
+      "toast": ""
+    },
+    "base_table_denied": {
+      "rejected": true,
+      "result_snippet": "执行信息\n结果 1\n查询历史\n34ms\n已完成\n2026-12-10 08:33:30\n#\n\t\n状态\n\t\n耗时\n\t\nSQL 摘要\n\t\n结果信息\n1\n\t\nERROR\n\t\n13ms\n\t\nSELECT * FROM odw_acc_env_db.odw_acc_env_orders\n\t\n没有读取权限：表 odw_acc_env_db.odw_acc_env_orders 未授权给当前身份，请联系数据源管理员授权",
+      "toast": "没有读取权限：表 odw_acc_env_db.odw_acc_env_orders 未授权给当前身份，请联系数据源管理员授权"
+    },
+    "explain_unauth_denied": {
+      "rejected": true,
+      "result_snippet": "执行信息\n结果 1\n查询历史\n32ms\n已完成\n2026-12-10 08:33:32\n#\n\t\n状态\n\t\n耗时\n\t\nSQL 摘要\n\t\n结果信息\n1\n\t\nERROR\n\t\n14ms\n\t\nEXPLAIN SELECT * FROM odw_acc_env_db.odw_acc_env_secret\n\t\n没有读取权限：表 odw_acc_env_db.odw_acc_env_secret 未授权给当前身份，请联系数据源管理员授权",
+      "toast": "没有读取权限：表 odw_acc_env_db.odw_acc_env_secret 未授权给当前身份，请联系数据源管理员授权"
+    },
+    "explain_authorized_view_observed": {
+      "result_snippet": "执行信息\n结果 1\n查询历史\n已完成\n33 行\n24ms\n表格\n图表\n值查看器\n导出\nPLAN FRAGMENT 0\nOUTPUT EXPRS:\norder_id[#0]\nbiz_date[#1]\nregion[#4]\namount[#3]\nPARTITION: UNPARTITIONED\nHAS_COLO_PLAN_NODE: false\nVRESULT SINK\n231:VEXCHANGE\noffset: 0\nlimit: 201\nPLAN FRAGMENT 1\nPARTITION: RANDOM\nExplain String(Nereids Planner)\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n#",
+      "toast": ""
+    },
+    "information_schema_columns": {
+      "has_view_cols": true,
+      "excludes_unpermitted_cols": true,
+      "result_snippet": "执行信息\n结果 1\n查询历史\n已完成\n4 行\n21ms\n表格\n图表\n值查看器\n导出\nodw_acc_env_orders_v\norder_id\nodw_acc_env_orders_v\nbiz_date\nodw_acc_env_orders_v\nregion\nodw_acc_env_orders_v\namount\nTABLE_NAME\nCOLUMN_NAME\n1\n2\n3\n4\n#",
+      "toast": ""
+    },
+    "select_only_write_rejected": {
+      "rejected": true,
+      "result_snippet": "执行信息\n结果 1\n查询历史\n42ms\n已完成\n2026-12-10 08:33:48\n#\n\t\n状态\n\t\n耗时\n\t\nSQL 摘要\n\t\n结果信息\n1\n\t\nERROR\n\t\n16ms\n\t\nINSERT INTO odw_acc_env_db.odw_acc_env_orders VALUES (9999, '2026-12-02', 'Mallory', 1.00, 'south')\n\t\n没有读取权限：表 internal 未授权给当前身份，请联系数据源管理员授权",
+      "toast": "没有读取权限：表 internal 未授权给当前身份，请联系数据源管理员授权"
+    }
+  },
+  "item2_doris": {
+    "token_prefix": "odw_sa_7_bVAzykY...",
+    "initialize": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "logging": {},
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "serverInfo": {
+            "name": "opendataworks",
+            "version": "1.6.0"
+          }
+        }
+      }
+    },
+    "table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"kind\":\"query_result\",\"database\":\"odw_acc_env_db\",\"engine\":\"doris\",\"sql\":\"SELECT order_id, customer_name, amount FROM odw_acc_env_db.odw_acc_env_orders ORDER BY order_id\",\"limit\":1000,\"notice\":null,\"rows\":[{\"order_id\":1001,\"customer_name\":\"Alice\",\"amount\":120.50},{\"order_id\":1002,\"customer_name\":\"Bob\",\"amount\":250.00},{\"order_id\":1003,\"customer_name\":\"Carol\",\"amount\":380.25}],\"row_count\":3,\"has_more\":false,\"duration_ms\":28,\"truncated_by_size\":false}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "kind": "query_result",
+            "database": "odw_acc_env_db",
+            "engine": "doris",
+            "sql": "SELECT order_id, customer_name, amount FROM odw_acc_env_db.odw_acc_env_orders ORDER BY order_id",
+            "limit": 1000,
+            "notice": null,
+            "rows": [
+              {
+                "order_id": 1001,
+                "customer_name": "Alice",
+                "amount": 120.5
+              },
+              {
+                "order_id": 1002,
+                "customer_name": "Bob",
+                "amount": 250.0
+              },
+              {
+                "order_id": 1003,
+                "customer_name": "Carol",
+                "amount": 380.25
+              }
+            ],
+            "row_count": 3,
+            "has_more": false,
+            "duration_ms": 28,
+            "truncated_by_size": false
+          }
+        }
+      }
+    },
+    "view_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"kind\":\"query_result\",\"database\":\"odw_acc_env_db\",\"engine\":\"doris\",\"sql\":\"SELECT order_id, region, amount FROM odw_acc_env_db.odw_acc_env_orders_v ORDER BY order_id\",\"limit\":1000,\"notice\":null,\"rows\":[{\"order_id\":1001,\"region\":\"east\",\"amount\":120.50},{\"order_id\":1002,\"region\":\"west\",\"amount\":250.00},{\"order_id\":1003,\"region\":\"north\",\"amount\":380.25}],\"row_count\":3,\"has_more\":false,\"duration_ms\":15,\"truncated_by_size\":false}"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "kind": "query_result",
+            "database": "odw_acc_env_db",
+            "engine": "doris",
+            "sql": "SELECT order_id, region, amount FROM odw_acc_env_db.odw_acc_env_orders_v ORDER BY order_id",
+            "limit": 1000,
+            "notice": null,
+            "rows": [
+              {
+                "order_id": 1001,
+                "region": "east",
+                "amount": 120.5
+              },
+              {
+                "order_id": 1002,
+                "region": "west",
+                "amount": 250.0
+              },
+              {
+                "order_id": 1003,
+                "region": "north",
+                "amount": 380.25
+              }
+            ],
+            "row_count": 3,
+            "has_more": false,
+            "duration_ms": 15,
+            "truncated_by_size": false
+          }
+        }
+      }
+    },
+    "unauth_table_query": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：没有读取权限：表 odw_acc_env_db.odw_acc_env_secret 未授权给当前身份，请联系数据源管理员授权"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "write_attempt_insert": {
+      "status": 200,
+      "body": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "工具调用失败：仅支持只读 SQL"
+            }
+          ],
+          "isError": true
+        }
+      }
+    },
+    "after_revoke": {
+      "status": 401,
+      "body": "{\"code\":401,\"message\":\"服务账号Token无效、已过期或账号已停用\",\"data\":null}"
+    }
+  },
+  "page_errors": []
+}

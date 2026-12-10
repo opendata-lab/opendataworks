@@ -28,8 +28,7 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 
 ## Deployment Topology
 
-本目录只部署 OpenDataWorks 门户：MySQL、backend、frontend
-和日志收集 sidecar。DataAgent（智能问数）由独立仓库
+本目录只部署 OpenDataWorks 门户：MySQL、backend 与 frontend（原 `log-collector` 已移除）。DataAgent（智能问数）由独立仓库
 [opendataagent](https://github.com/opendata-lab/opendataagent) 单独部署，可以在另一台机器上；
 接入方式见文末“接入 DataAgent”。
 
@@ -366,7 +365,7 @@ DataAgent 镜像由 [opendataagent](https://github.com/opendata-lab/opendataagen
 1. 按 opendataagent 的 `deploy/README.md` 部署 DataAgent。从旧版本（DataAgent 跟随本目录部署）升级时，按其中“从 OpenDataWorks 内置部署迁移”导出旧 `dataagent` 库和 Skill 卷；本目录升级不会删除这些数据。
    迁移需在升级本目录之前读取旧容器的 Skill 挂载；完成后再升级本目录，并用 `up -d --remove-orphans` 清掉旧的 `opendataworks-dataagent-*` 容器。
 2. 门户内嵌 widget：编辑 `docker/nginx/frontend.conf`（首次启动由 `.example` 生成），把 DataAgent 转发段中的 `<DataAgent 主机>` 改成实际地址并取消注释，重启 `frontend`。未接入 DataAgent 时保持注释，门户其他功能不受影响。
-   在 DataAgent「Widget 接入」中登记站点 `opendataworks-portal`，允许来源（`allowed_origins`）填门户的访问地址（如 `https://portal.example.com`），无需配置访问密钥。
+   在 DataAgent「Widget 接入」中登记站点 `opendataworks-portal`，允许来源（`allowed_origins`）填门户的访问地址（如 `https://portal.example.com`），无需配置访问密钥；后端环境变量 `ODW_DATAAGENT_WEBSITE_ID` 须保持默认值 `opendataworks-portal` 以与门户前端一致。
    DataAgent 信任「已登记站点 + Origin 白名单 + 纯用户名」：门户前端直接发送 `/auth/me` 的 `username`（不再拼 `local:` 前缀；SSO 用户名与 DataAgent 同规则），DataAgent 绑定或自动注册同名账号，并使门户与 DataAgent 网页共用同一套个人会话。
    注意：因为没有站点访问密钥，浏览器或任何能访问 DataAgent API 的内网调用方都可为已登记站点宣称任意用户名（仅影响 DataAgent 会话归属，不影响 ODW MCP 的服务账号数据权限）。只在可信内网使用，并保证 DataAgent 的 8900 端口不对外暴露（风险已记入 `docs/TODO.md`）。
 3. 在OpenDataWorks「管理中心 → 账号管理」创建服务账号、生成Token，并在数据源权限页按用途分配最小权限角色（问数仅需只读），平台自动创建受限数据库账号。MCP 只按该 Token 授权：使用该智能体的所有人看到同一范围，需要不同范围时为每个智能体各建一个服务账号，并在 DataAgent 中为每个范围配置一条 MCP 记录。DataAgent或其他外部应用配置普通HTTP MCP，URL为`http://<OpenDataWorks 主机>:8080/api/mcp/`，header为`Authorization: Bearer <服务账号Token>`。工具名`odw_*`不变，凭据只存调用方安全配置，不放提示词或模型环境。
@@ -390,5 +389,5 @@ OAuth2 / OIDC 使用 Spring Boot 标准属性配置，不通过 `.env` 环境变
 1. 编辑 `deploy/docker/backend/application.yml`（首次启动由 `.example` 生成，升级不覆盖；只读挂载到容器 `/app/config/application.yml`，默认全部注释即仅保留本地密码登录），取消注释并填写 `spring.security.oauth2.client.registration.<id>.*` 与 `provider.<id>.*`（完整字段与规则见 [认证手册](../docs/handbook/authentication.md)）。
 2. 在身份提供方（IdP）登记回调地址：`https://<浏览器访问的域名>/api/login/oauth2/code/<registration id>`，并将同一绝对地址写入 `redirect-uri`（不要使用 `{baseUrl}`，后端不启用 `server.forward-headers-strategy`）。
 3. `registration id` 仅限 1～32 位，以字母或数字开头，仅含字母、数字、`.`、`_`、`-`（不含 `:`），且不区分大小写不可为 `local`、`service`、`anonymous`。建议与 DataAgent 中的 provider `name` 一致；修改已有部署的 id 等于切换用户命名空间。
-4. 使用 `issuer-uri` 时 Spring Boot 会在启动阶段请求 IdP 发现文档，IdP 不可达会导致后端无法启动；如 IdP 可用性无保障，请改写显式 `authorization-uri` / `token-uri` / `user-info-uri` / `user-name-attribute`。
+4. 使用 `issuer-uri` 时 Spring Boot 会在启动阶段请求 IdP 发现文档，IdP 不可达会导致后端无法启动；如 IdP 可用性无保障，或容器内后端地址与浏览器访问地址不同（Compose 内部网络 vs 宿主机地址），请改写显式 `authorization-uri` / `token-uri` / `user-info-uri` / `user-name-attribute`（OIDC 场景含 `openid` scope 时同时填写 `jwk-set-uri`）。
 5. 修改后执行 `scripts/restart.sh` 重启 `backend` 生效。回退只需注释 `spring.security.oauth2.client` 并重启 `backend`（已建 OAuth 用户保留在 `sys_user`）。
