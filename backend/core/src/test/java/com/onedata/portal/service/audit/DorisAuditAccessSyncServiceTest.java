@@ -197,4 +197,72 @@ class DorisAuditAccessSyncServiceTest {
                         now,
                         "READY");
     }
+
+    @Test
+    void syncFallsBackToAuditLoaderTableOfDoris12To20() throws Exception {
+        DorisCluster cluster = new DorisCluster();
+        cluster.setId(1L);
+        cluster.setClusterName("doris-2.0");
+        cluster.setSourceType("DORIS");
+        cluster.setStatus("active");
+        when(dorisClusterMapper.selectList(any())).thenReturn(Collections.singletonList(cluster));
+        when(dataTableMapper.selectCount(any())).thenReturn(1L);
+
+        LocalDateTime now = LocalDateTime.of(2026, 12, 11, 12, 0, 0);
+        DorisAuditAccessCheckpoint checkpoint = new DorisAuditAccessCheckpoint();
+        checkpoint.setClusterId(1L);
+        checkpoint.setCoverageStart(now.minusHours(1));
+        checkpoint.setWatermarkTime(now.minusMinutes(5));
+        checkpoint.setWatermarkEventKey("");
+        checkpoint.setSyncStatus("READY");
+        when(checkpointMapper.selectById(1L)).thenReturn(checkpoint);
+
+        // Doris 2.0 没有 __internal_schema.audit_log，auditloader 插件写 doris_audit_log_tbl__。
+        Connection metaConn = mock(Connection.class);
+        Statement metaStmt = mock(Statement.class);
+        ResultSet metaRs = mock(ResultSet.class);
+        ResultSetMetaData rsMeta = mock(ResultSetMetaData.class);
+        String[] columns = {"query_id", "time", "user", "db", "query_time", "stmt_id", "stmt"};
+        when(metaConn.createStatement()).thenReturn(metaStmt);
+        when(metaStmt.executeQuery("SELECT * FROM `__internal_schema`.`audit_log` LIMIT 1"))
+                .thenThrow(new java.sql.SQLException("Unknown database '__internal_schema'"));
+        when(metaStmt.executeQuery("SELECT * FROM `doris_audit_db__`.`doris_audit_log_tbl__` LIMIT 1"))
+                .thenReturn(metaRs);
+        when(metaRs.getMetaData()).thenReturn(rsMeta);
+        when(rsMeta.getColumnCount()).thenReturn(columns.length);
+        for (int i = 0; i < columns.length; i++) {
+            when(rsMeta.getColumnLabel(i + 1)).thenReturn(columns[i]);
+        }
+
+        Connection nowConn = mock(Connection.class);
+        Statement nowStmt = mock(Statement.class);
+        ResultSet nowRs = mock(ResultSet.class);
+        when(nowConn.createStatement()).thenReturn(nowStmt);
+        when(nowStmt.executeQuery("SELECT NOW() AS source_now")).thenReturn(nowRs);
+        when(nowRs.next()).thenReturn(true);
+        when(nowRs.getObject("source_now")).thenReturn(Timestamp.valueOf(now));
+
+        Connection batchConn = mock(Connection.class);
+        PreparedStatement batchStmt = mock(PreparedStatement.class);
+        ResultSet batchRs = mock(ResultSet.class);
+        ArgumentCaptor<String> batchSql = ArgumentCaptor.forClass(String.class);
+        when(batchConn.prepareStatement(batchSql.capture())).thenReturn(batchStmt);
+        when(batchStmt.executeQuery()).thenReturn(batchRs);
+        when(batchRs.next()).thenReturn(false);
+
+        when(dorisConnectionService.getSystemConnection(1L))
+                .thenReturn(metaConn, nowConn, batchConn);
+
+        syncService.syncActiveClusters();
+
+        assertEquals(true, batchSql.getValue().contains("`doris_audit_db__`.`doris_audit_log_tbl__`"));
+        verify(batchService, never()).markFailure(any(), any(), any());
+        verify(batchService)
+                .advanceCheckpoint(
+                        1L,
+                        "`doris_audit_db__`.`doris_audit_log_tbl__`",
+                        checkpoint.getCoverageStart(),
+                        now,
+                        "READY");
+    }
 }

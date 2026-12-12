@@ -313,8 +313,10 @@ public class DorisAuditAccessSyncService {
     private AuditSource resolveAuditSource(Long clusterId) throws SQLException {
         try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
                 Statement statement = connection.createStatement()) {
+            // Doris 2.1+ 内置审计表；1.2–2.0 的 auditloader 插件默认表；1.1 及更早的插件默认表。
             String[][] candidates = {
                     {"__internal_schema", "audit_log"},
+                    {"doris_audit_db__", "doris_audit_log_tbl__"},
                     {"doris_audit_db__", "doris_audit_tbl__"}
             };
             for (String[] candidate : candidates) {

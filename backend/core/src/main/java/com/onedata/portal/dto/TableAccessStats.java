@@ -88,7 +88,7 @@ public class TableAccessStats {
     private Boolean dorisAuditEnabled;
 
     /**
-     * 审计来源（如 __internal_schema.audit_log / doris_audit_db__.doris_audit_tbl__）
+     * 审计来源（如 __internal_schema.audit_log / doris_audit_db__.doris_audit_log_tbl__）
      */
     private String dorisAuditSource;
 
