@@ -140,7 +140,7 @@
 
 ## 测试与工程卫生
 
-- **v1.8 发版验收未覆盖项（2026-12-09）**：（1）共享 Doris 2.0.15 未开启审计日志表，#572 只验证到后台同步不再报「缺少认证主体」、能用系统账号连上 Doris，访问统计写入未在真实审计日志上验证；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
+- **v1.8 发版验收未覆盖项（2026-12-09）**：（1）访问统计写入已于 2026-12-11 在开启 auditloader 的 Doris 2.0.15 上验证，并修复了 2.0 审计表名识别（[#585](https://github.com/opendata-lab/opendataworks/issues/585)）；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 
 - **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 发现，2026-12-09 更新）：2026-12-09 已在 Compose 环境中实际只读挂载 `/app/config/application.yml` 并接入 Keycloak 26.0.7 完成浏览器跳转登录、`/api/auth/me` 与本地登录并存验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。**剩余未验证**：现场真实身份提供方接入；现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。历史参考：[2026-11-16 验证报告](reports/2026-11-16-oauth-login-verification.md)。
 
