@@ -7,7 +7,8 @@
 | 主题 | 内容 | 路径 |
 | --- | --- | --- |
 | 产品与规划 | 愿景、价值、版本节奏、术语对齐 | [overview.md](overview.md) |
-| 演进路线 | 开源数仓能力基线、P0/P1/P2 优先级与不做清单 | [roadmap.md](roadmap.md) |
+| 路线图 | 面向用户的已交付能力与后续计划（数据开发 / 数据分析） | [roadmap.md](roadmap.md) |
+| 产品边界 | 与配套仓库的分工、多引擎能力分级、Data Studio 编辑边界与不做清单 | [product-boundaries.md](product-boundaries.md) |
 | 架构与组件 | 系统边界、服务拆分、DolphinScheduler/Dinky 集成、运行态观察 | [architecture.md](architecture.md) |
 | 数据模型 & SQL | 命名规范、核心表说明、初始化/种子/测试 SQL、变更策略 | [data-model-and-sql.md](data-model-and-sql.md) |
 | 开发指南 | 环境要求、数据库初始化脚本、前后端一键启动、调试排查 | [development-guide.md](development-guide.md) |

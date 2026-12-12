@@ -108,6 +108,21 @@ See the [deployment guide](deploy/README.md) for production deployment and offli
 
 Follow the [quick start guide](https://opendataworks.vercel.app/guide/quick-start.html) to deploy and run OpenDataWorks locally.
 
+## Roadmap
+
+**Data development**
+- [x] SeaTunnel batch sync: MySQL / PostgreSQL ↔ Doris (v1.8.0)
+- [ ] Task logs in the portal; rerun failed nodes and stop runs
+- [ ] In-table data quality rules and quality gates
+- [ ] Change impact analysis
+
+**Data analysis**
+- [x] Data Studio queries and natural-language Q&A under native database permissions
+- [ ] Cross-source global search and read-only table asset pages
+- [ ] Per-user authorized natural-language Q&A
+
+See the full roadmap, including what is out of scope, in [docs/handbook/roadmap.md](docs/handbook/roadmap.md) (Chinese). Feedback on priorities is welcome via [Issues](https://github.com/opendata-lab/opendataworks/issues).
+
 ## Documentation
 
 Full documentation is available at: **https://opendataworks.vercel.app/**
