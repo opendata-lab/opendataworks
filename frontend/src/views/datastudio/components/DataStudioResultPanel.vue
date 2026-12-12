@@ -52,7 +52,15 @@
                 </template>
               </el-table-column>
               <el-table-column prop="sqlSnippet" label="SQL 摘要" min-width="320" show-overflow-tooltip />
-              <el-table-column prop="resultInfo" label="结果信息" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="resultInfo" label="结果信息" min-width="220">
+                <template #default="{ row }">
+                  <span
+                    class="statement-result-info"
+                    :class="{ 'is-error': row.status === 'ERROR' }"
+                    :title="row.status === 'ERROR' ? undefined : row.resultInfo"
+                  >{{ row.resultInfo }}</span>
+                </template>
+              </el-table-column>
             </el-table>
           </div>
         </div>
@@ -395,6 +403,20 @@ const getResultSourceType = (tab) => {
 </script>
 
 <style scoped>
+/* 报错原文（含账号、主机、表名）完整换行显示；其他结果信息保持单行省略。 */
+.statement-result-info {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.statement-result-info.is-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--el-color-danger);
+}
+
 .result-panel {
   height: 100%;
   min-height: 0;

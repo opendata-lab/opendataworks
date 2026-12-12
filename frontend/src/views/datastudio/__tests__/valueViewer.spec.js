@@ -169,16 +169,16 @@ describe('DataStudioResultPanel value viewer wiring', () => {
     setup: () => () => h('div', { class: 'grid-stub' })
   })
 
-  const mountPanel = () => {
+  const mountPanel = ({ statementInfos = [], resultTab = 'result-0' } = {}) => {
     const resultSet = { resultType: 'RESULT_SET', columns: columnMeta.map((c) => c.key), columnMeta, rows, truncatedCells }
     const tabStates = reactive({
       t1: {
-        resultTab: 'result-0',
+        resultTab,
         resultViewTabs: { 0: 'table' },
         charts: { 0: { type: 'bar', xAxis: '', yAxis: [] } },
         queryLoading: false,
         queryCancelable: false,
-        queryResult: { executedAt: '2026-12-08T10:00:00', resultSets: [resultSet], statementInfos: [] }
+        queryResult: { executedAt: '2026-12-08T10:00:00', resultSets: [resultSet], statementInfos }
       }
     })
     const ctx = {
@@ -242,5 +242,24 @@ describe('DataStudioResultPanel value viewer wiring', () => {
     expect(toggle.attributes('aria-pressed')).toBe('true')
     await toggle.trigger('click')
     expect(wrapper.findComponent(DataStudioValueViewer).exists()).toBe(false)
+  })
+
+  it('shows the full error text in the statement info column and keeps other rows on one line', async () => {
+    const denied = "没有权限：SELECT command denied to user 'odw_u_1'@'10.0.0.8' for table 'orders'（请联系数据源管理员授权）"
+    const wrapper = mountPanel({
+      resultTab: 'info',
+      statementInfos: [
+        { statementIndex: 1, status: 'SUCCESS', durationMs: 5, sqlSnippet: 'SELECT 1', resultInfo: '返回 1 行' },
+        { statementIndex: 2, status: 'ERROR', durationMs: 3, sqlSnippet: 'SELECT * FROM orders', resultInfo: denied }
+      ]
+    })
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+    const cells = wrapper.findAll('.statement-result-info')
+    expect(cells).toHaveLength(2)
+    expect(cells[0].classes()).not.toContain('is-error')
+    expect(cells[0].attributes('title')).toBe('返回 1 行')
+    expect(cells[1].classes()).toContain('is-error')
+    expect(cells[1].attributes('title')).toBeUndefined()
+    expect(cells[1].text()).toBe(denied)
   })
 })
