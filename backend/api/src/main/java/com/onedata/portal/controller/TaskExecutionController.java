@@ -1,6 +1,7 @@
 package com.onedata.portal.controller;
 
 import com.onedata.portal.dto.Result;
+import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
 import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
 import com.onedata.portal.service.WorkflowExecutionMonitorService;
@@ -47,5 +48,15 @@ public class TaskExecutionController {
             @PathVariable Long workflowId, @PathVariable Long instanceId) {
         return Result.success(
                 workflowExecutionMonitorService.listTaskInstances(workflowId, instanceId));
+    }
+
+    @GetMapping("/workflows/{workflowId}/task-instances/{taskInstanceId}/log")
+    public Result<TaskInstanceLogChunk> getTaskInstanceLog(
+            @PathVariable long workflowId,
+            @PathVariable long taskInstanceId,
+            @RequestParam(defaultValue = "0") int skipLineNum,
+            @RequestParam(required = false) Integer limit) {
+        return Result.success(workflowExecutionMonitorService.getTaskInstanceLog(
+                workflowId, taskInstanceId, skipLineNum, limit));
     }
 }

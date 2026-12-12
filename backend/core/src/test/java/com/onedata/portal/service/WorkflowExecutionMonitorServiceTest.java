@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
+import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
 import com.onedata.portal.dto.execution.WorkflowInstanceExecution;
 import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
@@ -77,6 +78,45 @@ class WorkflowExecutionMonitorServiceTest {
                 executionLogMapper,
                 dolphinSchedulerService,
                 workflowInstanceCacheService);
+    }
+
+    @Test
+    void firstLogPageCountsBodyLinesWithoutCountingDolphinHeader() {
+        String content = "[LOG-PATH]: /task.log, [HOST]:  worker\r\nfirst\r\n\r\n";
+        when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
+        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 0, 2)).thenReturn(content);
+
+        assertEquals(new TaskInstanceLogChunk(content, 2, true), service.getTaskInstanceLog(10L, 456L, 0, 2));
+    }
+
+    @Test
+    void laterLogPageAdvancesByReturnedLinesAndClampsLimit() {
+        String content = "last line\n";
+        when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
+        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 1000, 5000)).thenReturn(content);
+
+        // Fewer lines than the limit can be a byte-capped chunk, so more may follow.
+        assertEquals(new TaskInstanceLogChunk(content, 1001, true),
+                service.getTaskInstanceLog(10L, 456L, 1000, 6000));
+    }
+
+    @Test
+    void emptyLogPageMarksTheEnd() {
+        when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
+        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 1001, 1000)).thenReturn("");
+
+        assertEquals(new TaskInstanceLogChunk("", 1001, false),
+                service.getTaskInstanceLog(10L, 456L, 1001, null));
+    }
+
+    @Test
+    void headerOnlyLogUsesDefaultLimitAndKeepsOffsetAtZero() {
+        String content = "[LOG-PATH]: /task.log, [HOST]:  worker\n";
+        when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
+        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 0, 1000)).thenReturn(content);
+
+        assertEquals(new TaskInstanceLogChunk(content, 0, false),
+                service.getTaskInstanceLog(10L, 456L, 0, null));
     }
 
     @Test
