@@ -10,6 +10,7 @@ Java 17 四模块构建、内置 MCP 和本地前后端运行见[后端运行说
 | --- | --- | --- |
 | 单元/服务测试 | Mapper、Service、调度编排 | `mvn -f backend/pom.xml -Dtest='*Test,!*IntegrationTest' -Dsurefire.failIfNoSpecifiedTests=false test`，可通过 `-Dtest=WorkflowExecutionServiceTest` 定点 |
 | 集成测试 | 真正调用 DolphinScheduler OpenAPI、MySQL | `backend/scripts/run-integration-test.sh` |
+| PR 检查（CI） | 后端全部测试（含连接 MySQL 的 `@SpringBootTest`），排除需要真实 DolphinScheduler 的 `@Tag("integration")`；前端全部 Vitest | `.github/workflows/backend-checks.yml`（MySQL 8 服务容器，库与账号同 `application-test.yml`）；本地复现：在 `localhost:3306` 准备同名库后运行 `backend/mvnw -f backend/pom.xml test -DexcludedGroups=integration`；`.github/workflows/frontend-checks.yml` |
 | 手工回归 | 浏览器操作、工作流生命周期、异常场景 | 本指南 “手工测试剧本” |
 | 前端冒烟 | 关键页面渲染、交互 | `docs/reports/BROWSER_TEST_RESULTS.md` 中列出的脚本 |
 

@@ -1,0 +1,54 @@
+name: Backend Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # @SpringBootTest 集成测试连接 application-test.yml 中的本地 MySQL。
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: opendataworks
+          MYSQL_USER: opendataworks
+          MYSQL_PASSWORD: opendataworks123
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: 'backend/**/pom.xml'
+
+      # 排除 @Tag("integration")：这些测试需要真实运行的 DolphinScheduler，只在本地手动执行。
+      - name: Run backend tests
+        run: backend/mvnw -B -ntp -f backend/pom.xml test -DexcludedGroups=integration
