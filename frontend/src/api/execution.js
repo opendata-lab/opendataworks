@@ -20,3 +20,12 @@ export function getWorkflowExecutionTasks(workflowId, instanceId) {
     method: 'get'
   })
 }
+
+export function getTaskInstanceLog(workflowId, taskInstanceId, params) {
+  return request({
+    url: `/v1/executions/workflows/${workflowId}/task-instances/${taskInstanceId}/log`,
+    method: 'get',
+    params,
+    errorNotification: 'caller'
+  })
+}

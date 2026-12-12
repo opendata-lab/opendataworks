@@ -731,6 +731,16 @@ public class DolphinOpenApiClient {
         }
     }
 
+    public String getTaskInstanceLog(
+            DolphinConfig targetConfig, long projectCode, long taskInstanceId, int skipLineNum, int limit) {
+        MultiValueMap<String, String> query = new LinkedMultiValueMap<>();
+        query.add("taskInstanceId", String.valueOf(taskInstanceId));
+        query.add("skipLineNum", String.valueOf(skipLineNum));
+        query.add("limit", String.valueOf(limit));
+        JsonNode data = getWithParams(targetConfig, "/log/" + projectCode + "/detail", query);
+        return data == null ? "" : data.asText("");
+    }
+
     static MultiValueMap<String, String> buildTaskInstanceQuery(
             int pageNo, int pageSize, Long workflowInstanceId, Long taskCode) {
         MultiValueMap<String, String> query = new LinkedMultiValueMap<>();

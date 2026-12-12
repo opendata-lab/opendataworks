@@ -1277,6 +1277,17 @@ public class DolphinSchedulerService {
         return listTaskInstancesAtTarget(targetConfig, workflowInstanceId);
     }
 
+    public String getTaskInstanceLog(
+            Long dolphinConfigId, long taskInstanceId, int skipLineNum, int limit) {
+        DolphinConfig targetConfig = dolphinConfigService.resolveActiveOrTargetConfig(dolphinConfigId);
+        Long projectCode = getProjectCodeAtTarget(targetConfig);
+        if (projectCode == null) {
+            throw new IllegalStateException("Cannot read task instance log: Project not found");
+        }
+        return openApiClient.getTaskInstanceLog(
+                targetConfig, projectCode, taskInstanceId, skipLineNum, limit);
+    }
+
     private List<DolphinProcessInstance> collectWorkflowInstancesAtTarget(
             DolphinConfig targetConfig,
             Long projectCode,

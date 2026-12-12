@@ -25,7 +25,9 @@ import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
 import com.onedata.auth.user.SysUserService;
 import com.onedata.portal.controller.AuthOptionsController;
+import com.onedata.portal.controller.TaskExecutionController;
 import com.onedata.portal.service.ServiceAccountTokenService;
+import com.onedata.portal.service.WorkflowExecutionMonitorService;
 import com.sun.net.httpserver.HttpServer;
 
 import jakarta.servlet.Filter;
@@ -312,6 +314,17 @@ class OAuthLoginSecurityTest {
 
                             mvc.perform(apiGet("/v1/tables")).andExpect(status().isUnauthorized());
                         });
+    }
+
+    @Test
+    void taskInstanceLogRequiresLogin() {
+        contextRunner()
+                .withUserConfiguration(TaskExecutionController.class)
+                .withBean(WorkflowExecutionMonitorService.class, () -> mock(WorkflowExecutionMonitorService.class))
+                .run(context -> buildMvc(context)
+                        .perform(apiGet("/v1/executions/workflows/10/task-instances/456/log"))
+                        .andExpect(status().isUnauthorized())
+                        .andExpect(jsonPath("$.code").value(401)));
     }
 
     @Test

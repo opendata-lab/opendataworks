@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
+import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
 import com.onedata.portal.dto.execution.WorkflowInstanceExecution;
 import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
@@ -48,6 +49,8 @@ import org.springframework.util.StringUtils;
 public class WorkflowExecutionMonitorService {
 
     private static final int MAX_INSTANCES_PER_WORKFLOW = 100;
+    private static final int DEFAULT_LOG_LIMIT = 1000;
+    private static final int MAX_LOG_LIMIT = 5000;
 
     /**
      * 执行监控展示的是「最近执行」，不需要保证每个工作流都被公平采样。
@@ -117,14 +120,7 @@ public class WorkflowExecutionMonitorService {
         if (workflowId == null || instanceId == null) {
             throw new IllegalArgumentException("workflowId and instanceId are required");
         }
-        DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
-        if (workflow == null) {
-            throw new IllegalArgumentException("Workflow not found: " + workflowId);
-        }
-        if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
-            throw new IllegalStateException("工作流尚未部署，无法读取 Dolphin 任务实例");
-        }
-
+        DataWorkflow workflow = requireDeployedWorkflow(workflowId);
         List<DolphinTaskInstance> instances = dolphinSchedulerService.listTaskInstances(
                 workflow.getDolphinConfigId(), instanceId);
         Map<Long, DataTask> taskByCode = loadWorkflowTasksByCode(workflowId);
@@ -137,6 +133,42 @@ public class WorkflowExecutionMonitorService {
                         .thenComparing(WorkflowTaskInstanceExecution::getTaskInstanceId,
                                 Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
+    }
+
+    public TaskInstanceLogChunk getTaskInstanceLog(
+            long workflowId, long taskInstanceId, int skipLineNum, Integer limit) {
+        if (skipLineNum < 0) {
+            throw new IllegalArgumentException("skipLineNum must be non-negative");
+        }
+        if (limit != null && limit < 1) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        int pageLimit = limit == null ? DEFAULT_LOG_LIMIT : Math.min(limit, MAX_LOG_LIMIT);
+        DataWorkflow workflow = requireDeployedWorkflow(workflowId);
+        String content = dolphinSchedulerService.getTaskInstanceLog(
+                workflow.getDolphinConfigId(), taskInstanceId, skipLineNum, pageLimit);
+
+        // A final newline terminates the last line. Keep any actual blank lines in the count.
+        int lines = content.isEmpty()
+                ? 0
+                : content.split("\\r?\\n", -1).length - (content.endsWith("\n") ? 1 : 0);
+        if (skipLineNum == 0 && content.startsWith("[LOG-PATH]:")) {
+            lines--;
+        }
+        // Dolphin 3.2.2 stops a chunk at about 64 KB (LogUtils.rollViewLogLines), so a chunk can hold
+        // fewer lines than the limit before the end of the log. Only an empty chunk means the end.
+        return new TaskInstanceLogChunk(content, skipLineNum + lines, lines > 0);
+    }
+
+    private DataWorkflow requireDeployedWorkflow(Long workflowId) {
+        DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
+        if (workflow == null) {
+            throw new IllegalArgumentException("Workflow not found: " + workflowId);
+        }
+        if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
+            throw new IllegalStateException("工作流尚未部署，无法读取 Dolphin 任务实例");
+        }
+        return workflow;
     }
 
     private List<WorkflowInstanceExecution> resolveWorkflowExecutions(DataWorkflow workflow,

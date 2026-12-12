@@ -65,6 +65,16 @@
             <el-table-column prop="durationSeconds" label="时长" width="100">
               <template #default="{ row: task }">{{ formatDurationSeconds(task.durationSeconds) }}</template>
             </el-table-column>
+            <el-table-column label="操作" width="76" fixed="right">
+              <template #default="{ row: task }">
+                <el-button
+                  v-if="task.taskInstanceId != null"
+                  link
+                  type="primary"
+                  @click="selectedLog = { workflowId: row.workflowId, task }"
+                >日志</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
       </template>
@@ -135,6 +145,12 @@
       <template #default="{ row }">{{ row.errorMessage || '-' }}</template>
     </el-table-column>
   </el-table>
+  <TaskInstanceLogDialog
+    v-if="selectedLog"
+    :workflow-id="selectedLog.workflowId"
+    :task="selectedLog.task"
+    @closed="selectedLog = null"
+  />
 </template>
 
 <script setup>
@@ -142,12 +158,13 @@
  * 工作流实例表格，供「执行监控」与工作流详情「执行历史」共用。
  *
  * 组件只负责渲染一行实例，不持有任何列表查询逻辑：查哪些实例（全部工作流还是
- * 某一个）完全由调用方决定并通过 instances 传入。唯一自行发起的请求是展开行的
- * 任务实例懒加载，那是行级的、与作用域无关。
+ * 某一个）完全由调用方决定并通过 instances 传入。展开行时懒加载任务实例，
+ * 点击日志后由弹窗按需加载日志。
  */
 import { reactive, ref, watch } from 'vue'
 import { Loading } from '@element-plus/icons-vue'
 import { getWorkflowExecutionTasks } from '@/api/execution'
+import TaskInstanceLogDialog from './TaskInstanceLogDialog.vue'
 import {
   formatDurationSeconds,
   formatInstanceDateTime,
@@ -190,6 +207,7 @@ const props = defineProps({
 })
 
 const expandedRowKeys = ref([])
+const selectedLog = ref(null)
 const taskInstances = reactive({})
 const taskLoading = reactive({})
 const taskErrors = reactive({})
