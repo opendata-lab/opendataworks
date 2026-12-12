@@ -132,7 +132,7 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 - [ ] 跨数据源全局检索与只读表资产详情页（[#588](https://github.com/opendata-lab/opendataworks/issues/588)、[#589](https://github.com/opendata-lab/opendataworks/issues/589)）
 - [ ] 按人授权的智能问数
 
-完整路线图与不在计划内的事项见 [docs/handbook/roadmap.md](docs/handbook/roadmap.md)，欢迎通过 [Issue](https://github.com/opendata-lab/opendataworks/issues) 反馈优先级。
+完整路线图与不在计划内的事项见 [docs/handbook/roadmap.md](docs/handbook/roadmap.md)，欢迎在 [路线图讨论帖](https://github.com/opendata-lab/opendataworks/discussions/600) 反馈优先级。
 
 ## 文档
 

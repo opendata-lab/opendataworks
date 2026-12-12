@@ -121,7 +121,7 @@ Follow the [quick start guide](https://opendataworks.vercel.app/guide/quick-star
 - [ ] Cross-source global search and read-only table asset pages ([#588](https://github.com/opendata-lab/opendataworks/issues/588), [#589](https://github.com/opendata-lab/opendataworks/issues/589))
 - [ ] Per-user authorized natural-language Q&A
 
-See the full roadmap, including what is out of scope, in [docs/handbook/roadmap.md](docs/handbook/roadmap.md) (Chinese). Feedback on priorities is welcome via [Issues](https://github.com/opendata-lab/opendataworks/issues).
+See the full roadmap, including what is out of scope, in [docs/handbook/roadmap.md](docs/handbook/roadmap.md) (Chinese). Feedback on priorities is welcome in the [roadmap discussion](https://github.com/opendata-lab/opendataworks/discussions/600).
 
 ## Documentation
 

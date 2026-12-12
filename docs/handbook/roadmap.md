@@ -9,7 +9,7 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 主线是：**业务源批入仓 → 数仓分层加工与调度 → 元数据、血缘与质量治理 → 结果批回写业务库 → 原生权限下的查数与智能问数**。当前主力引擎为 Apache Doris，同时支持 MySQL 与 PostgreSQL 数据源。
 
-本页列出已经交付的能力和接下来的计划。计划会根据用户反馈调整，不代表承诺的发布日期。已排期的事项链接到对应 Issue（标签 [`roadmap`](https://github.com/opendata-lab/opendataworks/issues?q=is%3Aissue+label%3Aroadmap)），可以在 Issue 里关注进展。每个版本的具体变化见 [CHANGELOG](../../CHANGELOG.md)。
+本页列出已经交付的能力和接下来的计划。计划会根据用户反馈调整，不代表承诺的发布日期。已排期的事项链接到对应 Issue（标签 [`roadmap`](https://github.com/opendata-lab/opendataworks/issues?q=is%3Aissue+label%3Aroadmap)），可以在 Issue 里关注进展；还需要先明确使用场景的方向链接到 [Discussions](https://github.com/opendata-lab/opendataworks/discussions/categories/ideas)，欢迎在帖子里说说你的场景。每个版本的具体变化见 [CHANGELOG](../../CHANGELOG.md)。
 
 **图例**：`[x]` 已交付（括号内为首个版本）· `[ ]` 计划中
 
@@ -35,15 +35,15 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 - [x] 执行监控与工作流告警组绑定
 - [ ] 在门户内查看任务实例日志，无需跳转调度系统（[#586](https://github.com/opendata-lab/opendataworks/issues/586)）
 - [ ] 失败节点重跑、整体重跑与强停（[#587](https://github.com/opendata-lab/opendataworks/issues/587)）
-- [ ] 统一告警通道（飞书 / 钉钉 / 企业微信 / Webhook），承接质量、新鲜度、采集异常与上游表结构变化
-- [ ] 核心表与工作流的 SLA 基线预警
+- [ ] 统一告警通道（飞书 / 钉钉 / 企业微信 / Webhook），承接质量、新鲜度、采集异常与上游表结构变化（[讨论 #595](https://github.com/opendata-lab/opendataworks/discussions/595)）
+- [ ] 核心表与工作流的 SLA 基线预警（[讨论 #595](https://github.com/opendata-lab/opendataworks/discussions/595)）
 
 ### 数据质量
 
 - [x] 平台治理巡检：命名、注释、负责人、分层、孤儿表、数据量突增、Doris Tablet 与副本
 - [x] 表新鲜度监控
-- [ ] 表内数据质量规则：主键唯一、非空率、取值范围、上下游行数与金额对账、自定义 SQL 断言
-- [ ] 质量关卡：强规则失败阻断下游加工与回写，弱规则触发告警
+- [ ] 表内数据质量规则：主键唯一、非空率、取值范围、上下游行数与金额对账、自定义 SQL 断言（[讨论 #594](https://github.com/opendata-lab/opendataworks/discussions/594)）
+- [ ] 质量关卡：强规则失败阻断下游加工与回写，弱规则触发告警（[讨论 #594](https://github.com/opendata-lab/opendataworks/discussions/594)）
 
 ### 数据血缘
 
@@ -62,15 +62,15 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 - [x] AI 智能元数据：根据 DDL、SQL 和字段实测取值补全表与字段说明
 - [ ] 跨数据源全局检索：按表名、字段、注释、负责人、分层、业务域检索（[#588](https://github.com/opendata-lab/opendataworks/issues/588)）
 - [ ] 只读表资产详情页：结构、负责人、血缘、新鲜度、访问热度一页看全，可分享链接（[#589](https://github.com/opendata-lab/opendataworks/issues/589)）
-- [ ] 表的标签、收藏与热门排行
-- [ ] 字段剖析：空值率、去重基数与取值分布
+- [ ] 表的标签、收藏与热门排行（[讨论 #596](https://github.com/opendata-lab/opendataworks/discussions/596)）
+- [ ] 字段剖析：空值率、去重基数与取值分布（[讨论 #599](https://github.com/opendata-lab/opendataworks/discussions/599)）
 
 ### 查数与智能问数
 
 - [x] 数据库原生账号与表级权限中心（Doris / MySQL / PostgreSQL），查数使用个人托管的数据库账号
 - [x] 门户内嵌智能问数：配合 [OpenDataAgent](https://github.com/opendata-lab/opendataagent)，用自然语言生成 SQL、执行并展示图表
 - [x] 内置 MCP 服务：查表、查血缘、只读查询、导出元数据，供外部智能体调用
-- [ ] 按人授权的问数：在对话中完成 OAuth 授权，智能体以提问人本人的权限查数
+- [ ] 按人授权的问数：在对话中完成 OAuth 授权，智能体以提问人本人的权限查数（[讨论 #597](https://github.com/opendata-lab/opendataworks/discussions/597)）
 
 ---
 
@@ -78,8 +78,8 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 - [x] 平台用户、服务账号与 OAuth / SSO 登录
 - [x] Docker Compose 一键部署与离线部署包
-- [ ] 平台级功能权限（项目 / 空间角色）
-- [ ] 关键操作审计日志
+- [ ] 平台级功能权限（项目 / 空间角色）（[讨论 #598](https://github.com/opendata-lab/opendataworks/discussions/598)）
+- [ ] 关键操作审计日志（[讨论 #598](https://github.com/opendata-lab/opendataworks/discussions/598)）
 - [ ] 按需扩展更多数仓引擎（ClickHouse、OceanBase 等）
 
 ---
@@ -99,5 +99,8 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 ## 参与和反馈
 
-- 想要的功能或优先级建议：提交 [Issue](https://github.com/opendata-lab/opendataworks/issues)，或在 [Slack 社区](https://opendataworkshq.slack.com/) 讨论。
+- 对路线图和优先级的建议：在 [路线图 2026 讨论帖](https://github.com/opendata-lab/opendataworks/discussions/600) 回复。
+- 新的功能想法：发到 [Discussions · Ideas](https://github.com/opendata-lab/opendataworks/discussions/categories/ideas)；确认要做的事项会转为 Issue。
+- 缺陷报告：提交 [Issue](https://github.com/opendata-lab/opendataworks/issues)。
+- 也可以在 [Slack 社区](https://opendataworkshq.slack.com/) 交流。
 - 想参与开发：见[贡献指南](https://opendataworks.vercel.app/guide/contribution.html)。
