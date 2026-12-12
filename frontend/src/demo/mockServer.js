@@ -417,7 +417,7 @@ const baseTasks = [
     taskName: 'README 演示 - 风险订单识别',
     taskCode: 'readme_demo_build_order_risk_alert',
     taskType: 'stream',
-    engine: 'dinky',
+    engine: 'dolphin',
     dolphinNodeType: 'FLINK',
     datasourceName: '演示 Doris 连接',
     datasourceType: 'MYSQL',

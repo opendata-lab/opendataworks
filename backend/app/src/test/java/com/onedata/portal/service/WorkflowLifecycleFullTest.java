@@ -10,21 +10,23 @@ import com.onedata.portal.mapper.DataTaskMapper;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mockingDetails;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -39,15 +41,14 @@ class WorkflowLifecycleFullTest {
 
     private static final String RUN_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     private static final long TEST_WORKFLOW_CODE = 900000L;
-    private static final String HIDDEN_ENGINE = "dinky";
 
     @Autowired
     private DataTaskService dataTaskService;
 
-    @SpyBean
+    @MockitoSpyBean
     private DolphinSchedulerService dolphinSchedulerService;
 
-    @Autowired
+    @MockitoSpyBean
     private DataTaskMapper dataTaskMapper;
 
     @Autowired
@@ -55,8 +56,6 @@ class WorkflowLifecycleFullTest {
 
     @Autowired
     private DataLineageMapper dataLineageMapper;
-
-    private final List<Long> hiddenDolphinTaskIds = new ArrayList<>();
 
     @BeforeAll
     static void setup() {
@@ -67,28 +66,23 @@ class WorkflowLifecycleFullTest {
 
     @BeforeEach
     void isolateDolphinTasksAndMockScheduler() {
-        hideExternalDolphinTasks();
+        // publish() validates and updates all Dolphin tasks returned by selectList.
+        // The spy's default answer delegates to the MyBatis mapper proxy.
+        var mapperAnswer = mockingDetails(dataTaskMapper).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(invocation -> {
+            @SuppressWarnings("unchecked")
+            List<DataTask> tasks = (List<DataTask>) mapperAnswer.answer(invocation);
+            return tasks.stream()
+                    .filter(task -> task.getTaskCode().startsWith("test_task_")
+                            && task.getTaskCode().endsWith("_" + RUN_ID))
+                    .toList();
+        }).when(dataTaskMapper).selectList(any());
         configureDolphinSchedulerMock();
-    }
-
-    @AfterEach
-    void restoreExternalDolphinTasks() {
-        for (Long taskId : hiddenDolphinTaskIds) {
-            DataTask task = dataTaskMapper.selectById(taskId);
-            if (task != null) {
-                task.setEngine("dolphin");
-                dataTaskMapper.updateById(task);
-            }
-        }
-        hiddenDolphinTaskIds.clear();
     }
 
     @Test
     @DisplayName("完整工作流生命周期测试")
     void testCompleteWorkflowLifecycle() {
-        // 清理旧数据
-        cleanupOldTestData();
-
         // 步骤1：创建3个表
         System.out.println("\n[步骤1] 创建3个测试表\n");
         String tableAName = "test_table_a_" + RUN_ID;
@@ -247,48 +241,6 @@ class WorkflowLifecycleFullTest {
         }
 
         System.out.println("  ✓ 验证血缘: " + desc);
-    }
-
-    private void cleanupOldTestData() {
-        System.out.println("\n[清理] 删除旧测试数据\n");
-
-        List<DataTask> oldTasks = dataTaskMapper.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataTask>()
-                .and(wrapper -> wrapper
-                    .like(DataTask::getTaskCode, "test_task_%")
-                    .or()
-                    .like(DataTask::getTaskCode, "sample_%"))
-        );
-        for (DataTask task : oldTasks) {
-            dataLineageMapper.delete(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataLineage>()
-                    .eq(DataLineage::getTaskId, task.getId())
-            );
-            dataTaskMapper.deleteById(task.getId());
-        }
-
-        List<DataTable> oldTables = dataTableMapper.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataTable>()
-                .like(DataTable::getTableName, "test_table_%")
-        );
-        for (DataTable table : oldTables) {
-            dataTableMapper.deleteById(table.getId());
-        }
-
-        System.out.println("  ✓ 旧测试数据已清理\n");
-    }
-
-    private void hideExternalDolphinTasks() {
-        List<DataTask> externalTasks = dataTaskMapper.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataTask>()
-                .eq(DataTask::getEngine, "dolphin")
-                .notLike(DataTask::getTaskCode, "test_task_")
-        );
-        for (DataTask task : externalTasks) {
-            hiddenDolphinTaskIds.add(task.getId());
-            task.setEngine(HIDDEN_ENGINE);
-            dataTaskMapper.updateById(task);
-        }
     }
 
     private void configureDolphinSchedulerMock() {

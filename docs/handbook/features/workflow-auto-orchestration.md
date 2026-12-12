@@ -5,7 +5,7 @@
 - **目标**：
   1. 平台侧支持多工作流治理，工作流定义持久化保存并具备全生命周期管理能力。
   2. 建立任务与工作流的强约束关系（任务必须且只能属于一个工作流），并可追踪上下游依赖变化对工作流的影响。
-  3. 工作流上线、下线、发布与回滚流程可控，只有在“发布到 Dolphin”时才会影响 Dolphin/Dinky 侧对应工作流的状态。
+  3. 工作流上线、下线、发布与回滚流程可控，只有在“发布到 Dolphin”时才会影响 DolphinScheduler 侧对应工作流的状态。
   4. 提供面向工作流与任务的统一管理界面，支持列表、过滤、血缘查询、执行历史与跳转调度引擎。
   5. 兼容现有 `data_task`、`data_lineage`、`table_task_relation` 等元数据，最大化复用当前资产。
 
@@ -13,7 +13,7 @@
 | 角色 | 职责 | 说明 |
 | --- | --- | --- |
 | 平台（Portal + Backend） | 定义、存储、审批和版本化工作流；维护任务归属与依赖；触发发布 | 平台数据即真实来源，所有工作流变更必须先在平台生效。 |
-| DolphinScheduler/Dinky | 负责实际调度执行 | 只接受平台发布的版本；平台下线但未发布不会影响 Dolphin 现状。 |
+| DolphinScheduler | 负责实际调度执行 | 只接受平台发布的版本；平台下线但未发布不会影响 Dolphin 现状。 |
 | 数据开发/运维 | 提交需求、审核变更、查看运行情况 | 通过平台界面完成所有日常操作。 |
 
 ## 3. 术语与数据模型映射
@@ -32,7 +32,7 @@
    | 字段 | 类型 | 说明 |
    | --- | --- | --- |
    | `id` | BIGINT PK | 工作流主键 |
-   | `workflow_code` | VARCHAR(100) UNIQUE | 对外编码，对接 Dolphin/Dinky 定义 |
+   | `workflow_code` | VARCHAR(100) UNIQUE | 对外编码，对接 Dolphin 定义 |
    | `workflow_name` | VARCHAR(200) | 展示名称 |
    | `status` | ENUM(`draft`,`ready`,`online`,`offline`,`archived`) | 平台状态；`online` 表示平台可调度，`offline` 表示停用但保留定义 |
    | `publish_status` | ENUM(`never`,`publishing`,`published`,`failed`) | 最近一次向 Dolphin 的发布状态 |
@@ -73,7 +73,7 @@
    | `id` | BIGINT PK | |
    | `workflow_id` | BIGINT | |
    | `version_id` | BIGINT | 发布的版本 |
-   | `target_engine` | ENUM(`dolphin`,`dinky`) | 发布目标 |
+   | `target_engine` | VARCHAR(50) | 发布目标（`dolphin`） |
    | `operation` | ENUM(`deploy`,`online`,`offline`) | 发布动作 |
    | `status` | ENUM(`pending`,`success`,`failed`) | 执行结果 |
    | `engine_workflow_code` | VARCHAR(100) | Dolphin 内部 workflow code |
@@ -100,7 +100,7 @@
 - **下线**：将 `status` 置为 `offline`，禁止新实例生成，但 `definition_json` 与版本保留；若未发布到 Dolphin，则调度侧不受影响。
 - **删除/归档**：当所有任务迁移或删除后，可将工作流标记为 `archived`，保留历史版本与发布记录。
 
-### 4.4 发布到 Dolphin/Dinky
+### 4.4 发布到 Dolphin
 1. 仅在用户执行“发布”动作时，读取 `current_version_id` 并向 Dolphin 创建/更新对应工作流。
 2. 发布过程包含：生成 Dolphin 定义 → 调用 Dolphin API 更新 → 同步上线/下线状态。
 3. 成功后更新 `last_published_version_id`、`publish_status='published'`，并写入 `workflow_publish_record`。
@@ -193,7 +193,7 @@
   - 任务缺少工作流或出现重复归属；
   - 跨工作流依赖未在平台标记/确认；
   - 工作流长时间未发布但存在线上调度实例；
-  - Dolphin/Dinky 中的工作流状态与平台不一致。
+  - DolphinScheduler 中的工作流状态与平台不一致。
 - **告警渠道**：IM/邮件/告警平台，告警内容附带工作流、任务、版本信息。
 - **执行历史拉取**：定时任务同步 Dolphin 最近 10 次实例到平台缓存，供 UI 展示并触发异常告警。
 

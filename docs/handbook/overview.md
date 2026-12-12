@@ -5,7 +5,7 @@ OpenDataWorks 是一个统一的数据资产门户，聚合了数据表建模、
 ## 愿景与价值
 
 - **统一资产视角**：让表、任务、血缘、执行状态在一个界面中被创建、被引用和被追踪。
-- **降低调度门槛**：用表驱动任务定义，通过 Portal 一键下发到 DolphinScheduler（批）与 Dinky（流）。
+- **降低调度门槛**：用表驱动任务定义，通过 Portal 一键下发到 DolphinScheduler。
 - **治理即服务**：内置巡检规则、命名规范、领域划分，减少重复劳动并保留审计线索。
 - **开箱即用**：提供数据库脚本、Docker Compose、站点文档与演示数据，开发者 30 分钟即可完成端到端验证。
 
@@ -23,7 +23,7 @@ OpenDataWorks 是一个统一的数据资产门户，聚合了数据表建模、
 | 阶段 | 交付能力 | 主要内容 |
 | --- | --- | --- |
 | **Phase 1 (当前)** | 批任务统一管理 | 数据表/字段/任务建模、DolphinScheduler 集成、血缘图、执行监控、基础巡检 |
-| **Phase 2** | 流任务扩展 | Dinky 集成、血缘自动生成、任务策略增强、数据质量监控、Cron 可视化 |
+| **Phase 2** | 调度与治理扩展 | 血缘自动生成、任务策略增强、数据质量监控、Cron 可视化 |
 | **Phase 3** | 治理与协作 | RBAC、多租户、审批流、告警中心、指标看板、AI SQL 辅助 |
 
 ## 术语对齐
@@ -32,7 +32,6 @@ OpenDataWorks 是一个统一的数据资产门户，聚合了数据表建模、
 | --- | --- | --- |
 | **数据门户 (Portal)** | Spring Boot + Vue3 主应用，保存所有表/任务元数据 | repo: `opendataworks` |
 | **DolphinScheduler (OpenAPI)** | 调度引擎，由 Java 后端直接调用 OpenAPI 完成工作流管理 | 外部部署的 DolphinScheduler 集群 |
-| **Dinky Gateway** | 预留的流任务接口，将在 Phase 2 解锁 | 当前仓库未内置 `dinky/` 模块，后续按需集成 |
 | **OpenDataWorks DB** | 统一数据库 `opendataworks`，默认账号 `opendataworks/opendataworks123` | Docker 部署时自动初始化数据库和用户；Flyway 首次启动自动建表；账号配置见 `deploy/.env.example` |
 | **业务域** | 组织视角 (tech、crm、trade …) | 写入 `business_domain` 表 |
 | **数据域** | 数据主题视角 (ops、user …) | 与业务域多对一关联 |

@@ -46,7 +46,7 @@
 | `doris_cluster` | Doris FE 连接元数据 | `fe_host`, `fe_port`, `is_default`
 | `data_table` | 表元信息 | `layer`, `business_domain`, `data_domain`, `table_model`, `statistics_cycle`, `update_type`
 | `data_field` | 字段定义 | `field_type`, `is_partition`, `is_primary`
-| `data_task` | 调度任务 | `task_type`, `engine`, `schedule_cron`, `dolphin_*`, `dinky_job_id`
+| `data_task` | 调度任务 | `task_type`, `engine`（`dolphin`）, `schedule_cron`, `dolphin_*` |
 | `table_task_relation` | 表与任务的读/写关系 | `relation_type` (read/write)
 | `data_lineage` | DAG 节点 | `lineage_type` (input/output)
 | `data_query_history` | SQL 预览/查询历史 | `result_preview`

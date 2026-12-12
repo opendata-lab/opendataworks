@@ -23,7 +23,7 @@ public class DataTask {
 
     private String taskType; // batch, stream
 
-    private String engine; // dolphin, dinky
+    private String engine; // dolphin
 
     private String dolphinNodeType; // SHELL, SQL, PYTHON, SPARK, FLINK, SEATUNNEL
 
@@ -70,8 +70,6 @@ public class DataTask {
     private Integer dolphinTaskVersion;
 
     private String dolphinFlag;
-
-    private Long dinkyJobId;
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;

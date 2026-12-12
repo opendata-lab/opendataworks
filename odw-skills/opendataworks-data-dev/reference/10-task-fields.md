@@ -9,7 +9,7 @@
 | `taskName` | 任务名（唯一，遵循命名规范） | `dwd_user_order_di` |
 | `taskCode` | 任务编码（可选，未填由后端生成） | `task_user_order_001` |
 | `taskType` | `batch`（批）或 `stream`（流） | `batch` |
-| `engine` | `dolphin` 或 `dinky` | `dolphin` |
+| `engine` | `dolphin` | `dolphin` |
 | `dolphinNodeType` | 节点类型：`SQL` / `SEATUNNEL` / `SHELL` / `PYTHON` / `SPARK` / `FLINK` | `SQL` / `SEATUNNEL` |
 | `taskSql` | SQL 节点的 SQL 文本（含写操作的 SQL 只进这里） | `INSERT INTO ... SELECT ...` |
 | `datasourceName` | SQL 节点数据源名（`SEATUNNEL` 不使用该字段） | `doris_prod` |

@@ -410,7 +410,7 @@
     {
       "id": "platform_task",
       "name": "平台调度任务",
-      "description": "平台中管理的任务定义，包含任务 SQL、引擎、Dolphin/Dinky 映射和运行配置。",
+      "description": "平台中管理的任务定义，包含任务 SQL、引擎、DolphinScheduler 映射和运行配置。",
       "aliases": [
         "任务",
         "调度任务",
@@ -448,7 +448,7 @@
         },
         {
           "column": "engine",
-          "meaning": "执行引擎：dolphin 或 dinky。"
+          "meaning": "执行引擎：dolphin。"
         },
         {
           "column": "dolphin_node_type",
@@ -525,10 +525,6 @@
         {
           "column": "dolphin_flag",
           "meaning": "Dolphin 任务执行标记，YES 表示正常执行，NO 表示禁止执行。"
-        },
-        {
-          "column": "dinky_job_id",
-          "meaning": "Dinky 作业 ID。"
         },
         {
           "column": "created_at",

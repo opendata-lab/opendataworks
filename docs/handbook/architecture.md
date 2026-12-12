@@ -34,7 +34,6 @@
 | `frontend` | `src/views/*` | 门户界面、交互校验、日志展示、血缘 ECharts、通过远程 JS 嵌入智能问数 widget | `/dashboard`, `/workflows`, `/lineage`, `/intelligent-query` |
 | `odw-mcp-server` | `odw-mcp-server/` | OpenDataWorks 平台 MCP，DataAgent 等客户端作为普通外部 MCP 接入 | `/health`, `/mcp` |
 | `odw-skills/` | `odw-skills/*` | OpenDataWorks 专属 Skill，通过 DataAgent 的 Skill 导入使用 | — |
-| Dinky / Flink | 外部预留能力 | 未来流任务执行引擎 | 当前仓库未内置模块 |
 | `DolphinScheduler` | 外部集群 | 接收 Portal 提交的工作流/实例并运行 | OpenAPI `/projects/...` |
 
 ## 数据流与生命周期
@@ -71,6 +70,6 @@ DataAgent 的端口与观察点见 opendataagent 仓库的 `deploy/README.md`。
 ## 架构演进提示
 
 - **抽象层**：DolphinScheduler 适配服务隔离了后端与调度引擎；未来扩展其它调度器时可复用与 Portal 的契约。
-- **数据一致性**：所有任务/表/血缘信息以 MySQL 为准，DolphinScheduler/Dinky 视为从端，因此必须由 Portal 创建/更新。
+- **数据一致性**：所有任务/表/血缘信息以 MySQL 为准，DolphinScheduler 视为从端，因此必须由 Portal 创建/更新。
 - **配置集中化**：统一放在 `deploy/.env`, `backend/src/main/resources/application*.yml`, `frontend/.env.*`，并在 `operations-guide.md` 里列出需要修改的变量。
 - **智能体边界**：DataAgent 不感知 OpenDataWorks；平台能力只经 `odw-mcp-server` 暴露，数据权限由平台按数据库账号执行。
