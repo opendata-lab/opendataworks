@@ -116,7 +116,6 @@
 来源：[批同步设计](design/2026-11-30-seatunnel-batch-sync-design.md) 第 7、8 节（2026-12-01 确认）。设计已评审，编码前实测已完成（[报告](reports/2026-12-01-seatunnel-batch-sync-precode-checks.md)），[实施计划](plans/2026-12-01-seatunnel-batch-sync-plan.md)已写。
 
 - **独立 Dinky 平台上的批作业迁移（2026-12-01 用户确认约 4–5 个）**：现状：Doris ↔ MySQL 批作业跑在一套独立的 Dinky 平台上，本平台从未有过 Dinky 任务。要做：批同步上线后，运维用批同步节点重建到对应工作流，并行核对结果后停掉 Dinky。运维动作，不改代码。
-- **平台代码里的 Dinky 残留（2026-12-01）**：现状：`data_task.dinky_job_id` 和 `engine` 的 `dinky` 值从 V1 起就没用过；`WorkflowLifecycleFullTest`、`WorkflowLifecycleIntegrationTest` 借 `engine = "dinky"` 隐藏库里已有任务。要做：删除 `dinky_job_id`；决定 `engine` 整列删除还是只收窄取值；改掉测试的隐藏做法。小变更，不依赖批同步。
 - **同步节点的权限控制（2026-12-01 Codex 评审 PR #527 发现，用户决定首版不做）**：现状：任务创建只要求登录（`DataTaskController` 的 `@RequireAuth`），同步节点用数据源上的专用同步账号执行，不按提交人身份校验，普通用户可借同步节点读写自己在权限中心无权访问的表；工作流全局参数 `biz_date` 由 Dolphin 按文本替换进过滤条件和删除条件，能编辑工作流的人可借此改变删除范围。要做：参照 DataWorks（数据源只由管理员维护、生产任务用数据源调度身份执行）：① 只有管理员能创建和修改同步节点；② 含同步节点的工作流只有管理员能发布和部署。两处都在服务层检查，覆盖 REST 和 MCP。同步账号按源表、目标表最小授权，凭据文件只放在专用 Worker 组。关联[设计 §8](design/2026-11-30-seatunnel-batch-sync-design.md#8-后续记入-todo)，评审记录见 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`（仓库外）。
 - **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；在同步定义里透传 SeaTunnel 特殊参数、多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
 - **`workflow_runtime_sync_record` 补充 `dolphin_config_id` 隔离跨环境同步基线（2026-12-07 Codex 复审 PR #539）**：现状：`workflow_runtime_sync_record` 表缺少 `dolphin_config_id` 列；虽然 `WorkflowRuntimeSyncService` 在存在 `lastPublishedVersionId` 时已优先使用已发布快照作为基线，但如果工作流切换了 Dolphin 环境且尚未在新环境重新发布，回退查历史同步记录时仍可能命中旧环境的记录。要做：为 `workflow_runtime_sync_record` 新增 `dolphin_config_id` 列（Flyway 迁移），同步写入时持久化并在 `findLatestSyncRecord` 中按环境过滤。来源：2026-12-07 Codex 复审 PR #539。
@@ -157,6 +156,7 @@
 
 ## 已完成
 
+- **平台代码里的 Dinky 残留（2026-12-01 发现，2026-12-11 完成，[#584](https://github.com/opendata-lab/opendataworks/issues/584)）**：V68 将 `data_task.engine` 收窄为 `dolphin`（存量 `dinky` 行改为 `dolphin`），删除 `dinky_job_id`；两个工作流生命周期集成测试只读取本次运行创建的任务，不再改动库里的无关任务。
 - **执行信息「结果信息」列过窄，权限拒绝原文看不全（2026-12-09 v1.8 发版验收发现，2026-12-11 完成，[#583](https://github.com/opendata-lab/opendataworks/issues/583)）**：报错行在「结果信息」列完整换行、红字显示原文，其他行保持单行省略并可悬停查看全文。
 - **MCP 只读查询及主体数据库操作报错缺少原因（2026-12-09，[PR #577](https://github.com/opendata-lab/opendataworks/pull/577)）**：`DataQueryService.executeReadOnlyRows`（`odw_query_readonly`）及 `DatasourceSubjectAccessService.fetchTableDdl`（`odw_get_table_ddl`）、`executeAsPrincipal`（`odw_create_table` / `odw_update_table_metadata`）遇到非权限 `SQLException` 时改为附带数据库驱动原始报错（仅去掉 Doris 的 `errCode = 2, detailMessage = ` 前缀），权限拒绝统一复用 `permissionMessage`，便于智能体据此自行修正 SQL。
 
