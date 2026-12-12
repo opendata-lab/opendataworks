@@ -123,13 +123,13 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 
 **数据开发**
 - [x] SeaTunnel 批同步：MySQL / PostgreSQL ↔ Doris（v1.8.0）
-- [ ] 门户内查看任务日志，失败节点重跑与强停
+- [ ] 门户内查看任务日志，失败节点重跑与强停（[#586](https://github.com/opendata-lab/opendataworks/issues/586)、[#587](https://github.com/opendata-lab/opendataworks/issues/587)）
 - [ ] 表内数据质量规则与质量关卡
-- [ ] 变更影响分析
+- [ ] 变更影响分析（[#590](https://github.com/opendata-lab/opendataworks/issues/590)）
 
 **数据分析**
 - [x] 原生权限下的 Data Studio 查数与智能问数
-- [ ] 跨数据源全局检索与只读表资产详情页
+- [ ] 跨数据源全局检索与只读表资产详情页（[#588](https://github.com/opendata-lab/opendataworks/issues/588)、[#589](https://github.com/opendata-lab/opendataworks/issues/589)）
 - [ ] 按人授权的智能问数
 
 完整路线图与不在计划内的事项见 [docs/handbook/roadmap.md](docs/handbook/roadmap.md)，欢迎通过 [Issue](https://github.com/opendata-lab/opendataworks/issues) 反馈优先级。

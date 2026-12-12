@@ -9,7 +9,7 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 主线是：**业务源批入仓 → 数仓分层加工与调度 → 元数据、血缘与质量治理 → 结果批回写业务库 → 原生权限下的查数与智能问数**。当前主力引擎为 Apache Doris，同时支持 MySQL 与 PostgreSQL 数据源。
 
-本页列出已经交付的能力和接下来的计划。计划会根据用户反馈调整，不代表承诺的发布日期。每个版本的具体变化见 [CHANGELOG](../../CHANGELOG.md)。
+本页列出已经交付的能力和接下来的计划。计划会根据用户反馈调整，不代表承诺的发布日期。已排期的事项链接到对应 Issue（标签 [`roadmap`](https://github.com/opendata-lab/opendataworks/issues?q=is%3Aissue+label%3Aroadmap)），可以在 Issue 里关注进展。每个版本的具体变化见 [CHANGELOG](../../CHANGELOG.md)。
 
 **图例**：`[x]` 已交付（括号内为首个版本）· `[ ]` 计划中
 
@@ -28,13 +28,13 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 - [x] 可视化工作流编排，深度集成 DolphinScheduler：发布预检与审批、版本对比与回滚、补数、导入导出
 - [x] Data Studio：多数据源目录、SQL 编辑与执行、结果选区与「复制为」、长字段查看、结果导出（v1.8.0）
-- [ ] 门户数据源与调度数据源统一绑定，SQL 节点不再重复选择
+- [ ] 门户数据源与调度数据源统一绑定，SQL 节点不再重复选择（[#591](https://github.com/opendata-lab/opendataworks/issues/591)）
 
 ### 值班运维
 
 - [x] 执行监控与工作流告警组绑定
-- [ ] 在门户内查看任务实例日志，无需跳转调度系统
-- [ ] 失败节点重跑、整体重跑与强停
+- [ ] 在门户内查看任务实例日志，无需跳转调度系统（[#586](https://github.com/opendata-lab/opendataworks/issues/586)）
+- [ ] 失败节点重跑、整体重跑与强停（[#587](https://github.com/opendata-lab/opendataworks/issues/587)）
 - [ ] 统一告警通道（飞书 / 钉钉 / 企业微信 / Webhook），承接质量、新鲜度、采集异常与上游表结构变化
 - [ ] 核心表与工作流的 SLA 基线预警
 
@@ -49,7 +49,7 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 - [x] 表级 SQL 血缘自动解析与交互式血缘图谱
 - [x] 任务血缘一致性检查
-- [ ] 变更影响分析：删表、改表结构、下线任务前列出受影响的下游表、任务与负责人
+- [ ] 变更影响分析：删表、改表结构、下线任务前列出受影响的下游表、任务与负责人（[#590](https://github.com/opendata-lab/opendataworks/issues/590)）
 - [ ] 字段级血缘（远期）
 
 ---
@@ -60,8 +60,8 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 
 - [x] 多数据源元数据自动采集、差异比对与历史
 - [x] AI 智能元数据：根据 DDL、SQL 和字段实测取值补全表与字段说明
-- [ ] 跨数据源全局检索：按表名、字段、注释、负责人、分层、业务域检索
-- [ ] 只读表资产详情页：结构、负责人、血缘、新鲜度、访问热度一页看全，可分享链接
+- [ ] 跨数据源全局检索：按表名、字段、注释、负责人、分层、业务域检索（[#588](https://github.com/opendata-lab/opendataworks/issues/588)）
+- [ ] 只读表资产详情页：结构、负责人、血缘、新鲜度、访问热度一页看全，可分享链接（[#589](https://github.com/opendata-lab/opendataworks/issues/589)）
 - [ ] 表的标签、收藏与热门排行
 - [ ] 字段剖析：空值率、去重基数与取值分布
 
