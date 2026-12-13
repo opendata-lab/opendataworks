@@ -59,6 +59,7 @@ class DataTableQueryServiceEnumColumnsTest {
                 null,
                 null,
                 null,
+                null,
                 null);
     }
 

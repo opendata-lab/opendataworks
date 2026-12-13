@@ -46,6 +46,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** 数据表服务 */
@@ -1186,6 +1187,10 @@ public class DataTableService {
 
     /** 获取表上下游 */
     public TableRelatedLineageResponse getRelatedLineage(Long tableId) {
+        return getRelatedLineage(tableId, table -> true);
+    }
+
+    TableRelatedLineageResponse getRelatedLineage(Long tableId, Predicate<DataTable> visible) {
         TableRelatedLineageResponse response = new TableRelatedLineageResponse();
 
         // 1. 找到所有写入当前表的任务（这些任务读取的表是上游表）
@@ -1255,7 +1260,7 @@ public class DataTableService {
                                 .in(DataTable::getId, allIds)
                                 .ne(DataTable::getStatus, "deprecated"));
         Map<Long, DataTable> tableMap =
-                tables.stream().collect(Collectors.toMap(DataTable::getId, t -> t));
+                tables.stream().filter(visible).collect(Collectors.toMap(DataTable::getId, t -> t));
 
         // 6. 构建响应
         for (Long id : upstreamIds) {

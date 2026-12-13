@@ -1,0 +1,95 @@
+<template>
+  <article v-if="detail" class="table-detail">
+    <header>
+      <h2>{{ qualifiedName }}</h2>
+      <p>{{ detail.tableComment || '暂无表描述' }}</p>
+    </header>
+
+    <el-descriptions :column="3" direction="vertical" border>
+      <el-descriptions-item label="负责人">{{ detail.owner || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="业务域">{{ detail.businessDomain || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="数据域">{{ detail.dataDomain || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="分层">{{ detail.layer || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="最近数据更新">
+        {{ detail.maxLoadedAt?.replace('T', ' ') || '暂无记录' }}
+      </el-descriptions-item>
+      <el-descriptions-item label="近 30 天访问次数">
+        {{ detail.accessCount30d ?? '暂无统计' }}
+        <span v-if="detail.accessCount30d != null && detail.partialAccessStats">（仅已同步数据）</span>
+      </el-descriptions-item>
+    </el-descriptions>
+
+    <section>
+      <div class="section-heading">
+        <h3>表血缘</h3>
+        <router-link :to="{ path: '/lineage', query: { tableId: route.params.id } }">查看完整血缘图 →</router-link>
+      </div>
+      <div v-for="(label, key) in directions" :key="key" class="neighbors">
+        <span>{{ label }}</span>
+        <span v-if="!detail.lineage[key].length">暂无可见表</span>
+        <router-link v-for="table in detail.lineage[key]" :key="table.id"
+                     :to="`/tables/${table.id}`" :title="table.tableComment">
+          {{ table.tableName }}
+        </router-link>
+      </div>
+    </section>
+
+    <section>
+      <h3>字段（{{ detail.fields.length }}）</h3>
+      <el-table :data="detail.fields" border empty-text="暂无可见字段">
+        <el-table-column prop="fieldName" label="字段名" min-width="150" />
+        <el-table-column prop="fieldType" label="类型" min-width="120" />
+        <el-table-column prop="fieldComment" label="字段注释" min-width="240" />
+      </el-table>
+    </section>
+  </article>
+  <el-empty v-else-if="error" :description="error" />
+  <el-skeleton v-else animated :rows="6" />
+</template>
+
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { tableApi } from '@/api/table'
+
+const route = useRoute()
+const detail = ref(null)
+const error = ref('')
+const directions = { upstreamTables: '直接上游', downstreamTables: '直接下游' }
+const qualifiedName = computed(() => {
+  const { dbName, tableName } = detail.value
+  return dbName && !tableName.startsWith(`${dbName}.`) ? `${dbName}.${tableName}` : tableName
+})
+
+watch(() => route.params.id, async (id, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  detail.value = null
+  error.value = ''
+  try {
+    const data = await tableApi.getDetail(id)
+    if (active) detail.value = data
+  } catch (err) {
+    if (active) error.value = err.response?.data?.code === 403 ? '无权查看' : '表详情加载失败'
+  }
+}, { immediate: true })
+</script>
+
+<style scoped>
+.table-detail {
+  padding: 20px;
+  background: var(--odw-bg-card);
+  color: var(--odw-text-primary);
+  overflow-wrap: anywhere;
+}
+h2, h3, p { margin: 0; }
+h2 { font-size: 20px; }
+h3 { font-size: 16px; margin-bottom: 12px; }
+p { margin: 6px 0 16px; white-space: pre-wrap; color: var(--odw-text-secondary); }
+section { margin-top: 24px; }
+.section-heading, .neighbors { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+.section-heading { justify-content: space-between; }
+.neighbors { line-height: 1.9; color: var(--odw-text-secondary); }
+a { color: var(--el-color-primary); text-decoration: none; }
+a:hover { text-decoration: underline; }
+</style>

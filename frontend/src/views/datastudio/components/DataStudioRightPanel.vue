@@ -10,6 +10,8 @@
               <div class="table-name" :title="fullTableName">{{ state.table.tableName }}</div>
               <div class="object-location" :title="`${getSourceName(activeTabItem.sourceId)} / ${state.table.dbName}`">{{ getSourceName(activeTabItem.sourceId) }} / {{ state.table.dbName }}</div>
             </div>
+            <a v-if="!isDemoMode && state.table.id && !isPlatformMetadataMissing(state.table)"
+               class="detail-link" :href="`/tables/${state.table.id}`" target="_blank" rel="noopener">表详情 ↗</a>
           </div>
           <p class="table-comment" :title="state.table.tableComment || ''">{{ state.table.tableComment || '暂无表描述' }}</p>
           <div class="object-footer">
@@ -742,6 +744,11 @@ const saveCurrentEdit = () => {
 .object-identity-text {
   min-width: 0;
   flex: 1;
+}
+.detail-link {
+  color: var(--el-color-primary);
+  font-size: var(--studio-font-ui);
+  white-space: nowrap;
 }
 .table-name {
   font-size: var(--studio-font-reading);

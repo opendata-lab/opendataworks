@@ -199,8 +199,10 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="dialogVisible = false">关闭</el-button>
-          <el-button type="primary" @click="goToTableDetail">
-            查看详情
+          <el-button @click="goToDataStudio">在数据开发中打开</el-button>
+          <el-button v-if="!isDemoMode && currentNode?.tableId" type="primary"
+                     @click="router.push(`/tables/${currentNode.tableId}`)">
+            查看表详情
           </el-button>
         </span>
       </template>
@@ -542,7 +544,7 @@ const getClusterName = (clusterId) => {
   return cluster?.clusterName || String(clusterId)
 }
 
-const goToTableDetail = async () => {
+const goToDataStudio = async () => {
   const tableId = currentNode.value?.tableId
   if (!tableId) return
   try {

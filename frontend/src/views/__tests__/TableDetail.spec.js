@@ -1,0 +1,94 @@
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import appRouter from '@/router'
+import request from '@/utils/request'
+import TableDetail from '../TableDetail.vue'
+import LineageView from '../lineage/LineageView.vue'
+
+vi.mock('@/utils/request', () => ({ default: { get: vi.fn() } }))
+vi.mock('@/components/TaskEditDrawer.vue', () => ({ default: {} }))
+
+const detail = {
+  dbName: 'dw', tableName: 'orders', tableComment: '订单明细', owner: 'Alice',
+  layer: 'DWD', businessDomain: '交易', dataDomain: '销售',
+  maxLoadedAt: '2026-12-12T09:00:00', accessCount30d: 17,
+  fields: [
+    { fieldName: 'id', fieldType: 'BIGINT', fieldComment: '订单编号' },
+    { fieldName: 'name', fieldType: 'STRING', fieldComment: '商品名称' }
+  ],
+  lineage: {
+    upstreamTables: [{ id: 2, tableName: 'raw' }],
+    downstreamTables: [{ id: 3, tableName: 'daily' }]
+  }
+}
+
+let router, wrapper
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  request.get.mockReset()
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: appRouter.getRoutes().filter(r => ['TableDetail', 'Lineage'].includes(r.name))
+  })
+})
+afterEach(() => {
+  wrapper?.unmount()
+  vi.unstubAllGlobals()
+})
+
+it('renders metadata, freshness and 30-day usage and links to neighbors and the graph', async () => {
+  request.get.mockResolvedValue(detail)
+  await router.push('/tables/1')
+  wrapper = mount(TableDetail, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(request.get).toHaveBeenCalledWith('/v1/tables/1/detail', expect.anything())
+  for (const text of ['dw.orders', '订单明细', 'Alice', 'DWD', '交易', '销售', '2026-12-12 09:00:00', '17', '字段（2）']) {
+    expect(wrapper.text()).toContain(text)
+  }
+  const rows = wrapper.findAll('.el-table__row')
+  expect(rows.map(row => row.text())).toEqual(['idBIGINT订单编号', 'nameSTRING商品名称'])
+  expect(wrapper.get('a[href="/lineage?tableId=1"]').exists()).toBe(true)
+  expect(wrapper.get('a[href="/tables/3"]').text()).toBe('daily')
+  await wrapper.get('a[href="/tables/2"]').trigger('click')
+  await flushPromises()
+  expect(request.get).toHaveBeenLastCalledWith('/v1/tables/2/detail', expect.anything())
+})
+
+it('clears structure on navigation and ignores late success after denial', async () => {
+  let finish
+  request.get.mockResolvedValueOnce(detail)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockRejectedValueOnce({ response: { data: { code: 403 } } })
+  await router.push('/tables/1')
+  wrapper = mount(TableDetail, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('订单编号')
+  await router.push('/tables/2')
+  expect(wrapper.find('article').exists()).toBe(false)
+  await router.push('/tables/3')
+  await flushPromises()
+  finish(detail)
+  await flushPromises()
+  expect(wrapper.text()).toBe('无权查看')
+  expect(wrapper.find('table').exists()).toBe(false)
+})
+
+it('opens the selected graph node as a table detail route', async () => {
+  request.get.mockImplementation(async path => path === '/v1/lineage' ? { nodes: [{ id: 8 }] } : [])
+  await router.push('/lineage')
+  wrapper = shallowMount(LineageView, { global: {
+    plugins: [router],
+    stubs: {
+      ElCard: { template: '<div><slot /></div>' },
+      LineageFlow: { template: '<button @click="$emit(\'nodeClick\', { tableId: 8 })" />' },
+      ElDialog: { template: '<footer><slot name="footer" /></footer>' },
+      ElButton: { template: '<button><slot /></button>' }
+    }
+  } })
+  await flushPromises()
+  await wrapper.get('.chart-container button').trigger('click')
+  await wrapper.findAll('footer button').find(b => b.text() === '查看表详情').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/tables/8')
+})

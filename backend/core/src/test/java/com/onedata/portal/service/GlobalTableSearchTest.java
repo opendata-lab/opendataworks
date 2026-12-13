@@ -33,7 +33,7 @@ class GlobalTableSearchTest {
         config.addMapper(DataTableMapper.class);
         session = new SqlSessionFactoryBuilder().build(config).openSession(true);
         service = new DataTableQueryService(null, null, null, null, null, null,
-                session.getMapper(DataTableMapper.class), null, null, null, access);
+                session.getMapper(DataTableMapper.class), null, null, null, access, null);
         try (var s = session.getConnection().createStatement()) {
             s.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
             s.execute("INSERT INTO doris_cluster VALUES (1,'生产',0),(2,'分析',0),(3,'其他',0)");
