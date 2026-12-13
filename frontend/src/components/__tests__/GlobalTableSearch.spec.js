@@ -16,7 +16,7 @@ let wrapper, router
 beforeEach(async () => {
   vi.useFakeTimers()
   tableApi.globalSearch.mockReset().mockResolvedValue(rows)
-  router = createRouter({ history: createMemoryHistory(), routes: ['/','/datastudio','/lineage']
+  router = createRouter({ history: createMemoryHistory(), routes: ['/','/datastudio','/lineage','/tables/:id']
     .map(path => ({ path, component: { template: '<div />' } })) })
   await router.push('/')
   wrapper = mount(GlobalTableSearch, { global: { plugins: [router] } })
@@ -55,6 +55,10 @@ it('navigates to Data Studio and lineage for the selected table', async () => {
   await wrapper.get('.links a:last-child').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe('/lineage?tableId=42')
+  await type('订单')
+  await wrapper.get('.link-group a:first-child').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/tables/42')
 })
 
 it('ignores stale results after a new search', async () => {

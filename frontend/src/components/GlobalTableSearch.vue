@@ -22,7 +22,10 @@
             <router-link :to="studio(row)" title="在数据开发中打开" @click="close">
               {{ row.dbName }}.{{ row.tableName }}
             </router-link>
-            <router-link :to="{ path: '/lineage', query: { tableId: row.tableId } }" @click="close">血缘</router-link>
+            <span class="link-group">
+              <router-link :to="`/tables/${row.tableId}`" @click="close">详情</router-link>
+              <router-link :to="{ path: '/lineage', query: { tableId: row.tableId } }" @click="close">血缘</router-link>
+            </span>
           </div>
           <div class="metadata">{{ [row.clusterName, row.layer, row.owner].filter(Boolean).join(' · ') }}</div>
           <div v-if="row.tableNameHit"><b>表名</b> {{ row.tableName }}</div>
@@ -131,4 +134,5 @@ b, .metadata, [role="status"] { color: var(--odw-text-secondary); font-size: 12p
 b { font-weight: 500; margin-right: 4px; }
 @container (max-width: 900px) { .global-search { width: 142px; } }
 @container (max-width: 460px) { .global-search { width: 110px; } }
+.link-group { display: inline-flex; gap: 12px; }
 </style>
