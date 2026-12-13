@@ -268,10 +268,12 @@ public class DorisAuditAccessSyncService {
 
         try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
                 PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setTimestamp(1, Timestamp.valueOf(cursorTime));
-            statement.setTimestamp(2, Timestamp.valueOf(cursorTime));
+            // 以 LocalDateTime 绑定：读出的 DATETIME 本身就是审计源的墙钟时间，setTimestamp 会再按
+            // 后端 JVM 时区与 serverTimezone 的差值平移，后端不在 Asia/Shanghai 时窗口整体错位（#604）。
+            statement.setObject(1, cursorTime);
+            statement.setObject(2, cursorTime);
             statement.setString(3, nullToEmpty(cursorKey));
-            statement.setTimestamp(4, Timestamp.valueOf(upperBound));
+            statement.setObject(4, upperBound);
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
                     rawRowCount++;
