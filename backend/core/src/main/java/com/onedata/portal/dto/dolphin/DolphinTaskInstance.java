@@ -20,6 +20,7 @@ public class DolphinTaskInstance {
     private String name;
     private String taskType;
     private Long taskCode;
+    private String flag;
     private String state;
     private String startTime;
     private String endTime;

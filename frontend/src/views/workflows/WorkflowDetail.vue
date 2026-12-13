@@ -462,6 +462,7 @@
             <!-- 与执行监控同一组件、同一组列，只省掉「工作流」——整屏都是当前工作流，那一列是噪音。 -->
             <WorkflowInstanceTable
               :instances="executionInstances"
+              @refresh="loadExecutionInstances"
               :loading="executionInstancesLoading"
               expandable
               show-source

@@ -3,6 +3,7 @@ package com.onedata.portal.controller;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
+import com.onedata.portal.dto.execution.WorkflowInstanceAction;
 import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
 import com.onedata.portal.service.WorkflowExecutionMonitorService;
 
@@ -40,6 +41,16 @@ public class TaskExecutionController {
         return Result.success(
                 workflowExecutionMonitorService.listWorkflowInstances(
                         workflowId, status, refresh, pageNum, pageSize));
+    }
+
+    @PostMapping("/workflows/{workflowId}/instances/{instanceId}/execute")
+    public Result<Void> executeInstance(
+            @PathVariable long workflowId,
+            @PathVariable long instanceId,
+            @RequestParam WorkflowInstanceAction action,
+            @RequestParam(required = false) Long taskCode) {
+        workflowExecutionMonitorService.executeInstance(workflowId, instanceId, action, taskCode);
+        return Result.success();
     }
 
     /** Load task instances only when a workflow-instance row is expanded. */

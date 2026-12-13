@@ -97,6 +97,7 @@
     <el-card class="table-card">
       <WorkflowInstanceTable
         :instances="executionList"
+        @refresh="refreshData"
         :loading="loading"
         empty-text="当前筛选条件下暂无工作流执行记录"
         expandable

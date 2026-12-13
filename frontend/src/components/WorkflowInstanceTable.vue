@@ -17,24 +17,32 @@
             description="该记录在提交 Dolphin 前失败，没有任务实例"
             :image-size="56"
           />
-          <div v-else-if="taskLoading[getInstanceRowKey(row)]" class="expand-loading">
+          <div v-else-if="tasks(row)?.loading" class="expand-loading">
             <el-icon class="is-loading"><Loading /></el-icon>
             正在读取 Dolphin 任务实例…
           </div>
           <el-alert
-            v-else-if="taskErrors[getInstanceRowKey(row)]"
+            v-else-if="tasks(row)?.error"
             type="error"
             :closable="false"
             show-icon
           >
             <template #title>
-              <span>{{ taskErrors[getInstanceRowKey(row)] }}</span>
-              <el-button link type="primary" @click="retryLoadTasks(row)">重试</el-button>
+              <span>{{ tasks(row).error }}</span>
+              <el-button link type="primary" @click="loadTaskInstances(row)">重试</el-button>
             </template>
           </el-alert>
+          <el-button
+            v-if="tasks(row)?.historyCount"
+            class="history-toggle"
+            link
+            type="primary"
+            :aria-expanded="tasks(row).showHistory"
+            @click="tasks(row).showHistory = !tasks(row).showHistory"
+          >{{ tasks(row).showHistory ? '收起历史' : '历史' }}（{{ tasks(row).historyCount }}）</el-button>
           <el-table
-            v-else
-            :data="taskInstances[getInstanceRowKey(row)] || []"
+            v-if="tasks(row)?.records"
+            :data="visibleTasks(row)"
             size="small"
             border
             empty-text="本次运行没有任务实例"
@@ -42,7 +50,12 @@
             <el-table-column prop="platformTaskId" label="任务ID" width="90">
               <template #default="{ row: task }">{{ task.platformTaskId || '-' }}</template>
             </el-table-column>
-            <el-table-column prop="taskName" label="任务名称" min-width="180" />
+            <el-table-column prop="taskName" label="任务名称" min-width="180">
+              <template #default="{ row: task }">
+                {{ task.taskName }}
+                <el-tag v-if="task.flag === 'NO'" type="info" size="small">历史</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="status" label="状态" width="110">
               <template #default="{ row: task }">
                 <el-tag :type="getInstanceStatusType(task.status)" size="small">
@@ -65,7 +78,7 @@
             <el-table-column prop="durationSeconds" label="时长" width="100">
               <template #default="{ row: task }">{{ formatDurationSeconds(task.durationSeconds) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="76" fixed="right">
+            <el-table-column label="操作" width="110" fixed="right">
               <template #default="{ row: task }">
                 <el-button
                   v-if="task.taskInstanceId != null"
@@ -73,6 +86,11 @@
                   type="primary"
                   @click="selectedLog = { workflowId: row.workflowId, task }"
                 >日志</el-button>
+                <el-button
+                  v-if="canRerun(row) && task.flag !== 'NO' && task.dolphinTaskCode > 0"
+                  link type="primary"
+                  @click="pending = { row, task, action: 'TASK_ONLY', label: '运行' }"
+                >运行</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -144,7 +162,53 @@
     >
       <template #default="{ row }">{{ row.errorMessage || '-' }}</template>
     </el-table-column>
+    <el-table-column v-if="expandable" label="操作" width="176" fixed="right">
+      <template #default="{ row }">
+        <el-button
+          v-if="row.expandable && row.status === 'running'"
+          link type="danger"
+          @click="pending = { row, action: 'STOP', label: '停止' }"
+        >停止</el-button>
+        <template v-if="canRerun(row)">
+          <el-button
+            link type="primary"
+            @click="pending = { row, action: 'REPEAT_RUNNING', label: '重跑' }"
+          >重跑</el-button>
+          <el-button
+            v-if="row.status === 'failed'"
+            link type="primary"
+            @click="pending = { row, action: 'START_FAILURE_TASK_PROCESS', label: '从失败处重跑' }"
+          >从失败处重跑</el-button>
+        </template>
+      </template>
+    </el-table-column>
   </el-table>
+  <el-dialog
+    v-if="pending"
+    :model-value="true"
+    :title="`确认${pending.label}`"
+    width="min(440px, calc(100vw - 32px))"
+    append-to-body
+    :show-close="!submitting"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!submitting"
+    @close="pending = null"
+  >
+    <p>{{ pending.row.workflowName }} · 实例 #{{ pending.row.instanceId }}</p>
+    <template v-if="pending.task">
+      <p>节点：{{ pending.task.taskName }}</p>
+      <el-radio-group v-model="pending.action" :disabled="submitting" aria-label="运行范围">
+        <el-radio value="TASK_ONLY">只跑本节点</el-radio>
+        <el-radio value="TASK_POST">加下游</el-radio>
+      </el-radio-group>
+    </template>
+    <template #footer>
+      <el-button :disabled="submitting" @click="pending = null">取消</el-button>
+      <el-button :type="pending.action === 'STOP' ? 'danger' : 'primary'" :loading="submitting" @click="submit">
+        确认{{ pending.label }}
+      </el-button>
+    </template>
+  </el-dialog>
   <TaskInstanceLogDialog
     v-if="selectedLog"
     :workflow-id="selectedLog.workflowId"
@@ -161,9 +225,11 @@
  * 某一个）完全由调用方决定并通过 instances 传入。展开行时懒加载任务实例，
  * 点击日志后由弹窗按需加载日志。
  */
-import { reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
-import { getWorkflowExecutionTasks } from '@/api/execution'
+import { executeWorkflowInstance, getWorkflowExecutionTasks } from '@/api/execution'
+import { notifyError } from '@/utils/errorNotification'
 import TaskInstanceLogDialog from './TaskInstanceLogDialog.vue'
 import {
   formatDurationSeconds,
@@ -206,16 +272,56 @@ const props = defineProps({
   }
 })
 
+const emit = defineEmits(['refresh'])
+const pending = ref(null)
+const submitting = ref(false)
+const canRerun = row => row.expandable && row.workflowOnline && ['success', 'failed', 'killed'].includes(row.status)
+
+// Dolphin 异步处理命令。首次刷新仍为原记录或正在停止时，再查一次。
+let refreshTimer
+onBeforeUnmount(() => clearTimeout(refreshTimer))
+const refreshAfterSubmit = row => {
+  emit('refresh')
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    const current = props.instances.find(item => getInstanceRowKey(item) === getInstanceRowKey(row))
+    if (!current || props.loading) return
+    if (current.dolphinState === 'READY_STOP' || (current.status === row.status && current.startTime === row.startTime)) {
+      emit('refresh')
+    }
+  }, 2000)
+}
+
+const submit = async () => {
+  if (submitting.value) return
+  const { row, action, task, label } = pending.value
+  submitting.value = true
+  try {
+    await executeWorkflowInstance(row.workflowId, row.instanceId, action, task?.dolphinTaskCode)
+    ElMessage.success(`${label}请求已提交`)
+    pending.value = null
+    refreshAfterSubmit(row)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    submitting.value = false
+  }
+}
+
 const expandedRowKeys = ref([])
 const selectedLog = ref(null)
-const taskInstances = reactive({})
-const taskLoading = reactive({})
-const taskErrors = reactive({})
+const taskInstances = ref({})
+const tasks = row => taskInstances.value[getInstanceRowKey(row)]
+const visibleTasks = row => {
+  const { records, showHistory } = tasks(row)
+  return showHistory ? records : records.filter(task => task.flag !== 'NO')
+}
 
 watch(
   () => props.instances,
   () => {
     expandedRowKeys.value = []
+    taskInstances.value = {}
   }
 )
 
@@ -229,28 +335,22 @@ const handleExpandChange = (row, expandedRows) => {
   if (!expandedRowKeys.value.includes(key)) {
     expandedRowKeys.value.push(key)
   }
-  if (row.expandable && !taskInstances[key] && !taskLoading[key]) {
+  if (row.expandable && !tasks(row)) {
     loadTaskInstances(row)
   }
 }
 
 const loadTaskInstances = async (row) => {
-  const key = getInstanceRowKey(row)
-  taskLoading[key] = true
-  taskErrors[key] = ''
+  const state = reactive({ loading: true, showHistory: false })
+  taskInstances.value[getInstanceRowKey(row)] = state
   try {
-    taskInstances[key] = await getWorkflowExecutionTasks(row.workflowId, row.instanceId)
+    state.records = await getWorkflowExecutionTasks(row.workflowId, row.instanceId)
+    state.historyCount = state.records.filter(task => task.flag === 'NO').length
   } catch (error) {
-    taskErrors[key] = `任务实例加载失败：${error.message}`
+    state.error = `任务实例加载失败：${error.message}`
   } finally {
-    taskLoading[key] = false
+    state.loading = false
   }
-}
-
-const retryLoadTasks = (row) => {
-  const key = getInstanceRowKey(row)
-  delete taskInstances[key]
-  loadTaskInstances(row)
 }
 
 const openDolphinInstance = (row) => {
@@ -261,7 +361,10 @@ const openDolphinInstance = (row) => {
 <style scoped>
 .task-instance-panel {
   padding: 12px 24px 18px 68px;
-  background: #f8fafc;
+}
+
+.history-toggle {
+  margin-bottom: 8px;
 }
 
 .expand-loading {
