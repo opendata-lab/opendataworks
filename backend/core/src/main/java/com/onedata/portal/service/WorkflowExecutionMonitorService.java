@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
 import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
+import com.onedata.portal.dto.execution.WorkflowInstanceAction;
 import com.onedata.portal.dto.execution.WorkflowInstanceExecution;
 import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
@@ -135,6 +136,18 @@ public class WorkflowExecutionMonitorService {
                 .collect(Collectors.toList());
     }
 
+    public void executeInstance(long workflowId, long instanceId, WorkflowInstanceAction action, Long taskCode) {
+        if (instanceId <= 0 || (taskCode != null && taskCode <= 0) || action.isTaskAction() != (taskCode != null)) {
+            throw new IllegalArgumentException("实例 ID 或任务编码与操作不匹配");
+        }
+        DataWorkflow workflow = requireDeployedWorkflow(workflowId);
+        if (action != WorkflowInstanceAction.STOP && !isOnline(workflow)) {
+            throw new IllegalStateException("工作流未上线，请先上线后再执行");
+        }
+        dolphinSchedulerService.executeInstance(
+                workflow.getDolphinConfigId(), workflow.getWorkflowCode(), instanceId, action, taskCode);
+    }
+
     public TaskInstanceLogChunk getTaskInstanceLog(
             long workflowId, long taskInstanceId, int skipLineNum, Integer limit) {
         if (skipLineNum < 0) {
@@ -158,6 +171,10 @@ public class WorkflowExecutionMonitorService {
         // Dolphin 3.2.2 stops a chunk at about 64 KB (LogUtils.rollViewLogLines), so a chunk can hold
         // fewer lines than the limit before the end of the log. Only an empty chunk means the end.
         return new TaskInstanceLogChunk(content, skipLineNum + lines, lines > 0);
+    }
+
+    private boolean isOnline(DataWorkflow workflow) {
+        return "online".equalsIgnoreCase(workflow.getStatus());
     }
 
     private DataWorkflow requireDeployedWorkflow(Long workflowId) {
@@ -410,6 +427,7 @@ public class WorkflowExecutionMonitorService {
                 .workflowId(workflow.getId())
                 .workflowName(workflow.getWorkflowName())
                 .workflowCode(workflow.getWorkflowCode())
+                .workflowOnline(isOnline(workflow))
                 .instanceId(runtime.instanceId)
                 .localExecutionLogId(localMatch == null ? null : localMatch.getId())
                 .status(DolphinExecutionMapper.mapStatus(runtime.state))
@@ -436,6 +454,7 @@ public class WorkflowExecutionMonitorService {
                 .workflowId(workflow.getId())
                 .workflowName(workflow.getWorkflowName())
                 .workflowCode(workflow.getWorkflowCode())
+                .workflowOnline(isOnline(workflow))
                 .instanceId(instanceId)
                 .localExecutionLogId(localLog.getId())
                 .status(localLog.getStatus())
@@ -484,6 +503,7 @@ public class WorkflowExecutionMonitorService {
                 .platformTaskId(task == null ? null : task.getId())
                 .dolphinTaskCode(instance.getTaskCode())
                 .taskInstanceId(instance.getId())
+                .flag(instance.getFlag())
                 .taskName(task == null ? instance.getName() : task.getTaskName())
                 .taskType(instance.getTaskType())
                 .status(DolphinExecutionMapper.mapStatus(instance.getState()))

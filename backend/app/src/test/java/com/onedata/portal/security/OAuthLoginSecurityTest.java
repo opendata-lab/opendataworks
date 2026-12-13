@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -314,6 +315,18 @@ class OAuthLoginSecurityTest {
 
                             mvc.perform(apiGet("/v1/tables")).andExpect(status().isUnauthorized());
                         });
+    }
+
+    @Test
+    void workflowInstanceActionRequiresLogin() {
+        String path = "/v1/executions/workflows/10/instances/456/execute";
+        contextRunner()
+                .withUserConfiguration(TaskExecutionController.class)
+                .withBean(WorkflowExecutionMonitorService.class, () -> mock(WorkflowExecutionMonitorService.class))
+                .run(context -> buildMvc(context)
+                        .perform(post("/api" + path).contextPath("/api").servletPath(path).param("action", "STOP"))
+                        .andExpect(status().isUnauthorized())
+                        .andExpect(jsonPath("$.code").value(401)));
     }
 
     @Test

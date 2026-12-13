@@ -21,6 +21,14 @@ export function getWorkflowExecutionTasks(workflowId, instanceId) {
   })
 }
 
+export function executeWorkflowInstance(workflowId, instanceId, action, taskCode) {
+  return request({
+    url: `/v1/executions/workflows/${workflowId}/instances/${instanceId}/execute`,
+    method: 'post',
+    params: { action, taskCode }
+  })
+}
+
 export function getTaskInstanceLog(workflowId, taskInstanceId, params) {
   return request({
     url: `/v1/executions/workflows/${workflowId}/task-instances/${taskInstanceId}/log`,

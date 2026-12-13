@@ -16,6 +16,7 @@ public class WorkflowInstanceExecution {
     private Long workflowId;
     private String workflowName;
     private Long workflowCode;
+    private boolean workflowOnline;
     private Long instanceId;
     private Long localExecutionLogId;
     private String status;

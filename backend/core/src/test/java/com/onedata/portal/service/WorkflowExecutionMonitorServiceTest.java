@@ -122,6 +122,7 @@ class WorkflowExecutionMonitorServiceTest {
     @Test
     void includesScheduledInstancesDeduplicatesPlatformTriggerAndKeepsPreSubmitFailure() {
         DataWorkflow workflow = workflow();
+        workflow.setStatus("online");
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any()))
                 .thenReturn(Collections.singletonList(relation()));
@@ -146,6 +147,7 @@ class WorkflowExecutionMonitorServiceTest {
                 .count());
 
         WorkflowInstanceExecution scheduled = findByInstanceId(page.getRecords(), 9002L);
+        assertTrue(scheduled.isWorkflowOnline());
         assertEquals("dolphin", scheduled.getSource());
         assertEquals("schedule", scheduled.getTriggerType());
 
@@ -296,6 +298,7 @@ class WorkflowExecutionMonitorServiceTest {
 
         DolphinTaskInstance instance = new DolphinTaskInstance();
         instance.setId(8001L);
+        instance.setFlag("NO");
         instance.setTaskCode(7001L);
         instance.setName("dolphin-task");
         instance.setState("FAILURE");
@@ -310,6 +313,7 @@ class WorkflowExecutionMonitorServiceTest {
 
         assertEquals(1, result.size());
         assertEquals(1L, result.get(0).getPlatformTaskId());
+        assertEquals("NO", result.get(0).getFlag());
         assertEquals("platform-task", result.get(0).getTaskName());
         assertEquals("failed", result.get(0).getStatus());
         assertEquals(60, result.get(0).getDurationSeconds());

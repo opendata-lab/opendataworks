@@ -8,6 +8,7 @@ import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.DolphinEnvironmentOption;
 import com.onedata.portal.dto.DolphinTaskGroupOption;
 import com.onedata.portal.dto.dolphin.*;
+import com.onedata.portal.dto.execution.WorkflowInstanceAction;
 import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DolphinConfig;
@@ -1275,6 +1276,23 @@ public class DolphinSchedulerService {
     public List<DolphinTaskInstance> listTaskInstancesAtTarget(
             DolphinConfig targetConfig, Long dolphinConfigId, Long workflowInstanceId) {
         return listTaskInstancesAtTarget(targetConfig, workflowInstanceId);
+    }
+
+    public void executeInstance(Long dolphinConfigId, long workflowCode, long instanceId,
+            WorkflowInstanceAction action, Long taskCode) {
+        DolphinConfig target = dolphinConfigService.resolveActiveOrTargetConfig(dolphinConfigId);
+        Long projectCode = getProjectCodeAtTarget(target);
+        if (projectCode == null) {
+            throw new IllegalStateException("未找到 Dolphin 项目");
+        }
+        DolphinProcessInstance instance = openApiClient.getProcessInstance(target, projectCode, instanceId);
+        if (instance == null || !Objects.equals(instance.getProcessDefinitionCode(), workflowCode)) {
+            throw new IllegalStateException("无法核对工作流实例，请刷新后重试");
+        }
+        if (!action.supports(DolphinExecutionMapper.mapStatus(instance.getState()))) {
+            throw new IllegalStateException("当前实例状态不支持该操作，请刷新后重试");
+        }
+        openApiClient.executeInstance(target, projectCode, instanceId, action, taskCode);
     }
 
     public String getTaskInstanceLog(

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.DolphinAlertGroupOption;
 import com.onedata.portal.dto.DolphinEnvironmentOption;
 import com.onedata.portal.dto.dolphin.*;
+import com.onedata.portal.dto.execution.WorkflowInstanceAction;
 import com.onedata.portal.entity.DolphinConfig;
 
 import lombok.extern.slf4j.Slf4j;
@@ -728,6 +729,21 @@ public class DolphinOpenApiClient {
                     workflowInstanceId,
                     e);
             throw new RuntimeException("Failed to list task instances: " + e.getMessage(), e);
+        }
+    }
+
+    public void executeInstance(DolphinConfig target, long projectCode, long instanceId,
+            WorkflowInstanceAction action, Long taskCode) {
+        String path = "/projects/" + projectCode + "/executors/execute";
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("processInstanceId", String.valueOf(instanceId));
+        if (action.isTaskAction()) {
+            form.add("startNodeList", String.valueOf(taskCode));
+            form.add("taskDependType", action.name());
+            postForm(target, path + "-task", form);
+        } else {
+            form.add("executeType", action.name());
+            postForm(target, path, form);
         }
     }
 

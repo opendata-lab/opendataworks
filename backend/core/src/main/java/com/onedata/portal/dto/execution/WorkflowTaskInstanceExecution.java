@@ -16,6 +16,7 @@ public class WorkflowTaskInstanceExecution {
     private Long platformTaskId;
     private Long dolphinTaskCode;
     private Long taskInstanceId;
+    private String flag;
     private String taskName;
     private String taskType;
     private String status;
