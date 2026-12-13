@@ -3,6 +3,7 @@ package com.onedata.portal.service.audit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -168,6 +169,9 @@ class DorisAuditAccessSyncServiceTest {
         verify(dorisConnectionService, never()).getConnection(any());
         verify(dorisConnectionService, never()).getConnection(any(), any());
         verify(batchService, never()).markFailure(any(), any(), any());
+        // #604：窗口边界按审计源墙钟时间绑定，不能走 setTimestamp 的 JVM 时区换算。
+        verify(batchStmt, never()).setTimestamp(anyInt(), any());
+        verify(batchStmt, times(3)).setObject(anyInt(), any(LocalDateTime.class));
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<DorisAuditAccessEvent>> eventsCaptor =
