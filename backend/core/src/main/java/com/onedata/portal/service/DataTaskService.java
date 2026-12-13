@@ -539,15 +539,6 @@ public class DataTaskService {
             String priority = mapPriority(dataTask.getPriority(), dataTask);
             int version = dataTask.getDolphinTaskVersion();
             String nodeType = dataTask.getDolphinNodeType().trim();
-            String sqlOrScript;
-
-            // For SQL node, use raw SQL; for SHELL, wrap in shell script
-            if ("SQL".equalsIgnoreCase(nodeType)) {
-                sqlOrScript = dataTask.getTaskSql();
-            } else {
-                sqlOrScript = dolphinSchedulerService.buildShellScript(dataTask.getTaskSql());
-            }
-
             Long datasourceId = null;
             if (StringUtils.hasText(dataTask.getDatasourceName())) {
                 // For SQL, only get source datasource
@@ -593,7 +584,7 @@ public class DataTaskService {
                             version,
                             dataTask.getTaskName(),
                             dataTask.getTaskDesc(),
-                            sqlOrScript,
+                            dataTask.getTaskSql(),
                             priority,
                             dataTask.getRetryTimes(),
                             dataTask.getRetryInterval(),

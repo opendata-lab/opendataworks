@@ -1069,14 +1069,14 @@ public class DolphinRuntimeDefinitionService {
                                     new TypeReference<LinkedHashMap<String, Object>>() {}));
                 }
                 if (!isSeatunnel) {
-                    task.setSql(readText(taskParamsNode, "sql", "rawScript"));
+                    task.setSql(readTaskContent(taskParamsNode, task.getNodeType()));
                 }
                 task.setDatasourceId(readLong(taskParamsNode, "datasource", "datasourceId"));
                 task.setDatasourceName(readText(taskParamsNode, "datasourceName"));
                 task.setDatasourceType(readText(taskParamsNode, "type", "datasourceType"));
             }
             if (!isSeatunnel && !StringUtils.hasText(task.getSql())) {
-                task.setSql(readText(item, "sql", "rawScript"));
+                task.setSql(readTaskContent(item, task.getNodeType()));
             }
             if (!StringUtils.hasText(task.getDatasourceName())) {
                 task.setDatasourceName(readText(item, "datasourceName"));
@@ -1210,6 +1210,15 @@ public class DolphinRuntimeDefinitionService {
             }
         }
         return null;
+    }
+
+    private String readTaskContent(JsonNode node, String nodeType) {
+        // TaskParams 序列化时可能同时包含 sql: null 和有效的 rawScript。
+        if (("SHELL".equalsIgnoreCase(nodeType) || "PYTHON".equalsIgnoreCase(nodeType))
+                && node.hasNonNull("rawScript")) {
+            return readText(node, "rawScript");
+        }
+        return readText(node, "sql", "rawScript");
     }
 
     private String readText(JsonNode node, String... fieldNames) {

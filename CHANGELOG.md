@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- 修复 Shell 任务只打印脚本、Python 任务收到 Bash 代码的问题（#606）。**重新发布前请先检查所有受影响的 Shell 和 Python 脚本**，尤其是原本只想打印的命令。已有 Dolphin 定义在重新部署前保持原样，重新部署后脚本会实际执行。Python 节点需要 Worker 安装 Python 并配置 `PYTHON_LAUNCHER`，见 [deploy/README.md](deploy/README.md) 的「Shell / Python 节点的 Worker 准备」。
+
 ## [1.8.1] - 2026-12-10
 
 ### Added

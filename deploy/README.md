@@ -274,6 +274,18 @@ DolphinScheduler `3.2.2` 会把 `SEATUNNEL` 节点的 `rawScript` 原文打印�
 
 <a id="users-and-data-permissions"></a>
 
+## Shell / Python 节点的 Worker 准备
+
+Shell 和 Python 节点的「脚本内容」会原样交给 DolphinScheduler 执行（#606 之前 Shell 脚本只被打印、Python 节点会失败）。**升级后重新发布前，请先检查已有的 Shell 和 Python 任务**。
+
+Python 节点由 Dolphin Worker 以 `${PYTHON_LAUNCHER} 脚本文件` 运行。官方镜像 `apache/dolphinscheduler-standalone-server:3.2.2` 不带 Python，变量也默认不生效，需要：
+
+1. Worker 安装 Python 3（例如 `apt-get install -y python3`，或在自建镜像里装好）。
+2. 在 `dolphinscheduler_env.sh` 中加一行 `export PYTHON_LAUNCHER=/usr/bin/python3`。
+3. 让 Worker 执行任务时加载这个文件：在 `conf/common.properties` 设置 `shell.env_source_list=/opt/dolphinscheduler/conf/dolphinscheduler_env.sh`，然后重启 Worker。Dolphin 3.2.2 只在这项配置了路径时才会 `source` 它。
+
+未配置时，Python 任务日志里会出现 `py_*.py: Permission denied`（退出码 126）。以上步骤已于 2026-12-13 在 Dolphin 3.2.2 standalone 上实测：`print(1+1)` 成功并输出 `2`，`echo hi; exit 3` 的 Shell 任务输出 `hi` 并以失败结束。
+
 ## 用户与数据源权限（V55／V56）
 
 管理中心新增「账号管理」，数据源原「账号映射」由「权限配置」的成员／角色／授权记录替代。一个成员绑定一个独立数据库账号，持有多个源内角色；模板不等于共享登录账号。首次分配角色时平台自动创建成员登录账号并加密保存凭据，已有DBA映射保持不变；平台即时下发原生ROLE权限，不提供SQL权限改写网关。平台管理员也必须有自己的数据源账号才能查询。
