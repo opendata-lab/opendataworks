@@ -5,6 +5,10 @@ const withCluster = (clusterId) =>
 const METADATA_SYNC_TIMEOUT = 10 * 60 * 1000
 
 export const tableApi = {
+  globalSearch(keyword, signal) {
+    return request.get('/v1/tables/search', { params: { keyword }, signal })
+  },
+
   // 获取表列表
   list(params) {
     return request.get('/v1/tables', { params })

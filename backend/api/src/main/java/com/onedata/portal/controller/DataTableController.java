@@ -13,6 +13,7 @@ import com.onedata.portal.dto.TableOption;
 import com.onedata.portal.dto.TablePartitionInfo;
 import com.onedata.portal.dto.TableRelatedLineageResponse;
 import com.onedata.portal.dto.TableRelatedTasksResponse;
+import com.onedata.portal.dto.TableSearchResult;
 import com.onedata.portal.dto.TableStatistics;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
@@ -82,7 +83,11 @@ public class DataTableController {
         return Result.success(tables);
     }
 
-    /** 获取所有表（用于下拉选择） */
+    @RequireAuth
+    @GetMapping("/search")
+    public Result<List<TableSearchResult>> search(@RequestParam String keyword) {
+        return Result.success(dataTableQueryService.globalSearch(keyword));
+    }
 
     /** 搜索用于下拉的表选项 */
     @GetMapping("/options")

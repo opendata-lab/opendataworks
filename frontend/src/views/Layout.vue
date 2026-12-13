@@ -29,8 +29,9 @@
           </el-menu-item>
         </el-menu>
         <div v-if="!isDemoMode && authStore.currentUser" class="user-area">
+          <GlobalTableSearch :key="authStore.currentUser.id" />
           <el-dropdown trigger="click" @command="handleUserCommand">
-            <span class="user-trigger">
+            <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
               <span class="user-name">{{ authStore.currentUser.nickname || authStore.currentUser.username }}</span>
               <el-icon><ArrowDown /></el-icon>
@@ -106,6 +107,7 @@ import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
 import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
 import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
+import GlobalTableSearch from '@/components/GlobalTableSearch.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
@@ -334,7 +336,6 @@ onBeforeUnmount(() => {
   box-shadow: var(--odw-shadow-nav);
   position: relative;
   z-index: 100;
-  overflow: hidden;
 }
 
 .header-wrapper {
@@ -344,7 +345,6 @@ onBeforeUnmount(() => {
   height: 100%;
   width: 100%;
   min-width: 0;
-  overflow: hidden;
 }
 
 .logo {
@@ -411,6 +411,9 @@ onBeforeUnmount(() => {
 }
 
 .user-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   justify-self: end;
   flex: 0 0 auto;
   padding: 0 16px;
@@ -491,9 +494,13 @@ onBeforeUnmount(() => {
   .portal-page-header :deep(.ai-assistant-prompt-window) { display: none; }
 }
 
-@container (max-width: 900px) {
+@container (max-width: 1300px) {
   .header-wrapper { display: flex; }
   .menu { width: 0; flex: 1 1 auto; }
+}
+
+@container (max-width: 650px) {
+  .user-name, .user-trigger > :last-child { display: none; }
 }
 
 @container (max-width: 768px) {
@@ -519,5 +526,9 @@ onBeforeUnmount(() => {
     letter-spacing: 0;
   }
   .demo-tag { margin-left: 6px; padding: 0 4px; height: 18px; font-size: 10px; }
+}
+@container (max-width: 460px) {
+  .logo { width: auto; min-width: 40px; flex-basis: auto; }
+  .logo h2 { display: none; }
 }
 </style>
