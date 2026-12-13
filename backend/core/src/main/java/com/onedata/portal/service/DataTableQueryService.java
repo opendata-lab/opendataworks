@@ -6,6 +6,7 @@ import com.onedata.portal.dto.DatasourceResolutionDto;
 import com.onedata.portal.dto.FieldMetadataDto;
 import com.onedata.portal.dto.TableAccessStats;
 import com.onedata.portal.dto.TableDdlResponse;
+import com.onedata.portal.dto.TableDetailResponse;
 import com.onedata.portal.dto.TableInspectionResponse;
 import com.onedata.portal.dto.TableLocation;
 import com.onedata.portal.dto.TableMetadataDto;
@@ -20,6 +21,7 @@ import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.service.freshness.TableFreshnessService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -289,6 +291,45 @@ public class DataTableQueryService {
     private final DorisClusterMapper dorisClusterMapper;
     private final LineageService lineageService;
     private final com.onedata.portal.service.DatasourceSubjectAccessService datasourceAccess;
+    private final TableFreshnessService tableFreshnessService;
+
+    public Optional<TableDetailResponse> getDetail(Long id) {
+        DataTable table = dataTableService.getById(id);
+        if (!isTableAllowed(table)) return Optional.empty();
+
+        var fields =
+                loadFields(List.of(id)).getOrDefault(id, List.of()).stream()
+                        .map(
+                                field ->
+                                        new TableDetailResponse.Field(
+                                                field.getFieldName(),
+                                                field.getFieldType(),
+                                                field.getFieldComment()))
+                        .toList();
+        var lineage =
+                dataTableService.getRelatedLineage(
+                        id, neighbor -> !id.equals(neighbor.getId()) && isTableAllowed(neighbor));
+        var latest = tableFreshnessService.getFreshness(id).getLatestResult();
+        var stats = dorisTableAccessService.getTableAccessStats(table, null, 30, 14, 5);
+        String status = stats.getTableAccessSyncStatus();
+        boolean unavailable = "DISABLED".equals(status) || "UNAVAILABLE".equals(status);
+        boolean complete =
+                "READY".equals(status) && Boolean.TRUE.equals(stats.getTableAccessCoverageComplete());
+        return Optional.of(
+                new TableDetailResponse(
+                        table.getDbName(),
+                        table.getTableName(),
+                        table.getTableComment(),
+                        table.getOwner(),
+                        table.getLayer(),
+                        table.getBusinessDomain(),
+                        table.getDataDomain(),
+                        fields,
+                        lineage,
+                        latest == null ? null : latest.getMaxLoadedAt(),
+                        unavailable ? null : stats.getAccessCount30d(),
+                        !complete));
+    }
 
     public List<TableSearchResult> globalSearch(String keyword) {
         if (!StringUtils.hasText(keyword)) return List.of();

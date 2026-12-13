@@ -64,6 +64,12 @@ const routes = [
         meta: { title: '元数据采集', admin: true }
       },
       {
+        path: '/tables/:id(\\d+)',
+        name: 'TableDetail',
+        component: lazyView(() => import('@/views/TableDetail.vue')),
+        meta: { title: '表详情' }
+      },
+      {
         path: '/lineage',
         name: 'Lineage',
         component: lazyView(() => import('@/views/lineage/LineageView.vue')),

@@ -125,6 +125,7 @@ describe('DataStudioRightPanel mount smoke', () => {
     })
     expect(wrapper.exists()).toBe(true)
     expect(wrapper.find('.panel-shell').exists()).toBe(true)
+    expect(wrapper.get('.detail-link').attributes('href')).toBe('/tables/1')
     expect(wrapper.find('.inspector-tabs-shell').exists()).toBe(true)
     expect(wrapper.find('.panel-resizer').exists()).toBe(false)
     wrapper.unmount()

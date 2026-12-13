@@ -7,6 +7,7 @@ import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.TableAccessStats;
+import com.onedata.portal.dto.TableDetailResponse;
 import com.onedata.portal.dto.TableFreshnessRequest;
 import com.onedata.portal.dto.TableFreshnessResponse;
 import com.onedata.portal.dto.TableOption;
@@ -105,6 +106,15 @@ public class DataTableController {
     @GetMapping("/{id}")
     public Result<DataTable> getById(@PathVariable Long id) {
         return Result.success(dataTableService.getById(id));
+    }
+
+    /** 分享链接按访问者自己的数据库账号检查权限。 */
+    @RequireAuth
+    @GetMapping("/{id}/detail")
+    public Result<TableDetailResponse> getDetail(@PathVariable Long id) {
+        return dataTableQueryService.getDetail(id)
+                .map(Result::success)
+                .orElseGet(() -> Result.fail(403, "无权查看"));
     }
 
     /** 获取表字段 */

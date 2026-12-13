@@ -41,6 +41,10 @@ export const tableApi = {
     return request.get(`/v1/tables/${id}`)
   },
 
+  getDetail(id) {
+    return request.get(`/v1/tables/${id}/detail`, { errorNotification: 'silent' })
+  },
+
   // 获取表字段
   getFields(id) {
     return request.get(`/v1/tables/${id}/fields`)
