@@ -143,97 +143,18 @@ const getNodeTypeColor = (nodeType) => {
 
 1. 选择节点类型：**SHELL**
 2. 数据源配置字段会隐藏（不需要）
-3. 在任务 SQL 框输入 Shell 脚本：
-   ```bash
-   hdfs dfs -rm -r /tmp/old_data/*
-   echo "清理完成"
-   ```
+3. 在「脚本内容」输入 Shell 脚本，例如 `echo hi`。
 
 ### 创建 PYTHON 任务
 
-1. 选择节点类型：**PYTHON**
-2. 在任务 SQL 框输入 Python 脚本：
-   ```python
-   import pandas as pd
-   df = pd.read_csv('/data/input.csv')
-   print(df.describe())
-   ```
+1. 选择节点类型 **PYTHON**。
+2. 在「脚本内容」输入 Python 脚本，例如 `print(1+1)`。
+
+**升级提醒**：重新发布前请复核已有脚本。旧版可能只打印 Shell 命令，重新发布后这些命令会执行。单任务发布会一起同步所有 Dolphin 引擎任务。
 
 ## 后端处理逻辑
 
-### DataTaskService.java
-
-**任务发布时的节点类型判断**（第113-136行）：
-
-```java
-// 确定节点类型（默认 SHELL）
-String nodeType = dataTask.getDolphinNodeType() != null ?
-    dataTask.getDolphinNodeType() : "SHELL";
-String sqlOrScript;
-
-// SQL 节点：直接使用原始 SQL
-if ("SQL".equalsIgnoreCase(nodeType)) {
-    sqlOrScript = dataTask.getTaskSql();
-} else {
-    // SHELL 节点：包装为 Shell 脚本
-    sqlOrScript = dolphinSchedulerService.buildShellScript(dataTask.getTaskSql());
-}
-
-// 构建任务定义（传递节点类型和数据源信息）
-Map<String, Object> definition = dolphinSchedulerService.buildTaskDefinition(
-    dataTask.getDolphinTaskCode(),
-    version,
-    dataTask.getTaskName(),
-    dataTask.getTaskDesc(),
-    sqlOrScript,
-    priority,
-    dataTask.getRetryTimes(),
-    dataTask.getRetryInterval(),
-    dataTask.getTimeoutSeconds(),
-    nodeType,                      // ⭐ 传递节点类型
-    dataTask.getDatasourceName(),  // ⭐ 传递数据源名称
-    dataTask.getDatasourceType()   // ⭐ 传递数据源类型
-);
-```
-
-### DolphinSchedulerService.java
-
-**buildTaskDefinition 方法**：
-
-```java
-public Map<String, Object> buildTaskDefinition(
-    long taskCode, int version, String name, String description,
-    String rawScriptOrSql, String priority,
-    int failRetryTimes, int failRetryInterval, int timeout,
-    String taskType,           // SQL/SHELL/PYTHON
-    String datasourceName,     // 数据源名称
-    String datasourceType      // 数据源类型
-) {
-    Map<String, Object> taskParams = new HashMap<>();
-    taskParams.put("localParams", new ArrayList<>());
-    taskParams.put("resourceList", new ArrayList<>());
-
-    if ("SQL".equalsIgnoreCase(taskType)) {
-        // SQL 节点特有参数
-        taskParams.put("type", datasourceType);        // DORIS/MYSQL 等
-        taskParams.put("datasource", datasourceName);  // doris_test
-        taskParams.put("sql", rawScriptOrSql);
-        taskParams.put("sqlType", rawScriptOrSql.trim().toUpperCase().startsWith("SELECT") ? 1 : 0);
-        taskParams.put("displayRows", 10);
-    } else {
-        // SHELL/PYTHON 节点
-        taskParams.put("rawScript", rawScriptOrSql);
-    }
-
-    // 构建任务定义
-    Map<String, Object> definition = new HashMap<>();
-    definition.put("code", taskCode);
-    definition.put("taskType", taskType);  // ⭐ 设置任务类型
-    definition.put("taskParams", taskParams);
-    // ...
-    return definition;
-}
-```
+任务发布（`DataTaskService`）和工作流部署（`WorkflowDeployService`）都把保存的脚本原文交给 `DolphinSchedulerService`。SHELL 和 PYTHON 节点的 `taskParams.rawScript` 是脚本本身，由 Dolphin 按 `taskType` 执行。SQL 节点仍使用 `taskParams.sql` 和数据源 ID。
 
 ## 数据源配置
 

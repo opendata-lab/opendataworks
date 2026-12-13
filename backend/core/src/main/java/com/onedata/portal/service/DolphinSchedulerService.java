@@ -1800,14 +1800,6 @@ public class DolphinSchedulerService {
         return location;
     }
 
-    public String buildShellScript(String sql) {
-        if (sql == null || sql.trim().isEmpty()) {
-            return "#!/bin/bash\n\necho \"No SQL provided\"";
-        }
-        String sanitised = sql.replace("\r\n", "\n");
-        return "#!/bin/bash\nset -euo pipefail\ncat <<'SQL'\n" + sanitised + "\nSQL\n";
-    }
-
     /** Retrieve datasource options from DolphinScheduler OpenAPI. */
     public List<DolphinDatasourceOption> listDatasources(String type, String keyword) {
         return listDatasourcesAtTarget(
@@ -2126,7 +2118,7 @@ public class DolphinSchedulerService {
     }
 
     /**
-     * Parameters for shell and SQL tasks. SEATUNNEL params are built separately by {@link
+     * Parameters for SHELL, PYTHON and SQL tasks. SEATUNNEL params are built separately by {@link
      * #buildSeatunnelParams} to match DolphinScheduler's native SEATUNNEL schema.
      */
     @Getter

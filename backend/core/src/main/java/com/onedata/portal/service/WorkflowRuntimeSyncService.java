@@ -586,6 +586,12 @@ public class WorkflowRuntimeSyncService {
             }
 
             if (!"SQL".equalsIgnoreCase(nodeType)) {
+                // Dolphin 导出不含脚本节点的平台表绑定。仅为预览恢复已发布血缘，仍禁止同步写入。
+                if (("SHELL".equalsIgnoreCase(nodeType) || "PYTHON".equalsIgnoreCase(nodeType))
+                        && baselineTask != null && nodeType.equalsIgnoreCase(baselineTask.getNodeType())) {
+                    task.setInputTableIds(baselineTask.getInputTableIds());
+                    task.setOutputTableIds(baselineTask.getOutputTableIds());
+                }
                 RuntimeSyncIssue issue =
                         RuntimeSyncIssue.error(
                                 RuntimeSyncErrorCodes.UNSUPPORTED_NODE_TYPE,

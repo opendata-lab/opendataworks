@@ -27,6 +27,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -229,13 +231,14 @@ class WorkflowDefinitionLifecycleServiceTest {
         verify(workflowService, never()).createWorkflow(any());
     }
 
-    @Test
-    void previewAndCommitShouldRejectSeatunnelNodeInDolphinImport() {
+    @ParameterizedTest
+    @CsvSource({"SEATUNNEL, sync_doris_out", "SHELL, 仅支持 SQL 节点导入", "PYTHON, 仅支持 SQL 节点导入"})
+    void previewAndCommitShouldRejectNonSqlNodeInDolphinImport(String nodeType, String detail) {
         RuntimeWorkflowDefinition definition = baseDefinition();
         RuntimeTaskDefinition syncTask = new RuntimeTaskDefinition();
         syncTask.setTaskCode(9902L);
         syncTask.setTaskName("sync_doris_out");
-        syncTask.setNodeType("SEATUNNEL");
+        syncTask.setNodeType(nodeType);
         definition.setTasks(Collections.singletonList(syncTask));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 9902L)));
 
@@ -252,9 +255,9 @@ class WorkflowDefinitionLifecycleServiceTest {
 
         assertFalse(Boolean.TRUE.equals(preview.getCanImport()));
         assertTrue(preview.getErrors().stream()
-                .anyMatch(msg -> msg.contains("sync_doris_out")
+                .anyMatch(msg -> msg.contains(detail)
                         && msg.contains("9902")
-                        && msg.contains("SEATUNNEL")));
+                        && msg.contains(nodeType)));
 
         WorkflowImportCommitRequest commitReq = new WorkflowImportCommitRequest();
         commitReq.setSourceType("dolphin");
@@ -264,8 +267,8 @@ class WorkflowDefinitionLifecycleServiceTest {
         commitReq.setOperator("tester");
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.commit(commitReq));
-        assertTrue(ex.getMessage().contains("sync_doris_out"));
-        assertTrue(ex.getMessage().contains("SEATUNNEL"));
+        assertTrue(ex.getMessage().contains(detail));
+        assertTrue(ex.getMessage().contains(nodeType));
         verify(dataTaskService, never()).create(any(), any(), any());
         verify(workflowService, never()).createWorkflow(any());
     }

@@ -282,7 +282,6 @@ public class WorkflowDeployService {
             }
 
             boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
-            String sqlOrScript;
             Long taskEnvironmentCode = null;
             PreparedSeatunnelTask preparedSeatunnel = null;
             if (isSeatunnel) {
@@ -291,12 +290,7 @@ public class WorkflowDeployService {
                     throw new IllegalStateException(String.format(
                             "批同步任务 '%s' 渲染结果缺失，无法发布", taskLabel(task)));
                 }
-                sqlOrScript = preparedSeatunnel.rawScript;
                 taskEnvironmentCode = batchSyncPrepared.seatunnelEnvironmentCode;
-            } else if ("SQL".equalsIgnoreCase(nodeType)) {
-                sqlOrScript = task.getTaskSql();
-            } else {
-                sqlOrScript = dolphinSchedulerService.buildShellScript(task.getTaskSql());
             }
 
             Long datasourceId = deployMetadata.getDatasourceId();
@@ -333,7 +327,7 @@ public class WorkflowDeployService {
                         version,
                         task.getTaskName(),
                         task.getTaskDesc(),
-                        sqlOrScript,
+                        preparedSeatunnel.rawScript,
                         priority,
                         retryTimes,
                         retryInterval,
@@ -359,7 +353,7 @@ public class WorkflowDeployService {
                         version,
                         task.getTaskName(),
                         task.getTaskDesc(),
-                        sqlOrScript,
+                        task.getTaskSql(),
                         priority,
                         retryTimes,
                         retryInterval,

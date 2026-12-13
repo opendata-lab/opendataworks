@@ -31,6 +31,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -832,6 +834,31 @@ class DataTaskServiceWorkflowMetadataTest {
 
         assertNotNull(result);
         assertEquals(301L, result.getId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SHELL, echo hi; exit 3", "PYTHON, print(1+1)"})
+    void publishShouldPassOriginalScriptToDolphin(String nodeType, String script) {
+        DataTask task = new DataTask();
+        task.setId(10L);
+        task.setTaskName("script");
+        task.setEngine("dolphin");
+        task.setDolphinNodeType(nodeType);
+        task.setDolphinTaskCode(1001L);
+        task.setDolphinTaskVersion(1);
+        task.setTaskSql(script);
+        task.setPriority(5);
+        task.setRetryTimes(1);
+        task.setRetryInterval(1);
+        task.setTimeoutSeconds(60);
+        when(dataTaskMapper.selectById(10L)).thenReturn(task);
+        when(dataTaskMapper.selectList(any())).thenReturn(List.of(task));
+
+        dataTaskService.publish(10L);
+
+        verify(dolphinSchedulerService).buildTaskDefinition(
+                eq(1001L), eq(1), eq("script"), isNull(), eq(script), anyString(),
+                eq(1), eq(1), eq(60), eq(nodeType), isNull(), any(), any(), any(), any());
     }
 
     @Test

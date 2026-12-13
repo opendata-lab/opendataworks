@@ -215,21 +215,13 @@ class DolphinSchedulerServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("Test 3: Shell Script Building")
-    void testShellScriptBuilding() {
-        System.out.println("\n🧪 Test 3: Shell Script Building\n");
-
-        String sql = "SELECT * FROM test_table WHERE id > 100;";
-        String script = service.buildShellScript(sql);
-
-        System.out.println("Generated shell script:");
-        System.out.println(script);
-
-        assertTrue(script.contains("#!/bin/bash"), "Script should contain shebang");
-        assertTrue(script.contains(sql), "Script should contain SQL");
-        assertTrue(script.contains("set -euo pipefail"), "Script should have error handling");
-
-        System.out.println("\n✅ Test 3 Completed: Shell script building works correctly");
+    @DisplayName("Test 3: Preserve a script containing a SQL delimiter")
+    void shellDefinitionShouldPreserveMultilineScript() {
+        String script = "cat <<'SQL'\nhi\nSQL\nexit 3\n";
+        Map<String, Object> definition =
+                service.buildTaskDefinition(1001L, 1, "script", "", script, "MEDIUM", 0, 1, 60);
+        assertEquals("SHELL", definition.get("taskType"));
+        assertEquals(script, ((DolphinSchedulerService.TaskParams) definition.get("taskParams")).getRawScript());
     }
 
     @Test

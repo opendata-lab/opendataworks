@@ -2,6 +2,8 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.SqlTableAnalyzeResponse;
 import com.onedata.portal.dto.workflow.runtime.RuntimeDiffSummary;
@@ -16,17 +18,22 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeTaskEdge;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowRuntimeSyncRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
+import com.onedata.portal.entity.WorkflowVersion;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.WorkflowRuntimeSyncRecordMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
+import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -47,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -126,6 +134,48 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 .thenReturn(null);
         lenient().when(dolphinSchedulerService.listDatasources(any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SHELL, echo hi; exit 3", "PYTHON, print(1+1)"})
+    void previewShouldMatchPublishedScriptButReportLegacyWrapper(String nodeType, String script) {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode exported = mapper.createObjectNode();
+        exported.putObject("processDefinition").put("name", "wf_runtime").put("releaseState", "OFFLINE");
+        exported.putArray("processTaskRelationList").addObject().put("preTaskCode", 0L).put("postTaskCode", 5001L);
+        ObjectNode task = exported.putArray("taskDefinitionList").addObject();
+        task.put("code", 5001L).put("name", "script").put("taskType", nodeType).put("version", 1);
+        ObjectNode params = task.putObject("taskParams").put("rawScript", script).put("sql", script);
+        task.putArray("inputTableIds").add(11L);
+        task.putArray("outputTableIds").add(22L);
+        WorkflowVersion published = version(201L, 1);
+        published.setStructureSnapshot(exported.toString());
+        when(workflowVersionMapper.selectById(201L)).thenReturn(published);
+        when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L));
+
+        task.remove(List.of("inputTableIds", "outputTableIds"));
+        params.putNull("sql");
+        DolphinOpenApiClient client = mock(DolphinOpenApiClient.class);
+        when(dolphinSchedulerService.getConfig(null)).thenReturn(new DolphinConfig());
+        when(client.exportDefinitionByCode(any(DolphinConfig.class), eq(1L), eq(1001L))).thenReturn(exported);
+        DolphinRuntimeDefinitionService parser =
+                new DolphinRuntimeDefinitionService(client, dolphinSchedulerService, mapper);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L))
+                .thenAnswer(invocation -> parser.loadRuntimeDefinitionFromExport(1L, 1001L));
+
+        WorkflowRuntimeSyncService sync = buildServiceWithRealDiff();
+        RuntimeSyncPreviewRequest request = new RuntimeSyncPreviewRequest();
+        request.setProjectCode(1L);
+        request.setWorkflowCode(1001L);
+        RuntimeSyncPreviewResponse current = sync.preview(request);
+        assertFalse(current.getCanSync());
+        assertEquals(RuntimeSyncErrorCodes.UNSUPPORTED_NODE_TYPE, current.getErrors().get(0).getCode());
+        assertFalse(current.getDiffSummary().getChanged(), () -> current.getDiffSummary().toString());
+
+        params.put("rawScript", "#!/bin/bash\nset -euo pipefail\ncat <<'SQL'\n" + script + "\nSQL\n");
+        RuntimeDiffSummary diff = sync.preview(request).getDiffSummary();
+        assertTrue(diff.getChanged());
+        assertEquals("task.sql", diff.getTaskModified().get(0).getFieldChanges().get(0).getField());
     }
 
     @Test

@@ -274,8 +274,9 @@ class WorkflowDeployServiceTest {
         verify(dolphinSchedulerService, never()).listTaskGroups(any());
     }
 
-    @Test
-    void deployShouldIgnoreStaleWorkflowCodeWhenWorkflowWasResetForFirstDeploy() {
+    @ParameterizedTest
+    @CsvSource({"SHELL, echo hi; exit 3", "PYTHON, print(1+1)"})
+    void deployShouldIgnoreStaleWorkflowCodeAndSendOriginalScript(String nodeType, String script) {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
         workflow.setWorkflowName("wf_switched");
@@ -292,11 +293,11 @@ class WorkflowDeployServiceTest {
 
         DataTask task = new DataTask();
         task.setId(10L);
-        task.setTaskName("task_shell");
+        task.setTaskName("task_script");
         task.setTaskDesc("desc");
-        task.setTaskSql("select 1");
+        task.setTaskSql(script);
         task.setEngine("dolphin");
-        task.setDolphinNodeType("SHELL");
+        task.setDolphinNodeType(nodeType);
         task.setDolphinTaskCode(1001L);
         task.setDolphinTaskVersion(1);
         task.setPriority(5);
@@ -306,11 +307,11 @@ class WorkflowDeployServiceTest {
         when(dataTaskMapper.selectBatchIds(anyList())).thenReturn(Collections.singletonList(task));
         when(tableTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        when(dolphinSchedulerService.buildShellScript(anyString())).thenReturn("echo ok");
         when(dolphinSchedulerService.buildTaskDefinitionAtTarget(eq(defaultConfig), anyLong(), anyInt(), anyString(),
                 anyString(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString(), any(), any(), any(),
                 any(), any()))
-                .thenReturn(Collections.singletonMap("ok", true));
+                .thenAnswer(org.mockito.AdditionalAnswers.delegatesTo(
+                        new DolphinSchedulerService(null, new ObjectMapper(), null)));
         when(dolphinSchedulerService.buildRelation(anyLong(), anyInt(), anyLong(), anyInt()))
                 .thenAnswer(invocation -> dolphinRelation(
                         invocation.getArgument(0),
@@ -335,16 +336,20 @@ class WorkflowDeployServiceTest {
 
         assertEquals(90002L, result.getWorkflowCode());
         ArgumentCaptor<Long> workflowCodeCaptor = ArgumentCaptor.forClass(Long.class);
+        ArgumentCaptor<List<Map<String, Object>>> definitions = ArgumentCaptor.captor();
         verify(dolphinSchedulerService).syncWorkflow(
                 eq(1L),
                 workflowCodeCaptor.capture(),
                 eq("wf_switched"),
                 eq("switched workflow"),
-                anyList(),
+                definitions.capture(),
                 anyList(),
                 anyList(),
                 eq("[]"));
         assertEquals(Long.valueOf(0L), workflowCodeCaptor.getValue());
+        Map<String, Object> definition = definitions.getValue().get(0);
+        assertEquals(nodeType, definition.get("taskType"));
+        assertEquals(script, new ObjectMapper().valueToTree(definition.get("taskParams")).path("rawScript").asText());
         verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
     }
 
