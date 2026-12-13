@@ -10,6 +10,7 @@ import com.onedata.portal.dto.TableInspectionResponse;
 import com.onedata.portal.dto.TableLocation;
 import com.onedata.portal.dto.TableMetadataDto;
 import com.onedata.portal.dto.TablePartitionInfo;
+import com.onedata.portal.dto.TableSearchResult;
 import com.onedata.portal.dto.TableStatistics;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
@@ -288,6 +289,44 @@ public class DataTableQueryService {
     private final DorisClusterMapper dorisClusterMapper;
     private final LineageService lineageService;
     private final com.onedata.portal.service.DatasourceSubjectAccessService datasourceAccess;
+
+    public List<TableSearchResult> globalSearch(String keyword) {
+        if (!StringUtils.hasText(keyword)) return List.of();
+        List<TableSearchResult> results = new ArrayList<>();
+        Set<Long> unavailable = new HashSet<>();
+        var byTable = dataTableMapper.searchCandidates(keyword.strip().toLowerCase(Locale.ROOT))
+                .stream().collect(Collectors.groupingBy(
+                        TableSearchResult.Candidate::tableId, LinkedHashMap::new, Collectors.toList()));
+        for (var hits : byTable.values()) {
+            var row = hits.get(0);
+            Long source = row.clusterId();
+            if (unavailable.contains(source)) continue;
+            String prefix = row.dbName() + ".";
+            String name = row.tableName().startsWith(prefix)
+                    ? row.tableName().substring(prefix.length()) : row.tableName();
+            try {
+                if (!datasourceAccess.isVisible(source, row.dbName(), name)) continue;
+            } catch (RuntimeException ex) {
+                // JdbcMetadataReader 将连接成功后枚举列的 SQLException 包装为 RuntimeException。
+                if (!(ex.getCause() instanceof java.sql.SQLException)) throw ex;
+                unavailable.add(source);
+                log.warn("全局搜索跳过无法读取可见字段的数据源 {}", source);
+                continue;
+            }
+            List<TableSearchResult.Field> fields = new ArrayList<>();
+            for (var hit : hits) {
+                if (hit.fieldName() != null
+                        && datasourceAccess.isColumnVisible(source, row.dbName(), name, hit.fieldName())) {
+                    fields.add(new TableSearchResult.Field(hit.fieldName(), hit.fieldNameHit(), hit.fieldComment()));
+                }
+            }
+            if (row.tableNameHit() || row.tableComment() != null || !fields.isEmpty()) {
+                results.add(new TableSearchResult(row.tableId(), source, row.clusterName(), row.dbName(),
+                        name, row.layer(), row.owner(), row.tableNameHit(), row.tableComment(), fields));
+            }
+        }
+        return results;
+    }
 
     public TableInspectionResponse inspect(
             String database, String table, String keyword, int tableLimit) {

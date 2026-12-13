@@ -1,6 +1,7 @@
 package com.onedata.portal.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.onedata.portal.dto.TableSearchResult;
 import com.onedata.portal.entity.DataTable;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -14,6 +15,23 @@ import org.apache.ibatis.annotations.Select;
  */
 @Mapper
 public interface DataTableMapper extends BaseMapper<DataTable> {
+
+    @Select("""
+            SELECT t.id AS table_id, t.cluster_id, c.cluster_name, t.db_name, t.table_name,
+                   t.layer, t.owner, INSTR(LOWER(t.table_name), #{keyword}) > 0 AS table_name_hit,
+                   CASE WHEN INSTR(LOWER(t.table_comment), #{keyword}) > 0 THEN t.table_comment END AS table_comment,
+                   f.field_name, COALESCE(INSTR(LOWER(f.field_name), #{keyword}), 0) > 0 AS field_name_hit,
+                   CASE WHEN INSTR(LOWER(f.field_comment), #{keyword}) > 0 THEN f.field_comment END AS field_comment
+            FROM data_table t
+            JOIN doris_cluster c ON c.id = t.cluster_id AND c.deleted = 0
+            LEFT JOIN data_field f ON f.table_id = t.id AND f.deleted = 0
+                AND (INSTR(LOWER(f.field_name), #{keyword}) > 0 OR INSTR(LOWER(f.field_comment), #{keyword}) > 0)
+            WHERE t.deleted = 0 AND t.status = 'active' AND t.db_name IS NOT NULL
+              AND (f.id IS NOT NULL OR INSTR(LOWER(t.table_name), #{keyword}) > 0
+                   OR INSTR(LOWER(t.table_comment), #{keyword}) > 0)
+            ORDER BY t.table_name, t.id, f.id
+            """)
+    List<TableSearchResult.Candidate> searchCandidates(@Param("keyword") String keyword);
 
     @Select("SELECT * FROM data_table " +
             "WHERE deleted = 0 " +
