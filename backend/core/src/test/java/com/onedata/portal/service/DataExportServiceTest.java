@@ -61,7 +61,7 @@ class DataExportServiceTest {
                         clusterService,
                         mock(DataQueryHistoryMapper.class),
                         objectMapper,
-                        datasourceAccess);
+                        datasourceAccess, event -> {});
 
         exportService =
                 new DataExportService(

@@ -162,6 +162,16 @@ describe('TaskEditDrawer queryTarget', () => {
     wrapper.unmount()
   })
 
+  it('引用的表已删除时在任务编辑页提示', async () => {
+    taskApi.getById.mockResolvedValue({ id: 9, taskName: 'existing', dolphinNodeType: 'SQL' })
+    taskApi.getTaskLineage.mockResolvedValue({ inputTableIds: [17], outputTableIds: [], deletedReference: true })
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(9)
+    await flushPromises()
+    expect(wrapper.text()).toContain('引用的表已删除')
+    wrapper.unmount()
+  })
+
   it('编辑任务初始化加载目录后保留原数据源', async () => {
     taskApi.getById.mockResolvedValue({ id: 9, taskName: 'existing', taskSql: 'SELECT 1', datasourceName: 'doris_prod', dolphinNodeType: 'SQL' })
     taskApi.getTaskLineage.mockResolvedValue({ inputTableIds: [], outputTableIds: [] })

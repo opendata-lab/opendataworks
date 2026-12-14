@@ -76,6 +76,30 @@ class MetadataCollectionAuthorizationTest {
     }
 
     @Test
+    void aliceRefreshesOnlyVisibleTable() throws Exception {
+        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
+        var access = mock(DatasourceSubjectAccessService.class);
+        var collector = mock(DorisMetadataSyncService.class);
+        var service = new DataTableMetadataSyncService(collector, history, clusters, tables, access);
+        var controller = proxy(new DataTableController(tables, null, service, null));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.onedata.portal.exception.GlobalExceptionHandler()).build();
+        var source = new DorisCluster();
+        source.setStatus("active");
+        when(clusters.getById(1L)).thenReturn(source);
+        when(access.isVisible(1L, "dw", "alice")).thenReturn(true);
+        when(collector.syncTable(1L, "dw", "alice")).thenReturn(new DorisMetadataSyncService.SyncResult());
+        var table = new com.onedata.portal.entity.DataTable();
+        table.setId(5L);
+        when(tables.getByDbAndTableName(1L, "dw", "alice")).thenReturn(table);
+        assertEquals(5L, controller.refresh(1L, "dw", "alice").getData());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .post("/v1/tables/refresh?clusterId=1&database=dw&tableName=bob"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        verify(collector, never()).syncTable(1L, "dw", "bob");
+    }
+
+    @Test
     void ordinaryUserCannotTriggerSyncOrAudit() {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
         DataTableController controller =

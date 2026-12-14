@@ -63,6 +63,28 @@ class TableTaskRelationMapperWriteTablesSqlTest {
         }
     }
 
+    @Test
+    void deletedReferencesOnlyMatchActiveReplacementInOriginalSource() throws Exception {
+        try (Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE data_table (id BIGINT, cluster_id BIGINT, db_name VARCHAR, "
+                    + "table_name VARCHAR, status VARCHAR, deleted INTEGER)");
+            st.execute("INSERT INTO data_table VALUES (1000,1,'dw','t3','active',1), "
+                    + "(1004,1,'dw','gone','active',1), (2000,2,'dw','t3','active',0), "
+                    + "(3000,1,'dw','t3','active',1), (4000,1,'dw','t3','active',0)");
+        }
+        String sql = TableTaskRelationMapper.class.getMethod("selectDeletedReferences", Long.class)
+                .getAnnotation(Select.class).value()[0].replace("#{taskId}", "?");
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, 10L);
+            try (ResultSet rows = ps.executeQuery()) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                assertEquals(1000L, rows.getLong(1));
+                assertEquals(4000L, rows.getLong(2));
+                org.junit.jupiter.api.Assertions.assertFalse(rows.next());
+            }
+        }
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         if (conn != null) {

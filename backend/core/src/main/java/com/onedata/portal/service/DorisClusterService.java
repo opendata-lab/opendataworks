@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.support.CronExpression;
@@ -35,6 +36,7 @@ public class DorisClusterService {
 
     private final DorisClusterMapper dorisClusterMapper;
     private final DatasourceAdapterRegistry adapterRegistry;
+    private final ApplicationEventPublisher events;
 
     /**
      * 查询所有集群
@@ -98,6 +100,9 @@ public class DorisClusterService {
             dorisClusterMapper.insert(cluster);
         } catch (DuplicateKeyException e) {
             throw translateDuplicateEndpoint(cluster, null, e);
+        }
+        if (Integer.valueOf(1).equals(cluster.getAutoSync()) && "active".equals(cluster.getStatus())) {
+            events.publishEvent(new MetadataRefresh(cluster.getId(), null, null, false));
         }
         log.info("Created Doris cluster: {}", cluster.getClusterName());
         return describe(cluster);
@@ -240,11 +245,11 @@ public class DorisClusterService {
             cluster.setStatus("active");
         }
         if (cluster.getAutoSync() == null) {
-            cluster.setAutoSync(0);
+            cluster.setAutoSync(1);
         }
         if (cluster.getAutoSync() == 1) {
             if (!StringUtils.hasText(cluster.getSyncCron())) {
-                throw new RuntimeException("开启自动同步时必须配置同步 Cron");
+                cluster.setSyncCron("0 0 2 * * ?");
             }
             try {
                 CronExpression.parse(cluster.getSyncCron().trim());

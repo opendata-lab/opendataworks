@@ -407,6 +407,15 @@ public class DataTaskService {
             finalOutputTableIds =
                     outputTableIds != null ? outputTableIds : currentLineage.getOutputTableIds();
             shouldWriteLineage = lineageProvided;
+            if (currentLineage.isDeletedReference()) {
+                var resolved = taskLineageConsistencyChecker.resolveRecreated(
+                        buildEffectiveTaskForValidation(task, exists), finalInputTableIds, finalOutputTableIds);
+                if (resolved != null) {
+                    finalInputTableIds = resolved.getInputTableIds();
+                    finalOutputTableIds = resolved.getOutputTableIds();
+                    shouldWriteLineage = true;
+                }
+            }
             task.setSyncConfigJson(null);
             clearStoredSyncConfig = StringUtils.hasText(exists.getSyncConfigJson());
         }
@@ -488,6 +497,15 @@ public class DataTaskService {
         }
         log.info("找到 {} 个 Dolphin 引擎任务", dolphinTasks.size());
         validatePublishMetadata(dolphinTasks);
+        var lineage = getTaskLineage(taskId);
+        if (lineage.isDeletedReference()) {
+            var resolved = taskLineageConsistencyChecker.resolveRecreated(
+                    target, lineage.getInputTableIds(), lineage.getOutputTableIds());
+            if (resolved != null) {
+                taskLineageWriteService.replaceTaskLineageAndRefresh(taskId,
+                        resolved.getInputTableIds(), resolved.getOutputTableIds(), DEFAULT_OPERATOR);
+            }
+        }
         target =
                 dolphinTasks.stream()
                         .filter(task -> Objects.equals(task.getId(), taskId))
@@ -1131,7 +1149,8 @@ public class DataTaskService {
                         .filter(Objects::nonNull)
                         .collect(Collectors.toList());
 
-        return new TaskLineageResponse(inputTableIds, outputTableIds);
+        return new TaskLineageResponse(inputTableIds, outputTableIds,
+                !tableTaskRelationMapper.selectDeletedReferences(taskId).isEmpty());
     }
 
     private void attachExecutionStatus(List<DataTask> tasks) {

@@ -68,6 +68,7 @@ class DataTableServiceTest {
 
     @Mock private DatasourceSubjectAccessService access;
     private DataTableService service;
+    @Mock private org.springframework.context.ApplicationEventPublisher events;
 
     @Mock private TaskLineageWriteService taskLineageWriteService;
 
@@ -88,7 +89,7 @@ class DataTableServiceTest {
                         tableEngineHandlerRegistry,
                         DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()),
                         tableMetadataVersionService,
-                        taskLineageWriteService, access);
+                        taskLineageWriteService, access, events);
     }
 
     @Test
@@ -187,6 +188,7 @@ class DataTableServiceTest {
 
         assertSame(field, result);
         verify(dorisHandler).addColumn(7L, table, "dw", "fact_orders", field);
+        verify(events).publishEvent(MetadataRefresh.table(7L, "dw", "fact_orders"));
         verify(dataFieldMapper).insert(field);
     }
 

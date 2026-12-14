@@ -330,6 +330,7 @@ class WorkflowSchedulerEngineSwitchTest {
                 null,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 new ObjectMapper());
 

@@ -21,6 +21,8 @@ export function useTableActions({
   isPlatformMetadataMissing,
   warnPlatformMetadataMissing,
   // useCatalogTree
+  columnStore,
+  tableStore,
   loadClusters,
   loadTables,
   // useStudioTabs
@@ -30,6 +32,73 @@ export function useTableActions({
   getTabItemById,
   getSourceName = () => '',
 }) {
+  const pending = new Map()
+  const cancelRefreshes = () => {
+    pending.forEach(batch => clearTimeout(batch.timer))
+    pending.clear()
+  }
+
+  // 同库 DDL 合并刷新。若已打开的表仍是旧版本，给异步采集一次补读机会。
+  const onTableChanged = (sourceId, database, tableName) => {
+    const key = `${sourceId}::${database}`
+    delete columnStore[`${key}::${tableName}`]
+    delete tableStore[sourceId]?.[database]
+    const batch = pending.get(key) || { names: new Set() }
+    batch.names.add(tableName)
+    if (batch.timer) return
+    const reload = async (retry) => {
+      pending.delete(key)
+      if (!await loadTables(sourceId, database, true)) return
+      let unchanged = false
+      for (const [id, state] of Object.entries(tabStates)) {
+        const table = state.table
+        if (!table || String(getObjectSourceId(table)) !== String(sourceId) ||
+            table.dbName !== database || !batch.names.has(table.tableName) ||
+            state.metaEditing || state.fieldsEditing || state.dataLoading) continue
+        const current = tableStore[sourceId]?.[database]?.find(t => t.tableName === table.tableName)
+        state.ddl = ''
+        state.dataLoaded = false
+        if (current) {
+          unchanged ||= !current.id || (current.id === table.id && current.syncTime === table.syncTime)
+          state.table = { ...current }
+          void loadTabData(id)
+        } else {
+          state.table = { sourceId, dbName: database, tableName: table.tableName, metadataMissing: true, metadataStatus: 'missing' }
+          state.fields = []
+          state.lineage = { upstreamTables: [], downstreamTables: [], edges: [] }
+          state.tasks = { readTasks: [], writeTasks: [] }
+        }
+      }
+      if (retry && unchanged && !pending.has(key)) {
+        batch.timer = setTimeout(() => reload(false), 12000)
+        pending.set(key, batch)
+      }
+    }
+    batch.timer = setTimeout(() => reload(true), 2500)
+    pending.set(key, batch)
+  }
+
+  const refreshTable = async (tabId) => {
+    const state = tabStates[tabId]
+    if (isDemoMode || !state?.table || state.refreshingMetadata) return
+    const { dbName, tableName } = state.table
+    const sourceId = getObjectSourceId(state.table, clusterId.value)
+    state.refreshingMetadata = true
+    try {
+      const id = await tableApi.refresh(sourceId, dbName, tableName)
+      if (tabStates[tabId] !== state || state.metaEditing || state.fieldsEditing) return
+      delete columnStore[`${sourceId}::${dbName}::${tableName}`]
+      state.table = { ...state.table, id, metadataMissing: false, metadataStatus: 'synced' }
+      state.dataLoaded = false
+      state.ddl = ''
+      await Promise.all([loadTables(sourceId, dbName, true), loadTabData(tabId)])
+    } catch (error) {
+      console.error('刷新表元数据失败', error)
+    } finally {
+      state.refreshingMetadata = false
+    }
+  }
+
   const saveAsTask = (tabId) => {
     if (isDemoMode) {
       showDemoReadonlyMessage('保存查询任务')
@@ -114,6 +183,7 @@ export function useTableActions({
       const dbName = table.dbName || table.databaseName || table.database
       if (dbName) {
         if (sourceId) {
+          delete columnStore[`${sourceId}::${dbName}::${table.tableName}`]
           await loadTables(sourceId, dbName, true)
         }
       }
@@ -149,7 +219,10 @@ export function useTableActions({
       const table = await tableApi.getById(tableId)
       const dbName = table?.dbName || table?.databaseName || table?.database || ''
       const sourceId = getObjectSourceId(table, clusterId.value)
-      if (dbName && sourceId) await loadTables(sourceId, dbName, true)
+      if (dbName && sourceId) {
+        delete columnStore[`${sourceId}::${dbName}::${table.tableName}`]
+        await loadTables(sourceId, dbName, true)
+      }
       await openTableTab(table, dbName, sourceId)
     } catch (error) {
       console.error('加载新建表失败', error)
@@ -268,6 +341,9 @@ export function useTableActions({
   }
 
   return {
+    cancelRefreshes,
+    onTableChanged,
+    refreshTable,
     saveAsTask,
     handleCreateTable,
     handleDeleteTable,

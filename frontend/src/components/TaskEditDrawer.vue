@@ -17,6 +17,7 @@
       label-width="120px"
       style="padding-right: 20px"
     >
+      <el-alert v-if="deletedReference" title="引用的表已删除" type="warning" show-icon :closable="false" />
       <el-form-item label="任务名称" prop="task.taskName">
         <el-input
           v-model="form.task.taskName"
@@ -756,6 +757,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const visible = ref(false)
+const deletedReference = ref(false)
 const drawerOpening = ref(false)
 let drawerOpenSeq = 0
 const isEdit = ref(false)
@@ -1940,6 +1942,7 @@ const effectiveDolphinConfigId = computed(() => (
 ))
 
 const open = async (id = null, initialData = {}) => {
+  deletedReference.value = false
   const seq = ++drawerOpenSeq
   drawerOpening.value = true
   try {
@@ -1993,6 +1996,7 @@ const open = async (id = null, initialData = {}) => {
           ])
           if (seq !== drawerOpenSeq || !visible.value) return
 
+          deletedReference.value = !!lineage?.deletedReference
           const inputIds = Array.isArray(lineage?.inputTableIds) ? lineage.inputTableIds : []
           const outputIds = Array.isArray(lineage?.outputTableIds) ? lineage.outputTableIds : []
           setTableSelections(inputIds, outputIds)
@@ -2009,6 +2013,7 @@ const open = async (id = null, initialData = {}) => {
 
           const lineage = await taskApi.getTaskLineage(id)
           if (seq !== drawerOpenSeq || !visible.value) return
+          deletedReference.value = !!lineage?.deletedReference
           const inputIds = Array.isArray(lineage.inputTableIds) ? lineage.inputTableIds : []
           const outputIds = Array.isArray(lineage.outputTableIds) ? lineage.outputTableIds : []
           setTableSelections(inputIds, outputIds)

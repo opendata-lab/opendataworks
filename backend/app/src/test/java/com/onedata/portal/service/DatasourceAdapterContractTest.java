@@ -325,9 +325,9 @@ class DatasourceAdapterContractTest {
             options.put("serviceName", "sales");
             options.put("accessToken", "secret-token");
             cluster.setConnectionOptions(options);
-            new DorisClusterService(mapper, registry).create(cluster);
+            new DorisClusterService(mapper, registry, event -> {}).create(cluster);
             verify(mapper).insert(cluster);
-            String json = new ObjectMapper().writeValueAsString(cluster);
+            String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(cluster);
             assertTrue(json.contains("sales"));
             assertFalse(json.contains("secret-token"));
             DorisCluster roundTrip =

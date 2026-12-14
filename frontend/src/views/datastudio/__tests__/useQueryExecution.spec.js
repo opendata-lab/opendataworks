@@ -152,6 +152,18 @@ describe('query execution context', () => {
     unmount()
   })
 
+  it('invalidates the qualified DDL target even if a later statement failed', async () => {
+    const onTableChanged = vi.fn()
+    const { api, tabStates, unmount } = setup({ onTableChanged })
+    Object.assign(tabStates.t1.query, { sourceId: '2', dbName: 'db', sql: 'ALTER TABLE dw.t ADD x INT', selectionText: '' })
+    dataQueryApi.execute.mockResolvedValue({ resultSets: [
+      { status: 'SUCCESS', changedTable: { database: 'dw', tableName: 't' } }, { status: 'ERROR' }
+    ] })
+    await api.executeQuery('t1')
+    expect(onTableChanged).toHaveBeenCalledWith('2', 'dw', 't')
+    unmount()
+  })
+
   it('uses the chosen target for analyze and execution, explaining only the selection', async () => {
     const { api, tabStates, unmount } = setup()
     Object.assign(tabStates.t1.query, { sourceId: '2', dbName: 'reports', sql: 'SELECT 1; SELECT 2;', selectionText: 'SELECT 2;' })

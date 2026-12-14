@@ -26,6 +26,8 @@
                 <el-button data-test="action-save" type="primary" size="small" :loading="isSaving" :disabled="isDemoMode" @click="saveCurrentEdit">{{ state.metaTab === 'columns' ? '保存修改' : '保存' }}</el-button>
               </template>
               <template v-else>
+                <el-button data-test="action-refresh-table" size="small" :loading="state.refreshingMetadata"
+                  :disabled="isDemoMode || state.dataLoading || state.metaEditing || state.fieldsEditing" @click="refreshTable(activeTabId)">刷新</el-button>
                 <el-button data-test="action-generate" size="small" :loading="metadataGenerating" :disabled="isDemoMode || isPlatformMetadataMissing(state.table)" @click="generateMetadata(activeTabId)"><svg v-if="!metadataGenerating" class="metadata-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 5 2.3 5.7L17 13l-5.7 2.3L9 21l-2.3-5.7L1 13l5.7-2.3L9 5Zm10-3 .9 2.1L22 5l-2.1.9L19 8l-.9-2.1L16 5l2.1-.9L19 2Z" /></svg>{{ metadataGenerating ? '生成中' : '智能元数据' }}</el-button>
                 <el-tooltip v-if="editDisabledReason" :content="editDisabledReason" placement="top"><span><el-button data-test="action-edit" type="primary" size="small" disabled><svg class="metadata-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l4-1L20 7a2.83 2.83 0 0 0-4-4L4 15v5ZM12 20h8" /></svg>编辑</el-button></span></el-tooltip>
                 <el-button v-else-if="canEditCurrentTab" data-test="action-edit" type="primary" size="small" :disabled="isDemoMode" @click="startCurrentEdit"><svg class="metadata-action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 5 4 4M4 20l4-1L20 7a2.83 2.83 0 0 0-4-4L4 15v5ZM12 20h8" /></svg>编辑</el-button>
@@ -198,6 +200,7 @@ const {
   isPlatformMetadataMissing,
   canCollectMetadata,
   goToMetadataCollection,
+  refreshTable,
   loadDdl,
   copyDdl,
   goLineage,

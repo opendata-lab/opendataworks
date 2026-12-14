@@ -141,6 +141,16 @@ describe('useStudioTabs', () => {
     expect(deps.focusTableInSidebar).toHaveBeenCalled()
   })
 
+  it('rechecks a previously missing table when opened after inventory', async () => {
+    const { api, tabStates } = setup()
+    const table = { tableName: 't1', dbName: 'db', sourceId: 's1', metadataMissing: true }
+    tableApi.searchOptions.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 9, tableName: 't1' }])
+    tableApi.getFields.mockResolvedValue([{ fieldName: 'amount' }])
+    await api.openTableTab(table)
+    await api.openTableTab(table)
+    expect(tabStates['s1::db::t1'].fields).toEqual([{ fieldName: 'amount' }])
+  })
+
   it('openTableTab creates a new table tab and loads its data', async () => {
     const { api, openTabs, activeTab, tabStates } = setup()
     tableApi.getById.mockResolvedValue({ id: 9, tableName: 't2', dbName: 'db' })

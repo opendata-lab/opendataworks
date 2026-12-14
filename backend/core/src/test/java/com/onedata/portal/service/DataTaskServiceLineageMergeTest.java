@@ -66,6 +66,10 @@ class DataTaskServiceLineageMergeTest {
 
     @BeforeEach
     void setUp() {
+        initService(taskLineageConsistencyChecker);
+    }
+
+    private void initService(TaskLineageConsistencyChecker checker) {
         service =
                 new DataTaskService(
                         dataTaskMapper,
@@ -80,7 +84,7 @@ class DataTaskServiceLineageMergeTest {
                         dorisClusterService,
                         workflowService,
                         taskLineageWriteService,
-                        taskLineageConsistencyChecker,
+                        checker,
                         batchSyncConfigService,
                         new com.fasterxml.jackson.databind.ObjectMapper());
 
@@ -135,6 +139,30 @@ class DataTaskServiceLineageMergeTest {
                 .replaceTaskLineage(eq(TASK_ID), inputs.capture(), outputs.capture());
         assertEquals(expectedInputs, inputs.getValue());
         assertEquals(expectedOutputs, outputs.getValue());
+    }
+
+    @Test
+    void deletedReferenceWarnsAndSaveResolvesRecreatedSqlTable() {
+        var tables = org.mockito.Mockito.mock(com.onedata.portal.mapper.DataTableMapper.class);
+        var matcher = new SqlTableMatcherService(tables,
+                org.mockito.Mockito.mock(com.onedata.portal.mapper.DorisClusterMapper.class), taskLineageWriteService);
+        initService(new TaskLineageConsistencyChecker(matcher, dataTaskMapper, dataWorkflowMapper,
+                tableTaskRelationMapper, workflowTaskRelationMapper,
+                new com.onedata.portal.service.lineage.LineageConsistencyProperties(),
+                new com.fasterxml.jackson.databind.ObjectMapper()));
+        when(tableTaskRelationMapper.selectDeletedReferences(TASK_ID))
+                .thenReturn(List.of(new TableTaskRelationMapper.DeletedReference(1L, 23L)));
+        var fresh = new com.onedata.portal.entity.DataTable();
+        fresh.setId(23L);
+        fresh.setTableName("t3");
+        fresh.setDbName("ods");
+        when(tables.selectActiveByDbAndTable("ods", "t3")).thenReturn(List.of(fresh));
+        org.junit.jupiter.api.Assertions.assertTrue(service.getTaskLineage(TASK_ID).isDeletedReference());
+        stubExistingLineage(List.of(1L, 2L), List.of(9L));
+        DataTask request = incomingTask();
+        request.setTaskSql("insert into dws.a select * from ods.t3");
+        service.update(request, null, null);
+        assertPersistedLineage(List.of(23L, 2L), List.of(9L));
     }
 
     @Test

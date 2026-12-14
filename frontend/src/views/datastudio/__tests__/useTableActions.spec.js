@@ -9,6 +9,7 @@ vi.mock('element-plus', () => ({
 vi.mock('@/api/table', () => ({
   tableApi: {
     getById: vi.fn(),
+    refresh: vi.fn(),
     getTableDdl: vi.fn(),
     getTableDdlByName: vi.fn(),
     getAccessStats: vi.fn(),
@@ -43,6 +44,7 @@ function setup(overrides = {}) {
     isPlatformMetadataMissing: vi.fn(() => false),
     warnPlatformMetadataMissing: vi.fn(() => false),
     tableStore: reactive({}),
+    columnStore: reactive({}),
     loadClusters: vi.fn(() => Promise.resolve()),
     loadTables: vi.fn(() => Promise.resolve()),
     openTableTab: vi.fn(() => Promise.resolve()),
@@ -56,6 +58,39 @@ function setup(overrides = {}) {
 
 describe('useTableActions', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('refreshes a visible uncollected table by name and reloads details', async () => {
+    const { deps, api, tabStates } = setup()
+    tabStates.t1 = { table: { sourceId: 's1', dbName: 'db', tableName: 't', metadataMissing: true } }
+    tableApi.refresh.mockResolvedValue(42)
+    await api.refreshTable('t1')
+    expect(tableApi.refresh).toHaveBeenCalledWith('s1', 'db', 't')
+    expect(tabStates.t1.table).toMatchObject({ id: 42, metadataMissing: false })
+    expect(deps.loadTabData).toHaveBeenCalledWith('t1')
+    expect(deps.loadTables).toHaveBeenCalledWith('s1', 'db', true)
+  })
+
+  it('invalidates completed columns and reloads open details after ALTER', async () => {
+    vi.useFakeTimers()
+    try {
+      const { deps, api, tabStates } = setup()
+      tabStates.t1 = { table: { sourceId: 's1', dbName: 'db', tableName: 't' }, dataLoaded: true }
+      deps.columnStore['s1::db::t'] = ['id']
+      deps.tableStore.s1 = { db: [] }
+      deps.loadTables.mockImplementation(async () => {
+        deps.tableStore.s1.db = [{ id: 42, tableName: 't' }]
+        return true
+      })
+      api.onTableChanged('s1', 'db', 't')
+      expect(deps.columnStore['s1::db::t']).toBeUndefined()
+      expect(deps.tableStore.s1.db).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(tabStates.t1.dataLoaded).toBe(false)
+      expect(deps.loadTabData).toHaveBeenCalledWith('t1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('loadDdl loads by id when present, by name otherwise, and tracks loading', async () => {
     const { api, tabStates } = setup()

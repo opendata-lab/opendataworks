@@ -57,6 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -108,6 +109,7 @@ class WorkflowPublishServiceTest {
     @Mock
     private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
+    @Mock private com.onedata.portal.service.lineage.TaskLineageWriteService lineageWriter;
     @InjectMocks
     private WorkflowPublishService service;
 
@@ -188,7 +190,12 @@ class WorkflowPublishServiceTest {
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
+        var tables = new com.onedata.portal.dto.task.TaskLineageResponse(List.of(23L), List.of(9L), false);
+        when(lineageConsistencyChecker.resolveWorkflowRecreated(1L)).thenReturn(java.util.Map.of(7L, tables));
         WorkflowPublishRecord record = service.publish(1L, request);
+        var order = inOrder(lineageWriter, workflowService);
+        order.verify(lineageWriter).replaceTaskLineage(7L, List.of(23L), List.of(9L));
+        order.verify(workflowService).syncCurrentVersion(1L, "tester", "publish_auto_save");
         assertEquals("success", record.getStatus());
         assertEquals(90001L, record.getEngineWorkflowCode());
     }
@@ -1364,6 +1371,7 @@ class WorkflowPublishServiceTest {
                 workflowDefinitionAssembler,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 realMapper);
 
@@ -1498,6 +1506,7 @@ class WorkflowPublishServiceTest {
                 workflowDefinitionAssembler,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 new com.fasterxml.jackson.databind.ObjectMapper());
     }
@@ -1522,6 +1531,7 @@ class WorkflowPublishServiceTest {
                 realAssembler,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 realMapper);
 
@@ -1589,6 +1599,7 @@ class WorkflowPublishServiceTest {
                 realAssembler,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 realMapper);
 
@@ -1731,6 +1742,7 @@ class WorkflowPublishServiceTest {
                 realAssembler,
                 workflowVersionService,
                 lineageConsistencyChecker,
+                mock(com.onedata.portal.service.lineage.TaskLineageWriteService.class),
                 runtimeBindingLock,
                 realMapper);
 

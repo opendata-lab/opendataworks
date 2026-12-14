@@ -404,7 +404,12 @@ public class DataTableController {
         }
     }
 
-    /** 导出表数据 */
+    @RequireAuth
+    @PostMapping("/refresh")
+    public Result<Long> refresh(@RequestParam Long clusterId, @RequestParam String database,
+            @RequestParam String tableName) {
+        return Result.success(dataTableMetadataSyncService.refreshVisible(clusterId, database, tableName));
+    }
 
     /** 稽核/比对 Doris 元数据（只检查差异，不同步） */
     @RequireRole("admin")

@@ -12,6 +12,7 @@ import com.onedata.portal.dto.ReadOnlyQueryRequest;
 import com.onedata.portal.dto.ReadOnlyQueryResponse;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
 import com.onedata.portal.dto.SqlAnalyzeResponse;
+import com.onedata.portal.dto.TableLocation;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
 import com.onedata.portal.dto.SqlQueryRequest;
 import com.onedata.portal.dto.SqlQueryResponse;
@@ -24,6 +25,7 @@ import com.onedata.portal.util.JdbcValues;
 
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 
 import net.sf.jsqlparser.JSQLParserException;
@@ -83,6 +85,10 @@ public class DataQueryService {
                     "\\b(drop|truncate|delete|update|insert|replace|merge|alter)\\b",
                     Pattern.CASE_INSENSITIVE);
     private static final Pattern SQL_TYPE_PATTERN = Pattern.compile("^\\s*([a-zA-Z]+)");
+    private static final Pattern CREATE_TARGET_PATTERN = Pattern.compile(
+            "(?i)^create\\s+(?:or\\s+replace\\s+)?(?:table|view)\\s+(?:if\\s+not\\s+exists\\s+)?"
+                    + "((?:[`\"]?[\\w$]+[`\"]?\\.)?[`\"]?[\\w$]+[`\"]?)(?=\\s|\\(|$)");
+    private static final Pattern DROP_TABLE = Pattern.compile("(?i)^drop\\s+(?:table|view)\\s+");
     private static final Pattern DROP_TARGET_PATTERN =
             Pattern.compile(
                     "(?i)\\bdrop\\s+(?:table|view|database)\\s+(?:if\\s+exists\\s+)?((?:`?[a-zA-Z0-9_]+`?\\.)?`?[a-zA-Z0-9_]+`?)");
@@ -422,6 +428,7 @@ public class DataQueryService {
                     resultSet.setStatementIndex(analyzed.getStatementIndex());
                     resultSet.setSqlSnippet(analyzed.getSqlSnippet());
                     resultSet.setStatus(SUCCESS_STATUS);
+                    refreshDdl(request, analyzed, resultSet);
                     resultSet.setDurationMs(System.currentTimeMillis() - statementStart);
                     if (!StringUtils.hasText(resultSet.getMessage())) {
                         if (UPDATE_COUNT.equals(resultSet.getResultType())
@@ -698,6 +705,25 @@ public class DataQueryService {
         }
 
         return analyzed;
+    }
+
+    private void refreshDdl(SqlQueryRequest request, AnalyzedStatement statement, SqlQueryResultSet result) {
+        String type = statement.getSqlType();
+        boolean dropped = "DROP".equals(type) && DROP_TABLE.matcher(statement.getSql()).find();
+        String target = statement.getTargetObject();
+        if ("CREATE".equals(type)) {
+            Matcher create = CREATE_TARGET_PATTERN.matcher(statement.getSql());
+            if (!create.find()) return;
+            target = normalizeIdentifier(create.group(1));
+        } else if (!dropped && !"ALTER".equals(type)) {
+            return;
+        }
+        if (!StringUtils.hasText(target)) return;
+        int dot = target.indexOf('.');
+        String database = dot < 0 ? request.getDatabase() : target.substring(0, dot);
+        String table = target.substring(dot + 1);
+        result.setChangedTable(new TableLocation(database, table));
+        events.publishEvent(new MetadataRefresh(request.getClusterId(), database, table, dropped));
     }
 
     private boolean isHighRiskSqlType(String sqlType) {
@@ -1158,7 +1184,7 @@ public class DataQueryService {
         payload.setStatementIndex(statementIndex);
         payload.setTargetObject(targetObject);
         payload.setFingerprint(fingerprint);
-        payload.setExp(expireAt.toEpochSecond(java.time.ZoneOffset.UTC));
+        payload.setExp(expireAt.atZone(java.time.ZoneId.systemDefault()).toEpochSecond());
 
         try {
             String payloadJson = objectMapper.writeValueAsString(payload);
@@ -1420,6 +1446,7 @@ public class DataQueryService {
             new LinkedHashSet<>(Arrays.asList("SHOW", "DESC", "DESCRIBE", "EXPLAIN"));
 
     private final DatasourceSubjectAccessService datasourceAccess;
+    private final ApplicationEventPublisher events;
 
     public ReadOnlyQueryResponse readQuery(ReadOnlyQueryRequest request) {
         String database = trimToNull(request.getDatabase());

@@ -38,6 +38,7 @@ import com.onedata.portal.service.table.TableEngineHandler;
 import com.onedata.portal.service.table.TableEngineHandlerRegistry;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
@@ -142,6 +143,7 @@ public class DataTableService {
         return !StringUtils.hasText(columns) || Arrays.stream(columns.split(","))
                 .allMatch(c -> TableVisibility.column(datasourceAccess, table, c.replace("`", "").trim()));
     }
+    private final ApplicationEventPublisher events;
 
     /** 分页查询表列表 */
     public Page<DataTable> list(
@@ -618,6 +620,7 @@ public class DataTableService {
                             newActualName,
                             dataTable.getReplicaNum());
                 }
+                events.publishEvent(MetadataRefresh.table(engine.clusterId, tableRef.database, newActualName));
             } catch (Exception e) {
                 if ("缺少分桶字段，无法同步分桶数到 Doris".equals(e.getMessage())) {
                     throw new RuntimeException(e.getMessage());
@@ -676,6 +679,7 @@ public class DataTableService {
                 TableLocation location = requireTableLocation(table);
                 engine.handler.alterTableComment(
                         engine.clusterId, location.getDatabase(), location.getTableName(), comment);
+                events.publishEvent(MetadataRefresh.table(engine.clusterId, location.getDatabase(), location.getTableName()));
             }
 
             // 更新本地表注释
@@ -970,6 +974,7 @@ public class DataTableService {
             }
             engine.handler.addColumn(
                     engine.clusterId, table, tableRef.database, tableRef.tableName, field);
+            events.publishEvent(MetadataRefresh.table(engine.clusterId, tableRef.database, tableRef.tableName));
         }
 
         dataFieldMapper.insert(field);
@@ -1018,6 +1023,7 @@ public class DataTableService {
                     tableRef.tableName,
                     exists,
                     toUpdate);
+            events.publishEvent(MetadataRefresh.table(engine.clusterId, tableRef.database, tableRef.tableName));
         }
 
         dataFieldMapper.updateById(toUpdate);
@@ -1042,6 +1048,7 @@ public class DataTableService {
             }
             engine.handler.dropColumn(
                     engine.clusterId, tableRef.database, tableRef.tableName, exists.getFieldName());
+            events.publishEvent(MetadataRefresh.table(engine.clusterId, tableRef.database, tableRef.tableName));
         }
         dataFieldMapper.deleteById(fieldId);
         log.info("Deleted field: {}", fieldId);

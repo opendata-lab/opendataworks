@@ -177,7 +177,14 @@ export function useStudioTabs({
       activeTab.value = String(existing.id)
       const state = tabStates[String(existing.id)]
       if (state) {
-        state.table = { ...state.table, ...payload }
+        if (!state.metaEditing && !state.fieldsEditing) {
+          const reload = !state.table.id || payload.metadataMissing || (payload.id && state.table.id !== payload.id)
+          state.table = { ...state.table, ...payload }
+          if (reload) {
+            state.dataLoaded = false
+            await loadTabData(key)
+          }
+        }
         syncAutoSelectSqlIfSchemaMismatch(state)
       }
       if (existing.kind !== 'query') {

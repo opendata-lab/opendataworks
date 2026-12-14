@@ -19,11 +19,9 @@ import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.TableStatisticsHistory;
 import com.onedata.portal.mapper.DataFieldMapper;
-import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.TableStatisticsHistoryMapper;
-import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +38,9 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+import com.onedata.portal.scheduled.DataSourceMetadataStatisticsSyncTask;
+import com.onedata.portal.scheduled.DataSourceMetadataAutoSyncTask;
 import java.util.Optional;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,9 +54,8 @@ class DorisMetadataSyncServiceTest {
 
     @Mock private DataFieldMapper dataFieldMapper;
 
-    @Mock private TableTaskRelationMapper tableTaskRelationMapper;
+    @Mock private MetadataSyncHistoryService history;
 
-    @Mock private DataLineageMapper dataLineageMapper;
 
     @Mock private TableStatisticsHistoryMapper tableStatisticsHistoryMapper;
 
@@ -410,6 +410,67 @@ class DorisMetadataSyncServiceTest {
                 .getTableCreateInfoAsSystem(anyLong(), anyString(), anyString());
         verify(dorisConnectionService, never())
                 .getColumnsInTableAsSystem(anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void inventoryCollectsNewTableFields() {
+        var cluster = dorisClusterMapper.selectById(1L);
+        when(dorisClusterMapper.selectList(any())).thenReturn(List.of(cluster));
+        when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw")).thenReturn(List.of(dorisTable("t1", "")));
+        when(dorisConnectionService.getColumnsInTableAsSystem(1L, "dw", "t1"))
+                .thenReturn(List.of(dorisColumn("amount", "INT", "", 1)));
+        new DataSourceMetadataStatisticsSyncTask(dorisClusterMapper, service, history).scheduleStatisticsSync();
+        var field = ArgumentCaptor.forClass(DataField.class);
+        verify(dataFieldMapper).insert(field.capture());
+        assertEquals("amount", field.getValue().getFieldName());
+    }
+
+    @Test
+    void alterRefreshReadsAddedColumn() {
+        dorisClusterMapper.selectById(1L).setStatus("active");
+        when(dataTableMapper.selectOne(any())).thenReturn(existingTable("dw", "t1", ""));
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw")).thenReturn(List.of(dorisTable("t1", "")));
+        when(dorisConnectionService.getColumnsInTableAsSystem(1L, "dw", "t1"))
+                .thenReturn(List.of(dorisColumn("added", "INT", "", 1)));
+        new DataSourceMetadataAutoSyncTask(dorisClusterMapper, service, history)
+                .refresh(MetadataRefresh.table(1L, "dw", "t1"));
+        var field = ArgumentCaptor.forClass(DataField.class);
+        verify(dataFieldMapper).insert(field.capture());
+        assertEquals("added", field.getValue().getFieldName());
+    }
+
+    @Test
+    void inventoryBlocksMajorityLossAcrossDatabasesAndRecordsError() {
+        var cluster = dorisClusterMapper.selectById(1L);
+        when(dorisClusterMapper.selectList(any())).thenReturn(List.of(cluster));
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(
+                existingTable("dw", "a", ""), existingTable("hidden", "b", ""), existingTable("hidden", "c", "")));
+        when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
+        new DataSourceMetadataStatisticsSyncTask(dorisClusterMapper, service, history).scheduleStatisticsSync();
+        verify(dataTableMapper, never()).deleteById(anyLong());
+        verifyNoInteractions(dataFieldMapper);
+        var result = ArgumentCaptor.forClass(DorisMetadataSyncService.SyncResult.class);
+        verify(history).record(eq(cluster), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
+        assertEquals("FAILED", result.getValue().getStatus());
+        assertEquals(3, result.getValue().getBlockedDeletedTables());
+        assertEquals(1, result.getValue().getErrors().size());
+    }
+
+    @Test
+    void failedDatabaseListingIsNotAnEmptyInventory() {
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(
+                existingTable("dw", "t2", ""), existingTable("another", "keep", "")));
+        when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw", "another"));
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw"))
+                .thenThrow(new IllegalStateException("denied"));
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "another"))
+                .thenReturn(List.of(dorisTable("keep", "")));
+        var result = service.syncAllMetadata(1L);
+        assertEquals(0, result.getDeletedTables());
+        assertEquals(0, result.getBlockedDeletedTables());
+        assertEquals(1, result.getErrors().size());
+        verify(dataTableMapper, never()).deleteById(anyLong());
     }
 
     private DataTable existingTable(String database, String tableName, String comment) {

@@ -14,6 +14,7 @@ export function useTableMetaEditing({
   selectedTableKey,
   tableRefs,
   tableStore,
+  onTableChanged,
   getTableKey,
   hasEngineProperties,
   getTableSourceType,
@@ -192,6 +193,7 @@ export function useTableMetaEditing({
         replicaNum: state.metaForm.replicaNum
       }
       await tableApi.update(tableId, payload, sourceId)
+      onTableChanged?.(sourceId, state.table.dbName, state.table.tableName)
       state.ddl = ''
       const updated = await tableApi.getById(tableId)
       state.table = { ...state.table, ...updated }
@@ -370,6 +372,7 @@ export function useTableMetaEditing({
       for (const id of removedIds) {
         await tableApi.deleteField(tableId, id, sourceId)
       }
+      onTableChanged?.(sourceId, state.table.dbName, state.table.tableName)
       await refreshFields(tabId)
       state.ddl = ''
       state.fieldsEditing = false

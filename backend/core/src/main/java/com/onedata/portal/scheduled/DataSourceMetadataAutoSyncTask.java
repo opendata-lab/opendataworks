@@ -6,11 +6,14 @@ import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.DorisMetadataSyncService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
+import com.onedata.portal.service.MetadataRefresh;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -95,10 +98,31 @@ public class DataSourceMetadataAutoSyncTask {
                 next);
 
         updateLastSyncTime(cluster.getId(), now);
+        collect(cluster, new MetadataRefresh(cluster.getId(), null, null, false));
+    }
+
+    @Async
+    @TransactionalEventListener(fallbackExecution = true)
+    public void refresh(MetadataRefresh event) {
+        DorisCluster cluster = dorisClusterMapper.selectById(event.clusterId());
+        if (cluster != null && "active".equals(cluster.getStatus())
+                && (event.table() != null || Integer.valueOf(1).equals(cluster.getAutoSync()))) {
+            collect(cluster, event);
+        }
+    }
+
+    private void collect(DorisCluster cluster, MetadataRefresh event) {
+        boolean full = event.table() == null;
         LocalDateTime syncStartedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult syncResult = null;
         try {
-            syncResult = dorisMetadataSyncService.syncAllMetadata(cluster.getId());
+            if (full) {
+                syncResult = dorisMetadataSyncService.syncAllMetadata(cluster.getId());
+            } else if (event.dropped()) {
+                syncResult = dorisMetadataSyncService.refreshAfterDrop(cluster.getId(), event.database(), event.table());
+            } else {
+                syncResult = dorisMetadataSyncService.syncTable(cluster.getId(), event.database(), event.table());
+            }
             log.info("Auto metadata sync finished, datasource id={}, name={}", cluster.getId(), cluster.getClusterName());
         } catch (Exception e) {
             syncResult = new DorisMetadataSyncService.SyncResult();
@@ -107,7 +131,8 @@ public class DataSourceMetadataAutoSyncTask {
                     e);
         } finally {
             try {
-                metadataSyncHistoryService.record(cluster, "auto", "all", null, syncStartedAt, syncResult);
+                metadataSyncHistoryService.record(cluster, "auto", full ? "all" : "table",
+                        full ? null : event.database() + "." + event.table(), syncStartedAt, syncResult);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata sync history, datasource id={}, name={}",
                         cluster.getId(), cluster.getClusterName(), historyEx);
