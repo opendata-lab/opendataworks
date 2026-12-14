@@ -85,7 +85,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=buildx-${{ matrix.service.name }}
-          cache-to: type=gha,mode=max,scope=buildx-${{ matrix.service.name }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=min,scope=buildx-{0}', matrix.service.name) || '' }}
 
       - name: Image digest
         if: github.event_name != 'pull_request'
