@@ -77,7 +77,7 @@
 - **要做**：一个执行器供三处共用，负责以调用者自己的数据库登录打开连接、语句设置（只读时流式读取，仅限单个只读结果集）、`BoundedJdbcRows` 读行、错误映射（沿用 [PR #574](https://github.com/opendata-lab/opendataworks/pull/574) / [PR #577](https://github.com/opendata-lab/opendataworks/pull/577) 的统一规则，让表预览一并接入）和查询历史写入。各自保留：网页的多语句、高危语句强确认与停止；MCP 的单语句只读与响应格式；对外 HTTP/MCP 契约不变；删除重复代码。
 - **已确认的决定（2026-11-06 用户，2026-12-09 更新）**：网页结果上限 1 MiB（MCP 保持 128 KiB）；权限拒绝与 MCP 非权限错误已于 2026-12-09 按用户决定改为直接返回驱动原文（仅去 Doris 前缀，见 [PR #574](https://github.com/opendata-lab/opendataworks/pull/574)、[PR #577](https://github.com/opendata-lab/opendataworks/pull/577)）；表数据预览在同一次改动中迁到该执行器。
 - **注意**：属于中等改动，先写设计与计划文档；保持现有不变量：SQL 原样执行、只靠驱动限制行数与超时、每次以调用者自己的托管登录执行并由数据库按权限中心下发的授权判定、MCP 只读。
-- **补充（2026-12-07）**：MCP 路径的 `BoundedJdbcRows` 也按列名放进 Map，JOIN 结果里的同名列会互相覆盖。网页路径在 [结果区计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md) 任务 1 中修复，统一执行器时 MCP 路径要沿用同样的唯一键规则。
+- **补充（2026-12-07，MCP 路径已于 2026-12-13 修复，[PR #623](https://github.com/opendata-lab/opendataworks/pull/623)）**：网页路径在 [结果区计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md) 任务 1 中修复，MCP 路径的 `BoundedJdbcRows` 已复用同一唯一键规则（`DataQueryService.resolveUniqueColumnKeys`），统一执行器时继续沿用即可。
 - **补充（2026-12-08）**：按当日用户决定，本 PR 起网页查询历史不再写入 `result_preview`。MCP 仍写入有大小上限的结果预览，统一执行路径时再决定是否保留。
 - **来源**：2026-11-06 用户提出统一网页与 MCP 的 SQL 执行；Gemini 4 Argon 设计稿与 Claude 核实记录见 `~/.agents/handoffs/2026-11-06-gemini-odw-unified-sql-execution-design/`（`result.md`、`notes.md`，仓库外）。
 
