@@ -2,12 +2,15 @@ package com.onedata.portal.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -17,6 +20,7 @@ import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.MetadataSyncHistory;
 import com.onedata.portal.entity.TableStatisticsHistory;
 import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
@@ -32,13 +36,26 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.onedata.portal.scheduled.DataSourceMetadataStatisticsSyncTask;
 import com.onedata.portal.scheduled.DataSourceMetadataAutoSyncTask;
 import java.util.Optional;
@@ -471,6 +488,115 @@ class DorisMetadataSyncServiceTest {
         assertEquals(0, result.getBlockedDeletedTables());
         assertEquals(1, result.getErrors().size());
         verify(dataTableMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void concurrentCreationAutoSyncAndManualSyncSerializeAfterCommitWithoutDuplicateKeyFailure()
+            throws Exception {
+        DorisCluster cluster = dorisClusterMapper.selectById(1L);
+        cluster.setStatus("active");
+        cluster.setAutoSync(1);
+        cluster.setClusterName("e2e_pg");
+
+        List<DataTable> committed = new CopyOnWriteArrayList<>();
+        Set<String> activeKeys = ConcurrentHashMap.newKeySet();
+        ThreadLocal<List<DataTable>> txBuffer = new ThreadLocal<>();
+        TransactionTemplate commitTrackingTx = new TransactionTemplate() {
+            @Override
+            public <T> T execute(TransactionCallback<T> action) {
+                txBuffer.set(new ArrayList<>());
+                try {
+                    T value = action.doInTransaction(null);
+                    committed.addAll(txBuffer.get());
+                    return value;
+                } finally {
+                    txBuffer.remove();
+                }
+            }
+        };
+        var lockedService = new DorisMetadataSyncService(adapterRegistry, dorisConnectionService,
+                dorisClusterMapper, dataTableMapper, dataFieldMapper,
+                tableStatisticsHistoryMapper, tableMetadataVersionService, commitTrackingTx);
+
+        DorisClusterService clusterService = mock(DorisClusterService.class);
+        when(clusterService.getById(1L)).thenReturn(cluster);
+        when(history.record(eq(cluster), anyString(), eq("all"), any(), any(), any()))
+                .thenAnswer(inv -> { var h = new MetadataSyncHistory(); h.setId(1L); return h; });
+        when(dataTableMapper.selectList(any())).thenAnswer(inv -> new ArrayList<>(committed));
+        when(dataFieldMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dataTableMapper.insert(any(DataTable.class))).thenAnswer(inv -> {
+            DataTable table = inv.getArgument(0);
+            String key = table.getClusterId() + ":" + table.getDbName() + ":" + table.getTableName();
+            if (!activeKeys.add(key)) {
+                throw new DuplicateKeyException("Duplicate entry for key 'uk_cluster_db_table'");
+            }
+            table.setId(100L);
+            txBuffer.get().add(table);
+            return 1;
+        });
+
+        CountDownLatch autoEntered = new CountDownLatch(1);
+        CountDownLatch releaseAuto = new CountDownLatch(1);
+        AtomicInteger dbListCalls = new AtomicInteger();
+        when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenAnswer(inv -> {
+            if (dbListCalls.incrementAndGet() == 1) {
+                autoEntered.countDown();
+                assertTrue(releaseAuto.await(5, TimeUnit.SECONDS));
+            }
+            return List.of("public");
+        });
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "public"))
+                .thenReturn(List.of(dorisTable("orders_a", "")));
+
+        var autoTask = new DataSourceMetadataAutoSyncTask(dorisClusterMapper, lockedService, history);
+        var manualService = new DataTableMetadataSyncService(lockedService, history, clusterService,
+                mock(DataTableService.class), mock(DatasourceSubjectAccessService.class));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> autoFuture = pool.submit(
+                    () -> autoTask.refresh(new MetadataRefresh(1L, null, null, false)));
+            assertTrue(autoEntered.await(5, TimeUnit.SECONDS));
+            Future<Map<String, Object>> manualFuture = pool.submit(() -> manualService.syncAll(1L));
+            Thread.sleep(50);
+            assertEquals(1, dbListCalls.get());
+
+            releaseAuto.countDown();
+            autoFuture.get(5, TimeUnit.SECONDS);
+            Map<String, Object> manual = manualFuture.get(5, TimeUnit.SECONDS);
+            assertEquals(true, manual.get("success"));
+            assertEquals("SUCCESS", manual.get("status"));
+            assertEquals(Collections.emptyList(), manual.get("errors"));
+            assertEquals(0, manual.get("newTables"));
+            verify(dataTableMapper, times(1)).insert(any(DataTable.class));
+        } finally {
+            releaseAuto.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void differentClustersSyncConcurrentlyWithoutBlockingEachOther() throws Exception {
+        DorisCluster cluster2 = new DorisCluster();
+        cluster2.setId(2L);
+        cluster2.setSourceType("DORIS");
+        when(dorisClusterMapper.selectById(2L)).thenReturn(cluster2);
+        when(dataTableMapper.selectList(any())).thenReturn(Collections.emptyList());
+        CountDownLatch bothRunning = new CountDownLatch(2);
+        when(dorisConnectionService.getAllDatabasesAsSystem(anyLong())).thenAnswer(inv -> {
+            bothRunning.countDown();
+            assertTrue(bothRunning.await(5, TimeUnit.SECONDS));
+            return Collections.emptyList();
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<DorisMetadataSyncService.SyncResult> f1 = pool.submit(() -> service.syncAllMetadata(1L));
+            Future<DorisMetadataSyncService.SyncResult> f2 = pool.submit(() -> service.syncAllMetadata(2L));
+            assertEquals("SUCCESS", f1.get(5, TimeUnit.SECONDS).getStatus());
+            assertEquals("SUCCESS", f2.get(5, TimeUnit.SECONDS).getStatus());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private DataTable existingTable(String database, String tableName, String comment) {

@@ -17,13 +17,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** Doris 元数据同步服务 */
@@ -39,6 +42,9 @@ public class DorisMetadataSyncService {
     private final DataFieldMapper dataFieldMapper;
     private final TableStatisticsHistoryMapper tableStatisticsHistoryMapper;
     private final TableMetadataVersionService tableMetadataVersionService;
+    private final TransactionTemplate transactionTemplate;
+
+    private final ConcurrentHashMap<Long, ReentrantLock> clusterLocks = new ConcurrentHashMap<>();
 
     private static final int MAX_COMMENT_LENGTH = 5000;
 
@@ -794,22 +800,23 @@ public class DorisMetadataSyncService {
     }
 
     /** 同步指定集群的所有元数据 */
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncAllMetadata(Long clusterId) {
-        return reconcile(clusterId, null, false, new SyncResult());
+        return runWithClusterLock(clusterId, () -> reconcile(clusterId, null, false, new SyncResult()));
     }
 
     /** 十分钟清单仅对新表读取结构。 */
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncInventory(Long clusterId) {
-        return reconcile(clusterId, null, true, new SyncResult());
+        return runWithClusterLock(clusterId, () -> reconcile(clusterId, null, true, new SyncResult()));
     }
 
     /** 同步指定数据库的表统计信息，不同步结构元数据。 */
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncDatabaseStatistics(Long clusterId, String database) {
-        resolveCluster(clusterId);
-        return syncDatabaseStatisticsInternal(clusterId, database, new SyncResult());
+        return runWithClusterLock(
+                clusterId,
+                () -> {
+                    resolveCluster(clusterId);
+                    return syncDatabaseStatisticsInternal(clusterId, database, new SyncResult());
+                });
     }
 
     private SyncResult syncDatabaseStatisticsInternal(
@@ -850,8 +857,13 @@ public class DorisMetadataSyncService {
     }
 
     /** 同步指定表的统计信息，不同步结构元数据。 */
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncTableStatisticsOnly(Long clusterId, String database, String tableName) {
+        return runWithClusterLock(
+                clusterId, () -> syncTableStatisticsOnlyInternal(clusterId, database, tableName));
+    }
+
+    private SyncResult syncTableStatisticsOnlyInternal(
+            Long clusterId, String database, String tableName) {
         resolveCluster(clusterId);
         SyncResult result = new SyncResult();
         log.info("Syncing metadata statistics for table: {}.{}", database, tableName);
@@ -917,10 +929,11 @@ public class DorisMetadataSyncService {
         }
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncDatabase(Long clusterId, String database, SyncResult result) {
         Assert.hasText(database, "请指定数据库");
-        return reconcile(clusterId, database, false, result == null ? new SyncResult() : result);
+        return runWithClusterLock(
+                clusterId,
+                () -> reconcile(clusterId, database, false, result == null ? new SyncResult() : result));
     }
 
     private List<DataTable> localTables(Long clusterId) {
@@ -1558,17 +1571,33 @@ public class DorisMetadataSyncService {
     }
 
     /** 同步指定表的元数据 */
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult syncTable(Long clusterId, String database, String tableName) {
-        DorisCluster cluster = resolveCluster(clusterId);
-        boolean engineProperties = hasEngineProperties(cluster);
-        return syncTableInternal(clusterId, database, tableName, engineProperties, false);
+        return runWithClusterLock(clusterId, () -> syncTableInternal(
+                clusterId, database, tableName, hasEngineProperties(resolveCluster(clusterId)), false));
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public SyncResult refreshAfterDrop(Long clusterId, String database, String tableName) {
-        return syncTableInternal(clusterId, database, tableName,
-                hasEngineProperties(resolveCluster(clusterId)), true);
+        return runWithClusterLock(clusterId, () -> syncTableInternal(
+                clusterId, database, tableName, hasEngineProperties(resolveCluster(clusterId)), true));
+    }
+
+    /** 按数据源串行化元数据写入，锁包裹在事务之外，确保前一次采集提交后再开启下一次事务。 */
+    private SyncResult runWithClusterLock(Long clusterId, Supplier<SyncResult> action) {
+        if (clusterId == null) {
+            return action.get();
+        }
+        ReentrantLock lock = clusterLocks.computeIfAbsent(clusterId, ignored -> new ReentrantLock());
+        try {
+            lock.lockInterruptibly();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("等待元数据采集锁被中断", e);
+        }
+        try {
+            return transactionTemplate == null ? action.get() : transactionTemplate.execute(status -> action.get());
+        } finally {
+            lock.unlock();
+        }
     }
 
     private SyncResult syncTableInternal(
