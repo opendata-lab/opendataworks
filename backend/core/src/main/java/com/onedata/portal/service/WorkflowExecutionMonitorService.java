@@ -291,7 +291,7 @@ public class WorkflowExecutionMonitorService {
                     localLogsByWorkflow.getOrDefault(owner.getId(), Collections.emptyList()),
                     webuiBaseUrlCache));
         }
-        // 已触发但 Dolphin 侧还没有实例的平台记录，仍要在监控里可见。
+        // 提交 Dolphin 前失败、Dolphin 侧没有实例的平台记录，仍要在监控里可见。
         for (DataWorkflow workflow : workflows) {
             if (coveredWorkflowIds.contains(workflow.getId())) {
                 continue;
@@ -314,8 +314,10 @@ public class WorkflowExecutionMonitorService {
     }
 
     /**
-     * 把 Dolphin 运行实例与本地触发日志合并成一份展示快照：能对上的补齐来源与错误信息，
-     * 对不上的本地记录单独成行。
+     * 把 Dolphin 运行实例与本地触发日志合并成一份展示快照：能按实例 ID 对上的补齐来源与错误信息；
+     * 未对上的本地记录仅保留提交 Dolphin 前失败的记录——Dolphin 3.2.2 的 start-process-instance
+     * 只返回异步 triggerCode 而非实例 ID（补数还会展开成多条实例），已提交运行由 Dolphin 实例反映状态，
+     * 避免监控里出现一条永不更新的重复「运行中」行。
      */
     private List<WorkflowInstanceExecution> mergeWithLocalLogs(DataWorkflow workflow,
             List<RuntimeWorkflowInstance> runtimeInstances,
@@ -331,15 +333,11 @@ public class WorkflowExecutionMonitorService {
 
         List<WorkflowInstanceExecution> result = new ArrayList<>();
         Set<Long> matchedLocalLogIds = new HashSet<>();
-        Set<String> seenExternalIds = new HashSet<>();
         for (RuntimeWorkflowInstance runtime : runtimeInstances) {
             String instanceKey = runtime.instanceId == null ? null : String.valueOf(runtime.instanceId);
             TaskExecutionLog localMatch = instanceKey == null ? null : localByExternalId.get(instanceKey);
             if (localMatch != null && localMatch.getId() != null) {
                 matchedLocalLogIds.add(localMatch.getId());
-            }
-            if (instanceKey != null) {
-                seenExternalIds.add(instanceKey);
             }
             result.add(mapRuntimeInstance(workflow, runtime, localMatch, webuiBaseUrlCache));
         }
@@ -348,13 +346,18 @@ public class WorkflowExecutionMonitorService {
             if (localLog.getId() != null && matchedLocalLogIds.contains(localLog.getId())) {
                 continue;
             }
-            if (StringUtils.hasText(localLog.getExecutionId())
-                    && !seenExternalIds.add(localLog.getExecutionId())) {
+            if (!isPreSubmitFailure(localLog)) {
                 continue;
             }
             result.add(mapLocalExecution(workflow, localLog, webuiBaseUrlCache));
         }
         return result;
+    }
+
+    private boolean isPreSubmitFailure(TaskExecutionLog localLog) {
+        return localLog != null
+                && !StringUtils.hasText(localLog.getExecutionId())
+                && "failed".equalsIgnoreCase(localLog.getStatus());
     }
 
     private Map<Long, List<TaskExecutionLog>> loadLocalLogsByWorkflow(List<DataWorkflow> workflows, int limit) {
