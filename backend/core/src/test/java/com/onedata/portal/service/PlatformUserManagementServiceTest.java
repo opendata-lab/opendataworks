@@ -143,5 +143,49 @@ class PlatformUserManagementServiceTest {
         input.setRole("user");
         input.setPassword("forbidden-password");
         assertThrows(IllegalArgumentException.class, () -> service.create(input));
+        input.setPassword(null);
+        input.setNickname("s".repeat(101));
+        assertThrows(IllegalArgumentException.class, () -> service.create(input));
+    }
+
+    @Test
+    void ordinaryUserAccepts101To128CharNicknameAndKeepsOmittedFieldsOnUpdate() {
+        PlatformUserManagementService.UserRequest createInput =
+                new PlatformUserManagementService.UserRequest();
+        createInput.setUsername("oauth_long");
+        createInput.setPassword("test-password-123");
+        createInput.setNickname("n".repeat(128));
+        when(users.countAllByUsername("oauth_long")).thenReturn(0L);
+        when(users.insert(any()))
+                .thenAnswer(
+                        call -> {
+                            SysUser u = call.getArgument(0);
+                            u.setId(12L);
+                            return 1;
+                        });
+        when(users.selectById(12L)).thenReturn(user(12, "user"));
+        service.create(createInput);
+        ArgumentCaptor<SysUser> created = ArgumentCaptor.forClass(SysUser.class);
+        verify(users).insert(created.capture());
+        assertEquals(128, created.getValue().getNickname().length());
+
+        SysUser existing = user(12, "admin");
+        existing.setEnabled(false);
+        when(users.selectById(12L)).thenReturn(existing);
+        PlatformUserManagementService.UserRequest updateInput =
+                new PlatformUserManagementService.UserRequest();
+        updateInput.setNickname("m".repeat(115));
+        service.update(12L, updateInput);
+        ArgumentCaptor<SysUser> updated = ArgumentCaptor.forClass(SysUser.class);
+        verify(users).updateById(updated.capture());
+        assertEquals(115, updated.getValue().getNickname().length());
+        assertEquals("admin", updated.getValue().getRole());
+        assertEquals(Boolean.FALSE, updated.getValue().getEnabled());
+        verify(users, never()).incrementSessionVersion(12L);
+
+        PlatformUserManagementService.UserRequest tooLong =
+                new PlatformUserManagementService.UserRequest();
+        tooLong.setNickname("x".repeat(129));
+        assertThrows(IllegalArgumentException.class, () -> service.update(12L, tooLong));
     }
 }

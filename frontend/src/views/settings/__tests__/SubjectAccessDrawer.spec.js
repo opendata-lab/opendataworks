@@ -17,9 +17,10 @@ vi.mock('element-plus', async (importOriginal) => ({
 
 import SubjectAccessDrawer from '../components/SubjectAccessDrawer.vue'
 
-const access = () => ({
+const access = (overrides = {}) => ({
   userId: 2,
   accountType: 'USER',
+  enabled: true,
   sources: [
     {
       sourceId: 10,
@@ -36,6 +37,7 @@ const access = () => ({
           ],
         },
         { id: 2, name: '财务只读', status: 'DRAFT', grants: [] },
+        { id: 3, name: '运营只读', status: 'ACTIVE', grants: [] },
       ],
       member: {
         roleIds: [1],
@@ -63,11 +65,12 @@ const access = () => ({
       lastFailedOperation: { state: 'FAILED', message: '激活失败' },
     },
   ],
+  ...overrides,
 })
 
-const mountDrawer = async () => {
+const mountDrawer = async (account = { id: 2, username: 'zhangming', nickname: '张明', enabled: true }) => {
   const wrapper = mount(SubjectAccessDrawer, {
-    props: { modelValue: true, account: { id: 2, username: 'zhangming', nickname: '张明' } },
+    props: { modelValue: true, account },
     global: { plugins: [ElementPlus], stubs: { 'el-drawer': { template: '<div><slot /></div>' } } },
   })
   await wrapper.vm.load()
@@ -103,7 +106,7 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
   it('保存某个数据源时提交该源角色和当前版本号', async () => {
     const wrapper = await mountDrawer()
     const vm = wrapper.vm
-    vm.drafts[10] = [1, 2]
+    vm.drafts[10] = [1, 3]
     permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
     await vm.save(access().sources[0])
     expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
@@ -111,7 +114,7 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
       'USER',
       '2',
       {
-        roleIds: [1, 2],
+        roleIds: [1, 3],
         expectedRevision: 4,
       },
       { errorNotification: 'silent' }
@@ -130,6 +133,107 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
       { errorNotification: 'silent' }
     )
     expect(wrapper.emitted('changed')).toHaveLength(2)
+  })
+
+  it('切换账号或加载失败时清空旧账号数据并禁用全部变更操作', async () => {
+    const wrapper = await mountDrawer()
+    const vm = wrapper.vm
+    const sourceA = access().sources[0]
+    vm.rowErrors[10] = '旧错误'
+    vm.revokeFailures = [{ sourceId: 10, clusterName: 'MySQL A', message: '旧回收失败' }]
+    expect(wrapper.text()).toContain('MySQL A')
+    expect(wrapper.text()).toContain('odw_m_1')
+
+    usersApiMock.datasourceAccess.mockRejectedValueOnce(new Error('权限接口超时'))
+    await wrapper.setProps({ account: { id: 9, username: 'lisi', nickname: '李四', enabled: true } })
+    await wrapper.vm.load()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('MySQL A')
+    expect(wrapper.text()).not.toContain('odw_m_1')
+    expect(wrapper.text()).not.toContain('旧回收失败')
+    expect(wrapper.text()).toContain('权限接口超时')
+    expect(Object.keys(vm.drafts)).toHaveLength(0)
+    expect(Object.keys(vm.rowErrors)).toHaveLength(0)
+    expect(vm.revokeFailures).toHaveLength(0)
+    expect(wrapper.find('[data-testid="revoke-all-btn"]').attributes('disabled')).toBeDefined()
+    expect(vm.saveBlockedReason(sourceA)).toBeTruthy()
+    await vm.save(sourceA)
+    await vm.remove(sourceA)
+    await vm.revokeAll()
+    expect(permissionsApiMock.assignMemberRoles).not.toHaveBeenCalled()
+    expect(permissionsApiMock.removeMember).not.toHaveBeenCalled()
+  })
+
+  it('保存单个数据源成功或失败后均保留其他数据源未保存草稿', async () => {
+    const wrapper = await mountDrawer()
+    const vm = wrapper.vm
+    const updatedAfterSave = access()
+    updatedAfterSave.sources[0].member.roleIds = [1, 3]
+    updatedAfterSave.sources[0].member.revision = 5
+
+    vm.drafts[10] = [1, 3]
+    vm.drafts[11] = [5]
+    permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(updatedAfterSave)
+
+    await vm.save(vm.access.sources[0])
+    await flushPromises()
+
+    expect(vm.drafts[10]).toEqual([1, 3])
+    expect(vm.drafts[11]).toEqual([5])
+    expect(vm.saveBlockedReason(vm.access.sources[0])).toBe('角色未变化')
+    expect(vm.saveBlockedReason(vm.access.sources[1])).toBe('')
+
+    vm.drafts[10] = [3]
+    permissionsApiMock.assignMemberRoles.mockRejectedValueOnce(new Error('写库失败'))
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(updatedAfterSave)
+
+    await vm.save(vm.access.sources[0])
+    await flushPromises()
+
+    expect(vm.rowErrors[10]).toBe('写库失败')
+    expect(vm.drafts[10]).toEqual([3])
+    expect(vm.drafts[11]).toEqual([5])
+  })
+
+  it('不可分配角色和已停用账号禁用授权并展示原因，仍允许移除已有权限', async () => {
+    const wrapper = await mountDrawer()
+    const vm = wrapper.vm
+    const draftRole = wrapper.find('[data-testid="role-10-2"]')
+    const activeRole = wrapper.find('[data-testid="role-10-1"]')
+    expect(draftRole.classes()).toContain('is-disabled')
+    expect(draftRole.text()).toContain('草稿')
+    expect(draftRole.text()).toContain('不可分配')
+    expect(activeRole.classes()).not.toContain('is-disabled')
+
+    vm.drafts[10] = [1, 2]
+    expect(vm.saveBlockedReason(vm.access.sources[0])).toContain('不可分配')
+    await vm.save(vm.access.sources[0])
+    expect(permissionsApiMock.assignMemberRoles).not.toHaveBeenCalled()
+
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(access({ enabled: false }))
+    const disabledWrapper = await mountDrawer({
+      id: 2,
+      username: 'zhangming',
+      nickname: '张明',
+      enabled: false,
+    })
+    const dvm = disabledWrapper.vm
+    expect(disabledWrapper.find('[data-testid="disabled-account-alert"]').text()).toContain('账号已停用')
+    expect(disabledWrapper.find('[data-testid="role-10-1"]').classes()).toContain('is-disabled')
+    expect(disabledWrapper.find('[data-testid="role-11-5"]').classes()).toContain('is-disabled')
+    expect(dvm.saveBlockedReason(dvm.access.sources[1])).toContain('停用')
+    expect(disabledWrapper.find('[data-testid="save-11"]').attributes('disabled')).toBeDefined()
+    expect(disabledWrapper.find('[data-testid="remove-10"]').attributes('disabled')).toBeUndefined()
+    expect(disabledWrapper.find('[data-testid="revoke-all-btn"]').attributes('disabled')).toBeUndefined()
+
+    permissionsApiMock.removeMember.mockResolvedValueOnce({})
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(access({ enabled: false }))
+    await dvm.remove(dvm.access.sources[0])
+    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2', {
+      errorNotification: 'silent',
+    })
   })
 
   it('回收全部逐源执行，失败源不影响其他源并列出失败原因', async () => {

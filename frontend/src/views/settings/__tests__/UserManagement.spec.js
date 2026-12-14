@@ -181,9 +181,32 @@ describe('UserManagement 用户管理组件测试', () => {
     expect(usersApiMock.update).toHaveBeenCalledWith(2, {
       nickname: '张明-更新',
       email: 'zhangming@example.com',
-      role: 'admin',
-      enabled: true
+      role: 'admin'
     })
+  })
+
+  it('编辑普通用户仅修改姓名时不提交 enabled 和 role，并支持 101-128 字姓名', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm
+
+    vm.openEdit(sampleUsers[1])
+    await flushPromises()
+    vm.form.nickname = '张'.repeat(120)
+    await vm.submitUser()
+    expect(usersApiMock.update).toHaveBeenCalledWith(2, {
+      nickname: '张'.repeat(120),
+      email: 'zhangming@example.com'
+    })
+    const payload = usersApiMock.update.mock.calls[0][1]
+    expect('enabled' in payload).toBe(false)
+    expect('role' in payload).toBe(false)
+
+    usersApiMock.update.mockClear()
+    vm.openEdit(sampleUsers[1])
+    vm.form.nickname = '张'.repeat(129)
+    await vm.submitUser()
+    expect(vm.formError).toContain('128')
+    expect(usersApiMock.update).not.toHaveBeenCalled()
   })
 
   it('新建普通用户后直接打开该用户的数据权限抽屉', async () => {
@@ -251,7 +274,7 @@ describe('UserManagement 用户管理组件测试', () => {
     vm.openEdit(service)
     vm.form.nickname = '问数生产'
     await vm.submitUser()
-    expect(usersApiMock.update).toHaveBeenCalledWith(7, { nickname: '问数生产', description: '', enabled: true })
+    expect(usersApiMock.update).toHaveBeenCalledWith(7, { nickname: '问数生产', description: '' })
     usersApiMock.datasourceAccess.mockResolvedValueOnce({ userId: 7, accountType: 'SERVICE', sources: [] })
     await vm.handleToggleEnabled(service)
     expect(vm.accessAction.visible).toBe(true)

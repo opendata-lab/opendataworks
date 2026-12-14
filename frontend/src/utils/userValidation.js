@@ -35,8 +35,8 @@ export function validateNewUserDraft(draft = {}, existingUsers = []) {
   if (!nickname) {
     return { valid: false, field: 'nickname', message: '请输入姓名' }
   }
-  if (nickname.length > 100) {
-    return { valid: false, field: 'nickname', message: '姓名不能超过100字' }
+  if (nickname.length > 128) {
+    return { valid: false, field: 'nickname', message: '姓名不能超过128字' }
   }
   if (email && (email.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     return { valid: false, field: 'email', message: '请输入有效的邮箱地址' }

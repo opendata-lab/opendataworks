@@ -574,9 +574,12 @@ async function submitUser() {
     if (form.description.length > 500) { formError.value = '用途最多500字'; return }
     saving.value = true
     try {
-      const payload = { nickname: name, description: form.description.trim(), enabled: form.enabled }
-      const account = isEdit.value ? await usersApi.update(editingUser.value.id, payload)
-        : await usersApi.create({ accountType: 'SERVICE', ...payload })
+      const payload = isEdit.value
+        ? { nickname: name, description: form.description.trim() }
+        : { accountType: 'SERVICE', nickname: name, description: form.description.trim(), enabled: form.enabled }
+      const account = isEdit.value
+        ? await usersApi.update(editingUser.value.id, payload)
+        : await usersApi.create(payload)
       dialogVisible.value = false
       ElMessage.success(isEdit.value ? '账号资料已更新' : '服务账号已创建')
       if (!isEdit.value && account?.id) openTokens(account)
@@ -593,27 +596,26 @@ async function submitUser() {
       formError.value = '请输入姓名'
       return
     }
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (nickname.length > 128) {
+      formError.value = '姓名不能超过128字'
+      return
+    }
+    if (email && (email.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
       formError.value = '请输入有效的邮箱地址'
       return
     }
-    if (!form.enabled && getProtectionReason(editingUser.value, 'disable')) {
-      formError.value = getProtectionReason(editingUser.value, 'disable')
-      return
-    }
-    if (form.role !== 'admin' && editingUser.value?.role === 'admin' && getProtectionReason(editingUser.value, 'demote')) {
+    const originalRole = editingUser.value?.role || 'user'
+    const roleChanged = form.role !== originalRole
+    if (roleChanged && form.role !== 'admin' && originalRole === 'admin' && getProtectionReason(editingUser.value, 'demote')) {
       formError.value = getProtectionReason(editingUser.value, 'demote')
       return
     }
 
     saving.value = true
     try {
-      await usersApi.update(editingUser.value.id, {
-        nickname,
-        email,
-        role: form.role,
-        enabled: form.enabled
-      })
+      const payload = { nickname, email }
+      if (roleChanged) payload.role = form.role
+      await usersApi.update(editingUser.value.id, payload)
       dialogVisible.value = false
       ElMessage.success('用户资料已更新')
       await loadUsers()
