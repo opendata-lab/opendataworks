@@ -492,7 +492,7 @@ VALUES
     'README 演示 - 风险订单识别',
     'readme_demo_build_order_risk_alert',
     'stream',
-    'dinky',
+    'dolphin',
     'FLINK',
     'README 演示集群',
     'MYSQL',
