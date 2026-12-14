@@ -14,6 +14,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /** 真实 Flyway 唯一键、逻辑删除和历史引用，外部采集账号完全模拟。 */
@@ -21,6 +22,8 @@ import static org.mockito.Mockito.when;
 @Transactional
 class MetadataRecreationTest {
     @MockitoBean DorisConnectionService source;
+    // Lineage graph reads filter by the caller's DB visibility (#614); this test has no principal.
+    @MockitoBean DatasourceSubjectAccessService access;
     @Autowired DorisClusterService clusters;
     @Autowired DorisMetadataSyncService sync;
     @Autowired DataTableMapper tables;
@@ -38,6 +41,8 @@ class MetadataRecreationTest {
         cluster.setFePort(3306);
         cluster.setUsername("collector");
         Long id = clusters.create(cluster).getId();
+        when(access.isVisible(any(), any(), any())).thenReturn(true);
+        when(access.isColumnVisible(any(), any(), any(), any())).thenReturn(true);
         when(source.getAllDatabasesAsSystem(id)).thenReturn(List.of("dw"));
         Map<String, Object> keep = Map.of("tableName", "keep");
         Map<String, Object> t2 = Map.of("tableName", "t2_recreated");
