@@ -37,6 +37,7 @@ import com.onedata.portal.mapper.WorkflowPublishRecordMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
 import com.onedata.portal.service.lineage.TaskLineageConsistencyChecker;
+import com.onedata.portal.service.lineage.TaskLineageWriteService;
 import com.onedata.portal.util.JsonCanonicalizer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -103,6 +104,7 @@ public class WorkflowPublishService {
     private final WorkflowDefinitionAssembler workflowDefinitionAssembler;
     private final WorkflowVersionService workflowVersionService;
     private final TaskLineageConsistencyChecker lineageConsistencyChecker;
+    private final TaskLineageWriteService lineageWriter;
     private final RuntimeBindingLock runtimeBindingLock;
     private final ObjectMapper objectMapper;
 
@@ -179,6 +181,8 @@ public class WorkflowPublishService {
                     && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
                 throw new IllegalArgumentException("部署只能发布当前定义；要部署历史版本请先回滚到该版本");
             }
+            lineageConsistencyChecker.resolveWorkflowRecreated(workflowId).forEach((id, tables) ->
+                    lineageWriter.replaceTaskLineage(id, tables.getInputTableIds(), tables.getOutputTableIds()));
             workflow = workflowService.syncCurrentVersion(workflowId, request.getOperator(), "publish_auto_save");
         }
         Long versionId = resolvePublishVersionId(workflow, request);

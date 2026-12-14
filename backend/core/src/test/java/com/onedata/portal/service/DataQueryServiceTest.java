@@ -58,7 +58,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
     }
 
     @Test
@@ -131,7 +131,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         histories,
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
         SqlQueryRequest request = new SqlQueryRequest();
         request.setClusterId(1L);
         request.setDatabase("demo");
@@ -177,7 +177,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         histories,
                         new ObjectMapper(),
-                        access);
+                        access, event -> {});
         var request = new com.onedata.portal.dto.ReadOnlyQueryRequest();
         request.setDatabase("demo");
         request.setSql("SELECT 1");
@@ -343,7 +343,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        access);
+                        access, event -> {});
 
         SqlQueryRequest connectReq = new SqlQueryRequest();
         connectReq.setClusterId(1L);
@@ -409,7 +409,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        access);
+                        access, event -> {});
 
         // MySQL 1054 unknown column
         assertMcpReadSqlError(
@@ -575,7 +575,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         mapper,
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
 
         SqlQueryResultSet rs = queries.executeQuery(buildQueryRequest(sql)).getResultSets().get(0);
         Map<String, Object> row = rs.getRows().get(0);
@@ -635,7 +635,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         histories,
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
 
         SqlQueryRequest request = buildQueryRequest(sql);
         request.setLimit(1);
@@ -762,7 +762,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
 
         SqlQueryResultSet rs = queries.executeQuery(buildQueryRequest(sql)).getResultSets().get(0);
 
@@ -830,7 +830,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         mapper,
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
 
         SqlQueryResultSet rs = queries.executeQuery(buildQueryRequest(sql)).getResultSets().get(0);
         assertEquals("a".repeat(65533) + "中", rs.getRows().get(0).get("note_2"));
@@ -867,7 +867,7 @@ class DataQueryServiceTest {
                         mock(DorisClusterService.class),
                         mock(DataQueryHistoryMapper.class),
                         new ObjectMapper(),
-                        mock(DatasourceSubjectAccessService.class));
+                        mock(DatasourceSubjectAccessService.class), event -> {});
 
         SqlQueryResultSet rs = queries.executeQuery(buildQueryRequest(sql)).getResultSets().get(0);
         assertEquals("UPDATE_COUNT", rs.getResultType());
@@ -877,6 +877,40 @@ class DataQueryServiceTest {
         assertTrue(rs.getColumnMeta().isEmpty());
         assertNotNull(rs.getTruncatedCells());
         assertTrue(rs.getTruncatedCells().isEmpty());
+    }
+
+    @Test
+    void successfulDdlRefreshesOnlyConfirmedTargets() throws Exception {
+        var connections = mock(DorisConnectionService.class);
+        var connection = mock(Connection.class);
+        var statement = mock(Statement.class);
+        when(connections.getConnection(1L, "demo")).thenReturn(connection);
+        when(connection.getMetaData()).thenReturn(mock(DatabaseMetaData.class));
+        when(connection.createStatement()).thenReturn(statement);
+        var events = new java.util.ArrayList<Object>();
+        var queries = new DataQueryService(connections, mock(DorisClusterService.class),
+                mock(DataQueryHistoryMapper.class), new ObjectMapper(), mock(DatasourceSubjectAccessService.class),
+                events::add);
+        var request = buildQueryRequest("CREATE TABLE t1 (id INT); ALTER TABLE dw.t1 ADD COLUMN x INT; DROP TABLE t2");
+        var analyze = new SqlAnalyzeRequest();
+        analyze.setSql(request.getSql());
+        analyze.setClusterId(1L);
+        analyze.setDatabase("demo");
+        request.setConfirmations(queries.analyzeQuery(analyze).getConfirmChallenges().stream().map(c -> {
+            var confirmation = new SqlQueryRequest.SqlConfirmation();
+            confirmation.setStatementIndex(c.getStatementIndex());
+            confirmation.setInputText(c.getTargetObject());
+            confirmation.setTargetObject(c.getTargetObject());
+            confirmation.setConfirmToken(c.getConfirmToken());
+            return confirmation;
+        }).toList());
+        var response = queries.executeQuery(request);
+        assertEquals(List.of(MetadataRefresh.table(1L, "demo", "t1"), MetadataRefresh.table(1L, "dw", "t1"),
+                new MetadataRefresh(1L, "demo", "t2", true)), events);
+        assertEquals("dw", response.getResultSets().get(1).getChangedTable().getDatabase());
+        when(statement.execute(any())).thenThrow(new SQLException("DDL failed"));
+        queries.executeQuery(request);
+        assertEquals(3, events.size());
     }
 
     private SqlQueryRequest buildQueryRequest(String sql) {

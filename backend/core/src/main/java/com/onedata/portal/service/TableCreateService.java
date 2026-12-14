@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,7 @@ public class TableCreateService {
     private final TableNameGeneratorService tableNameGeneratorService;
     private final TableEngineHandlerRegistry tableEngineHandlerRegistry;
     private final TableMetadataVersionService tableMetadataVersionService;
+    private final ApplicationEventPublisher events;
 
     /**
      * 预览表设计（生成表名与 DDL）
@@ -77,6 +79,8 @@ public class TableCreateService {
 
         if (!Boolean.FALSE.equals(request.getSyncToDoris())) {
             dorisHandler.executeCreateTable(request.getDorisClusterId(), request.getDbName(), ddl);
+            events.publishEvent(MetadataRefresh.table(request.getDorisClusterId(),
+                    request.getDbName(), dataTable.getTableName()));
             dataTable.setIsSynced(1);
             dataTable.setSyncTime(LocalDateTime.now());
         }

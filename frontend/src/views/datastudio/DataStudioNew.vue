@@ -392,6 +392,7 @@ const {
   getResultRowKeyPrefix,
   getResultSetByIndex,
 } = useQueryExecution({
+  onTableChanged: (...args) => onTableChanged(...args),
   clusterId,
   activeSource,
   activeSchema,
@@ -505,6 +506,7 @@ const {
   addField,
   removeField,
 } = useTableMetaEditing({
+  onTableChanged: (...args) => onTableChanged(...args),
   clusterId,
   tabStates,
   openTabs,
@@ -619,6 +621,9 @@ const {
   handleCreateTable,
   handleDeleteTable,
   goToMetadataCollection,
+  refreshTable,
+  onTableChanged,
+  cancelRefreshes,
   handleCreateSuccess,
   loadDdl,
   loadAccessStats,
@@ -628,6 +633,8 @@ const {
   handleTaskSuccess,
   goLineage,
 } = useTableActions({
+  columnStore,
+  tableStore,
   clusterId,
   activeTab,
   tabStates,
@@ -761,6 +768,7 @@ watch(
   saveMetaEdit,
   handleDeleteTable,
   goToMetadataCollection,
+  refreshTable,
   startFieldsEdit,
   cancelFieldsEdit,
   saveFieldsEdit,
@@ -890,6 +898,7 @@ const resetStudioState = () => {
     clusterId.value = null
     createDrawerVisible.value = false
     clearRecord(lineageCache)
+    cancelRefreshes()
     resetCatalogState()
     businessDomainOptions.value = []
     metadataDialogVisible.value = false
@@ -967,6 +976,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  cancelRefreshes()
   isMounted = false
   workspaceLoadSeq += 1
   if (workspaceHydrated && workspaceStorageKey.value) {

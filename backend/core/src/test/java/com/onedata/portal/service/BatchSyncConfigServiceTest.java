@@ -73,7 +73,7 @@ class BatchSyncConfigServiceTest {
                         new PostgresqlAdapter(),
                         noBatchSyncAdapter()),
                 new JdbcDriverRegistry());
-        dorisClusterService = new DorisClusterService(dorisClusterMapper, adapterRegistry);
+        dorisClusterService = new DorisClusterService(dorisClusterMapper, adapterRegistry, event -> {});
         objectMapper = new ObjectMapper();
         service = new BatchSyncConfigService(
                 dorisClusterService, dataTableMapper, dataFieldMapper, adapterRegistry, objectMapper);

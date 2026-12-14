@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.onedata.portal.dto.TableLocation;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.MetadataSyncHistory;
@@ -28,6 +29,18 @@ public class DataTableMetadataSyncService {
     private final MetadataSyncHistoryService metadataSyncHistoryService;
     private final DorisClusterService dorisClusterService;
     private final DataTableService dataTableService;
+    private final DatasourceSubjectAccessService access;
+
+    public Long refreshVisible(Long clusterId, String database, String tableName) {
+        if (!access.isVisible(clusterId, database, tableName)) {
+            throw new ForbiddenException("无权刷新该表");
+        }
+        Map<String, Object> sync = syncTableByName(clusterId, database, tableName);
+        if (!Boolean.TRUE.equals(sync.get("success")) || sync.get("tableId") == null) {
+            throw new IllegalArgumentException("刷新失败，请联系管理员检查采集记录");
+        }
+        return (Long) sync.get("tableId");
+    }
 
     /**
      * 稽核/比对 Doris 元数据（只检查差异，不同步）。

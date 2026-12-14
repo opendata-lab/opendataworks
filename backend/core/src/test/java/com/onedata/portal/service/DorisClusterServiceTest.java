@@ -36,7 +36,7 @@ class DorisClusterServiceTest {
     void setUp() {
         mapper = mock(DorisClusterMapper.class);
         registry = DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties());
-        service = new DorisClusterService(mapper, registry);
+        service = new DorisClusterService(mapper, registry, event -> {});
     }
 
     private DorisCluster datasource() {
@@ -52,7 +52,13 @@ class DorisClusterServiceTest {
 
     @Test
     void createNormalizesPostgresqlAndDatabase() {
-        DorisCluster cluster = service.create(datasource());
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        var source = datasource();
+        source.setId(12L);
+        DorisCluster cluster = new DorisClusterService(mapper, registry, events).create(source);
+        assertEquals(1, cluster.getAutoSync());
+        assertEquals("0 0 2 * * ?", cluster.getSyncCron());
+        verify(events).publishEvent(new MetadataRefresh(12L, null, null, false));
         assertEquals("POSTGRESQL", cluster.getSourceType());
         assertEquals("business", cluster.getDatabaseName());
         verify(mapper).insert(cluster);
@@ -325,7 +331,7 @@ class DorisClusterServiceTest {
 
     @Test
     void batchSyncConnectionOptionsRoundTripOnCreateReadAndUpdate() throws Exception {
-        ObjectMapper json = new ObjectMapper();
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
         DorisCluster doris = clusterFor("DORIS");
         doris.setId(10L);

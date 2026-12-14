@@ -16,6 +16,19 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
 
+    record DeletedReference(Long oldId, Long replacementId) {}
+
+    @Select("""
+            SELECT DISTINCT old_table.id AS oldId, current_table.id AS replacementId
+            FROM table_task_relation r
+            JOIN data_table old_table ON old_table.id = r.table_id AND old_table.deleted = 1
+            LEFT JOIN data_table current_table ON current_table.cluster_id = old_table.cluster_id
+                AND current_table.db_name = old_table.db_name AND current_table.table_name = old_table.table_name
+                AND current_table.deleted = 0 AND current_table.status = 'active'
+            WHERE r.task_id = #{taskId} AND r.deleted = 0
+            """)
+    List<DeletedReference> selectDeletedReferences(Long taskId);
+
     /**
      * 某工作流写出的表 ID（经写关系关联的表）。用于工作流执行成功后触发新鲜度检查。
      */

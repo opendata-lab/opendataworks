@@ -50,7 +50,7 @@ class TableCreateServiceTest {
                 dorisClusterMapper,
                 tableNameGeneratorService,
                 tableEngineHandlerRegistry,
-                tableMetadataVersionService);
+                tableMetadataVersionService, event -> {});
     }
 
     @Test

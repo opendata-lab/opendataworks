@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.SqlTableAnalyzeResponse;
+import com.onedata.portal.dto.task.TaskLineageResponse;
+import com.onedata.portal.mapper.TableTaskRelationMapper.DeletedReference;
 import com.onedata.portal.dto.workflow.WorkflowLineageConsistencyResponse;
 import com.onedata.portal.dto.workflow.WorkflowPublishRepairIssue;
 import com.onedata.portal.entity.DataTask;
@@ -63,6 +65,46 @@ public class TaskLineageConsistencyChecker {
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final LineageConsistencyProperties properties;
     private final ObjectMapper objectMapper;
+
+    /** 仅替换 SQL 仍在相应方向引用、且同一数据源同名重建的表，保留手工补充的关系。 */
+    public TaskLineageResponse resolveRecreated(DataTask task, Collection<Long> reads, Collection<Long> writes) {
+        if (!isSqlTask(task)) return null;
+        List<DeletedReference> deleted = tableTaskRelationMapper.selectDeletedReferences(task.getId());
+        if (deleted.isEmpty()) return null;
+        SqlTableAnalyzeResponse sql = analyzeTaskSql(task);
+        if (sql == null) return null;
+        List<Long> inputs = replaceIds(reads, deleted, sql.getInputRefs());
+        List<Long> outputs = replaceIds(writes, deleted, sql.getOutputRefs());
+        if (inputs.equals(List.copyOf(reads)) && outputs.equals(List.copyOf(writes))) return null;
+        return new TaskLineageResponse(inputs, outputs, false);
+    }
+
+    private List<Long> replaceIds(Collection<Long> ids, List<DeletedReference> deleted,
+            List<SqlTableAnalyzeResponse.TableRefMatch> refs) {
+        Set<Long> candidates = refs.stream().flatMap(ref -> ref.getCandidates().stream())
+                .map(SqlTableAnalyzeResponse.TableCandidate::getTableId).collect(Collectors.toSet());
+        Map<Long, Long> replacements = new LinkedHashMap<>();
+        for (DeletedReference ref : deleted) {
+            if (ref.replacementId() != null && candidates.contains(ref.replacementId())) {
+                replacements.put(ref.oldId(), ref.replacementId());
+            }
+        }
+        return ids.stream().map(id -> replacements.getOrDefault(id, id)).distinct().toList();
+    }
+
+    public Map<Long, TaskLineageResponse> resolveWorkflowRecreated(Long workflowId) {
+        List<Long> ids = findTaskIds(workflowId);
+        if (ids.isEmpty()) return Map.of();
+        var reads = loadRelationMap(ids, "read");
+        var writes = loadRelationMap(ids, "write");
+        Map<Long, TaskLineageResponse> changes = new LinkedHashMap<>();
+        for (DataTask task : dataTaskMapper.selectBatchIds(ids)) {
+            var resolved = resolveRecreated(task, reads.getOrDefault(task.getId(), Set.of()),
+                    writes.getOrDefault(task.getId(), Set.of()));
+            if (resolved != null) changes.put(task.getId(), resolved);
+        }
+        return changes;
+    }
 
     /**
      * 任务保存前的 SQL 高可信缺失检查。
@@ -164,6 +206,12 @@ public class TaskLineageConsistencyChecker {
             // 非 SQL 节点完全跳过 SQL 比对：analyze() 对非 SQL 返回空结果，
             // 若不跳过，SHELL/PYTHON 等任务的既有血缘会被整体误判成"多余"。
             if (isSqlTask(task)) {
+                // 发布预检使用即将写入的 ID，避免在严格模式下阻断可自动重绑的任务。
+                var resolved = includeDefinitionDrift ? resolveRecreated(task, reads, writes) : null;
+                if (resolved != null) {
+                    reads = new LinkedHashSet<>(resolved.getInputTableIds());
+                    writes = new LinkedHashSet<>(resolved.getOutputTableIds());
+                }
                 collectSqlIssues(task, reads, writes,
                         tablesWrittenByOtherTasks(task.getId(), writesByTask), issues);
             }

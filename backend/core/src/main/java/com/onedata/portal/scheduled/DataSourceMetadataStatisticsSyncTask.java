@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 
 
 /**
- * 元数据统计信息自动同步任务。
+ * 表清单及统计信息自动同步任务。
  */
 @Slf4j
 @Component
@@ -26,7 +26,7 @@ public class DataSourceMetadataStatisticsSyncTask {
     private final DorisMetadataSyncService dorisMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
 
-    @Scheduled(fixedDelayString = "${metadata.statistics-sync.fixed-delay-ms:600000}")
+    @Scheduled(fixedRateString = "${metadata.statistics-sync.fixed-delay-ms:600000}")
     public void scheduleStatisticsSync() {
         List<DorisCluster> clusters = dorisClusterMapper.selectList(
                 new LambdaQueryWrapper<DorisCluster>()
@@ -50,17 +50,17 @@ public class DataSourceMetadataStatisticsSyncTask {
         try {
             log.info("Auto metadata statistics sync triggered, datasource id={}, name={}",
                     cluster.getId(), cluster.getClusterName());
-            result = dorisMetadataSyncService.syncAllStatistics(cluster.getId());
+            result = dorisMetadataSyncService.syncInventory(cluster.getId());
             log.info("Auto metadata statistics sync finished, datasource id={}, name={}",
                     cluster.getId(), cluster.getClusterName());
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
-            result.addError("自动统计同步失败: " + e.getMessage());
+            result.addError("自动清单同步失败: " + e.getMessage());
             log.error("Auto metadata statistics sync failed, datasource id={}, name={}",
                     cluster.getId(), cluster.getClusterName(), e);
         } finally {
             try {
-                metadataSyncHistoryService.record(cluster, "auto", "all", "statistics", startedAt, result);
+                metadataSyncHistoryService.record(cluster, "auto", "all", "inventory", startedAt, result);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata statistics sync history, datasource id={}, name={}",
                         cluster.getId(), cluster.getClusterName(), historyEx);

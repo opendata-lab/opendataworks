@@ -3,17 +3,13 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.onedata.portal.entity.DataField;
-import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.TableStatisticsHistory;
-import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.mapper.DataFieldMapper;
-import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.TableStatisticsHistoryMapper;
-import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.util.TableNameUtils;
 
@@ -22,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
@@ -40,8 +37,6 @@ public class DorisMetadataSyncService {
     private final DorisClusterMapper dorisClusterMapper;
     private final DataTableMapper dataTableMapper;
     private final DataFieldMapper dataFieldMapper;
-    private final TableTaskRelationMapper tableTaskRelationMapper;
-    private final DataLineageMapper dataLineageMapper;
     private final TableStatisticsHistoryMapper tableStatisticsHistoryMapper;
     private final TableMetadataVersionService tableMetadataVersionService;
 
@@ -208,8 +203,7 @@ public class DorisMetadataSyncService {
                             + inactivatedTables
                             + newFields
                             + updatedFields
-                            + deletedFields
-                            + blockedDeletedTables;
+                            + deletedFields;
             return totalApplied > 0 ? "PARTIAL" : "FAILED";
         }
 
@@ -802,67 +796,13 @@ public class DorisMetadataSyncService {
     /** 同步指定集群的所有元数据 */
     @Transactional(rollbackFor = Exception.class)
     public SyncResult syncAllMetadata(Long clusterId) {
-        DorisCluster cluster = resolveCluster(clusterId);
-        boolean engineProperties = hasEngineProperties(cluster);
-        SyncResult result = new SyncResult();
-        log.info("Starting metadata sync for cluster: {}", clusterId);
-
-        try {
-            // 获取所有数据库
-            List<String> databases =
-                    dorisConnectionService.getAllDatabasesAsSystem(clusterId).stream()
-                            .collect(Collectors.toList());
-            log.info("Found {} databases to sync", databases.size());
-
-            for (String database : databases) {
-                try {
-                    syncDatabaseInternal(clusterId, database, result, engineProperties);
-                } catch (Exception e) {
-                    log.error("Failed to sync database: {}", database, e);
-                    result.addError("同步数据库 " + database + " 失败: " + e.getMessage());
-                }
-            }
-
-            // 将当前账号不可见数据库中的 active 表降级为 inactive，避免巡检误报历史冗余元数据
-            inactivateTablesInHiddenDatabases(clusterId, databases, result);
-
-            log.info("Metadata sync completed: {}", result);
-        } catch (Exception e) {
-            log.error("Failed to sync metadata", e);
-            result.addError("同步元数据失败: " + e.getMessage());
-        }
-
-        return result;
+        return reconcile(clusterId, null, false, new SyncResult());
     }
 
-    /** 同步指定集群的表统计信息，不同步结构元数据。 */
+    /** 十分钟清单仅对新表读取结构。 */
     @Transactional(rollbackFor = Exception.class)
-    public SyncResult syncAllStatistics(Long clusterId) {
-        DorisCluster cluster = resolveCluster(clusterId);
-        SyncResult result = new SyncResult();
-        log.info("Starting metadata statistics sync for cluster: {}", clusterId);
-
-        try {
-            List<String> databases =
-                    dorisConnectionService.getAllDatabasesAsSystem(clusterId).stream()
-                            .collect(Collectors.toList());
-
-            for (String database : databases) {
-                try {
-                    syncDatabaseStatisticsInternal(clusterId, database, result);
-                } catch (Exception e) {
-                    log.error("Failed to sync statistics for database: {}", database, e);
-                    result.addError("同步数据库统计 " + database + " 失败: " + e.getMessage());
-                }
-            }
-
-            log.info("Metadata statistics sync completed: {}", result);
-        } catch (Exception e) {
-            log.error("Failed to sync metadata statistics", e);
-            result.addError("同步元数据统计失败: " + e.getMessage());
-        }
-
-        return result;
+    public SyncResult syncInventory(Long clusterId) {
+        return reconcile(clusterId, null, true, new SyncResult());
     }
 
     /** 同步指定数据库的表统计信息，不同步结构元数据。 */
@@ -977,206 +917,83 @@ public class DorisMetadataSyncService {
         }
     }
 
-    private void inactivateTablesInHiddenDatabases(
-            Long clusterId, List<String> visibleDatabases, SyncResult result) {
-        Set<String> visible =
-                visibleDatabases == null ? Collections.emptySet() : new HashSet<>(visibleDatabases);
-        List<DataTable> localTables =
-                dataTableMapper.selectList(
-                        new LambdaQueryWrapper<DataTable>()
-                                .eq(DataTable::getClusterId, clusterId)
-                                .eq(DataTable::getStatus, "active"));
-
-        for (DataTable table : localTables) {
-            String dbName = table.getDbName();
-            if (StringUtils.hasText(dbName) && visible.contains(dbName)) {
-                continue;
-            }
-            DataTable update = new DataTable();
-            update.setId(table.getId());
-            update.setStatus("inactive");
-            update.setIsSynced(0);
-            update.setSyncTime(LocalDateTime.now());
-            dataTableMapper.updateById(update);
-            result.addInactivatedTable();
-            result.addUpdatedTableDetail(
-                    table.getDbName(),
-                    table.getTableName(),
-                    "表在当前账号下不可见，已标记为 inactive",
-                    Collections.singletonMap("status", buildValueChange("active", "inactive")));
-            log.info(
-                    "Inactivated hidden table metadata: {}.{} (cluster={})",
-                    table.getDbName(),
-                    table.getTableName(),
-                    clusterId);
-        }
-    }
-
-    /** 同步指定数据库的元数据 */
     @Transactional(rollbackFor = Exception.class)
     public SyncResult syncDatabase(Long clusterId, String database, SyncResult result) {
-        DorisCluster cluster = resolveCluster(clusterId);
-        boolean engineProperties = hasEngineProperties(cluster);
-        return syncDatabaseInternal(clusterId, database, result, engineProperties);
+        Assert.hasText(database, "请指定数据库");
+        return reconcile(clusterId, database, false, result == null ? new SyncResult() : result);
     }
 
-    private SyncResult syncDatabaseInternal(
-            Long clusterId, String database, SyncResult result, boolean engineProperties) {
-        if (result == null) {
-            result = new SyncResult();
+    private List<DataTable> localTables(Long clusterId) {
+        return dataTableMapper.selectList(
+                new LambdaQueryWrapper<DataTable>().eq(DataTable::getClusterId, clusterId));
+    }
+
+    private boolean collected(DataTable table) {
+        return Integer.valueOf(1).equals(table.getIsSynced())
+                && !"deprecated".equalsIgnoreCase(table.getStatus());
+    }
+
+    private SyncResult reconcile(Long clusterId, String scope, boolean inventory, SyncResult result) {
+        boolean engineProperties = hasEngineProperties(resolveCluster(clusterId));
+        List<DataTable> local = localTables(clusterId);
+        long previous = local.stream().filter(this::collected).count();
+        Map<String, Map<String, DataTable>> remaining = new HashMap<>();
+        for (DataTable table : local) {
+            if (scope == null || scope.equals(table.getDbName())) {
+                remaining.computeIfAbsent(table.getDbName(), ignored -> new HashMap<>())
+                        .put(table.getTableName(), table);
+            }
         }
-
-        log.info("Syncing database: {}", database);
-
-        // 获取 Doris 中的所有表
-        List<Map<String, Object>> dorisTables =
-                dorisConnectionService.getTablesInDatabaseAsSystem(clusterId, database);
-        log.info("Found {} tables in database {}", dorisTables.size(), database);
-
-        // 获取本地已存在的表
-        List<DataTable> localTables =
-                dataTableMapper.selectList(
-                        new LambdaQueryWrapper<DataTable>()
-                                .eq(DataTable::getDbName, database)
-                                .eq(DataTable::getClusterId, clusterId));
-
-        Map<String, DataTable> localTableMap =
-                localTables.stream().collect(Collectors.toMap(DataTable::getTableName, t -> t));
-
-        // 遍历 Doris 中的表
-        for (Map<String, Object> dorisTable : dorisTables) {
-            String tableName = (String) dorisTable.get("tableName");
-
+        List<String> databases = scope == null
+                ? dorisConnectionService.getAllDatabasesAsSystem(clusterId) : List.of(scope);
+        for (String database : databases) {
+            List<Map<String, Object>> tables;
             try {
-                DataTable localTable = localTableMap.get(tableName);
-
-                if (localTable == null) {
-                    // 新表：插入元数据
-                    syncNewTable(
-                            clusterId, database, tableName, dorisTable, result, engineProperties);
-                } else {
-                    // 已存在表：更新元数据
-                    syncExistingTable(
-                            clusterId,
-                            database,
-                            tableName,
-                            dorisTable,
-                            localTable,
-                            result,
-                            engineProperties);
-                }
+                tables = dorisConnectionService.getTablesInDatabaseAsSystem(clusterId, database);
             } catch (Exception e) {
-                log.error("Failed to sync table {}.{}", database, tableName, e);
-                result.addError("同步表 " + database + "." + tableName + " 失败: " + e.getMessage());
+                remaining.remove(database); // 读取失败不是空库
+                result.addError("读取数据库 " + database + " 失败: " + e.getMessage());
+                continue;
             }
-        }
-
-        // 处理已删除的表（平台有但 Doris 没有）
-        Set<String> dorisTableNames =
-                dorisTables.stream()
-                        .map(t -> (String) t.get("tableName"))
-                        .collect(Collectors.toSet());
-
-        for (DataTable localTable : localTables) {
-            if (!dorisTableNames.contains(localTable.getTableName())) {
+            Map<String, DataTable> known = remaining.getOrDefault(database, new HashMap<>());
+            for (Map<String, Object> source : tables) {
+                String name = (String) source.get("tableName");
+                DataTable table = known.remove(name);
                 try {
-                    TableReferenceStats referenceStats = countTableReferences(localTable.getId());
-                    if (referenceStats.hasReferences()) {
-                        result.addBlockedDeletedTable();
-                        String reason =
-                                String.format(
-                                        "表 %s.%s 在 Doris 中不存在，但仍被引用（任务关联=%d，血缘上游=%d，血缘下游=%d），已阻断删除",
-                                        database,
-                                        localTable.getTableName(),
-                                        referenceStats.getTaskRelationCount(),
-                                        referenceStats.getUpstreamLineageCount(),
-                                        referenceStats.getDownstreamLineageCount());
-                        result.addError(reason);
-                        log.warn(
-                                "Blocked metadata deletion for referenced table: {}.{} (cluster={},"
-                                    + " tableId={})",
-                                database,
-                                localTable.getTableName(),
-                                clusterId,
-                                localTable.getId());
-                        continue;
+                    if (table == null) {
+                        syncNewTable(clusterId, database, name, source, result, engineProperties);
+                    } else if (inventory && collected(table)) {
+                        applyTableStatistics(clusterId, database, name, source, table, result);
+                    } else if (!"deprecated".equalsIgnoreCase(table.getStatus())) {
+                        syncExistingTable(clusterId, database, name, source, table, result, engineProperties);
                     }
-
-                    log.info(
-                            "Deleting table not in Doris: {}.{}",
-                            database,
-                            localTable.getTableName());
-                    dataTableMapper.deleteById(localTable.getId());
-                    result.addDeletedTable();
-                    result.addDeletedTableDetail(
-                            database, localTable.getTableName(), "Doris 中不存在，已删除平台元数据");
                 } catch (Exception e) {
-                    log.error(
-                            "Failed to delete table {}.{}", database, localTable.getTableName(), e);
-                    result.addError(
-                            "删除表 "
-                                    + database
-                                    + "."
-                                    + localTable.getTableName()
-                                    + " 失败: "
-                                    + e.getMessage());
+                    result.addError("同步表 " + database + "." + name + " 失败: " + e.getMessage());
                 }
             }
         }
-
+        List<DataTable> missing = remaining.values().stream()
+                .flatMap(db -> db.values().stream()).filter(this::collected).toList();
+        deleteMissing(previous, missing, result);
         return result;
     }
 
-    private TableReferenceStats countTableReferences(Long tableId) {
-        Long taskRelationCount =
-                tableTaskRelationMapper.selectCount(
-                        new LambdaQueryWrapper<TableTaskRelation>()
-                                .eq(TableTaskRelation::getTableId, tableId));
-        Long upstreamLineageCount =
-                dataLineageMapper.selectCount(
-                        new LambdaQueryWrapper<DataLineage>()
-                                .eq(DataLineage::getUpstreamTableId, tableId));
-        Long downstreamLineageCount =
-                dataLineageMapper.selectCount(
-                        new LambdaQueryWrapper<DataLineage>()
-                                .eq(DataLineage::getDownstreamTableId, tableId));
-
-        return new TableReferenceStats(
-                taskRelationCount == null ? 0L : taskRelationCount,
-                upstreamLineageCount == null ? 0L : upstreamLineageCount,
-                downstreamLineageCount == null ? 0L : downstreamLineageCount);
-    }
-
-    private static class TableReferenceStats {
-        private final long taskRelationCount;
-        private final long upstreamLineageCount;
-        private final long downstreamLineageCount;
-
-        private TableReferenceStats(
-                long taskRelationCount, long upstreamLineageCount, long downstreamLineageCount) {
-            this.taskRelationCount = taskRelationCount;
-            this.upstreamLineageCount = upstreamLineageCount;
-            this.downstreamLineageCount = downstreamLineageCount;
+    private void deleteMissing(long previous, List<DataTable> missing, SyncResult result) {
+        if (missing.size() > previous / 2) {
+            missing.forEach(table -> result.addBlockedDeletedTable());
+            result.addError("数据源消失表超过一半（" + missing.size() + "/" + previous
+                    + "），已阻止本次全部删除，请检查采集账号权限");
+            return;
         }
-
-        private boolean hasReferences() {
-            return taskRelationCount > 0 || upstreamLineageCount > 0 || downstreamLineageCount > 0;
-        }
-
-        private long getTaskRelationCount() {
-            return taskRelationCount;
-        }
-
-        private long getUpstreamLineageCount() {
-            return upstreamLineageCount;
-        }
-
-        private long getDownstreamLineageCount() {
-            return downstreamLineageCount;
+        for (DataTable table : missing) {
+            dataTableMapper.deleteById(table.getId());
+            dataFieldMapper.delete(new LambdaQueryWrapper<DataField>()
+                    .eq(DataField::getTableId, table.getId()));
+            result.addDeletedTable();
+            result.addDeletedTableDetail(table.getDbName(), table.getTableName(), "源表消失，已逻辑删除");
         }
     }
 
-    /** 同步新表 */
     private void syncNewTable(
             Long clusterId,
             String database,
@@ -1745,56 +1562,59 @@ public class DorisMetadataSyncService {
     public SyncResult syncTable(Long clusterId, String database, String tableName) {
         DorisCluster cluster = resolveCluster(clusterId);
         boolean engineProperties = hasEngineProperties(cluster);
-        return syncTableInternal(clusterId, database, tableName, engineProperties);
+        return syncTableInternal(clusterId, database, tableName, engineProperties, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public SyncResult refreshAfterDrop(Long clusterId, String database, String tableName) {
+        return syncTableInternal(clusterId, database, tableName,
+                hasEngineProperties(resolveCluster(clusterId)), true);
     }
 
     private SyncResult syncTableInternal(
-            Long clusterId, String database, String tableName, boolean engineProperties) {
+            Long clusterId, String database, String tableName, boolean engineProperties, boolean dropped) {
         SyncResult result = new SyncResult();
         log.info("Syncing table: {}.{}", database, tableName);
 
-        try {
-            // 获取 Doris 中的表信息
-            List<Map<String, Object>> tables =
-                    dorisConnectionService.getTablesInDatabaseAsSystem(clusterId, database);
-            Map<String, Object> dorisTable =
-                    tables.stream()
-                            .filter(t -> tableName.equals(t.get("tableName")))
-                            .findFirst()
-                            .orElse(null);
-
-            if (dorisTable == null) {
-                result.addError(tableNotVisibleMessage(clusterId, database, tableName));
-                return result;
-            }
-
-            // 获取本地表
-            DataTable localTable =
-                    dataTableMapper.selectOne(
-                            new LambdaQueryWrapper<DataTable>()
-                                    .eq(DataTable::getDbName, database)
-                                    .eq(DataTable::getTableName, tableName)
-                                    .eq(DataTable::getClusterId, clusterId));
-
-            if (localTable == null) {
-                syncNewTable(clusterId, database, tableName, dorisTable, result, engineProperties);
-            } else {
-                syncExistingTable(
-                        clusterId,
-                        database,
-                        tableName,
-                        dorisTable,
-                        localTable,
-                        result,
-                        engineProperties);
-            }
-
-            log.info("Table sync completed: {}", result);
-        } catch (Exception e) {
-            log.error("Failed to sync table {}.{}", database, tableName, e);
-            result.addError("同步表失败: " + e.getMessage());
+        // 获取 Doris 中的表信息
+        List<Map<String, Object>> tables =
+                dorisConnectionService.getTablesInDatabaseAsSystem(clusterId, database);
+        Map<String, Object> dorisTable =
+                tables.stream()
+                        .filter(t -> tableName.equals(t.get("tableName")))
+                        .findFirst()
+                        .orElse(null);
+        if (dorisTable == null && dropped) {
+            List<DataTable> previous = localTables(clusterId).stream().filter(this::collected).toList();
+            deleteMissing(previous.size(), previous.stream()
+                    .filter(t -> database.equals(t.getDbName()) && tableName.equals(t.getTableName()))
+                    .toList(), result);
+            return result;
         }
-
+        if (dorisTable == null) {
+            result.addError(tableNotVisibleMessage(clusterId, database, tableName));
+            return result;
+        }
+        // 获取本地表
+        DataTable localTable =
+                dataTableMapper.selectOne(
+                        new LambdaQueryWrapper<DataTable>()
+                                .eq(DataTable::getDbName, database)
+                                .eq(DataTable::getTableName, tableName)
+                                .eq(DataTable::getClusterId, clusterId));
+        if (localTable == null) {
+            syncNewTable(clusterId, database, tableName, dorisTable, result, engineProperties);
+        } else {
+            syncExistingTable(
+                    clusterId,
+                    database,
+                    tableName,
+                    dorisTable,
+                    localTable,
+                    result,
+                    engineProperties);
+        }
+        log.info("Table sync completed: {}", result);
         return result;
     }
 

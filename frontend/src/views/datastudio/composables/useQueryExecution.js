@@ -115,6 +115,7 @@ export function useQueryExecution({
   activeTab,
   loadSchemas,
   loadTables,
+  onTableChanged,
   syncRouteWithTab,
   disposeChart,
   applyDefaultChartSelection,
@@ -497,6 +498,9 @@ export function useQueryExecution({
       if (state.queryRunId !== runId) return
 
       const resultSets = Array.isArray(res.resultSets) ? res.resultSets : []
+      for (const { changedTable } of resultSets) {
+        if (changedTable) onTableChanged(sourceId, changedTable.database, changedTable.tableName)
+      }
       const fallbackResultSet = {
         index: 1,
         statementIndex: 1,

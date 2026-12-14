@@ -27,6 +27,8 @@ public class SqlQueryResultSet {
      */
     private String status;
 
+    private TableLocation changedTable;
+
     /**
      * 结果类型（RESULT_SET/UPDATE_COUNT/BLOCKED/ERROR/SKIPPED）
      */
