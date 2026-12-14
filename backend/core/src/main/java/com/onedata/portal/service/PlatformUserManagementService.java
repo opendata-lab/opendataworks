@@ -24,6 +24,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class PlatformUserManagementService {
+    public static final int MAX_USER_NICKNAME_LENGTH = 128;
+    public static final int MAX_SERVICE_NICKNAME_LENGTH = 100;
+
     private final SysUserMapper users;
     private final BCryptPasswordEncoder encoder;
     private final com.onedata.portal.mapper.PlatformUserOperationMapper operations;
@@ -74,7 +77,7 @@ public class PlatformUserManagementService {
         if (!name.matches("[A-Za-z0-9][A-Za-z0-9_.-]{2,63}"))
             throw new IllegalArgumentException("用户名为3～64位字母、数字、下划线、点或短横线");
         if (!service) SysUserService.validatePassword(input.getPassword());
-        validateProfile(input);
+        validateProfile(input, service);
         // Include deleted rows: the unique login name must never be silently recycled.
         if (users.countAllByUsername(name) > 0) throw new IllegalArgumentException("用户名已存在");
         SysUser user = new SysUser();
@@ -102,7 +105,7 @@ public class PlatformUserManagementService {
     public SysUser update(Long id, UserRequest input) {
         lockAdministrators();
         SysUser user = require(id);
-        validateProfile(input);
+        validateProfile(input, user.isServiceAccount());
         if (input.getAccountType() != null
                 && !input.getAccountType()
                         .equals(user.getAccountType() == null ? "USER" : user.getAccountType()))
@@ -174,15 +177,17 @@ public class PlatformUserManagementService {
             throw new IllegalArgumentException("请输入服务账号名称");
     }
 
-    private void validateProfile(UserRequest input) {
+    private void validateProfile(UserRequest input, boolean service) {
         if (input.getDescription() != null && input.getDescription().length() > 500)
             throw new IllegalArgumentException("用途不能超过500字");
         if (input.getRole() != null
                 && !"admin".equals(input.getRole())
                 && !"user".equals(input.getRole()))
             throw new IllegalArgumentException("平台角色只能为admin或user");
-        if (input.getNickname() != null && input.getNickname().trim().length() > 100)
-            throw new IllegalArgumentException("姓名不能超过100字");
+        int maxNicknameLength = service ? MAX_SERVICE_NICKNAME_LENGTH : MAX_USER_NICKNAME_LENGTH;
+        if (input.getNickname() != null && input.getNickname().trim().length() > maxNicknameLength)
+            throw new IllegalArgumentException(
+                    service ? "账号名称不能超过100字" : "姓名不能超过128字");
         if (StringUtils.hasText(input.getEmail())
                 && (!input.getEmail().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
                         || input.getEmail().length() > 128))

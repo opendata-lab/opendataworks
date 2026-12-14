@@ -5,7 +5,7 @@
     size="960px"
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
-    @open="load"
+    @open="load()"
   >
     <div class="access-bar">
       <span class="access-hint">
@@ -19,13 +19,13 @@
           plain
           size="small"
           data-testid="revoke-all-btn"
-          :disabled="!grantedCount || revoking"
+          :disabled="!isLoadedForAccount || !grantedCount || revoking || savingSource !== null"
           :loading="revoking"
           @click="revokeAll"
         >
           回收全部权限
         </el-button>
-        <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        <el-button size="small" :loading="loading" @click="load()">刷新</el-button>
       </div>
     </div>
 
@@ -36,6 +36,15 @@
       :closable="false"
       show-icon
       class="access-alert"
+    />
+    <el-alert
+      v-if="isLoadedForAccount && isAccountDisabled"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="access-alert"
+      data-testid="disabled-account-alert"
+      title="账号已停用，不能分配或修改数据源角色；已有权限仍可移除或回收。"
     />
     <el-alert
       v-if="revokeFailures.length"
@@ -72,17 +81,22 @@
               v-for="role in row.roles"
               :key="role.id"
               :value="role.id"
+              :disabled="isRoleCheckboxDisabled(row, role)"
+              :title="roleDisabledReason(row, role)"
               :data-testid="`role-${row.sourceId}-${role.id}`"
             >
               <span>{{ role.name }}</span>
               <el-tag
-                v-if="role.status && role.status !== 'ACTIVE'"
+                v-if="isRoleUnavailable(role)"
                 size="small"
                 type="warning"
                 class="role-tag"
               >
-                {{ role.status === 'DRAFT' ? '草稿' : role.status }}
+                {{ role.status === 'DRAFT' ? '草稿 · 不可分配' : `${role.status} · 不可分配` }}
               </el-tag>
+              <div v-if="isRoleUnavailable(role)" class="role-reason">
+                {{ roleUnavailableReason(role) }}
+              </div>
               <div class="role-summary">{{ summarizeGrants(role) }}</div>
             </el-checkbox>
           </el-checkbox-group>
@@ -130,7 +144,7 @@
             text
             size="small"
             :data-testid="`remove-${row.sourceId}`"
-            :disabled="savingSource !== null"
+            :disabled="!isLoadedForAccount || savingSource !== null || revoking"
             @click="remove(row)"
           >
             移除
@@ -142,7 +156,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { usersApi } from '@/api/users'
 import { permissionsApi } from '@/api/permissions'
@@ -165,26 +179,106 @@ const revoking = ref(false)
 const revokeFailures = ref([])
 
 const accountName = computed(() => props.account?.nickname || props.account?.username || '账号')
+const sameAccount = (id) => props.account?.id != null && String(props.account.id) === String(id)
+const isLoadedForAccount = computed(() =>
+  Boolean(!loading.value && !loadError.value && access.value && sameAccount(access.value.userId))
+)
+const isAccountDisabled = computed(() =>
+  typeof access.value?.enabled === 'boolean' ? !access.value.enabled : props.account?.enabled === false
+)
 const sources = computed(() => access.value?.sources || [])
 const grantedCount = computed(() => sourcesWithAccess(access.value).length)
 
 const sameIds = (a, b) =>
   a.length === b.length && a.every((id) => b.some((x) => String(x) === String(id)))
 
+const clearMap = (target) => { for (const key of Object.keys(target)) delete target[key] }
+
+function resetState() {
+  access.value = null
+  clearMap(drafts)
+  clearMap(rowErrors)
+  revokeFailures.value = []
+  loadError.value = ''
+}
+
+const isRoleUnavailable = (role) => Boolean(role?.status && role.status !== 'ACTIVE')
+const roleUnavailableReason = (role) =>
+  !isRoleUnavailable(role)
+    ? ''
+    : role.status === 'DRAFT'
+      ? '角色处于草稿状态，请先激活后再分配'
+      : `角色状态为 ${role.status}，暂不可分配`
+
+function isRoleCheckboxDisabled(row, role) {
+  if (!isLoadedForAccount.value || savingSource.value !== null || revoking.value || isAccountDisabled.value) {
+    return true
+  }
+  return isRoleUnavailable(role) && !(drafts[row.sourceId] || []).some((id) => String(id) === String(role.id))
+}
+
+function roleDisabledReason(row, role) {
+  if (!isLoadedForAccount.value) return '数据权限未就绪，请先刷新'
+  if (isAccountDisabled.value) return '账号已停用，不能分配或修改角色'
+  return roleUnavailableReason(role)
+}
+
 let loadSeq = 0
-async function load() {
-  if (!props.account?.id) return
+watch(() => props.account?.id, () => {
+  loadSeq += 1
+  loading.value = false
+  savingSource.value = null
+  revoking.value = false
+  resetState()
+})
+
+async function load(options) {
+  const opts = options && typeof options === 'object' && !('target' in options) ? options : {}
+  const accountId = props.account?.id
+  if (accountId == null) {
+    loadSeq += 1
+    loading.value = false
+    resetState()
+    return
+  }
+  const sameLoaded = access.value != null && String(access.value.userId) === String(accountId)
+  const preserveDirty = Boolean(opts.preserveDirtyDrafts && sameLoaded)
+  const prevPersisted = new Map(
+    (sameLoaded ? access.value.sources || [] : []).map((s) => [String(s.sourceId), s.member?.roleIds || []])
+  )
+  if (!sameLoaded) resetState()
+  else if (!opts.preserveResults) {
+    clearMap(rowErrors)
+    revokeFailures.value = []
+  }
+
   const seq = ++loadSeq
   loading.value = true
   loadError.value = ''
   try {
-    const data = await usersApi.datasourceAccess(props.account.id, { errorNotification: 'silent' })
-    if (seq !== loadSeq) return
+    const data = await usersApi.datasourceAccess(accountId, { errorNotification: 'silent' })
+    if (seq !== loadSeq || !sameAccount(accountId)) return
+    if (!data || String(data.userId) !== String(accountId)) {
+      resetState()
+      loadError.value = '加载的数据权限与当前账号不匹配，请重试'
+      return
+    }
     access.value = data
-    for (const source of data?.sources || [])
-      drafts[source.sourceId] = [...(source.member?.roleIds || [])]
+    const nextSources = data.sources || []
+    const validIds = new Set(nextSources.map((s) => String(s.sourceId)))
+    for (const key of Object.keys(drafts)) if (!validIds.has(String(key))) delete drafts[key]
+    for (const source of nextSources) {
+      const sid = String(source.sourceId)
+      const serverIds = [...(source.member?.roleIds || [])]
+      const shouldReset = !preserveDirty || opts.resetSourceIds?.has(sid)
+      const isDirty =
+        Object.prototype.hasOwnProperty.call(drafts, source.sourceId) &&
+        !sameIds(drafts[source.sourceId] || [], prevPersisted.get(sid) || [])
+      if (shouldReset || !isDirty) drafts[source.sourceId] = serverIds
+    }
   } catch (error) {
     if (seq !== loadSeq) return
+    resetState()
     loadError.value = error?.message || '加载数据权限失败'
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -192,8 +286,13 @@ async function load() {
 }
 
 function saveBlockedReason(row) {
+  if (!isLoadedForAccount.value) return loading.value ? '正在加载数据权限' : '数据权限未就绪，请先刷新'
   if (savingSource.value !== null || revoking.value) return '正在执行其他操作'
+  if (isAccountDisabled.value) return '账号已停用，不能分配或修改角色'
   const draft = drafts[row.sourceId] || []
+  if ((row.roles || []).some((r) => isRoleUnavailable(r) && draft.some((id) => String(id) === String(r.id)))) {
+    return '包含不可分配的角色，请先激活或取消勾选'
+  }
   if (sameIds(draft, row.member?.roleIds || [])) return '角色未变化'
   if (!draft.length) return row.member ? '如需收回全部角色，请使用「移除」' : '请至少选择一个角色'
   return ''
@@ -201,30 +300,40 @@ function saveBlockedReason(row) {
 
 async function save(row) {
   if (saveBlockedReason(row)) return
+  const targetId = String(access.value.userId)
+  const targetType = access.value.accountType
   savingSource.value = row.sourceId
   rowErrors[row.sourceId] = ''
+  let saved = false
   try {
     await permissionsApi.assignMemberRoles(
       row.sourceId,
-      access.value.accountType,
-      String(access.value.userId),
-      {
-        roleIds: drafts[row.sourceId],
-        expectedRevision: row.member?.revision ?? 0,
-      },
+      targetType,
+      targetId,
+      { roleIds: [...(drafts[row.sourceId] || [])], expectedRevision: row.member?.revision ?? 0 },
       { errorNotification: 'silent' }
     )
+    saved = true
     ElMessage.success(`${row.clusterName} 权限已保存`)
     emit('changed')
   } catch (error) {
-    rowErrors[row.sourceId] = error?.message || '保存失败'
+    if (sameAccount(targetId)) rowErrors[row.sourceId] = error?.message || '保存失败'
   } finally {
-    savingSource.value = null
+    if (savingSource.value === row.sourceId) savingSource.value = null
   }
-  await load()
+  if (sameAccount(targetId)) {
+    await load({
+      preserveDirtyDrafts: true,
+      resetSourceIds: saved ? new Set([String(row.sourceId)]) : undefined,
+      preserveResults: true,
+    })
+  }
 }
 
 async function remove(row) {
+  if (!isLoadedForAccount.value || savingSource.value !== null || revoking.value) return
+  const targetId = String(access.value.userId)
+  const targetType = access.value.accountType
   try {
     await ElMessageBox.confirm(
       `从「${row.clusterName}」移除该账号的全部角色，并删除平台为其创建的数据库登录账号？`,
@@ -234,26 +343,33 @@ async function remove(row) {
   } catch {
     return
   }
+  if (!isLoadedForAccount.value || !sameAccount(targetId)) return
   savingSource.value = row.sourceId
   rowErrors[row.sourceId] = ''
+  let removed = false
   try {
-    await permissionsApi.removeMember(
-      row.sourceId,
-      access.value.accountType,
-      String(access.value.userId),
-      { errorNotification: 'silent' }
-    )
+    await permissionsApi.removeMember(row.sourceId, targetType, targetId, { errorNotification: 'silent' })
+    removed = true
     ElMessage.success(`已从 ${row.clusterName} 移除`)
     emit('changed')
   } catch (error) {
-    rowErrors[row.sourceId] = error?.message || '移除失败'
+    if (sameAccount(targetId)) rowErrors[row.sourceId] = error?.message || '移除失败'
   } finally {
-    savingSource.value = null
+    if (savingSource.value === row.sourceId) savingSource.value = null
   }
-  await load()
+  if (sameAccount(targetId)) {
+    await load({
+      preserveDirtyDrafts: true,
+      resetSourceIds: removed ? new Set([String(row.sourceId)]) : undefined,
+      preserveResults: true,
+    })
+  }
 }
 
 async function revokeAll() {
+  if (!isLoadedForAccount.value || !grantedCount.value || revoking.value || savingSource.value !== null) return
+  const currentAccess = access.value
+  const targetId = String(currentAccess.userId)
   try {
     await ElMessageBox.confirm(
       `回收该账号在 ${grantedCount.value} 个数据源的全部权限，并删除平台为其创建的数据库登录账号？`,
@@ -263,19 +379,28 @@ async function revokeAll() {
   } catch {
     return
   }
+  if (!isLoadedForAccount.value || !sameAccount(targetId)) return
   revoking.value = true
   revokeFailures.value = []
+  let failures = []
   try {
-    revokeFailures.value = await revokeAllAccess(access.value)
-    if (!revokeFailures.value.length) ElMessage.success('已回收全部数据源权限')
+    failures = await revokeAllAccess(currentAccess)
+    if (sameAccount(targetId)) revokeFailures.value = failures
+    if (!failures.length) ElMessage.success('已回收全部数据源权限')
     emit('changed')
   } finally {
     revoking.value = false
   }
-  await load()
+  if (sameAccount(targetId)) {
+    const failedIds = new Set(failures.map((f) => String(f.sourceId)))
+    const revokedIds = new Set(
+      sourcesWithAccess(currentAccess).map((s) => String(s.sourceId)).filter((id) => !failedIds.has(id))
+    )
+    await load({ preserveDirtyDrafts: true, resetSourceIds: revokedIds, preserveResults: true })
+  }
 }
 
-defineExpose({ load, drafts, save, remove, revokeAll, saveBlockedReason })
+defineExpose({ load, drafts, rowErrors, revokeFailures, access, save, remove, revokeAll, saveBlockedReason })
 </script>
 
 <style scoped>
@@ -316,6 +441,12 @@ defineExpose({ load, drafts, save, remove, revokeAll, saveBlockedReason })
 }
 .role-tag {
   margin-left: 6px;
+}
+.role-reason {
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
 }
 .role-summary {
   color: var(--el-text-color-secondary);
