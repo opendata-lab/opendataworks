@@ -209,6 +209,124 @@ class SqlTableMatcherServiceTest {
         assertEquals("matched", response.getOutputRefs().get(0).getMatchStatus());
     }
 
+    @Test
+    void analyzePostgresDoubleQuotedIdentifierMatchesExactCaseOnly() {
+        DataTable exact = table(71L, 701L, "Sales", "Orders", "pg exact");
+        DataTable lower = table(72L, 701L, "sales", "orders", "pg lower");
+
+        // Simulate MySQL case-insensitive metadata lookup returning both rows
+        when(dataTableMapper.selectActiveByDbAndTable("Sales", "Orders"))
+                .thenReturn(Arrays.asList(exact, lower));
+        when(dorisClusterMapper.selectBatchIds(anyCollection()))
+                .thenReturn(Collections.singletonList(cluster(701L, "pg-prod", "POSTGRESQL")));
+
+        String sql = "SELECT * FROM \"Sales\".\"Orders\"";
+        SqlTableAnalyzeResponse response = service.analyze(sql, "SQL");
+
+        assertEquals(1, response.getInputRefs().size());
+        SqlTableAnalyzeResponse.TableRefMatch ref = response.getInputRefs().get(0);
+        assertEquals("Sales", ref.getDatabase());
+        assertEquals("Orders", ref.getTableName());
+        assertEquals("Sales.Orders", ref.getRawName());
+        assertEquals("matched", ref.getMatchStatus());
+        assertEquals(71L, ref.getChosenTable().getTableId());
+        assertEquals(1, ref.getCandidates().size());
+        assertFalse(ref.getSpans().isEmpty());
+        assertEquals("\"Sales\".\"Orders\"", sql.substring(ref.getSpans().get(0).getFrom(), ref.getSpans().get(0).getTo()));
+
+        // When only lowercase sales/orders exists in PG, "Sales"."Orders" must stay unmatched
+        when(dataTableMapper.selectActiveByDbAndTable("Sales", "Orders"))
+                .thenReturn(Collections.singletonList(lower));
+        SqlTableAnalyzeResponse unmatchedResp = service.analyze(sql, "SQL");
+        assertEquals("unmatched", unmatchedResp.getInputRefs().get(0).getMatchStatus());
+        assertTrue(unmatchedResp.getUnmatched().contains("Sales.Orders"));
+    }
+
+    @Test
+    void analyzePostgresUnquotedIdentifiersFoldToLowercase() {
+        DataTable lower = table(81L, 801L, "public", "orders", "pg lower");
+        DataTable mixed = table(82L, 801L, "Public", "Orders", "pg mixed");
+
+        when(dataTableMapper.selectActiveByDbAndTable("public", "orders"))
+                .thenReturn(Arrays.asList(lower, mixed));
+        when(dorisClusterMapper.selectBatchIds(anyCollection()))
+                .thenReturn(Collections.singletonList(cluster(801L, "pg-prod", "POSTGRESQL")));
+
+        for (String sql : Arrays.asList("SELECT * FROM public.orders", "SELECT * FROM PUBLIC.ORDERS")) {
+            SqlTableAnalyzeResponse response = service.analyze(sql, "SQL");
+            assertEquals(1, response.getInputRefs().size());
+            SqlTableAnalyzeResponse.TableRefMatch ref = response.getInputRefs().get(0);
+            assertEquals("public", ref.getDatabase());
+            assertEquals("orders", ref.getTableName());
+            assertEquals("matched", ref.getMatchStatus());
+            assertEquals(81L, ref.getChosenTable().getTableId());
+        }
+    }
+
+    @Test
+    void analyzePostgresRegexFallbackQuotedSpacesAndCte() {
+        DataTable src = table(91L, 901L, "Sales", "Order Items", "src");
+        DataTable pubOrders = table(93L, 901L, "public", "Orders", "pub mixed");
+        DataTable salesLowerOrders = table(94L, 901L, "Sales", "orders", "sales lower");
+
+        when(dataTableMapper.selectActiveByDbAndTable("Sales", "Order Items"))
+                .thenReturn(Collections.singletonList(src));
+        when(dataTableMapper.selectActiveByDbAndTable("public", "Orders"))
+                .thenReturn(Collections.singletonList(pubOrders));
+        when(dataTableMapper.selectActiveByDbAndTable("Sales", "orders"))
+                .thenReturn(Collections.singletonList(salesLowerOrders));
+        when(dorisClusterMapper.selectBatchIds(anyCollection()))
+                .thenReturn(Collections.singletonList(cluster(901L, "pg-prod", "POSTGRESQL")));
+
+        // Verify AST fails (PG DO block) so regex fallback handles double-quoted CTE, spaces, and mixed quoting
+        String sql = "DO $$ BEGIN "
+                + "WITH \"MyCte\" AS (SELECT * FROM \"Sales\".\"Order Items\" JOIN PUBLIC.\"Orders\" ON 1=1) "
+                + "INSERT INTO \"Sales\".ORDERS SELECT * FROM \"MyCte\"; END $$;";
+        org.junit.jupiter.api.Assertions.assertThrows(
+                net.sf.jsqlparser.JSQLParserException.class,
+                () -> net.sf.jsqlparser.parser.CCJSqlParserUtil.parseStatements(sql));
+
+        SqlTableAnalyzeResponse response = service.analyze(sql, "SQL");
+
+        assertEquals(2, response.getInputRefs().size());
+        assertEquals("Sales", response.getInputRefs().get(0).getDatabase());
+        assertEquals("Order Items", response.getInputRefs().get(0).getTableName());
+        assertEquals("matched", response.getInputRefs().get(0).getMatchStatus());
+        assertFalse(response.getInputRefs().get(0).getSpans().isEmpty());
+        assertEquals("public", response.getInputRefs().get(1).getDatabase());
+        assertEquals("Orders", response.getInputRefs().get(1).getTableName());
+        assertEquals("matched", response.getInputRefs().get(1).getMatchStatus());
+
+        assertEquals(1, response.getOutputRefs().size());
+        assertEquals("Sales", response.getOutputRefs().get(0).getDatabase());
+        assertEquals("orders", response.getOutputRefs().get(0).getTableName());
+        assertEquals("matched", response.getOutputRefs().get(0).getMatchStatus());
+        assertFalse(response.getOutputRefs().get(0).getSpans().isEmpty());
+    }
+
+    @Test
+    void analyzeMysqlBackticksAndDoubleQuotedStringLiteralUnchanged() {
+        DataTable src = table(101L, 1001L, "ODS", "Orders", "mysql src");
+        DataTable tgt = table(102L, 1001L, "dws", "t1", "mysql tgt");
+
+        when(dataTableMapper.selectActiveByDbAndTable("ods", "orders"))
+                .thenReturn(Collections.singletonList(src));
+        when(dataTableMapper.selectActiveByDbAndTable("dws", "t1"))
+                .thenReturn(Collections.singletonList(tgt));
+        when(dorisClusterMapper.selectBatchIds(anyCollection()))
+                .thenReturn(Collections.singletonList(cluster(1001L, "mysql-prod", "MYSQL")));
+
+        String sql = "INSERT INTO `dws`.`t1` SELECT \"FROM fake.tbl\" AS note FROM `ODS`.`Orders`";
+        SqlTableAnalyzeResponse response = service.analyze(sql, "SQL");
+
+        assertEquals(1, response.getInputRefs().size());
+        assertEquals("matched", response.getInputRefs().get(0).getMatchStatus());
+        assertEquals(101L, response.getInputRefs().get(0).getChosenTable().getTableId());
+        assertEquals(1, response.getOutputRefs().size());
+        assertEquals("matched", response.getOutputRefs().get(0).getMatchStatus());
+        assertEquals(102L, response.getOutputRefs().get(0).getChosenTable().getTableId());
+    }
+
     private DataTable table(Long id, Long clusterId, String db, String name, String comment) {
         DataTable t = new DataTable();
         t.setId(id);

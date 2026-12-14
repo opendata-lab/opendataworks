@@ -50,8 +50,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SqlTableMatcherService {
 
+    private static final String IDENTIFIER_PATTERN =
+            "(?:\"(?:\"\"|[^\"])+\"|`(?:``|[^`])+`|[a-z0-9_$]+)";
+
     private static final String TABLE_CAPTURE_PATTERN =
-            "((?:`?[a-z0-9_]+`?\\s*\\.\\s*)?`?[a-z0-9_]+`?)";
+            "((?:" + IDENTIFIER_PATTERN + "\\s*\\.\\s*){0,2}" + IDENTIFIER_PATTERN + ")";
 
     private static final Pattern INPUT_CONTEXT_PATTERN =
             Pattern.compile("(?i)\\b(FROM|JOIN|USING)\\s+" + TABLE_CAPTURE_PATTERN);
@@ -63,7 +66,7 @@ public class SqlTableMatcherService {
 
     private static final Pattern DELETE_OUTPUT_CONTEXT_PATTERN =
             Pattern.compile(
-                    "(?i)\\bDELETE\\b(?:\\s+LOW_PRIORITY|\\s+QUICK|\\s+IGNORE|\\s+`?[a-z0-9_]+`?|\\s*,\\s*)*\\s+FROM\\s+"
+                    "(?i)\\bDELETE\\b(?:\\s+" + IDENTIFIER_PATTERN + "|\\s*,\\s*)*\\s+FROM\\s+"
                             + TABLE_CAPTURE_PATTERN);
 
     private static final Pattern UPDATE_OUTPUT_CONTEXT_PATTERN =
@@ -73,10 +76,11 @@ public class SqlTableMatcherService {
 
     private static final Pattern DELETE_FROM_PREFIX_PATTERN =
             Pattern.compile(
-                    "(?is).*\\bDELETE\\b(?:\\s+LOW_PRIORITY|\\s+QUICK|\\s+IGNORE|\\s+`?[a-z0-9_]+`?|\\s*,\\s*)*\\s*$");
+                    "(?is).*\\bDELETE\\b(?:\\s+" + IDENTIFIER_PATTERN + "|\\s*,\\s*)*\\s*$");
 
     private static final Pattern CTE_ALIAS_PATTERN =
-            Pattern.compile("(?i)(?:\\bWITH\\b|,)\\s*`?([a-z0-9_]+)`?\\s+AS\\s*\\(");
+            Pattern.compile(
+                    "(?i)(?:\\bWITH\\b(?:\\s+RECURSIVE)?|,)\\s*(" + IDENTIFIER_PATTERN + ")\\s+AS\\s*\\(");
 
     private static final Set<String> OUTPUT_STATEMENT_TYPES =
             new HashSet<>(
@@ -218,7 +222,10 @@ public class SqlTableMatcherService {
                     continue;
                 }
                 if (StringUtils.hasText(withItem.getName())) {
-                    cteNames.add(normalizeIdentifier(withItem.getName()));
+                    String cteName = normalizeIdentifier(withItem.getName());
+                    if (StringUtils.hasText(cteName)) {
+                        cteNames.add(cteName);
+                    }
                 }
 
                 SelectBody withBody = invokeSelectBody(withItem, "getSelectBody");
@@ -334,6 +341,9 @@ public class SqlTableMatcherService {
             boolean skipDeleteFromInput) {
         Matcher matcher = pattern.matcher(maskedSql);
         while (matcher.find()) {
+            if (isInsideDoubleQuotes(maskedSql, matcher.start())) {
+                continue;
+            }
             if (skipDeleteFromInput && isDeleteFromInputContext(maskedSql, matcher)) {
                 continue;
             }
@@ -344,7 +354,12 @@ public class SqlTableMatcherService {
                 continue;
             }
             TableReference ref =
-                    new TableReference(direction, parsed.database, parsed.table, parsed.rawName);
+                    new TableReference(
+                            direction,
+                            parsed.database,
+                            parsed.table,
+                            parsed.rawName,
+                            parsed.doubleQuoted);
             ref.getSpans()
                     .add(
                             new SqlTableAnalyzeResponse.Span(
@@ -383,6 +398,9 @@ public class SqlTableMatcherService {
         Set<String> aliases = new LinkedHashSet<>();
         Matcher matcher = CTE_ALIAS_PATTERN.matcher(maskedSql);
         while (matcher.find()) {
+            if (isInsideDoubleQuotes(maskedSql, matcher.start())) {
+                continue;
+            }
             String alias = normalizeIdentifier(matcher.group(1));
             if (StringUtils.hasText(alias)) {
                 aliases.add(alias);
@@ -439,6 +457,9 @@ public class SqlTableMatcherService {
             boolean skipDeleteFromInput) {
         Matcher matcher = pattern.matcher(maskedSql);
         while (matcher.find()) {
+            if (isInsideDoubleQuotes(maskedSql, matcher.start())) {
+                continue;
+            }
             if (skipDeleteFromInput && isDeleteFromInputContext(maskedSql, matcher)) {
                 continue;
             }
@@ -487,8 +508,11 @@ public class SqlTableMatcherService {
         match.setTableName(ref.getTable());
         match.setSpans(ref.getSpans());
 
-        List<DataTable> candidates = resolveCandidates(ref).stream().filter(visible).toList();
-        Map<Long, DorisCluster> clusterMap = loadClusterMap(candidates);
+        List<DataTable> rawCandidates = resolveCandidates(ref).stream().filter(visible).toList();
+        Map<Long, DorisCluster> clusterMap = loadClusterMap(rawCandidates);
+        List<DataTable> candidates = rawCandidates.stream()
+                .filter(table -> matchesCandidate(table, clusterMap.get(table.getClusterId()), ref))
+                .toList();
         List<SqlTableAnalyzeResponse.TableCandidate> candidateDtos =
                 candidates.stream()
                         .map(table -> toCandidate(table, clusterMap.get(table.getClusterId())))
@@ -540,6 +564,27 @@ public class SqlTableMatcherService {
                 .filter(Objects::nonNull)
                 .filter(table -> !"deprecated".equalsIgnoreCase(table.getStatus()))
                 .collect(Collectors.toList());
+    }
+
+    private boolean matchesCandidate(DataTable table, DorisCluster cluster, TableReference ref) {
+        if (table == null || ref == null) {
+            return false;
+        }
+        boolean caseSensitive = cluster != null ? isPostgres(cluster.getSourceType()) : ref.isDoubleQuoted();
+        if (!matchesIdentifier(table.getTableName(), ref.getTable(), caseSensitive)) {
+            return false;
+        }
+        return !StringUtils.hasText(ref.getDatabase())
+                || matchesIdentifier(table.getDbName(), ref.getDatabase(), caseSensitive);
+    }
+
+    private boolean matchesIdentifier(String actual, String expected, boolean caseSensitive) {
+        return actual != null && expected != null
+                && (caseSensitive ? actual.equals(expected) : actual.equalsIgnoreCase(expected));
+    }
+
+    private boolean isPostgres(String sourceType) {
+        return sourceType != null && "POSTGRESQL".equalsIgnoreCase(sourceType.trim());
     }
 
     private Map<Long, DorisCluster> loadClusterMap(List<DataTable> tables) {
@@ -611,7 +656,8 @@ public class SqlTableMatcherService {
         }
 
         String raw = StringUtils.hasText(rawOverride) ? rawOverride : parsed.rawName;
-        return new TableReference(direction, parsed.database, parsed.table, raw);
+        return new TableReference(
+                direction, parsed.database, parsed.table, raw, parsed.doubleQuoted);
     }
 
     private ParsedName parseTable(Table table) {
@@ -619,18 +665,21 @@ public class SqlTableMatcherService {
             return null;
         }
 
-        String schema = normalizeIdentifier(table.getSchemaName());
-        String name = normalizeIdentifier(table.getName());
-        if (!StringUtils.hasText(name)) {
-            String full = normalizeIdentifier(table.getFullyQualifiedName());
+        NormalizedIdentifier schema = parseIdentifier(table.getSchemaName());
+        NormalizedIdentifier name = parseIdentifier(table.getName());
+        if (name == null || !StringUtils.hasText(name.value)) {
+            String full = table.getFullyQualifiedName();
             if (!StringUtils.hasText(full)) {
                 return null;
             }
             return parseName(full);
         }
 
-        String raw = StringUtils.hasText(schema) ? schema + "." + name : name;
-        return new ParsedName(schema, name, raw);
+        String schemaValue = schema != null ? schema.value : null;
+        boolean doubleQuoted = name.doubleQuoted || (schema != null && schema.doubleQuoted);
+        String raw =
+                StringUtils.hasText(schemaValue) ? schemaValue + "." + name.value : name.value;
+        return new ParsedName(schemaValue, name.value, raw, doubleQuoted);
     }
 
     private ParsedName parseName(String rawName) {
@@ -638,31 +687,80 @@ public class SqlTableMatcherService {
             return null;
         }
 
-        String normalized = normalizeIdentifier(rawName);
-        if (!StringUtils.hasText(normalized)) {
+        List<String> rawParts = splitQualifiedName(rawName);
+        List<NormalizedIdentifier> parts = new ArrayList<>();
+        for (String rawPart : rawParts) {
+            NormalizedIdentifier part = parseIdentifier(rawPart);
+            if (part != null && StringUtils.hasText(part.value)) {
+                parts.add(part);
+            }
+        }
+        if (parts.isEmpty()) {
             return null;
         }
-
-        String[] parts = normalized.split("\\.");
-        if (parts.length == 1) {
-            return new ParsedName(null, parts[0], parts[0]);
+        if (parts.size() == 1) {
+            NormalizedIdentifier table = parts.get(0);
+            return new ParsedName(null, table.value, table.value, table.doubleQuoted);
         }
 
-        String database = parts[parts.length - 2];
-        String table = parts[parts.length - 1];
-        String raw = database + "." + table;
-        return new ParsedName(database, table, raw);
+        NormalizedIdentifier database = parts.get(parts.size() - 2);
+        NormalizedIdentifier table = parts.get(parts.size() - 1);
+        String raw = database.value + "." + table.value;
+        return new ParsedName(
+                database.value, table.value, raw, database.doubleQuoted || table.doubleQuoted);
     }
 
-    private String normalizeIdentifier(String value) {
+    private List<String> splitQualifiedName(String rawName) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        char quote = 0;
+        for (int i = 0; i < rawName.length(); i++) {
+            char ch = rawName.charAt(i);
+            if (quote != 0) {
+                current.append(ch);
+                if (ch == quote) {
+                    if (i + 1 < rawName.length() && rawName.charAt(i + 1) == quote) {
+                        current.append(quote);
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+            } else if (ch == '"' || ch == '`') {
+                quote = ch;
+                current.append(ch);
+            } else if (ch == '.') {
+                parts.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(ch);
+            }
+        }
+        parts.add(current.toString());
+        return parts;
+    }
+
+    private NormalizedIdentifier parseIdentifier(String value) {
         if (!StringUtils.hasText(value)) {
             return null;
         }
-        return value.replace("`", "")
-                .replace("\"", "")
-                .replace(" ", "")
-                .trim()
-                .toLowerCase(Locale.ROOT);
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            String unquoted = trimmed.substring(1, trimmed.length() - 1).replace("\"\"", "\"");
+            return StringUtils.hasText(unquoted) ? new NormalizedIdentifier(unquoted, true) : null;
+        }
+        if (trimmed.length() >= 2 && trimmed.startsWith("`") && trimmed.endsWith("`")) {
+            String unquoted = trimmed.substring(1, trimmed.length() - 1).replace("``", "`").trim();
+            return StringUtils.hasText(unquoted)
+                    ? new NormalizedIdentifier(unquoted.toLowerCase(Locale.ROOT), false) : null;
+        }
+        String normalized = trimmed.replace("`", "").replace("\"", "").trim().toLowerCase(Locale.ROOT);
+        return StringUtils.hasText(normalized) ? new NormalizedIdentifier(normalized, false) : null;
+    }
+
+    private String normalizeIdentifier(String value) {
+        NormalizedIdentifier parsed = parseIdentifier(value);
+        return parsed != null ? parsed.value : null;
     }
 
     private void addReference(LinkedHashMap<String, TableReference> refs, TableReference ref) {
@@ -683,9 +781,7 @@ public class SqlTableMatcherService {
     }
 
     private String buildKey(Direction direction, String database, String table) {
-        String db = normalizeIdentifier(database);
-        String tb = normalizeIdentifier(table);
-        return direction.name() + ":" + (StringUtils.hasText(db) ? db + "." : "") + tb;
+        return direction.name() + ":" + (StringUtils.hasText(database) ? database + "." : "") + table;
     }
 
     private Object invoke(Object target, String methodName) {
@@ -769,11 +865,11 @@ public class SqlTableMatcherService {
 
             if (inDoubleQuote) {
                 if (current == '"' && next == '"') {
-                    builder.append(' ').append(' ');
+                    builder.append('"').append('"');
                     i++;
                     continue;
                 }
-                builder.append(' ');
+                builder.append(current);
                 if (current == '"') {
                     inDoubleQuote = false;
                 }
@@ -802,7 +898,7 @@ public class SqlTableMatcherService {
 
             if (current == '"') {
                 inDoubleQuote = true;
-                builder.append(' ');
+                builder.append('"');
                 continue;
             }
 
@@ -812,35 +908,52 @@ public class SqlTableMatcherService {
         return builder.toString();
     }
 
+    private boolean isInsideDoubleQuotes(String maskedSql, int pos) {
+        if (!StringUtils.hasText(maskedSql) || pos <= 0) {
+            return false;
+        }
+        int limit = Math.min(pos, maskedSql.length());
+        boolean inDoubleQuote = false;
+        for (int i = 0; i < limit; i++) {
+            if (maskedSql.charAt(i) == '"') {
+                if (inDoubleQuote && i + 1 < limit && maskedSql.charAt(i + 1) == '"') {
+                    i++;
+                } else {
+                    inDoubleQuote = !inDoubleQuote;
+                }
+            }
+        }
+        return inDoubleQuote;
+    }
+
     private enum Direction {
         INPUT,
         OUTPUT
     }
 
-    private static class ParsedName {
-        private final String database;
-        private final String table;
-        private final String rawName;
+    private record NormalizedIdentifier(String value, boolean doubleQuoted) {}
 
-        private ParsedName(String database, String table, String rawName) {
-            this.database = database;
-            this.table = table;
-            this.rawName = rawName;
-        }
-    }
+    private record ParsedName(String database, String table, String rawName, boolean doubleQuoted) {}
 
     private class TableReference {
         private final Direction direction;
         private final String database;
         private final String table;
         private final String rawName;
+        private final boolean doubleQuoted;
         private final List<SqlTableAnalyzeResponse.Span> spans = new ArrayList<>();
 
-        private TableReference(Direction direction, String database, String table, String rawName) {
+        private TableReference(
+                Direction direction,
+                String database,
+                String table,
+                String rawName,
+                boolean doubleQuoted) {
             this.direction = direction;
             this.database = database;
             this.table = table;
             this.rawName = rawName;
+            this.doubleQuoted = doubleQuoted;
         }
 
         private String key() {
@@ -857,6 +970,10 @@ public class SqlTableMatcherService {
 
         public String getRawName() {
             return rawName;
+        }
+
+        public boolean isDoubleQuoted() {
+            return doubleQuoted;
         }
 
         public List<SqlTableAnalyzeResponse.Span> getSpans() {
