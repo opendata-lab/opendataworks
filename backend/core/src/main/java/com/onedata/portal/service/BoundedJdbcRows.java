@@ -18,11 +18,18 @@ public final class BoundedJdbcRows {
         List<Map<String, Object>> rows = new ArrayList<>();
         int used = 2;
         ResultSetMetaData md = rs.getMetaData();
+        int columnCount = md.getColumnCount();
+        List<String> rawLabels = new ArrayList<>(columnCount);
+        for (int i = 1; i <= columnCount; i++) {
+            String rawLabel = md.getColumnLabel(i);
+            rawLabels.add(rawLabel == null ? "" : rawLabel);
+        }
+        List<String> columnKeys = DataQueryService.resolveUniqueColumnKeys(rawLabels);
         while (rs.next()) {
             if (rows.size() >= limit) return new Result(List.copyOf(rows), true, false);
             Map<String, Object> row = new LinkedHashMap<>();
             try {
-                for (int i = 1; i <= md.getColumnCount(); i++) {
+                for (int i = 1; i <= columnCount; i++) {
                     Object value;
                     int type = md.getColumnType(i);
                     if (type == Types.CLOB
@@ -37,7 +44,7 @@ public final class BoundedJdbcRows {
                             value = readBinary(in, budget - used);
                         }
                     } else value = JdbcValues.read(rs, i);
-                    row.put(md.getColumnLabel(i), value);
+                    row.put(columnKeys.get(i - 1), value);
                 }
                 int bytes = mapper.writeValueAsBytes(row).length + (rows.isEmpty() ? 0 : 1);
                 if (used + bytes > budget) return new Result(List.copyOf(rows), true, true);
