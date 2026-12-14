@@ -881,6 +881,10 @@ public class DatasourcePermissionService {
         }
     }
 
+    public Map<String, Object> latestMemberFailure(Long source, String type, String subject) {
+        return lastFailedOperation(source, type, subject, Collections.emptyList());
+    }
+
     /**
      * Newest failed operation whose target is still in that failed state: the member itself or one
      * of its assigned roles. A later successful operation on the same target clears its failure.
@@ -888,23 +892,29 @@ public class DatasourcePermissionService {
     private Map<String, Object> lastFailedOperation(
             Long source, String type, String subject, List<Long> roleIds) {
         Set<String> failedStates = Set.of("FAILED", "PARTIAL", "UNKNOWN");
-        Set<String> seen = new HashSet<>();
-        for (Map<String, Object> op : operations(source)) { // newest first
-            String target;
-            if (op.get("roleId") != null
-                    && roleIds.stream()
-                            .anyMatch(
-                                    id ->
-                                            String.valueOf(id)
-                                                    .equals(String.valueOf(op.get("roleId")))))
-                target = "ROLE:" + op.get("roleId");
-            else if (type.equals(op.get("subjectType"))
-                    && subject.equals(String.valueOf(op.get("subjectId")))) target = "MEMBER";
-            else continue;
-            if (seen.add(target) && failedStates.contains(String.valueOf(op.get("state"))))
-                return op;
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        List<Map<String, Object>> memberOps =
+                permissions.findLatestMemberOperation(source, type, subject);
+        if (memberOps != null) candidates.addAll(query(memberOps));
+        if (roleIds != null) {
+            for (Long roleId : new LinkedHashSet<>(roleIds)) {
+                if (roleId == null) continue;
+                List<Map<String, Object>> roleOps =
+                        permissions.findLatestRoleOperation(source, roleId);
+                if (roleOps != null) candidates.addAll(query(roleOps));
+            }
         }
-        return null;
+        Map<String, Object> latest = null;
+        long latestId = Long.MIN_VALUE;
+        for (Map<String, Object> row : candidates) {
+            if (!failedStates.contains(String.valueOf(row.get("state")))) continue;
+            long id = row.get("id") == null ? 0L : longNumber(row.get("id"));
+            if (latest == null || id > latestId) {
+                latest = operationView(row);
+                latestId = id;
+            }
+        }
+        return latest;
     }
 
     public Map<String, Object> deleteRole(Long source, Long id) {

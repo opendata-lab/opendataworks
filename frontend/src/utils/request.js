@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { demoAdapter } from '@/demo/mockServer'
 import { isDemoMode } from '@/demo/runtime'
-import { handleUnauthorized } from '@/utils/authRedirect'
+import { handleForbidden, handleUnauthorized } from '@/utils/authRedirect'
 import { notifyError, suppressErrorNotification } from '@/utils/errorNotification'
 
 const request = axios.create({
@@ -80,6 +80,11 @@ request.interceptors.response.use(
       suppressErrorNotification(error)
       handleUnauthorized()
       return Promise.reject(error)
+    }
+
+    // 403 可能是角色降级导致，异步刷新当前身份使门户导航和视图即时同步
+    if (error?.response?.status === 403 && !config?.skipAuthRefresh && !isDemoMode) {
+      handleForbidden()
     }
 
     const responseMessage =

@@ -236,6 +236,57 @@ describe('SubjectAccessDrawer 按人跨数据源权限', () => {
     })
   })
 
+  it('ERROR 成员显示「重新应用」，确认后按当前版本号调用原重新应用接口并保留其他源草稿', async () => {
+    const wrapper = await mountDrawer()
+    const vm = wrapper.vm
+    expect(wrapper.find('[data-testid="reapply-10"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="reapply-11"]').exists()).toBe(false)
+    const reapplyBtn = wrapper.find('[data-testid="reapply-12"]')
+    expect(reapplyBtn.exists()).toBe(true)
+    expect(reapplyBtn.text()).toBe('重新应用')
+    expect(reapplyBtn.attributes('disabled')).toBeUndefined()
+
+    // 取消确认不发起调用
+    confirmMock.mockRejectedValueOnce('cancel')
+    await reapplyBtn.trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(permissionsApiMock.assignMemberRoles).not.toHaveBeenCalled()
+
+    // 确认后以已保存角色和当前 revision 重试，且保留其他数据源草稿
+    vm.drafts[11] = [5]
+    const recovered = access()
+    recovered.sources[2].member = { roleIds: [7], revision: 2, status: 'ACTIVE' }
+    recovered.sources[2].lastFailedOperation = null
+    permissionsApiMock.assignMemberRoles.mockResolvedValueOnce({})
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(recovered)
+
+    await reapplyBtn.trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(2)
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledWith(
+      12,
+      'USER',
+      '2',
+      { roleIds: [7], expectedRevision: 1 },
+      { errorNotification: 'silent' }
+    )
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+    expect(vm.drafts[11]).toEqual([5])
+    expect(wrapper.find('[data-testid="reapply-12"]').exists()).toBe(false)
+
+    // 停用账号禁用重新应用
+    usersApiMock.datasourceAccess.mockResolvedValueOnce(access({ enabled: false }))
+    const disabledWrapper = await mountDrawer({
+      id: 2,
+      username: 'zhangming',
+      nickname: '张明',
+      enabled: false,
+    })
+    expect(disabledWrapper.find('[data-testid="reapply-12"]').attributes('disabled')).toBeDefined()
+  })
+
   it('回收全部逐源执行，失败源不影响其他源并列出失败原因', async () => {
     const wrapper = await mountDrawer()
     permissionsApiMock.removeMember

@@ -4,6 +4,7 @@
 // request.js ← api/auth.js ← stores/auth.js ← router/index.js 已经是一条依赖链，
 // 反向 import 会成环。改成组合根（main.js）注册回调，本模块保持零依赖。
 let unauthorizedHandler = null
+let forbiddenHandler = null
 
 export const setUnauthorizedHandler = (handler) => {
   unauthorizedHandler = handler
@@ -11,6 +12,14 @@ export const setUnauthorizedHandler = (handler) => {
 
 export const handleUnauthorized = () => {
   unauthorizedHandler?.()
+}
+
+export const setForbiddenHandler = (handler) => {
+  forbiddenHandler = handler
+}
+
+export const handleForbidden = () => {
+  forbiddenHandler?.()
 }
 
 /**
@@ -38,6 +47,52 @@ export const createUnauthorizedRedirect = ({ router, authStore }) => {
       .finally(() => {
         redirecting = false
       })
+  }
+}
+
+export const createIdentityRefresh = ({ router, authStore }) => async () => {
+  if (!authStore.isLoggedIn) return null
+  const user = await authStore.refreshMe()
+  if (!user) {
+    handleUnauthorized()
+    return null
+  }
+  if (router?.currentRoute?.value?.meta?.admin && !authStore.isAdmin) {
+    await router.replace('/lineage')
+  }
+  return user
+}
+
+export const attachWindowReturnAuthRefresh = (
+  onReturn,
+  { targetWindow = window, targetDocument = document } = {}
+) => {
+  let wasHidden = targetDocument?.visibilityState === 'hidden'
+
+  const triggerIfReturned = () => {
+    if (!wasHidden || targetDocument?.visibilityState === 'hidden') return
+    wasHidden = false
+    onReturn?.()
+  }
+
+  const onVisibilityChange = () => {
+    if (targetDocument?.visibilityState === 'hidden') {
+      wasHidden = true
+      return
+    }
+    triggerIfReturned()
+  }
+
+  const onFocus = () => {
+    triggerIfReturned()
+  }
+
+  targetDocument?.addEventListener?.('visibilitychange', onVisibilityChange)
+  targetWindow?.addEventListener?.('focus', onFocus)
+
+  return () => {
+    targetDocument?.removeEventListener?.('visibilitychange', onVisibilityChange)
+    targetWindow?.removeEventListener?.('focus', onFocus)
   }
 }
 

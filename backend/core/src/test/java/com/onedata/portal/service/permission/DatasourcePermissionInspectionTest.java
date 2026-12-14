@@ -215,12 +215,10 @@ class DatasourcePermissionInspectionTest {
         roleOpRow.put("state", "PARTIAL");
         roleOpRow.put("message", "部分资源授权失败");
         roleOpRow.put("steps", "[]");
-        // Another role's newer failure is unrelated to this member
-        Map<String, Object> otherRoleOp = new LinkedHashMap<>(roleOpRow);
-        otherRoleOp.put("id", 111L);
-        otherRoleOp.put("role_id", 999L);
-        otherRoleOp.put("state", "FAILED");
-        when(permissions.listOperations(1L)).thenReturn(List.of(otherRoleOp, roleOpRow, opRow));
+        when(permissions.findLatestMemberOperation(1L, "USER", "7"))
+                .thenReturn(Collections.singletonList(opRow));
+        when(permissions.findLatestRoleOperation(1L, 101L))
+                .thenReturn(Collections.singletonList(roleOpRow));
 
         PermissionInspectionJdbc nativeJdbc = nativeConnection();
         when(connections.open(anyString(), any(), isNull(), anyString(), anyString(), anyBoolean()))
@@ -243,6 +241,35 @@ class DatasourcePermissionInspectionTest {
         assertNotNull(lastFailedOp);
         assertEquals(110L, lastFailedOp.get("operationId"));
         assertEquals("PARTIAL", lastFailedOp.get("state"));
+        verify(permissions, never()).listOperations(any());
+    }
+
+    @Test
+    void latestMemberFailureQueriesMemberDirectlyAndClearsOnSuccess() {
+        Map<String, Object> failedOp = new LinkedHashMap<>();
+        failedOp.put("id", 5L);
+        failedOp.put("source_id", 1L);
+        failedOp.put("subject_type", "USER");
+        failedOp.put("subject_id", "7");
+        failedOp.put("state", "FAILED");
+        failedOp.put("message", "建号失败");
+        failedOp.put("steps", "[]");
+        when(permissions.findLatestMemberOperation(1L, "USER", "7"))
+                .thenReturn(Collections.singletonList(failedOp));
+
+        Map<String, Object> failure = service.latestMemberFailure(1L, "USER", "7");
+        assertNotNull(failure);
+        assertEquals(5L, failure.get("operationId"));
+        assertEquals("FAILED", failure.get("state"));
+        verify(permissions, never()).listOperations(any());
+
+        Map<String, Object> successOp = new LinkedHashMap<>(failedOp);
+        successOp.put("id", 200L);
+        successOp.put("state", "SUCCESS");
+        when(permissions.findLatestMemberOperation(1L, "USER", "7"))
+                .thenReturn(Collections.singletonList(successOp));
+
+        assertNull(service.latestMemberFailure(1L, "USER", "7"));
     }
 
     private PermissionInspectionJdbc nativeConnection() throws Exception {
