@@ -11,14 +11,6 @@
             <el-tag v-if="workflow?.workflow?.status" :type="getWorkflowStatusType(workflow.workflow.status)" size="small">
               {{ getWorkflowStatusText(workflow.workflow.status) }}
             </el-tag>
-            <el-tag
-               v-if="pendingApprovalFlags[workflow?.workflow?.id]"
-               size="small"
-               type="warning"
-               effect="plain"
-             >
-               待审批
-             </el-tag>
           </div>
           <div class="actions">
             <el-button
@@ -949,7 +941,6 @@ const activeTab = ref('tasks')
 const dolphinWebuiUrl = ref('')
 const dolphinConfigs = ref([])
 const dolphinConfigsLoading = ref(false)
-const pendingApprovalFlags = reactive({})
 const actionLoading = reactive({})
 const backfillDialogVisible = ref(false)
 const backfillTarget = ref(null)
@@ -1367,25 +1358,11 @@ const loadWorkflowDetail = async () => {
     }
 
     syncScheduleForm()
-    syncPendingFlag(workflow.value?.workflow?.id, workflow.value?.publishRecords || [])
     clearVersionHistorySelection()
   } catch (error) {
     console.error('加载工作流详情失败', error)
   } finally {
     loading.value = false
-  }
-}
-
-const syncPendingFlag = (workflowId, records) => {
-  if (!workflowId) {
-    return
-  }
-  const hasPending = Array.isArray(records)
-    && records.some((record) => record.status === 'pending_approval')
-  if (hasPending) {
-    pendingApprovalFlags[workflowId] = true
-  } else {
-    delete pendingApprovalFlags[workflowId]
   }
 }
 
@@ -1752,15 +1729,6 @@ const getActionLoading = (workflowId, action) => {
   return Boolean(actionLoading[workflowId]?.[action])
 }
 
-const updatePendingFlag = (workflowId, status) => {
-  if (!workflowId) return
-  if (status === 'pending_approval') {
-    pendingApprovalFlags[workflowId] = true
-  } else {
-    delete pendingApprovalFlags[workflowId]
-  }
-}
-
 const resolveDeployOnlineVersionId = (row, record) => {
   return record?.versionId || record?.workflowVersionId || record?.targetVersionId || resolvePublishVersionId(row)
 }
@@ -1783,18 +1751,12 @@ const promptOnlineAfterDeploy = async (row, record) => {
 
   setActionLoading(row.id, 'online', true)
   try {
-    const onlineRecord = await workflowApi.publish(row.id, {
+    await workflowApi.publish(row.id, {
       operation: 'online',
       versionId: resolveDeployOnlineVersionId(row, record),
-      requireApproval: false,
       operator: 'portal-ui'
     })
-    updatePendingFlag(row.id, onlineRecord?.status)
-    if (onlineRecord?.status === 'pending_approval') {
-      ElMessage.warning('上线已提交审批，等待审批通过')
-    } else {
-      ElMessage.success('上线成功')
-    }
+    ElMessage.success('上线成功')
   } catch (error) {
     console.error('上线失败', error)
   } finally {
@@ -1804,33 +1766,28 @@ const promptOnlineAfterDeploy = async (row, record) => {
 
 const isDeployDisabled = (row) => {
   if (!row) return true
-  if (pendingApprovalFlags[row.id]) return true
   return getActionLoading(row.id, 'deploy')
 }
 
 const isExecuteDisabled = (row) => {
   if (!row) return true
-  if (pendingApprovalFlags[row.id]) return true
   if (getActionLoading(row.id, 'execute')) return true
   return !row.workflowCode
 }
 
 const isBackfillDisabled = (row) => {
   if (!row) return true
-  if (pendingApprovalFlags[row.id]) return true
   return !row.workflowCode
 }
 
 const isOnlineDisabled = (row) => {
   if (!row) return true
-  if (pendingApprovalFlags[row.id]) return true
   if (getActionLoading(row.id, 'online')) return true
   return row.status === 'online'
 }
 
 const isOfflineDisabled = (row) => {
   if (!row) return true
-  if (pendingApprovalFlags[row.id]) return true
   if (getActionLoading(row.id, 'offline')) return true
   return row.status !== 'online'
 }
@@ -1845,17 +1802,11 @@ const handleDeploy = async (row) => {
     }
     const record = await workflowApi.publish(row.id, {
       operation: 'deploy',
-      requireApproval: false,
       operator: 'portal-ui',
       confirmDiff: true
     })
-    updatePendingFlag(row.id, record?.status)
-    if (record?.status === 'pending_approval') {
-      ElMessage.warning('发布已提交审批，等待审批通过')
-    } else {
-      ElMessage.success('发布成功')
-      await promptOnlineAfterDeploy(row, record)
-    }
+    ElMessage.success('发布成功')
+    await promptOnlineAfterDeploy(row, record)
     loadWorkflowDetail()
   } catch (error) {
     console.error('发布失败', error)
@@ -1904,18 +1855,12 @@ const handleOnline = async (row) => {
   }
   setActionLoading(row.id, 'online', true)
   try {
-    const onlineRecord = await workflowApi.publish(row.id, {
+    await workflowApi.publish(row.id, {
       operation: 'online',
       versionId: resolvePublishVersionId(row),
-      requireApproval: false,
       operator: 'portal-ui'
     })
-    updatePendingFlag(row.id, onlineRecord?.status)
-    if (onlineRecord?.status === 'pending_approval') {
-      ElMessage.warning('上线已提交审批，等待审批通过')
-    } else {
-      ElMessage.success('上线成功')
-    }
+    ElMessage.success('上线成功')
     loadWorkflowDetail()
   } catch (error) {
     console.error('上线失败', error)
@@ -1928,18 +1873,12 @@ const handleOffline = async (row) => {
   if (!row?.id) return
   setActionLoading(row.id, 'offline', true)
   try {
-    const record = await workflowApi.publish(row.id, {
+    await workflowApi.publish(row.id, {
       operation: 'offline',
       versionId: resolvePublishVersionId(row),
-      requireApproval: false,
       operator: 'portal-ui'
     })
-    updatePendingFlag(row.id, record?.status)
-    if (record?.status === 'pending_approval') {
-      ElMessage.warning('下线已提交审批')
-    } else {
-      ElMessage.success('下线成功')
-    }
+    ElMessage.success('下线成功')
     loadWorkflowDetail()
   } catch (error) {
     console.error('下线失败', error)

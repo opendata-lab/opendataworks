@@ -58,10 +58,6 @@ export const workflowApi = {
     return request.post(`/v1/workflows/${id}/publish/repair-metadata`, payload)
   },
 
-  approve(id, recordId, payload) {
-    return request.post(`/v1/workflows/${id}/publish/${recordId}/approve`, payload)
-  },
-
   execute(id) {
     return request.post(`/v1/workflows/${id}/execute`)
   },

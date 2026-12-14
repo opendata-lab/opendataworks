@@ -243,7 +243,7 @@ export const resolvePublishVersionId = (workflow) => {
 
 export const shouldPromptOnlineAfterDeploy = (row, record) => {
   if (!row?.id) return false
-  return record?.status !== 'pending_approval'
+  return !record?.status || record.status === 'success'
 }
 
 export const buildPublishRepairHtml = (preview) => {

@@ -1,6 +1,6 @@
 # 工作流与血缘 API
 
-本模块定义了工作流编排设计、发布审批、任务管理、运行期实例监控以及数据血缘的后端 API。
+本模块定义了工作流编排设计、发布、任务管理、运行期实例监控以及数据血缘的后端 API。
 
 **Base URL**: `http://<host>:8080/api` (Spring Boot 默认 context-path 为 `/api`)
 
@@ -85,31 +85,22 @@
 
 ---
 
-### 发布与审批
+### 发布与上下线
 
-#### 提交发布申请
+#### 执行发布/上下线
 * **路径**: `POST /api/v1/workflows/{id}/publish`
 * **请求体 (JSON)**:
 
 ```json
 {
-  "comment": "升级用户行为统计 SQL，过滤异常爬虫流量"
+  "operation": "deploy",
+  "operator": "portal-ui",
+  "confirmDiff": true
 }
 ```
 
 #### 预览发布差异
 * **路径**: `GET /api/v1/workflows/{id}/publish/preview`
-
-#### 审批发布记录
-* **路径**: `POST /api/v1/workflows/{id}/publish/{recordId}/approve`
-* **请求体 (JSON)**:
-
-```json
-{
-  "status": "APPROVED",
-  "comment": "SQL 审查通过，同意发布上线"
-}
-```
 
 ---
 

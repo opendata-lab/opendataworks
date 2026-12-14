@@ -20,9 +20,11 @@ describe('workflow status/text mappers', () => {
 
     expect(getOperationText('deploy')).toBe('部署')
 
-    expect(getPublishRecordStatusType('pending_approval')).toBe('warning')
-    expect(getPublishRecordStatusType('rejected')).toBe('danger')
+    expect(getPublishRecordStatusType('success')).toBe('success')
+    expect(getPublishRecordStatusType('failed')).toBe('danger')
+    expect(getPublishRecordStatusType('unknown')).toBe('info')
     expect(getPublishRecordStatusText('pending')).toBe('进行中')
+    expect(getPublishRecordStatusText('unknown')).toBe('unknown')
     expect(getPublishRecordStatusText(undefined)).toBe('-')
   })
 })

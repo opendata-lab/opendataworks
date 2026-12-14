@@ -13,10 +13,10 @@
 | 阶段/任务 | 状态 | 说明 |
 | --- | --- | --- |
 | Phase 1 - DB Schema & API | ✅ 完成 | 表结构、实体、Mapper、Workflow/Task API 以及任务筛选增强均已落地；前端界面仍需开发 |
-| Phase 2 - 版本 & 发布 | ✅ 完成 | 版本/发布链路打通，`deploy` 直接推送 Dolphin，审批可选；上线/下线走 OpenAPI |
+| Phase 2 - 版本 & 发布 | ✅ 完成 | 版本/发布链路打通，`deploy` 直接推送 Dolphin；上线/下线走 OpenAPI |
 | Phase 3 - 执行历史 & 巡检 | ⚙️ 进行中 | ExecutionHistorySync Job + `workflow_instance_cache` 已上线，巡检/告警能力尚未实现 |
-| Frontend Workflow UI | ⚙️ 进行中 | 需同步 recentInstances、发布记录、`requireApproval` 控件并完成 UI 适配 |
-| 审批流集成 | ✅ 可选 | API 已支持审批/回调，当前无需审批可直接 deploy，上线环境可视需求接入 |
+| Frontend Workflow UI | ⚙️ 进行中 | 需同步 recentInstances、发布记录并完成 UI 适配 |
+| 审批流集成 | 🗑️ 已移除骨架 | 未启用的发布审批骨架已移除，当前直接 deploy；后续如需要可结合平台功能权限重新设计 |
 | ExecutionHistory 展示 | ⚙️ 进行中 | 后端已缓存 Dolphin 最近实例；仅需前端展示/刷新入口，执行逻辑完全依赖 Dolphin |
 | 巡检与 IM 告警 | ⏳ 未启动 | 待结合 cached instances / workflow 数据制定规则与告警通知 |
 
