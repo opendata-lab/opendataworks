@@ -60,7 +60,15 @@
             >
               <template #default="{ data }">
                 <DataStudioCatalogNode :data="data" :display-mode="catalogDisplayMode" />
-            </template>
+              </template>
+              <template #empty>
+                <div class="catalog-empty">
+                  <span>{{ searchKeyword.trim() ? '未找到匹配的表' : '暂无可见数据表' }}</span>
+                  <span v-if="!isDemoMode" class="catalog-empty-hint">
+                    <router-link to="/my-access">查看我的权限</router-link> / 联系管理员
+                  </span>
+                </div>
+              </template>
             </el-tree>
           </el-scrollbar>
         </div>
@@ -1470,4 +1478,7 @@ onBeforeUnmount(() => {
 .sidebar-controls :deep(.el-input__inner::placeholder) {
   color: #8a96a6;
 }
+.catalog-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px; font-size: 12px; color: var(--catalog-muted); }
+.catalog-empty-hint a { color: var(--el-color-primary); text-decoration: none; }
+.catalog-empty-hint a:hover { text-decoration: underline; }
 </style>

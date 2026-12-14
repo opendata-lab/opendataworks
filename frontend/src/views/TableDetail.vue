@@ -43,7 +43,11 @@
       </el-table>
     </section>
   </article>
-  <el-empty v-else-if="error" :description="error" />
+  <el-empty v-else-if="error" :description="error">
+    <p v-if="error === '无权查看'" class="access-hint">
+      <router-link to="/my-access">查看我的权限</router-link> / 联系管理员
+    </p>
+  </el-empty>
   <el-skeleton v-else animated :rows="6" />
 </template>
 

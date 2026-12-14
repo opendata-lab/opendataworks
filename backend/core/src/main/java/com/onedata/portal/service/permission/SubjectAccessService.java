@@ -94,35 +94,19 @@ public class SubjectAccessService {
 
     /** One account's membership, roles to choose from and latest failure, per datasource. */
     public Map<String, Object> access(Long userId) {
-        SysUser user = users.selectById(userId);
-        if (user == null) throw new IllegalArgumentException("用户不存在");
-        String type = "SERVICE".equals(user.getAccountType()) ? "SERVICE" : "USER";
-        String subject = String.valueOf(userId);
-
+        SysUser user = requireUser(userId);
+        String type = subjectType(user), subject = String.valueOf(userId);
         List<Map<String, Object>> sources = new ArrayList<>();
-        for (DorisCluster cluster : clusters.selectList(null)) {
-            String engine =
-                    cluster.getSourceType() == null
-                            ? "DORIS"
-                            : cluster.getSourceType().toUpperCase(Locale.ROOT);
-            if (!PERMISSION_ENGINES.contains(engine)) continue;
+        for (DorisCluster cluster : permissionClusters()) {
             Map<String, Object> overview = permissionService.overview(cluster.getId());
-            Map<String, Object> member = null;
-            for (Map<String, Object> m : list(overview.get("members")))
-                if (type.equals(m.get("subjectType"))
-                        && subject.equals(String.valueOf(m.get("subjectId")))) member = m;
             Map<String, Object> source = new LinkedHashMap<>();
             source.put("sourceId", cluster.getId());
             source.put("clusterName", cluster.getClusterName());
             source.put("engine", overview.get("engine"));
-            source.put(
-                    "managementConfigured",
-                    ((Map<?, ?>) overview.get("management")).get("configured"));
+            source.put("managementConfigured", ((Map<?, ?>) overview.get("management")).get("configured"));
             source.put("roles", overview.get("roles"));
-            source.put("member", member);
-            source.put(
-                    "lastFailedOperation",
-                    permissionService.latestMemberFailure(cluster.getId(), type, subject));
+            source.put("member", findMember(overview, type, subject));
+            source.put("lastFailedOperation", permissionService.latestMemberFailure(cluster.getId(), type, subject));
             sources.add(source);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -133,6 +117,85 @@ public class SubjectAccessService {
         result.put("enabled", user.getEnabled());
         result.put("sources", sources);
         return result;
+    }
+
+    /** Caller-only summary: platform role, assigned roles per source and DB mapping usability. */
+    public Map<String, Object> selfAccess(Long userId) {
+        SysUser user = requireUser(userId);
+        String type = subjectType(user), subject = String.valueOf(userId);
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (DorisCluster cluster : permissionClusters()) {
+            Map<String, Object> overview = permissionService.overview(cluster.getId());
+            Map<String, Object> member = findMember(overview, type, subject);
+            Map<String, Object> source = new LinkedHashMap<>();
+            source.put("sourceId", cluster.getId());
+            source.put("clusterName", cluster.getClusterName());
+            source.put("engine", overview.get("engine"));
+            source.put("roles", assignedRoles(list(overview.get("roles")), member));
+            source.put("accountStatus", accountStatus(cluster.getId(), type, subject, user, member));
+            sources.add(source);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("username", user.getUsername());
+        result.put("nickname", user.getNickname());
+        result.put("role", user.getRole());
+        result.put("accountType", type);
+        result.put("sources", sources);
+        return result;
+    }
+
+    private SysUser requireUser(Long userId) {
+        SysUser user = users.selectById(userId);
+        if (user == null) throw new IllegalArgumentException("用户不存在");
+        return user;
+    }
+
+    private static String subjectType(SysUser user) {
+        return "SERVICE".equals(user.getAccountType()) ? "SERVICE" : "USER";
+    }
+
+    private List<DorisCluster> permissionClusters() {
+        List<DorisCluster> matched = new ArrayList<>();
+        for (DorisCluster cluster : clusters.selectList(null)) {
+            String engine = cluster.getSourceType() == null ? "DORIS" : cluster.getSourceType().toUpperCase(Locale.ROOT);
+            if (PERMISSION_ENGINES.contains(engine)) matched.add(cluster);
+        }
+        return matched;
+    }
+
+    private static Map<String, Object> findMember(Map<String, Object> overview, String type, String subject) {
+        for (Map<String, Object> m : list(overview.get("members")))
+            if (type.equals(m.get("subjectType")) && subject.equals(String.valueOf(m.get("subjectId")))) return m;
+        return null;
+    }
+
+    private static List<Map<String, Object>> assignedRoles(List<Map<String, Object>> allRoles, Map<String, Object> member) {
+        if (member == null || !(member.get("roleIds") instanceof Collection<?> ids) || ids.isEmpty()) return Collections.emptyList();
+        Set<String> assigned = new HashSet<>();
+        for (Object id : ids) if (id != null) assigned.add(String.valueOf(id));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> role : allRoles) {
+            if (!assigned.contains(String.valueOf(role.get("id")))) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", role.get("id"));
+            item.put("name", role.get("name"));
+            item.put("template", role.get("template"));
+            result.add(item);
+        }
+        return result;
+    }
+
+    private String accountStatus(Long sourceId, String type, String subject, SysUser user, Map<String, Object> member) {
+        if (member == null) return "UNCONFIGURED";
+        String status = member.get("status") == null ? "" : String.valueOf(member.get("status")).toUpperCase(Locale.ROOT);
+        Map<?, ?> account = member.get("account") instanceof Map<?, ?> m ? m : null;
+        boolean configured = account != null && Boolean.TRUE.equals(account.get("configured"));
+        if ("ERROR".equals(status) || "APPLYING".equals(status) || "DISABLED".equals(status) || Boolean.FALSE.equals(user.getEnabled())) {
+            return "ERROR";
+        }
+        if (!configured) return "UNCONFIGURED";
+        Long uncertain = permissions.countUncertain(sourceId, type, subject);
+        return (uncertain != null && uncertain > 0) || !"ACTIVE".equals(status) ? "ERROR" : "READY";
     }
 
     @SuppressWarnings("unchecked")

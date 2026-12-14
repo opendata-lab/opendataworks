@@ -207,6 +207,7 @@ describe('Layout', () => {
     })
     await new Promise(resolve => setTimeout(resolve, 0))
 
+    expect(wrapper.find('[data-command="myAccess"]').exists()).toBe(true)
     expect(wrapper.find('[data-command="changePassword"]').exists()).toBe(true)
     expect(wrapper.find('[data-command="logout"]').exists()).toBe(true)
     expect(installWidget).toHaveBeenCalledWith(expect.objectContaining({ userId: 'alice' }))
@@ -279,6 +280,8 @@ describe('Layout', () => {
       }
     })
 
+    wrapper.findComponent(dropdownStub).vm.$emit('command', 'myAccess')
+    expect(routerPush).toHaveBeenCalledWith('/my-access')
     wrapper.findComponent(dropdownStub).vm.$emit('command', 'logout')
     await flushPromises()
 
@@ -324,6 +327,8 @@ describe('Layout', () => {
       }
     })
 
+    wrapper.findComponent(dropdownStub).vm.$emit('command', 'myAccess')
+    expect(routerPush).toHaveBeenCalledWith('/my-access')
     wrapper.findComponent(dropdownStub).vm.$emit('command', 'logout')
     await flushPromises()
 

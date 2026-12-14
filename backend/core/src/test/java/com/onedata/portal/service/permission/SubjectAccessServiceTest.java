@@ -188,4 +188,54 @@ class SubjectAccessServiceTest {
     void accessRejectsUnknownUser() {
         assertThrows(IllegalArgumentException.class, () -> service.access(99L));
     }
+
+    @Test
+    void selfAccessReturnsOnlyCallerRolesAndAccountStatusWithoutSensitiveFields() throws Exception {
+        SysUser alice = user(5, "USER");
+        alice.setUsername("alice");
+        alice.setNickname("Alice");
+        alice.setRole("user");
+        alice.setPasswordHash("$2a$secret");
+        when(users.selectById(5L)).thenReturn(alice);
+        when(clusters.selectList(any())).thenReturn(List.of(
+                cluster(1L, "PG Prod", "POSTGRESQL"), cluster(2L, "MySQL Err", "MYSQL"), cluster(3L, "Doris New", "DORIS")));
+        when(permissionService.overview(1L)).thenReturn(row(
+                "engine", "POSTGRESQL",
+                "roles", List.of(
+                        row("id", 10L, "name", "PG只读", "template", "READONLY", "nativeName", "odw_pg_ro"),
+                        row("id", 11L, "name", "财务管理", "template", "ADMIN", "nativeName", "odw_fin_admin")),
+                "members", List.of(
+                        row("subjectType", "USER", "subjectId", "5", "status", "ACTIVE", "roleIds", List.of(10L),
+                                "account", row("username", "odw_alice", "configured", true)),
+                        row("subjectType", "USER", "subjectId", "6", "username", "bob", "status", "ACTIVE", "roleIds", List.of(11L))),
+                "management", row("username", "pg_root_admin", "configured", true)));
+        when(permissionService.overview(2L)).thenReturn(row(
+                "engine", "MYSQL", "roles", List.of(row("id", 20L, "name", "读写", "template", "READWRITE")),
+                "members", List.of(row("subjectType", "USER", "subjectId", "5", "status", "ERROR",
+                        "roleIds", List.of(20L), "account", row("username", "odw_alice2", "configured", true))),
+                "management", row("username", "mysql_admin", "configured", true)));
+        when(permissionService.overview(3L)).thenReturn(row(
+                "engine", "DORIS", "roles", List.of(), "members", List.of(),
+                "management", row("username", "doris_admin", "configured", false)));
+
+        Map<String, Object> self = service.selfAccess(5L);
+        assertEquals("user", self.get("role"));
+        assertEquals("alice", self.get("username"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> sources = (List<Map<String, Object>>) self.get("sources");
+        assertEquals(List.of("READY", "ERROR", "UNCONFIGURED"), sources.stream().map(s -> s.get("accountStatus")).toList());
+        assertEquals(List.of(row("id", 10L, "name", "PG只读", "template", "READONLY")), sources.get(0).get("roles"));
+
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().writeValueAsString(self);
+        for (String forbidden : List.of("bob", "财务管理", "odw_pg_ro", "pg_root_admin", "management", "password", "$2a$secret"))
+            assertFalse(json.contains(forbidden), "leaked " + forbidden + ": " + json);
+    }
+
+    private static DorisCluster cluster(long id, String name, String engine) {
+        DorisCluster c = new DorisCluster();
+        c.setId(id);
+        c.setClusterName(name);
+        c.setSourceType(engine);
+        return c;
+    }
 }

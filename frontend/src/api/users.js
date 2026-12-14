@@ -27,6 +27,7 @@ export const usersApi = {
   },
 
   datasourceAccess(id, config = {}) { return request.get(`/v1/users/${id}/datasource-access`, config) },
+  myDatasourceAccess(config = {}) { return request.get('/v1/me/datasource-access', config) },
   listTokens(id) { return request.get(`/v1/users/${id}/tokens`) },
   createToken(id, data) { return request.post(`/v1/users/${id}/tokens`, data) },
   revokeToken(id, tokenId) { return request.delete(`/v1/users/${id}/tokens/${tokenId}`) },

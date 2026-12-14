@@ -16,6 +16,9 @@
         </el-select>
       </div>
       <div role="status">{{ status }}</div>
+      <div v-if="!loading && !failed && !rows.length" class="access-hint">
+        <router-link to="/my-access" @click="close">查看我的权限</router-link> / 联系管理员
+      </div>
       <ul v-if="filtered.length" :key="page" class="matches">
         <li v-for="row in shown" :key="row.tableId">
           <div class="links">

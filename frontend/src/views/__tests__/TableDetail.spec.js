@@ -29,7 +29,7 @@ beforeEach(() => {
   request.get.mockReset()
   router = createRouter({
     history: createMemoryHistory(),
-    routes: appRouter.getRoutes().filter(r => ['TableDetail', 'Lineage'].includes(r.name))
+    routes: appRouter.getRoutes().filter(r => ['TableDetail', 'Lineage', 'MyAccess'].includes(r.name))
   })
 })
 afterEach(() => {
@@ -70,8 +70,14 @@ it('clears structure on navigation and ignores late success after denial', async
   await flushPromises()
   finish(detail)
   await flushPromises()
-  expect(wrapper.text()).toBe('无权查看')
+  expect(wrapper.text()).toContain('无权查看')
+  expect(wrapper.text()).toContain('联系管理员')
+  const myAccessLink = wrapper.get('a[href="/my-access"]')
+  expect(myAccessLink.text()).toBe('查看我的权限')
   expect(wrapper.find('table').exists()).toBe(false)
+  await myAccessLink.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/my-access')
 })
 
 it('opens the selected graph node as a table detail route', async () => {

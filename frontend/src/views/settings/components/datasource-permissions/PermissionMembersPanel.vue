@@ -38,6 +38,9 @@
         </el-select>
       </div>
       <div class="toolbar-actions">
+        <el-button data-testid="bulk-assign-btn" @click="openBulkAssignDialog">
+          批量授权
+        </el-button>
         <el-button data-testid="authorize-agent-btn" @click="openAuthorizeDialog('service')">
           授权服务账号
         </el-button>
@@ -177,6 +180,7 @@ const {
   getMemberStatus,
   memberFilters,
   filteredMembers,
+  openBulkAssignDialog,
   openAuthorizeDialog,
   openRoleAssignDialog,
   openAccountDialog,
