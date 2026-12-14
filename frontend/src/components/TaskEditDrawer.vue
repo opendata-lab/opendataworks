@@ -1729,7 +1729,15 @@ const ensureTableOptionsLoaded = async (ids = []) => {
   if (!uniqueIds.length) return
 
   try {
-    const tables = await Promise.all(uniqueIds.map((id) => tableApi.getById(id)))
+    const tables = await Promise.all(uniqueIds.map(async (id) => {
+      try {
+        return await tableApi.getById(id)
+      } catch (error) {
+        // 保留任务已有的关联 ID，单表拒绝不影响其他选项的展示。
+        if (error.response?.status === 403) return null
+        throw error
+      }
+    }))
     const options = tables.filter(Boolean).map((table) => ({
       id: table.id,
       tableName: table.tableName,

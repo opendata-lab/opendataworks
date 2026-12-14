@@ -14,6 +14,7 @@ import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.InspectionIssueMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
+import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.DorisTableAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +33,7 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class DashboardController {
 
+    private final DataTableService tables;
     private final DataTableMapper dataTableMapper;
     private final DataTaskMapper dataTaskMapper;
     private final DataDomainMapper dataDomainMapper;
@@ -50,7 +52,10 @@ public class DashboardController {
             if (clusterId != null) {
                 tableWrapper.eq("cluster_id", clusterId);
             }
-            Long totalTables = dataTableMapper.selectCount(tableWrapper);
+            tableWrapper.select("id", "cluster_id", "db_name", "table_name");
+            var visibleIds = dataTableMapper.selectList(tableWrapper).stream()
+                    .filter(tables::isVisible).map(DataTable::getId).collect(java.util.stream.Collectors.toSet());
+            long totalTables = visibleIds.size();
 
             // 2. 统计任务数量
             Long totalTasks = dataTaskMapper.selectCount(null);
@@ -121,8 +126,10 @@ public class DashboardController {
                     .todayFailedExecutions(todayFailedExecutions)
                     .hotWindowDays(accessSummary.getHotWindowDays())
                     .coldWindowDays(accessSummary.getColdWindowDays())
-                    .hotTables(accessSummary.getHotTables())
-                    .longUnusedTables(accessSummary.getLongUnusedTables())
+                    .hotTables(accessSummary.getHotTables().stream()
+                            .filter(item -> visibleIds.contains(item.getTableId())).toList())
+                    .longUnusedTables(accessSummary.getLongUnusedTables().stream()
+                            .filter(item -> visibleIds.contains(item.getTableId())).toList())
                     .dorisAuditEnabled(accessSummary.getDorisAuditEnabled())
                     .dorisAuditSource(accessSummary.getDorisAuditSource())
                     .tableAccessSyncStatus(accessSummary.getTableAccessSyncStatus())

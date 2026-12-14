@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.service.inspection.InspectionRuleRegistry;
@@ -41,6 +42,7 @@ public class InspectionService {
     private final TableMetadataVersionService tableMetadataVersionService;
     private final InspectionRuleRegistry ruleRegistry;
     private final InspectionSupport support;
+    private final DatasourceSubjectAccessService datasourceAccess;
 
     private static final Pattern RECOMMENDED_REPLICA_PATTERN =
             Pattern.compile("推荐\\s*[:：]?\\s*(\\d+)");
@@ -145,17 +147,26 @@ public class InspectionService {
             wrapper.eq(InspectionIssue::getResourceName, tableName.trim());
         }
         wrapper.orderByDesc(InspectionIssue::getCreatedTime);
-        return inspectionIssueMapper.selectList(wrapper);
+        return inspectionIssueMapper.selectList(wrapper).stream().filter(this::visibleIssue).toList();
+    }
+
+    private boolean visibleIssue(InspectionIssue issue) {
+        return !"table".equals(issue.getResourceType()) || (issue.getClusterId() != null
+                && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
+                        TableVisibility.name(issue.getDbName(), issue.getResourceName())));
+    }
+
+    private InspectionIssue requireVisibleIssue(Long id) {
+        InspectionIssue issue = inspectionIssueMapper.selectById(id);
+        if (issue == null || !visibleIssue(issue)) throw new ForbiddenException("无权查看");
+        return issue;
     }
 
     /** 更新问题状态 */
     @Transactional
     public void updateIssueStatus(
             Long issueId, String status, String resolvedBy, String resolutionNote) {
-        InspectionIssue issue = inspectionIssueMapper.selectById(issueId);
-        if (issue == null) {
-            throw new IllegalArgumentException("Issue not found: " + issueId);
-        }
+        InspectionIssue issue = requireVisibleIssue(issueId);
 
         issue.setStatus(status);
         if ("resolved".equals(status) || "ignored".equals(status)) {
@@ -169,10 +180,7 @@ public class InspectionService {
     /** 一键修复问题（按问题类型执行） */
     @Transactional
     public Map<String, Object> fixIssue(Long issueId, String fixedBy) {
-        InspectionIssue issue = inspectionIssueMapper.selectById(issueId);
-        if (issue == null) {
-            throw new IllegalArgumentException("Issue not found: " + issueId);
-        }
+        InspectionIssue issue = requireVisibleIssue(issueId);
         if (!"open".equals(issue.getStatus())) {
             throw new IllegalArgumentException("仅待处理(open)问题支持一键修复");
         }
@@ -189,10 +197,7 @@ public class InspectionService {
 
     /** 获取问题修复方案 */
     public Map<String, Object> getIssueFixPlan(Long issueId) {
-        InspectionIssue issue = inspectionIssueMapper.selectById(issueId);
-        if (issue == null) {
-            throw new IllegalArgumentException("Issue not found: " + issueId);
-        }
+        InspectionIssue issue = requireVisibleIssue(issueId);
         if ("replica_count".equals(issue.getIssueType())) {
             return buildReplicaIssueFixPlan(issue);
         }
@@ -527,8 +532,8 @@ public class InspectionService {
             throw new IllegalArgumentException("问题缺少表资源信息");
         }
         DataTable table = dataTableMapper.selectById(issue.getResourceId());
-        if (table == null) {
-            throw new IllegalArgumentException("关联表不存在: " + issue.getResourceId());
+        if (!TableVisibility.allowed(datasourceAccess, table)) {
+            throw new ForbiddenException("无权查看");
         }
 
         Long clusterId = issue.getClusterId() != null ? issue.getClusterId() : table.getClusterId();

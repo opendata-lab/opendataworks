@@ -21,6 +21,7 @@ vi.mock('@/api/workflow', () => ({ workflowApi: { list: vi.fn(() => Promise.reso
 vi.mock('@/api/table', () => ({ tableApi: { options: vi.fn(() => Promise.resolve([])), getById: vi.fn() } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {}, params: {} }), useRouter: () => ({ push: vi.fn() }) }))
 
+import { tableApi } from '@/api/table'
 import TaskEditDrawer from '../TaskEditDrawer.vue'
 
 const mountDrawer = () =>
@@ -144,6 +145,20 @@ describe('TaskEditDrawer queryTarget', () => {
     finishOld([{ id: 9, name: 'old-env' }])
     await flushPromises()
     expect(wrapper.find('[data-test="datasource-status"]').text()).toContain('暂无可用调度数据源')
+    wrapper.unmount()
+  })
+
+  it('一个表返回 403 时仍展示可见表，保留已有任务关联', async () => {
+    taskApi.getById.mockResolvedValue({ id: 9, taskName: 'existing', taskSql: 'SELECT 1', dolphinNodeType: 'SQL' })
+    taskApi.getTaskLineage.mockResolvedValue({ inputTableIds: [1, 2], outputTableIds: [] })
+    tableApi.getById.mockRejectedValueOnce({ response: { status: 403 } })
+      .mockResolvedValueOnce({ id: 2, tableName: 'visible_orders' })
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(9)
+    await flushPromises()
+    const input = formItem(wrapper, '输入表')
+    expect(input.findComponent({ name: 'ElSelect' }).props('modelValue')).toEqual([1, 2])
+    expect(input.text()).toContain('visible_orders')
     wrapper.unmount()
   })
 

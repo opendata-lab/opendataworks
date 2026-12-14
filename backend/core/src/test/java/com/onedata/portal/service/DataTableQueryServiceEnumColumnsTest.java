@@ -38,6 +38,7 @@ import java.util.List;
 class DataTableQueryServiceEnumColumnsTest {
 
     @Mock private DataTableService dataTableService;
+    @Mock private DatasourceSubjectAccessService access;
 
     @Mock private DorisConnectionService dorisConnectionService;
 
@@ -59,7 +60,7 @@ class DataTableQueryServiceEnumColumnsTest {
                 null,
                 null,
                 null,
-                null,
+                access,
                 null);
     }
 
@@ -73,6 +74,9 @@ class DataTableQueryServiceEnumColumnsTest {
     private void givenTableWithFields(List<DataField> fields) {
         DataTable table = new DataTable();
         table.setId(1L);
+        table.setClusterId(8L);
+        when(access.isColumnVisible(eq(8L), eq("dw"), eq("dwd_orders"), anyString()))
+                .thenAnswer(call -> !"private_status".equals(call.getArgument(3)));
         table.setDbName("dw");
         table.setTableName("dwd_orders");
         when(dataTableService.getById(1L)).thenReturn(table);
@@ -96,6 +100,7 @@ class DataTableQueryServiceEnumColumnsTest {
     void skipsIdentifierColumnsAndNonGroupableTypes() {
         givenTableWithFields(
                 Arrays.asList(
+                        field("private_status", "INT"),
                         field("id", "BIGINT"),
                         field("order_id", "BIGINT"),
                         field("user_no", "VARCHAR(64)"),

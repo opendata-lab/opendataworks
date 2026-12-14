@@ -6,6 +6,8 @@ import com.onedata.portal.dto.TableFreshnessRequest;
 import com.onedata.portal.dto.TableFreshnessResponse;
 import com.onedata.portal.dto.WorkflowFreshnessResponse;
 import com.onedata.portal.dto.WorkflowTableRelationItem;
+import com.onedata.portal.service.DatasourceSubjectAccessService;
+import com.onedata.portal.service.TableVisibility;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
@@ -47,6 +49,7 @@ public class TableFreshnessService {
     private final DorisClusterMapper dorisClusterMapper;
     private final com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry
             adapterRegistry;
+    private final DatasourceSubjectAccessService datasourceAccess;
 
     /** 查询生效契约（含字段来源）与最近一次结果。 */
     public TableFreshnessResponse getFreshness(Long tableId) {
@@ -155,6 +158,7 @@ public class TableFreshnessService {
         List<DataTable> tables =
                 dataTableMapper.selectBatchIds(typesByTable.keySet()).stream()
                         .filter(t -> !Integer.valueOf(1).equals(t.getDeleted()))
+                        .filter(t -> TableVisibility.allowed(datasourceAccess, t))
                         .collect(Collectors.toList());
         if (tables.isEmpty()) {
             return response;

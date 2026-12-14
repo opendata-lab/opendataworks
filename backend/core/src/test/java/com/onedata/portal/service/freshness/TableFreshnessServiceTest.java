@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.onedata.portal.service.DatasourceSubjectAccessService;
 import com.onedata.portal.dto.TableFreshnessRequest;
 import com.onedata.portal.dto.TableFreshnessResponse;
 import com.onedata.portal.dto.WorkflowFreshnessResponse;
@@ -42,6 +43,7 @@ class TableFreshnessServiceTest {
     private final com.onedata.portal.mapper.DorisClusterMapper clusterMapper =
             mock(com.onedata.portal.mapper.DorisClusterMapper.class);
 
+    private final DatasourceSubjectAccessService access = mock(DatasourceSubjectAccessService.class);
     private final TableFreshnessService service =
             new TableFreshnessService(
                     dataTableMapper,
@@ -53,7 +55,7 @@ class TableFreshnessServiceTest {
                     checkService,
                     clusterMapper,
                     com.onedata.portal.service.DatasourceAdapterFixtures.registry(
-                            new com.onedata.portal.config.DatasourceJdbcProperties()));
+                            new com.onedata.portal.config.DatasourceJdbcProperties()), access);
 
     private void tableExists() {
         DataTable t = new DataTable();
@@ -275,7 +277,14 @@ class TableFreshnessServiceTest {
         t3.setTableName("dws_summary");
         t3.setDeleted(0);
 
-        when(dataTableMapper.selectBatchIds(any())).thenReturn(Arrays.asList(t1, t2, t3));
+        for (var table : Arrays.asList(t1, t2, t3)) {
+            table.setClusterId(7L);
+            when(access.isVisible(7L, table.getDbName(), table.getTableName())).thenReturn(true);
+        }
+        DataTable hidden = new DataTable();
+        hidden.setId(400L);
+        hidden.setClusterId(7L);
+        when(dataTableMapper.selectBatchIds(any())).thenReturn(Arrays.asList(t1, t2, t3, hidden));
         when(resultMapper.selectList(any())).thenReturn(Collections.emptyList());
 
         WorkflowFreshnessResponse res = service.workflowFreshness(10L);

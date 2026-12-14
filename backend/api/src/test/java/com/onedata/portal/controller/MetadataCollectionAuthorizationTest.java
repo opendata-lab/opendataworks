@@ -95,6 +95,15 @@ class MetadataCollectionAuthorizationTest {
     }
 
     @Test
+    void adminSyncDoesNotRequirePersonalTableVisibility() {
+        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
+        DataTableController controller = proxy(new DataTableController(tables, null, sync, null));
+        when(sync.syncTable(2L, 7L)).thenReturn(java.util.Map.of("status", "SUCCESS"));
+        assertEquals(200, controller.syncTableMetadata(2L, 7L).getCode());
+        verifyNoInteractions(tables);
+    }
+
+    @Test
     void adminScopeUsesSystemAccountAndDoesNotCallUserDirectory() {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
         DorisCluster source = new DorisCluster();

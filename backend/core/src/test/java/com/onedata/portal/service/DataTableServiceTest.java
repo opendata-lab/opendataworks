@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.dto.TableOption;
 import com.onedata.portal.entity.DataField;
@@ -67,6 +66,7 @@ class DataTableServiceTest {
 
     @Mock private TableMetadataVersionService tableMetadataVersionService;
 
+    @Mock private DatasourceSubjectAccessService access;
     private DataTableService service;
 
     @Mock private TaskLineageWriteService taskLineageWriteService;
@@ -88,7 +88,7 @@ class DataTableServiceTest {
                         tableEngineHandlerRegistry,
                         DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()),
                         tableMetadataVersionService,
-                        taskLineageWriteService);
+                        taskLineageWriteService, access);
     }
 
     @Test
@@ -291,9 +291,8 @@ class DataTableServiceTest {
         draft.setDbName("shop");
         draft.setTableName("orders_draft");
 
-        Page<DataTable> page = new Page<>(1, 30);
-        page.setRecords(Arrays.asList(synced, draft));
-        when(dataTableMapper.selectPage(any(), any())).thenReturn(page);
+        when(dataTableMapper.selectList(any())).thenReturn(Arrays.asList(synced, draft));
+        when(access.isVisible(eq(8L), eq("shop"), any())).thenReturn(true);
         when(dorisClusterMapper.selectBatchIds(any()))
                 .thenReturn(Collections.singletonList(cluster(8L, "MYSQL")));
 

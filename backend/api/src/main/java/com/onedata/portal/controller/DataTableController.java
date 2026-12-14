@@ -3,6 +3,7 @@ package com.onedata.portal.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.annotation.RequireRole;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
@@ -105,7 +106,7 @@ public class DataTableController {
     /** 根据ID获取表详情 */
     @GetMapping("/{id}")
     public Result<DataTable> getById(@PathVariable Long id) {
-        return Result.success(dataTableService.getById(id));
+        return Result.success(dataTableService.catalogEntry(dataTableService.requireVisible(id, null)));
     }
 
     /** 分享链接按访问者自己的数据库账号检查权限。 */
@@ -114,13 +115,13 @@ public class DataTableController {
     public Result<TableDetailResponse> getDetail(@PathVariable Long id) {
         return dataTableQueryService.getDetail(id)
                 .map(Result::success)
-                .orElseGet(() -> Result.fail(403, "无权查看"));
+                .orElseThrow(() -> new ForbiddenException("无权查看"));
     }
 
     /** 获取表字段 */
     @GetMapping("/{id}/fields")
     public Result<List<DataField>> getFields(@PathVariable Long id) {
-        return Result.success(dataTableService.listFields(id));
+        return Result.success(dataTableService.visibleFields(dataTableService.requireVisible(id, null)));
     }
 
     /** 新增字段 */
@@ -129,6 +130,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody DataField field,
             @RequestParam(required = false) Long clusterId) {
+        dataTableService.requireVisible(id, clusterId);
         try {
             return Result.success(dataTableService.createField(id, field, clusterId));
         } catch (Exception e) {
@@ -143,6 +145,7 @@ public class DataTableController {
             @PathVariable Long fieldId,
             @RequestBody DataField field,
             @RequestParam(required = false) Long clusterId) {
+        dataTableService.requireVisibleField(dataTableService.requireVisible(id, clusterId), fieldId);
         try {
             return Result.success(dataTableService.updateField(id, fieldId, field, clusterId));
         } catch (Exception e) {
@@ -156,6 +159,7 @@ public class DataTableController {
             @PathVariable Long id,
             @PathVariable Long fieldId,
             @RequestParam(required = false) Long clusterId) {
+        dataTableService.requireVisibleField(dataTableService.requireVisible(id, clusterId), fieldId);
         try {
             dataTableService.deleteField(id, fieldId, clusterId);
             return Result.success();
@@ -167,12 +171,14 @@ public class DataTableController {
     /** 获取表关联任务 */
     @GetMapping("/{id}/tasks")
     public Result<TableRelatedTasksResponse> getRelatedTasks(@PathVariable Long id) {
+        dataTableService.requireVisible(id, null);
         return Result.success(dataTableService.getRelatedTasks(id));
     }
 
     /** 获取表上下游 */
     @GetMapping("/{id}/lineage")
     public Result<TableRelatedLineageResponse> getRelatedLineage(@PathVariable Long id) {
+        dataTableService.requireVisible(id, null);
         return Result.success(dataTableService.getRelatedLineage(id));
     }
 
@@ -184,6 +190,11 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody DataTable dataTable,
             @RequestParam(required = false) Long clusterId) {
+        DataTable table = dataTableService.requireVisible(id, clusterId);
+        if ((dataTable.getClusterId() != null && !dataTable.getClusterId().equals(table.getClusterId()))
+                || (dataTable.getDbName() != null && !dataTable.getDbName().equals(table.getDbName()))) {
+            throw new ForbiddenException("无权查看");
+        }
         try {
             return Result.success(dataTableService.updateTable(id, dataTable, clusterId));
         } catch (Exception e) {
@@ -194,10 +205,7 @@ public class DataTableController {
     /** 删除表 */
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id, @RequestParam String confirmTableName) {
-        DataTable table = dataTableService.getById(id);
-        if (table == null) {
-            return Result.fail("表不存在");
-        }
+        DataTable table = dataTableService.requireVisible(id, null);
         if (!DataTableService.isConfirmTableNameMatched(confirmTableName, table.getTableName())) {
             return Result.fail("确认失败：请输入正确的表名 " + table.getTableName());
         }
@@ -212,6 +220,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             @RequestParam(required = false) Long clusterId) {
+        dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.updateTableComment(id, body.get("comment"), clusterId);
             return Result.success();
@@ -227,6 +236,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.softDeleteTable(id, clusterId, confirmTableName);
             return Result.success();
@@ -248,8 +258,9 @@ public class DataTableController {
     @PostMapping("/{id}/restore")
     public Result<DataTable> restoreTable(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        dataTableService.requireVisible(id, clusterId);
         try {
-            return Result.success(dataTableService.restoreTable(id, clusterId));
+            return Result.success(dataTableService.catalogEntry(dataTableService.restoreTable(id, clusterId)));
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
@@ -262,6 +273,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.purgeTableNow(id, clusterId, confirmTableName);
             return Result.success();
@@ -277,6 +289,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam(required = false, defaultValue = "false") boolean forceRefresh) {
+        clusterId = dataTableService.requireVisible(id, clusterId).getClusterId();
         try {
             return Result.success(dataTableQueryService.getStatistics(id, clusterId, forceRefresh));
         } catch (Exception e) {
@@ -293,6 +306,7 @@ public class DataTableController {
             @RequestParam(required = false, defaultValue = "30") Integer recentDays,
             @RequestParam(required = false, defaultValue = "14") Integer trendDays,
             @RequestParam(required = false, defaultValue = "5") Integer topUsers) {
+        clusterId = dataTableService.requireVisible(id, clusterId).getClusterId();
         try {
             return Result.success(
                     dataTableQueryService.getAccessStats(
@@ -308,6 +322,7 @@ public class DataTableController {
     @GetMapping("/{id}/statistics/history")
     public Result<List<TableStatisticsHistory>> getStatisticsHistory(
             @PathVariable Long id, @RequestParam(required = false, defaultValue = "30") int limit) {
+        dataTableService.requireVisible(id, null);
         try {
             return Result.success(dataTableQueryService.getStatisticsHistory(id, limit));
         } catch (Exception e) {
@@ -324,6 +339,7 @@ public class DataTableController {
     @GetMapping("/{id}/ddl")
     public Result<String> getTableDdl(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        clusterId = dataTableService.requireVisibleSchema(id, clusterId).getClusterId();
         try {
             return Result.success(dataTableQueryService.getTableDdl(id, clusterId));
         } catch (Exception e) {
@@ -338,6 +354,7 @@ public class DataTableController {
             @RequestParam Long clusterId,
             @RequestParam String database,
             @RequestParam String tableName) {
+        dataTableService.requireVisibleName(clusterId, database, tableName);
         try {
             return Result.success(
                     dataTableQueryService.getTableDdlByName(clusterId, database, tableName));
@@ -351,6 +368,7 @@ public class DataTableController {
     @GetMapping("/{id}/partitions")
     public Result<List<TablePartitionInfo>> listPartitions(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        clusterId = dataTableService.requireVisibleSchema(id, clusterId).getClusterId();
         try {
             return Result.success(dataTableQueryService.listPartitions(id, clusterId));
         } catch (Exception e) {
@@ -363,6 +381,7 @@ public class DataTableController {
     @GetMapping("/{id}/column-values")
     public Result<List<ColumnValueProfile>> profileEnumColumns(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        clusterId = dataTableService.requireVisible(id, clusterId).getClusterId();
         try {
             return Result.success(dataTableQueryService.profileEnumColumns(id, clusterId));
         } catch (Exception e) {
@@ -377,6 +396,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam(defaultValue = "100") int limit) {
+        clusterId = dataTableService.requireVisible(id, clusterId).getClusterId();
         try {
             return Result.success(dataTableQueryService.previewTableData(id, clusterId, limit));
         } catch (Exception e) {
@@ -483,6 +503,7 @@ public class DataTableController {
     @RequireAuth
     @GetMapping("/{id}/freshness")
     public Result<TableFreshnessResponse> getFreshness(@PathVariable Long id) {
+        dataTableService.requireVisibleSchema(id, null);
         try {
             return Result.success(tableFreshnessService.getFreshness(id));
         } catch (Exception e) {
@@ -495,6 +516,7 @@ public class DataTableController {
     @PutMapping("/{id}/freshness")
     public Result<Map<String, Object>> saveFreshness(
             @PathVariable Long id, @RequestBody TableFreshnessRequest request) {
+        dataTableService.requireVisibleSchema(id, null);
         try {
             tableFreshnessService.saveFreshness(
                     id, request, TableFreshnessService.currentOperator());
@@ -510,6 +532,7 @@ public class DataTableController {
     @RequireAuth
     @DeleteMapping("/{id}/freshness")
     public Result<Map<String, Object>> deleteFreshness(@PathVariable Long id) {
+        dataTableService.requireVisible(id, null);
         try {
             tableFreshnessService.deleteFreshness(id);
             Map<String, Object> result = new java.util.HashMap<>();
@@ -524,6 +547,7 @@ public class DataTableController {
     @RequireAuth
     @PostMapping("/{id}/freshness/check")
     public Result<FreshnessCheckResult> checkFreshness(@PathVariable Long id) {
+        dataTableService.requireVisibleSchema(id, null);
         try {
             return Result.success(
                     tableFreshnessService.checkNow(id, TableFreshnessService.currentOperator()));
@@ -537,6 +561,7 @@ public class DataTableController {
     @GetMapping("/{id}/freshness/history")
     public Result<List<TableFreshnessResult>> freshnessHistory(
             @PathVariable Long id, @RequestParam(defaultValue = "20") int limit) {
+        dataTableService.requireVisibleSchema(id, null);
         try {
             return Result.success(tableFreshnessService.history(id, limit));
         } catch (Exception e) {

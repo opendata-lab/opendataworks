@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.LineageInspectionResponse;
 import com.onedata.portal.dto.LineageRecordDto;
 import com.onedata.portal.entity.DataLineage;
@@ -75,7 +76,7 @@ public class LineageService {
         }
         tableWrapper.ne(DataTable::getStatus, "deprecated");
 
-        List<DataTable> tables = dataTableMapper.selectList(tableWrapper);
+        List<DataTable> tables = filterVisibleTables(dataTableMapper.selectList(tableWrapper));
         if (tables.isEmpty()) {
             return emptyGraph();
         }
@@ -344,9 +345,10 @@ public class LineageService {
 
         List<DataTable> targets =
                 filterVisibleTables(
-                        resolveLineageTargets(normalizedTable, normalizedDbName, tableId));
-        if (tableId != null && targets.isEmpty()) {
-            throw new IllegalArgumentException("账号无权访问 tableId `" + tableId + "`");
+                        resolveLineageTargets(normalizedTable, normalizedDbName, tableId))
+                        .stream().limit(10).toList();
+        if (targets.isEmpty()) {
+            throw new ForbiddenException("无权查看");
         }
         LineageInspectionResponse response = new LineageInspectionResponse();
         response.setDbName(normalizedDbName);
@@ -354,10 +356,6 @@ public class LineageService {
         response.setTableId(tableId);
         response.setDepth(depth);
         response.setError(null);
-        if (targets.isEmpty()) {
-            response.setLineage(Collections.emptyList());
-            return response;
-        }
 
         boolean graphScoped = targets.size() == 1;
         Set<Long> targetIds =
@@ -534,12 +532,11 @@ public class LineageService {
                 new LambdaQueryWrapper<DataTable>()
                         .eq(DataTable::getTableName, table)
                         .ne(DataTable::getStatus, "deprecated")
-                        .orderByAsc(DataTable::getId)
-                        .last("LIMIT 10");
+                        .orderByAsc(DataTable::getId);
         if (StringUtils.hasText(dbName)) {
             wrapper.eq(DataTable::getDbName, dbName);
         }
-        return filterVisibleTables(dataTableMapper.selectList(wrapper));
+        return dataTableMapper.selectList(wrapper);
     }
 
     private List<DataTable> listActiveTables(String database) {
@@ -561,11 +558,7 @@ public class LineageService {
     }
 
     private boolean isTableAllowed(DataTable table) {
-        if (table == null || table.getClusterId() == null) return false;
-        String name = table.getTableName();
-        String prefix = table.getDbName() + ".";
-        if (name != null && name.startsWith(prefix)) name = name.substring(prefix.length());
-        return datasourceAccess.isVisible(table.getClusterId(), table.getDbName(), name);
+        return TableVisibility.allowed(datasourceAccess, table);
     }
 
     private String trimToNull(String value) {

@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.DatasourceResolutionDto;
 import com.onedata.portal.dto.FieldMetadataDto;
@@ -216,7 +217,7 @@ public class DataTableQueryService {
             if (candidates.size() >= MAX_ENUM_CANDIDATE_COLUMNS) {
                 break;
             }
-            if (!isEnumCandidate(field)) {
+            if (!isEnumCandidate(field) || !TableVisibility.column(datasourceAccess, table, field.getFieldName())) {
                 continue;
             }
             candidates.add(field.getFieldName());
@@ -267,8 +268,15 @@ public class DataTableQueryService {
         }
         TableLocation location = dataTableService.requireTableLocation(table);
         try {
-            return dorisConnectionService.previewTableData(
+            var rows = dorisConnectionService.previewTableData(
                     clusterId, location.getDatabase(), location.getTableName(), limit);
+            if (!rows.isEmpty()) {
+                var allowed = rows.get(0).keySet().stream()
+                        .filter(name -> TableVisibility.column(datasourceAccess, table, name))
+                        .collect(Collectors.toSet());
+                rows.forEach(row -> row.keySet().retainAll(allowed));
+            }
+            return rows;
         } catch (Exception e) {
             throw new RuntimeException("预览表数据失败: " + e.getMessage());
         }
@@ -442,6 +450,10 @@ public class DataTableQueryService {
                         ? datasourceAccess.resolveClusterDatasource(
                                 matchedTable.getClusterId(), targetDatabase, null, "data_table")
                         : datasourceAccess.resolveDatasource(targetDatabase, null);
+        if (!datasourceAccess.isVisible(datasource.getClusterId(), targetDatabase, actualTableName)) {
+            throw new ForbiddenException("无权查看");
+        }
+        if (matchedTable != null) dataTableService.requireVisibleColumns(matchedTable);
         String ddl =
                 datasourceAccess.fetchTableDdl(
                         datasource, targetDatabase, actualTableName, DDL_TIMEOUT_SECONDS);
@@ -695,7 +707,8 @@ public class DataTableQueryService {
                 .filter(
                         field -> {
                             DataTable table = tableMap.get(field.getTableId());
-                            return isSearchableTable(table, database) && isTableAllowed(table);
+                            return isSearchableTable(table, database)
+                                    && TableVisibility.column(datasourceAccess, table, field.getFieldName());
                         })
                 .collect(Collectors.toList());
     }
@@ -768,13 +781,7 @@ public class DataTableQueryService {
                 .filter(
                         field -> {
                             DataTable table = tables.get(field.getTableId());
-                            return table != null
-                                    && datasourceAccess.isColumnVisible(
-                                            table.getClusterId(),
-                                            table.getDbName(),
-                                            restrictedExtractActualTableName(
-                                                    table.getDbName(), table.getTableName()),
-                                            field.getFieldName());
+                            return TableVisibility.column(datasourceAccess, table, field.getFieldName());
                         })
                 .collect(
                         Collectors.groupingBy(
@@ -809,9 +816,7 @@ public class DataTableQueryService {
     private DataTable resolveDdlTable(String database, String table, Long tableId) {
         if (tableId != null) {
             DataTable item = dataTableMapper.selectById(tableId);
-            if (item == null) {
-                throw new IllegalArgumentException("tableId `" + tableId + "` 不存在");
-            }
+            if (!isTableAllowed(item)) throw new ForbiddenException("无权查看");
             if (StringUtils.hasText(database) && !database.equals(item.getDbName())) {
                 throw new IllegalArgumentException("tableId 与 database 不匹配");
             }
@@ -844,14 +849,15 @@ public class DataTableQueryService {
                                                                 DataTable::getTableName,
                                                                 database + "." + actualTableName))
                                 .ne(DataTable::getStatus, "deprecated")
-                                .orderByAsc(DataTable::getId)
-                                .last("LIMIT 4"));
+                                .orderByAsc(DataTable::getId));
+        if (matched.isEmpty()) return null;
         matched = filterVisibleTables(matched);
+        if (matched.isEmpty()) throw new ForbiddenException("无权查看");
         if (matched.size() > 1) {
             throw new IllegalArgumentException(
                     "database `" + database + "` 与 table `" + table + "` 命中了多张表，请改用 tableId");
         }
-        return matched.isEmpty() ? null : matched.get(0);
+        return matched.get(0);
     }
 
     private List<DataTable> listActiveTables(String database) {
@@ -875,12 +881,7 @@ public class DataTableQueryService {
     }
 
     private boolean isTableAllowed(DataTable table) {
-        return table != null
-                && table.getClusterId() != null
-                && datasourceAccess.isVisible(
-                        table.getClusterId(),
-                        table.getDbName(),
-                        restrictedExtractActualTableName(table.getDbName(), table.getTableName()));
+        return TableVisibility.allowed(datasourceAccess, table);
     }
 
     private Map<String, Object> tableExportRow(DataTable table, DataField field) {

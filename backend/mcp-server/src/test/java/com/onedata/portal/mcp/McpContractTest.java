@@ -51,6 +51,14 @@ class McpContractTest {
     }
 
     @Test
+    void invisibleMetadataUsesToolErrorWithoutTableDetails() {
+        when(tables.ddl(null, null, 8L)).thenThrow(new com.onedata.auth.exception.ForbiddenException("无权查看"));
+        var result = handlers.call("odw_get_table_ddl", Map.of("tableId", 8));
+        assertTrue(result.isError());
+        assertEquals("403 无权查看", ((io.modelcontextprotocol.spec.McpSchema.TextContent) result.content().get(0)).text());
+    }
+
+    @Test
     void registersExactly23TitledFlatSchemasWithCamelCaseInputs() {
         Set<String> names = new HashSet<>();
         Set<String> titles = new HashSet<>();
