@@ -26,6 +26,7 @@ class MetadataRecreationTest {
     @MockitoBean DatasourceSubjectAccessService access;
     @Autowired DorisClusterService clusters;
     @Autowired DorisMetadataSyncService sync;
+    @Autowired DataTableService tableService;
     @Autowired DataTableMapper tables;
     @Autowired TableTaskRelationMapper relations;
     @Autowired TaskLineageWriteService lineage;
@@ -71,5 +72,36 @@ class MetadataRecreationTest {
         assertEquals(1, sync.syncTable(id, "dw", "t2_recreated").getNewFields());
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(DISTINCT id) FROM data_field "
                 + "WHERE field_name='amount' AND table_id IN (?,?)", Integer.class, old, fresh.getId()));
+    }
+
+    @Test
+    void deleteDatasourceHidesItsTablesAndFieldsFromSearchListPickersAndLineage() {
+        var cluster = new DorisCluster();
+        cluster.setClusterName("ds-delete-clean");
+        cluster.setSourceType("MYSQL");
+        cluster.setFeHost("delete-clean.invalid");
+        cluster.setFePort(3306);
+        cluster.setUsername("collector");
+        Long id = clusters.create(cluster).getId();
+        when(access.isVisible(any(), any(), any())).thenReturn(true);
+        when(access.isColumnVisible(any(), any(), any(), any())).thenReturn(true);
+        when(source.getAllDatabasesAsSystem(id)).thenReturn(List.of("dw_del"));
+        when(source.getTablesInDatabaseAsSystem(id, "dw_del"))
+                .thenReturn(List.of(Map.of("tableName", "t_del_check")));
+        when(source.getColumnsInTableAsSystem(id, "dw_del", "t_del_check"))
+                .thenReturn(List.of(Map.of("columnName", "id", "dataType", "INT", "ordinalPosition", 1)));
+        assertEquals(1, sync.syncInventory(id).getNewTables());
+        assertEquals(1, tableService.list(1, 10, null, "t_del_check", null, null, id).getRecords().size());
+        assertEquals(1, tables.searchCandidates("t_del_check").size());
+
+        clusters.delete(id);
+
+        assertTrue(tables.searchCandidates("t_del_check").isEmpty());
+        assertTrue(tableService.list(1, 10, null, "t_del_check", null, null, id).getRecords().isEmpty());
+        assertTrue(tableService.searchTableOptions("t_del_check", 10, null, "dw_del", id).isEmpty());
+        assertTrue(graph.getLineageGraph(null, null, null, null, id, "dw_del", null, 1).getNodes().isEmpty());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM data_field f JOIN data_table t ON t.id=f.table_id WHERE t.cluster_id=? AND f.deleted=0",
+                Integer.class, id));
     }
 }

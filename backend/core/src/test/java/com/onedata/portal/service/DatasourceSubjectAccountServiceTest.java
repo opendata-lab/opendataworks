@@ -33,6 +33,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class DatasourceSubjectAccessServiceTest {
+    private final com.onedata.portal.mapper.DataTableMapper tables =
+            mock(com.onedata.portal.mapper.DataTableMapper.class);
     private final DatasourceSubjectAccountMapper accounts =
             mock(DatasourceSubjectAccountMapper.class);
     private final DorisClusterMapper clusters = mock(DorisClusterMapper.class);
@@ -45,7 +47,7 @@ class DatasourceSubjectAccessServiceTest {
                     java.util.Base64.getEncoder().encodeToString(new byte[32]));
     private final DatasourceSubjectAccessService service =
             new DatasourceSubjectAccessService(
-                    mock(com.onedata.portal.mapper.DataTableMapper.class),
+                    tables,
                     accounts,
                     clusters,
                     users,
@@ -277,5 +279,30 @@ class DatasourceSubjectAccessServiceTest {
                 "没有权限：Access denied for user 'default_cluster:odw_m_19' to database"
                         + " 'default_cluster:demo'（请联系数据源管理员授权）",
                 denyEx.getMessage());
+    }
+
+    @Test
+    void resolveDatasourceIgnoresDeletedClusterSharingSameDatabase() {
+        DorisCluster active = new DorisCluster();
+        active.setId(2L);
+        active.setClusterName("active-mysql");
+        active.setSourceType("MYSQL");
+        when(tables.selectActiveClusterIdsByDbName("sales")).thenReturn(java.util.List.of(1L, 2L));
+        when(clusters.selectById(1L)).thenReturn(null);
+        when(clusters.selectById(2L)).thenReturn(active);
+        when(accounts.selectOne(any())).thenReturn(new DatasourceSubjectAccount());
+
+        CurrentPrincipal p = CurrentPrincipal.service(19L, "agent_sales", null);
+        PrincipalContextHolder.setContext(p);
+        PrincipalContextHolder.cached(
+                java.util.List.of(1L, p.getSubjectId(), p.getAccountType()),
+                () -> java.util.Map.of("sales\u0000orders", java.util.Set.of("id")));
+        PrincipalContextHolder.cached(
+                java.util.List.of(2L, p.getSubjectId(), p.getAccountType()),
+                () -> java.util.Map.of("sales\u0000orders", java.util.Set.of("id")));
+
+        var resolved = service.resolveDatasource("sales", null);
+        assertEquals(2L, resolved.getClusterId());
+        assertEquals("active-mysql", resolved.getClusterName());
     }
 }

@@ -2,6 +2,7 @@ package com.onedata.portal.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.onedata.portal.entity.DorisCluster;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -12,6 +13,43 @@ import org.apache.ibatis.annotations.Select;
  */
 @Mapper
 public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
+
+    record TaskReference(Long taskId, String taskName, String workflowName) {}
+
+    record BatchSyncTaskReference(
+            Long taskId, String taskName, String workflowName, String syncConfigJson) {}
+
+    /**
+     * 查询通过表-任务关系引用指定数据源下任意表的活跃任务及所属工作流名称。
+     */
+    @Select("""
+            SELECT DISTINCT t.id AS task_id, t.task_name AS task_name, w.workflow_name AS workflow_name
+            FROM table_task_relation r
+            JOIN data_table dt ON dt.id = r.table_id
+            JOIN data_task t ON t.id = r.task_id AND t.deleted = 0
+            LEFT JOIN workflow_task_relation wtr ON wtr.task_id = t.id AND wtr.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
+            WHERE dt.cluster_id = #{clusterId}
+              AND r.deleted = 0
+            ORDER BY t.id ASC
+            """)
+    List<TaskReference> selectReferencingTasksByTableRelation(@Param("clusterId") Long clusterId);
+
+    /**
+     * 查询带批同步配置（sync_config_json）的活跃任务及所属工作流名称。
+     */
+    @Select("""
+            SELECT DISTINCT t.id AS task_id, t.task_name AS task_name,
+                   w.workflow_name AS workflow_name, t.sync_config_json AS sync_config_json
+            FROM data_task t
+            LEFT JOIN workflow_task_relation wtr ON wtr.task_id = t.id AND wtr.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
+            WHERE t.deleted = 0
+              AND t.sync_config_json IS NOT NULL
+              AND TRIM(t.sync_config_json) <> ''
+            ORDER BY t.id ASC
+            """)
+    List<BatchSyncTaskReference> selectActiveBatchSyncTasks();
 
     /**
      * 查找与目标连接坐标冲突的未删除数据源。
