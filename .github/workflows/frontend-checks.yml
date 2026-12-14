@@ -1,6 +1,13 @@
 name: Frontend Checks
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.nvmrc'
+      - '.github/workflows/frontend-checks.yml'
   pull_request:
     branches:
       - main
@@ -13,9 +20,10 @@ on:
 permissions:
   contents: read
 
+# Only supersede PR checks; let main runs finish so they populate the shared npm cache.
 concurrency:
   group: frontend-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend-tests:

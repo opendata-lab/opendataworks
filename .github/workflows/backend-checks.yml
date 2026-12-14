@@ -1,6 +1,12 @@
 name: Backend Checks
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-checks.yml'
   pull_request:
     branches:
       - main
@@ -12,9 +18,10 @@ on:
 permissions:
   contents: read
 
+# Only supersede PR checks; let main runs finish so they populate the shared caches.
 concurrency:
   group: backend-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend-tests:
@@ -48,6 +55,12 @@ jobs:
           java-version: '17'
           cache: maven
           cache-dependency-path: 'backend/**/pom.xml'
+
+      - name: Cache Maven wrapper distribution
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
 
       # 排除 @Tag("integration")：这些测试需要真实运行的 DolphinScheduler，只在本地手动执行。
       - name: Run backend tests
