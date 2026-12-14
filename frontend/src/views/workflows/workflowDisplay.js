@@ -35,9 +35,7 @@ export const getPublishRecordStatusType = (status) => {
   const map = {
     success: 'success',
     failed: 'danger',
-    pending: 'info',
-    pending_approval: 'warning',
-    rejected: 'danger'
+    pending: 'info'
   }
   return map[status] || 'info'
 }
@@ -46,9 +44,7 @@ export const getPublishRecordStatusText = (status) => {
   const map = {
     success: '成功',
     failed: '失败',
-    pending: '进行中',
-    pending_approval: '待审批',
-    rejected: '已拒绝'
+    pending: '进行中'
   }
   return map[status] || status || '-'
 }

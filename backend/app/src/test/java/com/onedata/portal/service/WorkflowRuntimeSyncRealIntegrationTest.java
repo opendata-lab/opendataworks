@@ -372,7 +372,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         // 1) 发布工作流建立 v1 发布快照基线
         WorkflowPublishRequest deployReq = new WorkflowPublishRequest();
         deployReq.setOperation("deploy");
-        deployReq.setRequireApproval(false);
         deployReq.setConfirmDiff(true);
         deployReq.setOperator("it-runtime-sync");
         WorkflowPublishRecord deployRecord =
@@ -528,7 +527,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
 
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
-        deployRequest.setRequireApproval(false);
         deployRequest.setOperator("it-runtime-sync");
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
@@ -753,7 +751,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
         deployRequest.setOperator("it-runtime-sync");
-        deployRequest.setRequireApproval(false);
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
                 workflowPublishService.publish(workflow.getId(), deployRequest);
@@ -845,7 +842,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest onlineRequest = new WorkflowPublishRequest();
         onlineRequest.setOperation("online");
         onlineRequest.setOperator("it-runtime-sync");
-        onlineRequest.setRequireApproval(false);
         WorkflowPublishRecord onlineRecord =
                 workflowPublishService.publish(syncedWorkflowId, onlineRequest);
         assertEquals("success", onlineRecord.getStatus(), "同步后工作流上线应成功");
@@ -1044,7 +1040,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
         deployRequest.setOperator("it-runtime-sync");
-        deployRequest.setRequireApproval(false);
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
                 workflowPublishService.publish(workflow.getId(), deployRequest);
@@ -1514,7 +1509,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
         deployRequest.setOperator("it-runtime-sync");
-        deployRequest.setRequireApproval(false);
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
                 workflowPublishService.publish(workflow.getId(), deployRequest);
@@ -1674,7 +1668,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
         deployRequest.setOperator("it-runtime-sync");
-        deployRequest.setRequireApproval(false);
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
                 workflowPublishService.publish(workflow.getId(), deployRequest);
@@ -1938,7 +1931,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest deployRequest = new WorkflowPublishRequest();
         deployRequest.setOperation("deploy");
         deployRequest.setOperator("it-runtime-sync");
-        deployRequest.setRequireApproval(false);
         deployRequest.setConfirmDiff(true);
         WorkflowPublishRecord deployRecord =
                 workflowPublishService.publish(workflow.getId(), deployRequest);
@@ -2060,7 +2052,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
         WorkflowPublishRequest onlineRequest = new WorkflowPublishRequest();
         onlineRequest.setOperation("online");
         onlineRequest.setOperator(operator);
-        onlineRequest.setRequireApproval(false);
         WorkflowPublishRecord onlineRecord =
                 workflowPublishService.publish(workflowId, onlineRequest);
         assertEquals("success", onlineRecord.getStatus(), "上线操作应成功");
@@ -2104,7 +2095,6 @@ class WorkflowRuntimeSyncRealIntegrationTest {
             WorkflowPublishRequest onlineRequest = new WorkflowPublishRequest();
             onlineRequest.setOperation("online");
             onlineRequest.setOperator(operator);
-            onlineRequest.setRequireApproval(false);
             WorkflowPublishRecord onlineRecord =
                     workflowPublishService.publish(workflowId, onlineRequest);
             assertEquals("success", onlineRecord.getStatus(), "第 " + attempt + " 次执行前上线应成功");

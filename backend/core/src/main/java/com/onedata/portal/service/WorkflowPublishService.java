@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.DolphinTaskGroupOption;
 import com.onedata.portal.dto.dolphin.DolphinSchedule;
-import com.onedata.portal.dto.workflow.WorkflowApprovalRequest;
 import com.onedata.portal.dto.workflow.WorkflowPublishPreviewResponse;
 import com.onedata.portal.dto.workflow.WorkflowPublishRepairIssue;
 import com.onedata.portal.dto.workflow.WorkflowPublishRepairRequest;
@@ -1762,14 +1761,6 @@ public class WorkflowPublishService {
             WorkflowVersion version,
             WorkflowPublishRecord record,
             WorkflowPublishRequest request) {
-        boolean needApproval = Boolean.TRUE.equals(request.getRequireApproval());
-        boolean approved = Boolean.TRUE.equals(request.getApproved());
-        if (needApproval && !approved) {
-            record.setStatus("pending_approval");
-            record.setLog(toJson(Collections.singletonMap("comment", request.getApprovalComment())));
-            return;
-        }
-
         // ensureBlockingRepairIssuesResolved 已在同一事务内完成批同步预检，此处避免重复探测远端数据源。
         WorkflowPublishPreviewResponse preview = buildPublishPreview(workflow, false);
         if (!Boolean.TRUE.equals(preview.getCanPublish())) {
@@ -1964,76 +1955,6 @@ public class WorkflowPublishService {
         } catch (Exception ex) {
             return JsonCanonicalizer.sha256(snapshotJson.trim());
         }
-    }
-
-    /**
-     * 审批通过时工作流定义已发生漂移（版本变更或同版本草稿内容变更）时抛出的异常。
-     * 配合 {@code @Transactional(noRollbackFor = StaleApprovalException.class)}，确保先落库的
-     * {@code rejected} 审批状态不会被事务回滚，避免待审批记录持续卡住界面发布按钮。
-     */
-    public static class StaleApprovalException extends IllegalStateException {
-        public StaleApprovalException(String message) {
-            super(message);
-        }
-    }
-
-    @Transactional(noRollbackFor = StaleApprovalException.class)
-    public WorkflowPublishRecord approve(Long workflowId,
-            Long recordId,
-            WorkflowApprovalRequest request) {
-        if (Boolean.TRUE.equals(request.getApproved())) {
-            // 审批通过会直接部署；同 publish(deploy) 一样，锁必须早于发布记录和工作流的首次读取。
-            runtimeBindingLock.acquire();
-        }
-        WorkflowPublishRecord record = publishRecordMapper.selectById(recordId);
-        if (record == null || !Objects.equals(record.getWorkflowId(), workflowId)) {
-            throw new IllegalArgumentException("发布记录不存在");
-        }
-        if (!"pending_approval".equals(record.getStatus())) {
-            throw new IllegalStateException("当前状态不可审批: " + record.getStatus());
-        }
-        DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
-        WorkflowVersion version = workflowVersionMapper.selectById(record.getVersionId());
-        if (!Boolean.TRUE.equals(request.getApproved())) {
-            record.setStatus("rejected");
-            record.setOperator(request.getApprover());
-            record.setLog(toJson(Collections.singletonMap("comment", request.getComment())));
-            publishRecordMapper.updateById(record);
-            return record;
-        }
-        if (workflow == null) {
-            throw new IllegalArgumentException("Workflow not found: " + workflowId);
-        }
-        if (isApprovalDefinitionStale(workflow, version, record)) {
-            String reason = "工作流定义自提交审批后已变更，请重新提交发布审批";
-            record.setStatus("rejected");
-            record.setOperator(request.getApprover());
-            record.setLog(toJson(Collections.singletonMap("reason", reason)));
-            publishRecordMapper.updateById(record);
-            throw new StaleApprovalException(reason);
-        }
-
-        record.setOperator(request.getApprover());
-        performDeploy(workflow, version, record);
-        publishRecordMapper.updateById(record);
-        dataWorkflowMapper.updateById(workflow);
-        return record;
-    }
-
-    private boolean isApprovalDefinitionStale(DataWorkflow workflow,
-            WorkflowVersion version,
-            WorkflowPublishRecord record) {
-        if (!Objects.equals(record.getVersionId(), workflow.getCurrentVersionId())) {
-            return true;
-        }
-        if (version != null
-                && StringUtils.hasText(workflow.getDefinitionJson())
-                && StringUtils.hasText(version.getStructureSnapshot())) {
-            String currentHash = WorkflowCommandService.snapshotContentHash(objectMapper, workflow.getDefinitionJson());
-            String pendingHash = WorkflowCommandService.snapshotContentHash(objectMapper, version.getStructureSnapshot());
-            return !Objects.equals(currentHash, pendingHash);
-        }
-        return false;
     }
 
     private String toJson(Object value) {

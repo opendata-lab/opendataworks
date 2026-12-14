@@ -32,7 +32,6 @@
 
 
 - **平台用户与服务账号功能权限模型（RBAC）**（2026-11-03 用户决策登记）：在尚未设计平台级用户功能权限的前提下，23 个 MCP 工具（含工作流/任务查询、SQL 分析、表设计、草稿编辑及执行时重新预检的发布/上线）对已通过认证的服务账号保持可用，不再硬编码拦截为 403（数据源原生库/表/列权限与物理 DDL 映射账号校验仍严格生效）。后续需独立设计平台级功能权限体系（涵盖门户用户与服务账号对工作流、任务、建表、元数据修改等平台资源与 MCP 工具动作的细粒度授权与审计）。关联：[主收敛设计 §2.2](design/2026-11-03-backend-mcp-auth-consolidation-design.md#22-非目标与待办边界out-of-scope)、[历史验证报告](reports/2026-11-03-dataagent-widget-question-verification.md)、[设计11](design/2026-10-26-dataagent-datasource-identity-design.md#service-accounts)。
-- **工作流发布审批只有骨架（2026-12-01 核对 PR #527 评审时发现）**：现状：后端发布接口支持 `requireApproval`，另有 `POST /v1/workflows/{id}/publish/{recordId}/approve`（`WorkflowController`），但前端所有发布入口都传 `requireApproval: false`（`WorkflowDetail.vue`、`WorkflowList.vue` 共 8 处），从不进入待审批；审批接口没有角色检查，审批人取自请求体；审批通过后按当前任务表部署，而不是按发布记录里的版本（`WorkflowPublishService.performDeploy` 调 `workflowDeployService.deploy(workflow)`）。要做：决定补全（审批人角色、按版本部署、前端入口）还是删除这套骨架。与上条平台功能权限模型一并考虑。
 - **从 Dolphin 运行态回拉入口已移除且发布差异对同名异码任务展示为删+增（不做）**：
   - 现状：commit `da5dfe49`（2026-02-26）移除了从 Dolphin 运行态同步回门户的入口（`WorkflowRuntimeSyncController`），因此在 Dolphin 侧直接修改或由另一套门户发布的变更无法拉回；发布预览对比时，同名但 `taskCode` 不同的任务会展示为「删除 + 新增」。
   - 2026-12-08 用户决定不需要，不做。以后有需要再评估。
@@ -156,6 +155,7 @@
 
 ## 已完成
 
+- **工作流发布审批只有骨架（2026-12-01 核对 PR #527 评审发现，2026-12-13 决策删除，[PR #620](https://github.com/opendata-lab/opendataworks/pull/620)）**：移除未使用的 `POST /v1/workflows/{id}/publish/{recordId}/approve` 接口、`WorkflowApprovalRequest`、`WorkflowPublishRequest` 中的审批字段、`WorkflowPublishService` 的 `pending_approval`/审批与漂移校验逻辑，以及前端 `workflowApi.approve`、`requireApproval` 参数、`pendingApprovalFlags`/待审批徽标与状态文案，同步清理文档残留；发布保持直接部署，无 DB 迁移（既有 `pending_approval` 历史记录保留）。后续如需审批流将结合平台功能权限模型重新设计。
 - **平台代码里的 Dinky 残留（2026-12-01 发现，2026-12-11 完成，[#584](https://github.com/opendata-lab/opendataworks/issues/584)）**：V68 将 `data_task.engine` 收窄为 `dolphin`（存量 `dinky` 行改为 `dolphin`），删除 `dinky_job_id`；两个工作流生命周期集成测试只读取本次运行创建的任务，不再改动库里的无关任务。
 - **执行信息「结果信息」列过窄，权限拒绝原文看不全（2026-12-09 v1.8 发版验收发现，2026-12-11 完成，[#583](https://github.com/opendata-lab/opendataworks/issues/583)）**：报错行在「结果信息」列完整换行、红字显示原文，其他行保持单行省略并可悬停查看全文。
 - **MCP 只读查询及主体数据库操作报错缺少原因（2026-12-09，[PR #577](https://github.com/opendata-lab/opendataworks/pull/577)）**：`DataQueryService.executeReadOnlyRows`（`odw_query_readonly`）及 `DatasourceSubjectAccessService.fetchTableDdl`（`odw_get_table_ddl`）、`executeAsPrincipal`（`odw_create_table` / `odw_update_table_metadata`）遇到非权限 `SQLException` 时改为附带数据库驱动原始报错（仅去掉 Doris 的 `errCode = 2, detailMessage = ` 前缀），权限拒绝统一复用 `permissionMessage`，便于智能体据此自行修正 SQL。

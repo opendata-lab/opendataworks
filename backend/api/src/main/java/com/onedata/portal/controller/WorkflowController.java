@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.WorkflowFreshnessResponse;
-import com.onedata.portal.dto.workflow.WorkflowApprovalRequest;
 import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowExportJsonResponse;
 import com.onedata.portal.dto.workflow.WorkflowLineageConsistencyResponse;
@@ -174,14 +173,6 @@ public class WorkflowController {
     public Result<WorkflowPublishRepairResponse> repairPublishMetadata(@PathVariable Long id,
                                                                        @RequestBody(required = false) WorkflowPublishRepairRequest request) {
         return Result.success(workflowPublishService.repairPublishMetadata(id, request));
-    }
-
-    @PostMapping("/{id}/publish/{recordId}/approve")
-    public Result<WorkflowPublishRecord> approve(@PathVariable Long id,
-                                                 @PathVariable Long recordId,
-                                                 @RequestBody WorkflowApprovalRequest request) {
-        WorkflowPublishRecord record = workflowPublishService.approve(id, recordId, request);
-        return Result.success(record);
     }
 
     @PostMapping("/{id}/execute")

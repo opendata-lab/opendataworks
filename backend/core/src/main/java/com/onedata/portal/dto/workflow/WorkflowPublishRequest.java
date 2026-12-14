@@ -19,18 +19,6 @@ public class WorkflowPublishRequest {
     private String operator;
 
     /**
-     * 是否需要审批，默认为 false
-     */
-    private Boolean requireApproval;
-
-    /**
-     * 当审批通过时由审批人赋值
-     */
-    private Boolean approved;
-
-    private String approvalComment;
-
-    /**
      * 发布前差异确认标记（仅 deploy 生效）
      */
     private Boolean confirmDiff;

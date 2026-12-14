@@ -2,7 +2,6 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.onedata.portal.dto.workflow.WorkflowApprovalRequest;
 import com.onedata.portal.dto.workflow.WorkflowPublishPreviewResponse;
 import com.onedata.portal.dto.workflow.WorkflowPublishRepairRequest;
 import com.onedata.portal.dto.workflow.WorkflowPublishRepairResponse;
@@ -147,7 +146,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(false);
 
@@ -171,33 +169,6 @@ class WorkflowPublishServiceTest {
     }
 
     @Test
-    void approveShouldAcquireRuntimeBindingLockBeforeFirstDatabaseRead() {
-        WorkflowPublishRecord pending = new WorkflowPublishRecord();
-        pending.setWorkflowId(1L);
-        pending.setVersionId(101L);
-        pending.setOperation("deploy");
-        pending.setStatus("pending_approval");
-        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
-
-        DataWorkflow workflow = workflow(1L, null, 101L);
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(workflowVersionMapper.selectById(101L)).thenReturn(version(101L, 1));
-        when(workflowDeployService.deploy(workflow))
-                .thenReturn(new WorkflowDeployService.DeploymentResult(90001L, 11L, 1, false));
-
-        WorkflowApprovalRequest request = new WorkflowApprovalRequest();
-        request.setApproved(true);
-        request.setApprover("reviewer");
-
-        WorkflowPublishRecord approved = service.approve(1L, 99L, request);
-
-        assertEquals("success", approved.getStatus());
-        InOrder inOrder = inOrder(runtimeBindingLock, publishRecordMapper);
-        inOrder.verify(runtimeBindingLock).acquire();
-        inOrder.verify(publishRecordMapper).selectById(99L);
-    }
-
-    @Test
     void publishDeployShouldSucceedWhenDiffConfirmed() {
         DataWorkflow workflow = workflow(1L, null, 101L);
         WorkflowVersion version = version(101L, 2);
@@ -214,7 +185,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -241,7 +211,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(false);
 
@@ -284,7 +253,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("online");
-        request.setRequireApproval(false);
         request.setOperator("tester");
 
         WorkflowPublishRecord record = service.publish(1L, request);
@@ -303,7 +271,6 @@ class WorkflowPublishServiceTest {
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
         request.setVersionId(99L);
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -325,7 +292,6 @@ class WorkflowPublishServiceTest {
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
         request.setVersionId(101L);
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -354,7 +320,6 @@ class WorkflowPublishServiceTest {
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
         request.setVersionId(202L);
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(false);
 
@@ -930,7 +895,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(false);
 
@@ -1274,7 +1238,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1306,7 +1269,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1360,7 +1322,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1510,7 +1471,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1595,7 +1555,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1671,7 +1630,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1708,7 +1666,6 @@ class WorkflowPublishServiceTest {
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
         request.setOperation("deploy");
-        request.setRequireApproval(false);
         request.setOperator("tester");
         request.setConfirmDiff(true);
 
@@ -1716,148 +1673,6 @@ class WorkflowPublishServiceTest {
         assertEquals(101L, workflow.getLastPublishedVersionId(), "发布失败时必须保留上次成功发布基线");
         verify(workflowVersionService, never()).replaceSnapshot(any(), any());
         verify(workflowVersionService, never()).createVersion(any(), any(), any(), any(), any());
-    }
-
-    @Test
-    void approveHistoricalVersionShouldNeverOverwriteHistoricalSnapshotWithNewDeployedPayload() throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
-                realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
-                publishRecordMapper,
-                workflowVersionMapper,
-                dataWorkflowMapper,
-                dataTaskMapper,
-                workflowTaskRelationMapper,
-                tableTaskRelationMapper,
-                runtimeDefinitionService,
-                runtimeDiffService,
-                workflowDeployService,
-                dolphinSchedulerService,
-                workflowService,
-                realAssembler,
-                workflowVersionService,
-                lineageConsistencyChecker,
-                runtimeBindingLock,
-                realMapper);
-
-        WorkflowPublishRecord pending = new WorkflowPublishRecord();
-        pending.setId(99L);
-        pending.setWorkflowId(1L);
-        pending.setVersionId(101L);
-        pending.setOperation("deploy");
-        pending.setStatus("pending_approval");
-        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
-
-        // 当前版本与审批版本一致（101L），但 101L 已有历史发布基线，再次部署载荷变化时新建 v2 保留历史快照
-        DataWorkflow workflow = workflow(1L, 90010L, 101L);
-        workflow.setLastPublishedVersionId(101L);
-        String historicalSnapshot = seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}");
-        WorkflowVersion historicalVersion = version(101L, 1);
-        historicalVersion.setStructureSnapshot(historicalSnapshot);
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(workflowVersionMapper.selectById(101L)).thenReturn(historicalVersion);
-
-        WorkflowDeployService.DeployedBatchSyncPayload deployedPayload =
-                deployedBatchSyncPayload(10001L, 9009L, "env { parallelism = 8 }");
-        WorkflowDeployService.DeploymentResult deployResult = WorkflowDeployService.DeploymentResult.builder()
-                .workflowCode(90010L)
-                .projectCode(11L)
-                .taskCount(1)
-                .existingWorkflow(true)
-                .batchSyncPayloadsByTaskCode(Collections.singletonMap(10001L, deployedPayload))
-                .build();
-        when(workflowDeployService.deploy(eq(workflow))).thenReturn(deployResult);
-
-        WorkflowVersion v3 = version(103L, 3);
-        when(workflowVersionService.createVersion(eq(1L), any(), any(), eq("publish_deploy"), eq("reviewer")))
-                .thenAnswer(inv -> {
-                    v3.setStructureSnapshot(inv.getArgument(1));
-                    return v3;
-                });
-
-        WorkflowApprovalRequest approval = new WorkflowApprovalRequest();
-        approval.setApproved(true);
-        approval.setApprover("reviewer");
-
-        WorkflowPublishRecord approved = realSnapshotPublishService.approve(1L, 99L, approval);
-
-        assertEquals("success", approved.getStatus());
-        assertEquals(103L, approved.getVersionId());
-        assertEquals(103L, workflow.getLastPublishedVersionId());
-        verify(workflowVersionService, never()).replaceSnapshot(eq(101L), any());
-        assertEquals(historicalSnapshot, historicalVersion.getStructureSnapshot(), "历史版本快照不得被覆写");
-        assertTrue(v3.getStructureSnapshot().contains("\"environmentCode\":9009"));
-    }
-
-    @Test
-    void approveShouldRejectWhenCurrentVersionChangedSinceApprovalRequest() throws Exception {
-        WorkflowPublishRecord pending = new WorkflowPublishRecord();
-        pending.setId(99L);
-        pending.setWorkflowId(1L);
-        pending.setVersionId(101L);
-        pending.setOperation("deploy");
-        pending.setStatus("pending_approval");
-        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
-
-        DataWorkflow workflow = workflow(1L, 90010L, 102L);
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(workflowVersionMapper.selectById(101L)).thenReturn(version(101L, 1));
-
-        WorkflowApprovalRequest approval = new WorkflowApprovalRequest();
-        approval.setApproved(true);
-        approval.setApprover("reviewer");
-
-        assertThrows(WorkflowPublishService.StaleApprovalException.class, () -> service.approve(1L, 99L, approval));
-        verify(workflowDeployService, never()).deploy(any());
-        assertEquals("rejected", pending.getStatus(), "版本已漂移时应将待审批记录标记为 rejected 避免阻塞界面发布");
-        verify(publishRecordMapper).updateById(pending);
-        org.springframework.transaction.annotation.Transactional tx = WorkflowPublishService.class
-                .getMethod("approve", Long.class, Long.class, WorkflowApprovalRequest.class)
-                .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
-        assertNotNull(tx);
-        assertTrue(Arrays.asList(tx.noRollbackFor()).contains(WorkflowPublishService.StaleApprovalException.class),
-                "approve 必须配置 noRollbackFor = StaleApprovalException，确保 rejected 状态提交落库");
-    }
-
-    @Test
-    void approveShouldRejectAndMarkRecordRejectedWhenDraftContentChangedWithoutVersionBump() throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        when(objectMapper.readTree(org.mockito.ArgumentMatchers.anyString()))
-                .thenAnswer(inv -> realMapper.readTree((String) inv.getArgument(0)));
-        when(objectMapper.createObjectNode()).thenAnswer(inv -> realMapper.createObjectNode());
-        when(objectMapper.writeValueAsString(any()))
-                .thenAnswer(inv -> realMapper.writeValueAsString(inv.getArgument(0)));
-
-        WorkflowPublishRecord pending = new WorkflowPublishRecord();
-        pending.setId(99L);
-        pending.setWorkflowId(1L);
-        pending.setVersionId(102L);
-        pending.setOperation("deploy");
-        pending.setStatus("pending_approval");
-        when(publishRecordMapper.selectById(99L)).thenReturn(pending);
-
-        DataWorkflow workflow = workflow(1L, 90010L, 102L);
-        workflow.setLastPublishedVersionId(101L);
-        // 单任务保存改写了 definitionJson，但 currentVersionId 仍停留在 102L
-        workflow.setDefinitionJson(
-                seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101,\"where\":\"status = 2\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}"));
-        WorkflowVersion v2 = version(102L, 2);
-        v2.setStructureSnapshot(
-                seatunnelDraftSnapshot(10001L, "{\"source\":{\"tableId\":101,\"where\":\"status = 1\"},\"target\":{\"tableId\":202,\"writeMode\":\"append\"}}"));
-
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(workflowVersionMapper.selectById(102L)).thenReturn(v2);
-
-        WorkflowApprovalRequest approval = new WorkflowApprovalRequest();
-        approval.setApproved(true);
-        approval.setApprover("reviewer");
-
-        assertThrows(WorkflowPublishService.StaleApprovalException.class, () -> service.approve(1L, 99L, approval));
-        verify(workflowDeployService, never()).deploy(any());
-        assertEquals("rejected", pending.getStatus(), "内容哈希不匹配时应将待审批记录标记为 rejected");
-        assertTrue(pending.getLog() != null && pending.getLog().contains("变更"), "应记录驳回原因");
-        verify(publishRecordMapper).updateById(pending);
     }
 
     @Test
