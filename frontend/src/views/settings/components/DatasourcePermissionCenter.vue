@@ -96,6 +96,7 @@
       />
     </div>
 
+    <BulkAssignRolesDialog :model="bulkAssignDialogView" />
     <MemberAuthorizationDialog :model="memberAuthorizationDialogView" />
     <MemberRolesDialog :model="memberRolesDialogView" />
     <MemberBindingDialog :model="memberBindingDialogView" />
@@ -132,6 +133,7 @@ import { usePermissionOperations } from '../composables/permissions/usePermissio
 import PermissionMembersPanel from './datasource-permissions/PermissionMembersPanel.vue'
 import RoleMatrixPanel from './datasource-permissions/RoleMatrixPanel.vue'
 import PermissionOperationsPanel from './datasource-permissions/PermissionOperationsPanel.vue'
+import BulkAssignRolesDialog from './datasource-permissions/BulkAssignRolesDialog.vue'
 import MemberAuthorizationDialog from './datasource-permissions/MemberAuthorizationDialog.vue'
 import MemberRolesDialog from './datasource-permissions/MemberRolesDialog.vue'
 import MemberBindingDialog from './datasource-permissions/MemberBindingDialog.vue'
@@ -345,6 +347,7 @@ const permissionMembersPanelView = reactive({
   getMemberStatus: scopeState.getMemberStatus,
   memberFilters: memberState.memberFilters,
   filteredMembers: memberState.filteredMembers,
+  openBulkAssignDialog: memberState.openBulkAssignDialog,
   openAuthorizeDialog: memberState.openAuthorizeDialog,
   openRoleAssignDialog: memberState.openRoleAssignDialog,
   openAccountDialog: memberState.openAccountDialog,
@@ -415,6 +418,20 @@ const permissionOperationsPanelView = reactive({
   opFilters: operationState.opFilters,
   filteredOperations: operationState.filteredOperations,
   overview: scopeState.overview,
+})
+
+const bulkAssignDialogView = reactive({
+  overview: scopeState.overview,
+  platformUsers: scopeState.platformUsers,
+  activeClusterName: scopeState.activeClusterName,
+  summarizeRoleGrants: scopeState.summarizeRoleGrants,
+  bulkAssignDialogVisible: memberState.bulkAssignDialogVisible,
+  bulkAssignSaving: memberState.bulkAssignSaving,
+  bulkAssignError: memberState.bulkAssignError,
+  bulkAssignForm: memberState.bulkAssignForm,
+  bulkAssignResults: memberState.bulkAssignResults,
+  toggleBulkAssignRole: memberState.toggleBulkAssignRole,
+  submitBulkAssign: memberState.submitBulkAssign,
 })
 
 const memberAuthorizationDialogView = reactive({

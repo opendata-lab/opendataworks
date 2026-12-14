@@ -28,6 +28,12 @@ export function usePermissionMembers({
 
   const authorizeError = ref('')
 
+  const bulkAssignDialogVisible = ref(false)
+  const bulkAssignSaving = ref(false)
+  const bulkAssignError = ref('')
+  const bulkAssignForm = reactive({ userIds: [], roleIds: [] })
+  const bulkAssignResults = ref([])
+
   const authorizeForm = reactive({
     mode: 'existing',
     userId: '',
@@ -114,6 +120,75 @@ export function usePermissionMembers({
   function clearAuthorizeDialog() {
     authorizeForm.password = ''
     authorizeError.value = ''
+  }
+
+  function openBulkAssignDialog() {
+    const filteredRole = (overview.roles || []).find(
+      (r) => memberFilters.roleId !== 'all' && String(r.id) === String(memberFilters.roleId)
+    )
+    Object.assign(bulkAssignForm, { userIds: [], roleIds: filteredRole ? [filteredRole.id] : [] })
+    bulkAssignError.value = ''
+    bulkAssignResults.value = []
+    bulkAssignDialogVisible.value = true
+  }
+
+  function toggleBulkAssignRole(roleId, checked) {
+    const set = new Set(bulkAssignForm.roleIds)
+    if (checked) set.add(roleId)
+    else set.delete(roleId)
+    bulkAssignForm.roleIds = [...set]
+  }
+
+  async function submitBulkAssign() {
+    const request = captureRequest()
+    if (bulkAssignSaving.value) return
+    bulkAssignError.value = ''
+    const ids = [...new Set((bulkAssignForm.userIds || []).map((id) => String(id).trim()).filter(Boolean))]
+    if (!ids.length) { bulkAssignError.value = '请至少选择一个成员'; return }
+    if (!bulkAssignForm.roleIds.length) { bulkAssignError.value = '请至少选择一个角色'; return }
+
+    bulkAssignSaving.value = true
+    bulkAssignResults.value = []
+    const results = []
+    let failedCount = 0
+    const pushResult = (item) => {
+      if (!item.ok) failedCount += 1
+      results.push(item)
+      bulkAssignResults.value = [...results]
+    }
+    try {
+      for (const id of ids) {
+        if (!request.isCurrent()) return
+        const user = platformUsers.value.find((u) => String(u.id) === id)
+        const subjectType = user?.accountType === 'SERVICE' ? 'SERVICE' : 'USER'
+        const name = user ? user.nickname || user.username : id
+        if (!user || user.enabled === false) {
+          pushResult({ subjectType, subjectId: id, name, ok: false, message: !user ? '账号不存在' : '账号已停用，无法授权' })
+          continue
+        }
+        const existingMember = overview.members.find((m) => m.subjectType === subjectType && String(m.subjectId) === id)
+        try {
+          await permissionsApi.assignMemberRoles(
+            request.sourceId, subjectType, id,
+            { roleIds: withExistingRoles(existingMember, bulkAssignForm.roleIds), expectedRevision: existingMember?.revision ?? 0 },
+            { errorNotification: 'silent' }
+          )
+          if (!request.isCurrent()) return
+          pushResult({ subjectType, subjectId: id, name, ok: true, message: '已授权' })
+        } catch (error) {
+          if (!request.isCurrent()) return
+          pushResult({ subjectType, subjectId: id, name, ok: false, message: error?.message || '授权失败' })
+        }
+      }
+      if (!request.isCurrent()) return
+      const okCount = results.length - failedCount
+      if (!failedCount) ElMessage.success(`批量授权完成，共成功 ${okCount} 位成员`)
+      else ElMessage.warning(`批量授权完成：成功 ${okCount}，失败 ${failedCount}`)
+      await loadAllForSource(request.sourceId)
+      if (failedCount && request.isCurrent()) await loadOperations(request.sourceId)
+    } finally {
+      if (request.isCurrent()) bulkAssignSaving.value = false
+    }
   }
 
   function openAuthorizeDialog(defaultMode = 'existing') {
@@ -674,6 +749,12 @@ export function usePermissionMembers({
     Object.assign(memberFilters, { keyword: '', roleId: 'all', status: 'all' })
     authorizeDialogVisible.value = false
     authorizing.value = false
+    bulkAssignDialogVisible.value = false
+    bulkAssignSaving.value = false
+    bulkAssignError.value = ''
+    bulkAssignForm.userIds = []
+    bulkAssignForm.roleIds = []
+    bulkAssignResults.value = []
     Object.assign(authorizeForm, {
       mode: 'existing',
       userId: '',
@@ -713,6 +794,14 @@ export function usePermissionMembers({
     authorizing,
     authorizeError,
     authorizeForm,
+    bulkAssignDialogVisible,
+    bulkAssignSaving,
+    bulkAssignError,
+    bulkAssignForm,
+    bulkAssignResults,
+    openBulkAssignDialog,
+    toggleBulkAssignRole,
+    submitBulkAssign,
     roleAssignDialogVisible,
     roleAssignSaving,
     roleAssignError,

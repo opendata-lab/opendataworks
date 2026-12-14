@@ -1249,4 +1249,30 @@ describe('DatasourcePermissionCenter 组件测试', () => {
     expect(ops.filteredOperations[0].id).toBe('OP-1001')
   })
 
+  it('批量授权选中3人含1停用账号：2人成功、停用账号显示原因且不阻断其余成员', async () => {
+    const wrapper = await mountCenter()
+    const vm = feature(wrapper, 'memberState')
+    vm.openBulkAssignDialog()
+    // 2=张明(已有角色101, rev=4), 8=停用服务(enabled=false), 3=李悦(新成员, rev=0)
+    vm.bulkAssignForm.userIds = ['2', '8', '3']
+    vm.bulkAssignForm.roleIds = [102]
+    permissionsApiMock.assignMemberRoles.mockResolvedValue({})
+
+    await vm.submitBulkAssign()
+
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenCalledTimes(2)
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenNthCalledWith(
+      1, 10, 'USER', '2', { roleIds: [101, 102], expectedRevision: 4 }, { errorNotification: 'silent' }
+    )
+    expect(permissionsApiMock.assignMemberRoles).toHaveBeenNthCalledWith(
+      2, 10, 'USER', '3', { roleIds: [102], expectedRevision: 0 }, { errorNotification: 'silent' }
+    )
+    expect(vm.bulkAssignResults).toEqual([
+      { subjectType: 'USER', subjectId: '2', name: '张明', ok: true, message: '已授权' },
+      { subjectType: 'SERVICE', subjectId: '8', name: '停用服务', ok: false, message: '账号已停用，无法授权' },
+      { subjectType: 'USER', subjectId: '3', name: '李悦', ok: true, message: '已授权' },
+    ])
+    expect(messagesMock.warning).toHaveBeenCalledWith('批量授权完成：成功 2，失败 1')
+  })
+
 })

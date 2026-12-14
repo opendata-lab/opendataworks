@@ -38,8 +38,9 @@
             </span>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item command="myAccess">我的权限</el-dropdown-item>
                 <el-dropdown-item v-if="isLocalAuth" command="changePassword">修改密码</el-dropdown-item>
-                <el-dropdown-item command="logout" :divided="isLocalAuth">退出登录</el-dropdown-item>
+                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -156,6 +157,10 @@ const passwordRules = {
 }
 
 const handleUserCommand = async (command) => {
+  if (command === 'myAccess') {
+    router.push('/my-access')
+    return
+  }
   if (command === 'logout') {
     try {
       await authStore.logout()

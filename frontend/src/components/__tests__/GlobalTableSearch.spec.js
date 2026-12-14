@@ -16,7 +16,7 @@ let wrapper, router
 beforeEach(async () => {
   vi.useFakeTimers()
   tableApi.globalSearch.mockReset().mockResolvedValue(rows)
-  router = createRouter({ history: createMemoryHistory(), routes: ['/','/datastudio','/lineage','/tables/:id']
+  router = createRouter({ history: createMemoryHistory(), routes: ['/','/datastudio','/lineage','/tables/:id','/my-access']
     .map(path => ({ path, component: { template: '<div />' } })) })
   await router.push('/')
   wrapper = mount(GlobalTableSearch, { global: { plugins: [router] } })

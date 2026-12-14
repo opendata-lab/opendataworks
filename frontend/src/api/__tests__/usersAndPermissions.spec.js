@@ -79,6 +79,9 @@ describe('usersApi & permissionsApi 契约测试', () => {
 
     await usersApi.remove(12)
     expect(requestMock.delete).toHaveBeenCalledWith('/v1/users/12', {})
+
+    await usersApi.myDatasourceAccess()
+    expect(requestMock.get).toHaveBeenLastCalledWith('/v1/me/datasource-access', {})
   })
 
   it('permissionsApi 按设计 10.3 调用 /v1/doris-clusters/{sourceId}/permissions 各端点', async () => {

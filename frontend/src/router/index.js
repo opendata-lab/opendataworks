@@ -70,6 +70,12 @@ const routes = [
         meta: { title: '表详情' }
       },
       {
+        path: '/my-access',
+        name: 'MyAccess',
+        component: lazyView(() => import('@/views/MyAccessView.vue')),
+        meta: { title: '我的权限', refreshAuth: true }
+      },
+      {
         path: '/lineage',
         name: 'Lineage',
         component: lazyView(() => import('@/views/lineage/LineageView.vue')),
