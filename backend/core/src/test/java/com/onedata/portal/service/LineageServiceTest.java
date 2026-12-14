@@ -35,7 +35,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphCenterDepthOneReturnsDirectNeighbors() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildTables());
+        givenTables(buildTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildChainLineages());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -54,7 +54,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphCenterUnlimitedDepthReturnsAllReachableNodes() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildTables());
+        givenTables(buildTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildChainLineages());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -74,7 +74,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphWithoutCenterReturnsAllFilteredTables() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildTables());
+        givenTables(buildTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildChainLineages());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -89,7 +89,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphCenterDepthTwoDoesNotMixDirections() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildDirectionalTables());
+        givenTables(buildDirectionalTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildDirectionalLineages());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -106,7 +106,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphSupportsDirectTableLineageRows() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildDirectTables());
+        givenTables(buildDirectTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildDirectTableLineagesOnly());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -125,7 +125,7 @@ class LineageServiceTest {
 
     @Test
     void getLineageGraphShouldWorkWithoutWorkflowBindingData() {
-        when(dataTableMapper.selectList(any())).thenReturn(buildTables());
+        givenTables(buildTables());
         when(dataLineageMapper.selectList(any())).thenReturn(buildChainLineages());
 
         LineageService.LineageGraph graph = lineageService.getLineageGraph(
@@ -140,6 +140,15 @@ class LineageServiceTest {
 
         assertEquals(newHashSet("0", "1", "2", "3", "4"), nodeIds);
         assertEquals(newHashSet("0->1", "1->2", "2->3", "3->4"), edgePairs);
+    }
+
+    private void givenTables(List<DataTable> tables) {
+        for (DataTable table : tables) {
+            when(datasourceAccess.isVisible(1L, "dw", table.getTableName())).thenReturn(true);
+        }
+        var rows = new ArrayList<>(tables);
+        rows.add(table(99L, "hidden"));
+        when(dataTableMapper.selectList(any())).thenReturn(rows);
     }
 
     private List<DataTable> buildTables() {
@@ -180,6 +189,8 @@ class LineageServiceTest {
         DataTable table = new DataTable();
         table.setId(id);
         table.setTableName(tableName);
+        table.setClusterId(1L);
+        table.setDbName("dw");
         table.setStatus("active");
         return table;
     }

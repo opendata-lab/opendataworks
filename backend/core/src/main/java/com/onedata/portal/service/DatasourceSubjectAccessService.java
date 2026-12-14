@@ -184,6 +184,10 @@ public class DatasourceSubjectAccessService {
         } catch (SQLException | IllegalArgumentException e) {
             // 无映射/不可连接的源不出现在模型的目录中；实际查询仍返回明确拒绝原因。
             return new LinkedHashMap<>();
+        } catch (RuntimeException e) {
+            // JdbcMetadataReader 包装枚举时的 SQL 异常。缓存空结果，避免逐表重试。
+            if (!(e.getCause() instanceof SQLException)) throw e;
+            return Map.of();
         }
     }
 
@@ -278,6 +282,8 @@ public class DatasourceSubjectAccessService {
                 tables.stream()
                         .map(DataTable::getClusterId)
                         .filter(Objects::nonNull)
+                        .filter(id -> visibleColumns(id).keySet().stream()
+                                .anyMatch(key -> key.startsWith(restrictedKey(database, ""))))
                         .collect(Collectors.toCollection(LinkedHashSet::new));
         if (clusterIds.size() > 1) {
             throw new IllegalArgumentException(

@@ -1,7 +1,9 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.MetadataCompleteRequest;
 import com.onedata.portal.dto.MetadataCompleteResponse;
 import com.onedata.portal.dto.TableFreshnessRequest;
@@ -74,6 +76,72 @@ public class DataTableService {
     private final DatasourceAdapterRegistry datasourceAdapterRegistry;
     private final TableMetadataVersionService tableMetadataVersionService;
     private final TaskLineageWriteService taskLineageWriteService;
+    private final DatasourceSubjectAccessService datasourceAccess;
+
+    public boolean isVisible(DataTable table) {
+        return TableVisibility.allowed(datasourceAccess, table);
+    }
+
+    public DataTable requireVisible(Long id, Long clusterId) {
+        DataTable table = getById(id);
+        if (!isVisible(table) || (clusterId != null && !clusterId.equals(table.getClusterId()))) {
+            throw new ForbiddenException("无权查看");
+        }
+        return table;
+    }
+
+    // DDL、版本快照等整表内容无法安全地按列裁剪。
+    public DataTable requireVisibleSchema(Long id, Long clusterId) {
+        DataTable table = requireVisible(id, clusterId);
+        requireVisibleColumns(table);
+        return table;
+    }
+
+    public void requireVisibleColumns(DataTable table) {
+        if (listFields(table.getId()).stream().anyMatch(
+                field -> !TableVisibility.column(datasourceAccess, table, field.getFieldName()))) {
+            throw new ForbiddenException("无权查看");
+        }
+    }
+
+    public void requireVisibleName(Long clusterId, String database, String name) {
+        String actual = extractActualTableName(database, name);
+        if (clusterId == null || !datasourceAccess.isVisible(clusterId, database, actual)) {
+            throw new ForbiddenException("无权查看");
+        }
+        dataTableMapper.selectList(new LambdaQueryWrapper<DataTable>()
+                        .eq(DataTable::getClusterId, clusterId).eq(DataTable::getDbName, database)
+                        .in(DataTable::getTableName, actual, database + "." + actual))
+                .forEach(this::requireVisibleColumns);
+    }
+
+    public List<DataField> visibleFields(DataTable table) {
+        return listFields(table.getId()).stream()
+                .filter(field -> TableVisibility.column(datasourceAccess, table, field.getFieldName()))
+                .toList();
+    }
+
+    public void requireVisibleField(DataTable table, Long fieldId) {
+        DataField field = dataFieldMapper.selectById(fieldId);
+        if (field == null || !table.getId().equals(field.getTableId())
+                || !TableVisibility.column(datasourceAccess, table, field.getFieldName())) {
+            throw new ForbiddenException("无权查看");
+        }
+    }
+
+    // 目录行中的整段 DDL 无法按列裁剪，结构通过单独的 DDL 接口读取。
+    public DataTable catalogEntry(DataTable table) {
+        table.setDorisDdl(null);
+        if (!visibleColumns(table, table.getKeyColumns())) table.setKeyColumns(null);
+        if (!visibleColumns(table, table.getDistributionColumn())) table.setDistributionColumn(null);
+        if (!visibleColumns(table, table.getPartitionColumn())) table.setPartitionColumn(null);
+        return table;
+    }
+
+    private boolean visibleColumns(DataTable table, String columns) {
+        return !StringUtils.hasText(columns) || Arrays.stream(columns.split(","))
+                .allMatch(c -> TableVisibility.column(datasourceAccess, table, c.replace("`", "").trim()));
+    }
 
     /** 分页查询表列表 */
     public Page<DataTable> list(
@@ -107,18 +175,24 @@ public class DataTableService {
         // 应用排序
         applySorting(wrapper, sortField, sortOrder);
 
-        return dataTableMapper.selectPage(page, wrapper);
+        List<DataTable> visible = dataTableMapper.selectList(wrapper).stream().filter(this::isVisible).toList();
+        page.setTotal(visible.size());
+        page.setRecords(visible.stream().skip(page.offset()).limit(Math.max(0, pageSize))
+                .map(this::catalogEntry).toList());
+        return page;
     }
 
     /** 获取所有数据库列表 */
     public List<String> listDatabases(Long clusterId) {
         LambdaQueryWrapper<DataTable> wrapper =
-                new LambdaQueryWrapper<DataTable>().ne(DataTable::getStatus, "deprecated");
+                new QueryWrapper<DataTable>().select("cluster_id", "db_name", "table_name")
+                        .lambda().ne(DataTable::getStatus, "deprecated");
         if (clusterId != null) {
             wrapper.eq(DataTable::getClusterId, clusterId);
         }
         List<DataTable> allTables = dataTableMapper.selectList(wrapper);
         return allTables.stream()
+                .filter(this::isVisible)
                 .map(DataTable::getDbName)
                 .filter(dbName -> dbName != null && !dbName.isEmpty())
                 .distinct()
@@ -139,7 +213,8 @@ public class DataTableService {
         // 应用排序
         applySorting(wrapper, sortField, sortOrder);
 
-        return dataTableMapper.selectList(wrapper);
+        return dataTableMapper.selectList(wrapper).stream()
+                .filter(this::isVisible).map(this::catalogEntry).toList();
     }
 
     /** 获取软删除表键集合（db::table）。 */
@@ -723,7 +798,7 @@ public class DataTableService {
 
     /** 待删除表视图（含剩余天数计算），用于列表展示。 */
     public List<Map<String, Object>> listPendingDeletionView(Long clusterId) {
-        List<DataTable> tables = listPendingDeletion(clusterId);
+        List<DataTable> tables = listPendingDeletion(clusterId).stream().filter(this::isVisible).toList();
         LocalDateTime now = LocalDateTime.now();
         List<Map<String, Object>> result = new ArrayList<>(tables.size());
         for (DataTable table : tables) {
@@ -798,7 +873,9 @@ public class DataTableService {
         String trimmed = keyword.trim();
         int pageSize = (limit != null && limit > 0) ? Math.min(limit, 100) : 50;
 
-        LambdaQueryWrapper<DataTable> wrapper = new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<DataTable> wrapper = new QueryWrapper<DataTable>()
+                .select("id", "cluster_id", "db_name", "table_name", "table_comment", "layer", "is_synced")
+                .lambda();
         wrapper.and(
                 w ->
                         w.like(DataTable::getTableName, trimmed)
@@ -821,11 +898,11 @@ public class DataTableService {
 
         wrapper.orderByAsc(DataTable::getTableName);
 
-        Page<DataTable> page = new Page<>(1, pageSize);
-        Page<DataTable> result = dataTableMapper.selectPage(page, wrapper);
+        List<DataTable> result = dataTableMapper.selectList(wrapper).stream()
+                .filter(this::isVisible).limit(pageSize).toList();
 
         Set<Long> clusterIds =
-                result.getRecords().stream()
+                result.stream()
                         .map(DataTable::getClusterId)
                         .filter(Objects::nonNull)
                         .collect(Collectors.toSet());
@@ -835,7 +912,7 @@ public class DataTableService {
                         : dorisClusterMapper.selectBatchIds(clusterIds).stream()
                                 .collect(Collectors.toMap(DorisCluster::getId, c -> c));
 
-        return result.getRecords().stream()
+        return result.stream()
                 .map(table -> toTableOption(table, clusterMap))
                 .collect(Collectors.toList());
     }
@@ -1187,7 +1264,7 @@ public class DataTableService {
 
     /** 获取表上下游 */
     public TableRelatedLineageResponse getRelatedLineage(Long tableId) {
-        return getRelatedLineage(tableId, table -> true);
+        return getRelatedLineage(tableId, this::isVisible);
     }
 
     TableRelatedLineageResponse getRelatedLineage(Long tableId, Predicate<DataTable> visible) {
@@ -1338,6 +1415,7 @@ public class DataTableService {
             throw new IllegalArgumentException("request 不能为空");
         }
         DataTable table = resolveWritableTable(request);
+        if (request.getFreshness() != null) requireVisibleColumns(table);
 
         MetadataCompleteResponse response = new MetadataCompleteResponse();
         response.setTableId(table.getId());
@@ -1354,9 +1432,7 @@ public class DataTableService {
     private DataTable resolveWritableTable(MetadataCompleteRequest request) {
         if (request.getTableId() != null) {
             DataTable table = dataTableMapper.selectById(request.getTableId());
-            if (table == null) {
-                throw new IllegalArgumentException("tableId `" + request.getTableId() + "` 不存在");
-            }
+            if (!TableVisibility.allowed(datasourceAccess, table)) throw new ForbiddenException("无权查看");
             return table;
         }
         String database = metadataTrim(request.getDatabase());
@@ -1375,13 +1451,10 @@ public class DataTableService {
                                                         .eq(
                                                                 DataTable::getTableName,
                                                                 database + "." + tableName)));
-        if (matches.size() != 1)
-            throw new IllegalArgumentException(
-                    matches.isEmpty()
-                            ? "未找到表 " + database + "." + tableName
-                            : "表名匹配多个数据源，请指定 tableId");
-        DataTable table = matches.get(0);
-        return table;
+        matches = matches.stream().filter(t -> TableVisibility.allowed(datasourceAccess, t)).toList();
+        if (matches.isEmpty()) throw new ForbiddenException("无权查看");
+        if (matches.size() > 1) throw new IllegalArgumentException("表名匹配多个数据源，请指定 tableId");
+        return matches.get(0);
     }
 
     private void applyTableComment(
@@ -1503,6 +1576,7 @@ public class DataTableService {
         Map<Long, DataField> byId = new LinkedHashMap<>();
         Map<String, DataField> byName = new LinkedHashMap<>();
         for (DataField field : existing) {
+            if (!TableVisibility.column(datasourceAccess, table, field.getFieldName())) continue;
             if (field.getId() != null) {
                 byId.put(field.getId(), field);
             }

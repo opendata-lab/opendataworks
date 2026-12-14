@@ -44,6 +44,18 @@ class SqlTableMatcherServiceTest {
     private SqlTableMatcherService service;
 
     @Test
+    void selectorFiltersBeforeMatchingWhileWorkflowParsingKeepsBothCandidates() {
+        var hidden = table(1L, 101L, "dw", "orders", "hidden");
+        var visible = table(2L, 102L, "dw", "orders", "visible");
+        when(dataTableMapper.selectActiveByDbAndTable("dw", "orders")).thenReturn(List.of(hidden, visible));
+        String sql = "SELECT * FROM dw.orders";
+        var result = service.analyze(sql, "SQL", t -> t.getId() == 2L).getInputRefs().get(0);
+        assertEquals(1, result.getCandidates().size());
+        assertEquals(2L, result.getChosenTable().getTableId());
+        assertEquals("ambiguous", service.analyze(sql, "SQL").getInputRefs().get(0).getMatchStatus());
+    }
+
+    @Test
     void analyzeBasicInsertSelectShouldResolveInputAndOutput() {
         DataTable input = table(1L, 101L, "ods", "t0", "input");
         DataTable output = table(2L, 101L, "dws", "t1", "output");

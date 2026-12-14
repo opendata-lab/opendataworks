@@ -6,6 +6,7 @@ import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.table.TableVersionCompareRequest;
 import com.onedata.portal.dto.table.TableVersionCompareResponse;
 import com.onedata.portal.entity.DataTableVersion;
+import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.TableMetadataVersionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class DataTableVersionController {
 
+    private final DataTableService tables;
     private final TableMetadataVersionService tableMetadataVersionService;
 
     /**
@@ -34,6 +36,7 @@ public class DataTableVersionController {
             @PathVariable Long id,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize) {
+        tables.requireVisibleSchema(id, null);
         Page<DataTableVersion> page = tableMetadataVersionService.listVersions(id, pageNum, pageSize);
         return Result.success(PageResult.of(page.getTotal(), page.getRecords()));
     }
@@ -43,6 +46,7 @@ public class DataTableVersionController {
      */
     @GetMapping("/{id}/versions/{versionId}")
     public Result<DataTableVersion> getVersion(@PathVariable Long id, @PathVariable Long versionId) {
+        tables.requireVisibleSchema(id, null);
         return Result.success(tableMetadataVersionService.getVersion(id, versionId));
     }
 
@@ -53,6 +57,7 @@ public class DataTableVersionController {
     public Result<TableVersionCompareResponse> compareVersions(
             @PathVariable Long id,
             @RequestBody TableVersionCompareRequest request) {
+        tables.requireVisibleSchema(id, null);
         return Result.success(tableMetadataVersionService.compare(id, request));
     }
 }

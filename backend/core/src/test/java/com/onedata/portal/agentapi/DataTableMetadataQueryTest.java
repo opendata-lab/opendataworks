@@ -6,11 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.dto.DatasourceResolutionDto;
 import com.onedata.portal.dto.MetadataCompleteRequest;
@@ -82,6 +82,8 @@ class DataTableMetadataQueryTest {
     void liveVisibility() {
         org.springframework.test.util.ReflectionTestUtils.setField(
                 backendAgentMetadataService, "lineageService", lineageService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                dataTableService, "datasourceAccess", datasourceAccess);
         org.mockito.Mockito.lenient()
                 .doCallRealMethod()
                 .when(dataTableService)
@@ -247,6 +249,28 @@ class DataTableMetadataQueryTest {
     }
 
     @Test
+    void invisibleMcpDdlAndMetadataWritesFailBeforeReadingOrChangingData() {
+        var table = new DataTable();
+        table.setId(8L);
+        table.setClusterId(12L);
+        table.setDbName("dw");
+        table.setTableName("private_orders");
+        when(dataTableMapper.selectById(8L)).thenReturn(table);
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(table));
+        when(datasourceAccess.isVisible(12L, "dw", "private_orders")).thenReturn(false);
+        var request = new MetadataCompleteRequest();
+        request.setTableId(8L);
+        request.setTableComment("changed");
+        assertThrows(ForbiddenException.class, () -> dataTableService.completeMetadata(request, "agent"));
+        assertThrows(ForbiddenException.class, () -> backendAgentMetadataService.ddl(null, null, 8L));
+        assertThrows(ForbiddenException.class, () -> backendAgentMetadataService.ddl("dw", "private_orders", null));
+        assertThrows(ForbiddenException.class, () -> lineageService.inspectLineage("private_orders", "dw", null, 1));
+        assertThrows(ForbiddenException.class, () -> lineageService.inspectLineage(null, null, 8L, 1));
+        verify(datasourceAccess, never()).fetchTableDdl(any(), any(), any(), anyInt());
+        verify(dataTableService, never()).updateTableComment(any(), any(), any());
+    }
+
+    @Test
     void ddlReturnsMetadataAndLiveDdlForMatchedTable() {
         DataTable table = new DataTable();
         table.setId(8L);
@@ -296,6 +320,7 @@ class DataTableMetadataQueryTest {
     void completeAppliesAllSectionsForValidRequest() {
         DataTable table = new DataTable();
         table.setId(1L);
+        table.setClusterId(7L);
         table.setDbName("dwd");
         table.setTableName("dwd_order");
         table.setLayer(null);
@@ -345,9 +370,9 @@ class DataTableMetadataQueryTest {
         assertTrue(response.getApplied().contains("freshness"));
         assertTrue(response.getSkipped().isEmpty());
         assertTrue(response.getFailed().isEmpty());
-        verify(dataTableService).updateTableComment(1L, "订单明细表", null);
-        verify(dataTableService).updateTable(eq(1L), any(DataTable.class), isNull());
-        verify(dataTableService).updateField(eq(1L), eq(11L), any(DataField.class), isNull());
+        verify(dataTableService).updateTableComment(1L, "订单明细表", 7L);
+        verify(dataTableService).updateTable(eq(1L), any(DataTable.class), eq(7L));
+        verify(dataTableService).updateField(eq(1L), eq(11L), any(DataField.class), eq(7L));
         verify(tableFreshnessService)
                 .saveFreshness(eq(1L), any(TableFreshnessRequest.class), eq("agent:topic-1"));
     }
@@ -356,6 +381,7 @@ class DataTableMetadataQueryTest {
     void completeSkipsInvalidAttributesAndUnknownFields() {
         DataTable table = new DataTable();
         table.setId(2L);
+        table.setClusterId(7L);
         table.setDbName("dwd");
         table.setTableName("t2");
         table.setLayer(null);
@@ -393,6 +419,7 @@ class DataTableMetadataQueryTest {
     void completeSkipsAttributesWhenNoEffectiveLayer() {
         DataTable table = new DataTable();
         table.setId(3L);
+        table.setClusterId(7L);
         table.setDbName("dwd");
         table.setTableName("t3");
         table.setLayer(null);

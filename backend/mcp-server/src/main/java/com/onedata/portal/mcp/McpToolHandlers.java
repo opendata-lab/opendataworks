@@ -2,6 +2,7 @@ package com.onedata.portal.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.*;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.*;
 import com.onedata.portal.dto.workflow.*;
 import com.onedata.portal.service.*;
@@ -54,6 +55,8 @@ public class McpToolHandlers {
             if (mapper.writeValueAsBytes(response).length > 524288)
                 return error("操作可能已经执行，但结果超过512KiB返回限制；请缩小范围或通过门户查看，不要自动重试。");
             return response;
+        } catch (ForbiddenException e) {
+            return error("403 " + e.getMessage());
         } catch (Exception e) {
             return error(
                     "工具调用失败："

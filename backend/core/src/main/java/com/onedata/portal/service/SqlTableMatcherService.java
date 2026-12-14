@@ -88,6 +88,11 @@ public class SqlTableMatcherService {
 
     /** 解析 SQL 返回增强结果 */
     public SqlTableAnalyzeResponse analyze(String sql, String nodeType) {
+        return analyze(sql, nodeType, table -> true);
+    }
+
+    public SqlTableAnalyzeResponse analyze(
+            String sql, String nodeType, java.util.function.Predicate<DataTable> visible) {
         SqlTableAnalyzeResponse response = new SqlTableAnalyzeResponse();
         if (!StringUtils.hasText(sql)) {
             return response;
@@ -133,12 +138,12 @@ public class SqlTableMatcherService {
         LinkedHashSet<String> ambiguous = new LinkedHashSet<>();
 
         for (TableReference ref : finalInputs.values()) {
-            SqlTableAnalyzeResponse.TableRefMatch match = matchReference(ref);
+            SqlTableAnalyzeResponse.TableRefMatch match = matchReference(ref, visible);
             inputMatches.add(match);
             collectStatusNames(match, unmatched, ambiguous);
         }
         for (TableReference ref : finalOutputs.values()) {
-            SqlTableAnalyzeResponse.TableRefMatch match = matchReference(ref);
+            SqlTableAnalyzeResponse.TableRefMatch match = matchReference(ref, visible);
             outputMatches.add(match);
             collectStatusNames(match, unmatched, ambiguous);
         }
@@ -474,14 +479,15 @@ public class SqlTableMatcherService {
         return DELETE_FROM_PREFIX_PATTERN.matcher(prefix).matches();
     }
 
-    private SqlTableAnalyzeResponse.TableRefMatch matchReference(TableReference ref) {
+    private SqlTableAnalyzeResponse.TableRefMatch matchReference(
+            TableReference ref, java.util.function.Predicate<DataTable> visible) {
         SqlTableAnalyzeResponse.TableRefMatch match = new SqlTableAnalyzeResponse.TableRefMatch();
         match.setRawName(ref.getRawName());
         match.setDatabase(ref.getDatabase());
         match.setTableName(ref.getTable());
         match.setSpans(ref.getSpans());
 
-        List<DataTable> candidates = resolveCandidates(ref);
+        List<DataTable> candidates = resolveCandidates(ref).stream().filter(visible).toList();
         Map<Long, DorisCluster> clusterMap = loadClusterMap(candidates);
         List<SqlTableAnalyzeResponse.TableCandidate> candidateDtos =
                 candidates.stream()
