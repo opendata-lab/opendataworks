@@ -163,30 +163,11 @@ class SubjectAccessServiceTest {
                                 List.of(),
                                 "management",
                                 row("configured", false)));
-        // Source 1: latest op for this subject failed. Source 3: an older failure followed by
-        // success.
-        when(permissionService.operations(1L))
+        // Source 1: latest op for this subject failed. Source 3: latest op succeeded (null).
+        when(permissionService.latestMemberFailure(1L, "SERVICE", "8"))
                 .thenReturn(
-                        List.of(
-                                row("roleId", 10L, "state", "FAILED"),
-                                row(
-                                        "subjectType",
-                                        "SERVICE",
-                                        "subjectId",
-                                        "8",
-                                        "state",
-                                        "PARTIAL")));
-        when(permissionService.operations(3L))
-                .thenReturn(
-                        List.of(
-                                row("subjectType", "SERVICE", "subjectId", "8", "state", "SUCCESS"),
-                                row(
-                                        "subjectType",
-                                        "SERVICE",
-                                        "subjectId",
-                                        "8",
-                                        "state",
-                                        "FAILED")));
+                        row("subjectType", "SERVICE", "subjectId", "8", "state", "PARTIAL"));
+        when(permissionService.latestMemberFailure(3L, "SERVICE", "8")).thenReturn(null);
 
         Map<String, Object> access = service.access(8L);
 
@@ -200,6 +181,7 @@ class SubjectAccessServiceTest {
         assertNull(sources.get(1).get("member"));
         assertNull(sources.get(1).get("lastFailedOperation"));
         verify(permissionService, never()).overview(2L);
+        verify(permissionService, never()).operations(any());
     }
 
     @Test

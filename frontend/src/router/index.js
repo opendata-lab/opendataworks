@@ -113,7 +113,7 @@ const routes = [
         path: '/settings',
         name: 'Settings',
         component: lazyView(() => import('@/views/settings/ConfigurationManagement.vue')),
-        meta: { title: '管理中心' }
+        meta: { title: '管理中心', refreshAuth: true }
       },
       {
         path: '/settings/skills',
@@ -142,21 +142,28 @@ const router = createRouter({
   routes
 })
 
-if (!isDemoMode) {
-  router.beforeEach(async (to) => {
-    if (to.meta.public) {
-      return true
-    }
-    const authStore = useAuthStore()
-    if (!authStore.initialized) {
-      await authStore.fetchMe()
-    }
-    if (!authStore.isLoggedIn) {
-      return { path: '/login', query: { redirect: to.fullPath } }
-    }
-    if (to.meta.admin && !authStore.isAdmin) return '/lineage'
+export const shouldRefreshAuthOnRoute = (to) =>
+  Boolean(to?.meta?.admin || to?.meta?.refreshAuth)
+
+export const createAuthGuard = (getAuthStore = useAuthStore) => async (to) => {
+  if (to.meta?.public) {
     return true
-  })
+  }
+  const authStore = getAuthStore()
+  if (!authStore.initialized) {
+    await authStore.fetchMe()
+  } else if (shouldRefreshAuthOnRoute(to)) {
+    await authStore.refreshMe()
+  }
+  if (!authStore.isLoggedIn) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (to.meta?.admin && !authStore.isAdmin) return '/lineage'
+  return true
+}
+
+if (!isDemoMode) {
+  router.beforeEach(createAuthGuard())
 }
 
 if (isDemoMode) {

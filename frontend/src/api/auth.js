@@ -35,7 +35,8 @@ export const authApi = {
             url: '/auth/me',
             method: 'get',
             errorNotification: 'silent',
-            skipAuthRedirect: true
+            skipAuthRedirect: true,
+            skipAuthRefresh: true
         })
     },
 

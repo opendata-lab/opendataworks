@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { handleUnauthorized, messageError } = vi.hoisted(() => ({
+const { handleForbidden, handleUnauthorized, messageError } = vi.hoisted(() => ({
+  handleForbidden: vi.fn(),
   handleUnauthorized: vi.fn(),
   messageError: vi.fn()
 }))
 
-vi.mock('@/utils/authRedirect', () => ({ handleUnauthorized }))
+vi.mock('@/utils/authRedirect', () => ({ handleForbidden, handleUnauthorized }))
 vi.mock('@/demo/runtime', () => ({ isDemoMode: false }))
 vi.mock('@/demo/mockServer', () => ({ demoAdapter: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { error: messageError } }))
@@ -34,6 +35,7 @@ const catchRequestError = async (promise) => {
 
 describe('request interceptor and errorNotification contract', () => {
   beforeEach(() => {
+    handleForbidden.mockClear()
     handleUnauthorized.mockClear()
     messageError.mockClear()
   })
@@ -223,6 +225,24 @@ describe('request interceptor and errorNotification contract', () => {
     expect(handleUnauthorized).not.toHaveBeenCalled()
     expect(messageError).not.toHaveBeenCalled()
     expect(notifyError(caught)).toBe(false)
+  })
+
+  it('triggers identity refresh on HTTP 403 while still notifying and rejecting', async () => {
+    let emittedError = null
+    request.defaults.adapter = (config) => {
+      emittedError = createHttpError(config, 403, { message: '需要管理员权限' })
+      return Promise.reject(emittedError)
+    }
+
+    const caught = await catchRequestError(request.get('/v1/users'))
+    expect(caught).toBe(emittedError)
+    expect(caught.message).toBe('需要管理员权限')
+    expect(handleForbidden).toHaveBeenCalledTimes(1)
+    expect(messageError).toHaveBeenCalledWith('需要管理员权限')
+
+    handleForbidden.mockClear()
+    await catchRequestError(request.get('/auth/me', { skipAuthRefresh: true, errorNotification: 'silent' }))
+    expect(handleForbidden).not.toHaveBeenCalled()
   })
 
   it('preserves Blob error response for caller-handled exports', async () => {

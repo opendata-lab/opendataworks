@@ -41,7 +41,6 @@
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
 - **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09 环境缺口验收发现）**：现状：启用 Doris 数据源后，定时任务 `DorisAuditAccessSyncTask.syncAuditAccess` 调用 `DorisAuditAccessSyncService.resolveAuditSource` → `DorisConnectionService.getConnection`，因后台线程无登录主体而持续抛 `NullPointerException: 缺少认证主体`。要做：改用平台采集/系统连接路径执行后台审计同步并补单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
-- **Doris 只读账号执行写入误报为「没有读取权限：表 internal」（2026-12-09 环境缺口验收发现）**：现状：仅具 `Select_priv` 的 Doris 账号在 Data Studio 执行 `INSERT` 时会被 Doris 正确拒绝，但 `DataQueryService.permissionMessage` 固定输出「没有读取权限」且正则将 Doris 2.0 `internal.<db>.<table>` 截断为 `internal`。要做：区分读/写拒绝文案并修正 Doris `internal.` 三段对象名解析（不泄露托管账号与主机）。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-1doris-只读账号执行-insert-被误报为没有读取权限表-internal)。
 
 ### 主体映射的验证与使用限制
 

@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 
-const { handleUnauthorized, messageError, messageWarning } = vi.hoisted(() => ({
+const { handleForbidden, handleUnauthorized, messageError, messageWarning } = vi.hoisted(() => ({
+  handleForbidden: vi.fn(),
   handleUnauthorized: vi.fn(),
   messageError: vi.fn(),
   messageWarning: vi.fn(),
 }))
 
-vi.mock('@/utils/authRedirect', () => ({ handleUnauthorized }))
+vi.mock('@/utils/authRedirect', () => ({ handleForbidden, handleUnauthorized }))
 vi.mock('@/demo/runtime', () => ({ isDemoMode: false }))
 vi.mock('@/demo/mockServer', () => ({ demoAdapter: vi.fn() }))
 vi.mock('element-plus', async (importOriginal) => {

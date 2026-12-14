@@ -26,7 +26,6 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class SubjectAccessService {
-    private static final Set<String> FAILED_STATES = Set.of("FAILED", "PARTIAL", "UNKNOWN");
     private static final Set<String> PERMISSION_ENGINES = Set.of("MYSQL", "POSTGRESQL", "DORIS");
 
     private final PlatformUserManagementService userService;
@@ -121,7 +120,9 @@ public class SubjectAccessService {
                     ((Map<?, ?>) overview.get("management")).get("configured"));
             source.put("roles", overview.get("roles"));
             source.put("member", member);
-            source.put("lastFailedOperation", lastFailure(cluster.getId(), type, subject));
+            source.put(
+                    "lastFailedOperation",
+                    permissionService.latestMemberFailure(cluster.getId(), type, subject));
             sources.add(source);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -132,16 +133,6 @@ public class SubjectAccessService {
         result.put("enabled", user.getEnabled());
         result.put("sources", sources);
         return result;
-    }
-
-    private Map<String, Object> lastFailure(Long source, String type, String subject) {
-        // Operations are newest first; only the latest one for this subject matters.
-        for (Map<String, Object> op : permissionService.operations(source)) {
-            if (!type.equals(op.get("subjectType"))
-                    || !subject.equals(String.valueOf(op.get("subjectId")))) continue;
-            return FAILED_STATES.contains(String.valueOf(op.get("state"))) ? op : null;
-        }
-        return null;
     }
 
     @SuppressWarnings("unchecked")

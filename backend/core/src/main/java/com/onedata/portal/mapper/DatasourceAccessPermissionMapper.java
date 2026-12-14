@@ -61,6 +61,21 @@ public interface DatasourceAccessPermissionMapper {
                     + " DESC LIMIT 100")
     List<Map<String, Object>> listOperations(@Param("sourceId") Object sourceId);
 
+    @Select(
+            "SELECT * FROM datasource_permission_operation WHERE source_id=#{sourceId} AND"
+                    + " subject_type=#{subjectType} AND subject_id=#{subjectId} ORDER BY id DESC"
+                    + " LIMIT 1")
+    List<Map<String, Object>> findLatestMemberOperation(
+            @Param("sourceId") Object sourceId,
+            @Param("subjectType") Object subjectType,
+            @Param("subjectId") Object subjectId);
+
+    @Select(
+            "SELECT * FROM datasource_permission_operation WHERE source_id=#{sourceId} AND"
+                    + " role_id=#{roleId} ORDER BY id DESC LIMIT 1")
+    List<Map<String, Object>> findLatestRoleOperation(
+            @Param("sourceId") Object sourceId, @Param("roleId") Object roleId);
+
     @Select("SELECT * FROM datasource_permission_operation WHERE id=#{operationId}")
     List<Map<String, Object>> findOperation(@Param("operationId") Object operationId);
 

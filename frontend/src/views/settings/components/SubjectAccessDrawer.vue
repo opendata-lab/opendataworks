@@ -124,7 +124,7 @@
           <div v-if="rowErrors[row.sourceId]" class="row-error">{{ rowErrors[row.sourceId] }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="190" fixed="right">
         <template #default="{ row }">
           <el-button
             type="primary"
@@ -133,10 +133,23 @@
             :data-testid="`save-${row.sourceId}`"
             :disabled="!!saveBlockedReason(row)"
             :title="saveBlockedReason(row)"
-            :loading="savingSource === row.sourceId"
+            :loading="savingSource === row.sourceId && activeAction === 'save'"
             @click="save(row)"
           >
             保存
+          </el-button>
+          <el-button
+            v-if="canShowReapply(row)"
+            type="warning"
+            text
+            size="small"
+            :data-testid="`reapply-${row.sourceId}`"
+            :disabled="!!reapplyBlockedReason(row)"
+            :title="reapplyBlockedReason(row)"
+            :loading="savingSource === row.sourceId && activeAction === 'reapply'"
+            @click="reapply(row)"
+          >
+            重新应用
           </el-button>
           <el-button
             v-if="row.member"
@@ -145,6 +158,7 @@
             size="small"
             :data-testid="`remove-${row.sourceId}`"
             :disabled="!isLoadedForAccount || savingSource !== null || revoking"
+            :loading="savingSource === row.sourceId && activeAction === 'remove'"
             @click="remove(row)"
           >
             移除
@@ -175,6 +189,7 @@ const access = ref(null)
 const drafts = reactive({})
 const rowErrors = reactive({})
 const savingSource = ref(null)
+const activeAction = ref('')
 const revoking = ref(false)
 const revokeFailures = ref([])
 
@@ -228,6 +243,7 @@ watch(() => props.account?.id, () => {
   loadSeq += 1
   loading.value = false
   savingSource.value = null
+  activeAction.value = ''
   revoking.value = false
   resetState()
 })
@@ -298,36 +314,88 @@ function saveBlockedReason(row) {
   return ''
 }
 
-async function save(row) {
-  if (saveBlockedReason(row)) return
+function canShowReapply(row) {
+  return row.member?.status === 'ERROR'
+}
+
+function reapplyBlockedReason(row) {
+  if (!isLoadedForAccount.value) return loading.value ? '正在加载数据权限' : '数据权限未就绪，请先刷新'
+  if (savingSource.value !== null || revoking.value) return '正在执行其他操作'
+  if (isAccountDisabled.value) return '账号已停用，不能重新应用权限'
+  const persisted = row.member?.roleIds || []
+  if (!persisted.length && !row.member?.account?.username) {
+    return '成员尚无已保存角色，请先选择角色后保存'
+  }
+  if ((row.roles || []).some((r) => isRoleUnavailable(r) && persisted.some((id) => String(id) === String(r.id)))) {
+    return '包含不可分配的角色，请先激活后再重新应用'
+  }
+  return ''
+}
+
+async function submitRoles(row, roleIds, { action, successText, failText }) {
   const targetId = String(access.value.userId)
   const targetType = access.value.accountType
   savingSource.value = row.sourceId
+  activeAction.value = action
   rowErrors[row.sourceId] = ''
-  let saved = false
+  let ok = false
   try {
     await permissionsApi.assignMemberRoles(
       row.sourceId,
       targetType,
       targetId,
-      { roleIds: [...(drafts[row.sourceId] || [])], expectedRevision: row.member?.revision ?? 0 },
+      { roleIds: [...roleIds], expectedRevision: row.member?.revision ?? 0 },
       { errorNotification: 'silent' }
     )
-    saved = true
-    ElMessage.success(`${row.clusterName} 权限已保存`)
+    ok = true
+    ElMessage.success(successText)
     emit('changed')
   } catch (error) {
-    if (sameAccount(targetId)) rowErrors[row.sourceId] = error?.message || '保存失败'
+    if (sameAccount(targetId)) rowErrors[row.sourceId] = error?.message || failText
   } finally {
-    if (savingSource.value === row.sourceId) savingSource.value = null
+    if (savingSource.value === row.sourceId) {
+      savingSource.value = null
+      activeAction.value = ''
+    }
   }
   if (sameAccount(targetId)) {
     await load({
       preserveDirtyDrafts: true,
-      resetSourceIds: saved ? new Set([String(row.sourceId)]) : undefined,
+      resetSourceIds: ok ? new Set([String(row.sourceId)]) : undefined,
       preserveResults: true,
     })
   }
+}
+
+async function save(row) {
+  if (saveBlockedReason(row)) return
+  await submitRoles(row, drafts[row.sourceId] || [], {
+    action: 'save',
+    successText: `${row.clusterName} 权限已保存`,
+    failText: '保存失败',
+  })
+}
+
+async function reapply(row) {
+  if (!canShowReapply(row) || reapplyBlockedReason(row)) return
+  const targetId = String(access.value.userId)
+  try {
+    await ElMessageBox.confirm(
+      `按当前已保存角色重新应用「${row.clusterName}」的数据权限？`,
+      '重新应用权限',
+      { type: 'warning', confirmButtonText: '确认重新应用', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  if (!isLoadedForAccount.value || !sameAccount(targetId)) return
+  const currentRow = sources.value.find((s) => String(s.sourceId) === String(row.sourceId))
+  if (!currentRow || !canShowReapply(currentRow) || reapplyBlockedReason(currentRow)) return
+  await submitRoles(currentRow, currentRow.member?.roleIds || [], {
+    action: 'reapply',
+    successText: `${currentRow.clusterName} 权限已重新应用`,
+    failText: '重新应用失败',
+  })
 }
 
 async function remove(row) {
@@ -345,6 +413,7 @@ async function remove(row) {
   }
   if (!isLoadedForAccount.value || !sameAccount(targetId)) return
   savingSource.value = row.sourceId
+  activeAction.value = 'remove'
   rowErrors[row.sourceId] = ''
   let removed = false
   try {
@@ -355,7 +424,10 @@ async function remove(row) {
   } catch (error) {
     if (sameAccount(targetId)) rowErrors[row.sourceId] = error?.message || '移除失败'
   } finally {
-    if (savingSource.value === row.sourceId) savingSource.value = null
+    if (savingSource.value === row.sourceId) {
+      savingSource.value = null
+      activeAction.value = ''
+    }
   }
   if (sameAccount(targetId)) {
     await load({
@@ -400,7 +472,19 @@ async function revokeAll() {
   }
 }
 
-defineExpose({ load, drafts, rowErrors, revokeFailures, access, save, remove, revokeAll, saveBlockedReason })
+defineExpose({
+  load,
+  drafts,
+  rowErrors,
+  revokeFailures,
+  access,
+  save,
+  reapply,
+  remove,
+  revokeAll,
+  saveBlockedReason,
+  reapplyBlockedReason,
+})
 </script>
 
 <style scoped>
