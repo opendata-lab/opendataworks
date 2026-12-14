@@ -7,6 +7,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 
 
@@ -45,4 +46,19 @@ public interface DataTableMapper extends BaseMapper<DataTable> {
             "AND (status IS NULL OR status <> 'deprecated') " +
             "AND table_name = #{tableName}")
     List<DataTable> selectActiveByTable(@Param("tableName") String tableName);
+
+    @Select("SELECT DISTINCT t.cluster_id "
+            + "FROM data_table t "
+            + "JOIN doris_cluster c ON c.id = t.cluster_id AND c.deleted = 0 "
+            + "WHERE t.deleted = 0 "
+            + "AND (t.status IS NULL OR t.status <> 'deprecated') "
+            + "AND t.db_name = #{dbName} "
+            + "ORDER BY t.cluster_id ASC")
+    List<Long> selectActiveClusterIdsByDbName(@Param("dbName") String dbName);
+
+    @Select("SELECT id FROM data_table WHERE cluster_id = #{clusterId}")
+    List<Long> selectAllIdsByClusterId(@Param("clusterId") Long clusterId);
+
+    @Update("UPDATE data_table SET deleted = 1 WHERE deleted = 0 AND cluster_id = #{clusterId}")
+    int softDeleteByClusterId(@Param("clusterId") Long clusterId);
 }

@@ -2,19 +2,26 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.exception.BusinessException;
+import com.onedata.portal.mapper.DataFieldMapper;
+import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.model.ConnectionConfig;
 import com.onedata.portal.service.datasource.model.DatasourceDescriptor;
 import com.onedata.portal.util.JdbcUrlParts;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
@@ -34,7 +41,12 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class DorisClusterService {
 
+    private static final int MAX_REFERENCING_ITEMS = 10;
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final DorisClusterMapper dorisClusterMapper;
+    private final DataTableMapper dataTableMapper;
+    private final DataFieldMapper dataFieldMapper;
     private final DatasourceAdapterRegistry adapterRegistry;
     private final ApplicationEventPublisher events;
 
@@ -193,12 +205,80 @@ public class DorisClusterService {
     }
 
     /**
-     * 删除集群
+     * 删除集群：存在任务/工作流/批同步引用时拒绝删除；无引用时同事务逻辑删除字段与表元数据，保留权限中心历史且不清理远端托管登录。
      */
     @Transactional
     public void delete(Long id) {
+        DorisCluster cluster = dorisClusterMapper.selectById(id);
+        ensureNoTaskReferences(id, cluster);
+        int deletedFields = dataFieldMapper.softDeleteByClusterId(id);
+        int deletedTables = dataTableMapper.softDeleteByClusterId(id);
         dorisClusterMapper.deleteById(id);
-        log.info("Deleted Doris cluster: {}", id);
+        log.info("Deleted Doris cluster: {}, soft-deleted tables={}, fields={}", id, deletedTables, deletedFields);
+    }
+
+    private void ensureNoTaskReferences(Long clusterId, DorisCluster cluster) {
+        Map<Long, String> refs = new LinkedHashMap<>();
+        var tableRefs = dorisClusterMapper.selectReferencingTasksByTableRelation(clusterId);
+        if (tableRefs != null) {
+            for (var ref : tableRefs) {
+                if (ref != null && ref.taskId() != null) {
+                    refs.putIfAbsent(ref.taskId(), formatTaskRef(ref.taskId(), ref.taskName(), ref.workflowName()));
+                }
+            }
+        }
+        var batchSyncTasks = dorisClusterMapper.selectActiveBatchSyncTasks();
+        if (batchSyncTasks != null && !batchSyncTasks.isEmpty()) {
+            List<Long> rawTableIds = dataTableMapper.selectAllIdsByClusterId(clusterId);
+            Set<Long> clusterTableIds = rawTableIds == null ? Set.of() : new HashSet<>(rawTableIds);
+            String clusterName = cluster != null && StringUtils.hasText(cluster.getClusterName())
+                    ? cluster.getClusterName().trim() : null;
+            for (var task : batchSyncTasks) {
+                if (task != null && task.taskId() != null && !refs.containsKey(task.taskId())
+                        && batchSyncReferencesCluster(task.syncConfigJson(), clusterId, clusterName, clusterTableIds)) {
+                    refs.put(task.taskId(), formatTaskRef(task.taskId(), task.taskName(), task.workflowName()));
+                }
+            }
+        }
+        if (refs.isEmpty()) return;
+        List<String> all = new ArrayList<>(refs.values());
+        List<String> shown = all.subList(0, Math.min(all.size(), MAX_REFERENCING_ITEMS));
+        String dsLabel = cluster != null && StringUtils.hasText(cluster.getClusterName())
+                ? "「" + cluster.getClusterName().trim() + "」" : "";
+        String suffix = all.size() > MAX_REFERENCING_ITEMS ? " 等共 " + all.size() + " 个" : "";
+        throw new BusinessException("无法删除数据源" + dsLabel + "：仍有任务/工作流引用该数据源或其下的表（"
+                + String.join("、", shown) + suffix + "），请先解除引用后再删除");
+    }
+
+    private boolean batchSyncReferencesCluster(
+            String syncConfigJson, Long clusterId, String clusterName, Set<Long> clusterTableIds) {
+        if (!StringUtils.hasText(syncConfigJson)) return false;
+        try {
+            JsonNode root = JSON.readTree(syncConfigJson);
+            return sideReferencesCluster(root.path("source"), clusterId, clusterName, clusterTableIds)
+                    || sideReferencesCluster(root.path("target"), clusterId, clusterName, clusterTableIds);
+        } catch (Exception e) {
+            log.warn("Failed to parse sync_config_json for datasource {} check: {}", clusterId, e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean sideReferencesCluster(
+            JsonNode side, Long clusterId, String clusterName, Set<Long> clusterTableIds) {
+        if (side == null || !side.isObject()) return false;
+        JsonNode tid = side.get("tableId");
+        if (tid != null && tid.canConvertToLong() && clusterTableIds.contains(tid.asLong())) return true;
+        JsonNode cid = side.get("clusterId");
+        if (cid != null && cid.canConvertToLong() && clusterId != null && clusterId.equals(cid.asLong())) return true;
+        JsonNode ds = side.get("datasource");
+        return clusterName != null && ds != null && ds.isTextual() && clusterName.equals(ds.asText().trim());
+    }
+
+    private static String formatTaskRef(Long taskId, String taskName, String workflowName) {
+        String taskLabel = StringUtils.hasText(taskName) ? taskName.trim() : "#" + taskId;
+        return StringUtils.hasText(workflowName)
+                ? "工作流「" + workflowName.trim() + "」/任务「" + taskLabel + "」"
+                : "任务「" + taskLabel + "」";
     }
 
     /**

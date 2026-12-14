@@ -1,14 +1,12 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.onedata.auth.context.*;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
 import com.onedata.portal.dto.DatasourceResolutionDto;
-import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DatasourceSubjectAccount;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DatasourceSubjectAccountMapper;
@@ -271,17 +269,15 @@ public class DatasourceSubjectAccessService {
     }
 
     private Long resolveClusterIdFromTables(String database) {
-        // 不同数据源可能有同名 database（典型如多个 PostgreSQL 的 public），先按授权范围收窄再判冲突
-        List<DataTable> tables =
-                dataTableMapper.selectList(
-                        new QueryWrapper<DataTable>()
-                                .select("DISTINCT cluster_id")
-                                .eq("db_name", database)
-                                .ne("status", "deprecated"));
+        // 不同数据源可能有同名 database（典型如多个 PostgreSQL 的 public），先排除已删除数据源，再按授权范围收窄后判冲突
+        List<Long> candidateClusterIds = dataTableMapper.selectActiveClusterIdsByDbName(database);
+        if (candidateClusterIds == null || candidateClusterIds.isEmpty()) {
+            return null;
+        }
         Set<Long> clusterIds =
-                tables.stream()
-                        .map(DataTable::getClusterId)
+                candidateClusterIds.stream()
                         .filter(Objects::nonNull)
+                        .filter(id -> clusterMapper.selectById(id) != null)
                         .filter(id -> visibleColumns(id).keySet().stream()
                                 .anyMatch(key -> key.startsWith(restrictedKey(database, ""))))
                         .collect(Collectors.toCollection(LinkedHashSet::new));

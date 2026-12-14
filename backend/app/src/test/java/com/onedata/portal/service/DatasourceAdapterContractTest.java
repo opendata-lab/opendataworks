@@ -325,7 +325,13 @@ class DatasourceAdapterContractTest {
             options.put("serviceName", "sales");
             options.put("accessToken", "secret-token");
             cluster.setConnectionOptions(options);
-            new DorisClusterService(mapper, registry, event -> {}).create(cluster);
+            new DorisClusterService(
+                            mapper,
+                            mock(com.onedata.portal.mapper.DataTableMapper.class),
+                            mock(com.onedata.portal.mapper.DataFieldMapper.class),
+                            registry,
+                            event -> {})
+                    .create(cluster);
             verify(mapper).insert(cluster);
             String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(cluster);
             assertTrue(json.contains("sales"));

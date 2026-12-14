@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.exception.BusinessException;
+import com.onedata.portal.mapper.DataFieldMapper;
+import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.adapters.Descriptors;
 import com.onedata.portal.service.datasource.adapters.postgresql.PostgresqlAdapter;
@@ -29,14 +31,18 @@ import java.util.Map;
 
 class DorisClusterServiceTest {
     private DorisClusterMapper mapper;
+    private DataTableMapper tableMapper;
+    private DataFieldMapper fieldMapper;
     private DatasourceAdapterRegistry registry;
     private DorisClusterService service;
 
     @BeforeEach
     void setUp() {
         mapper = mock(DorisClusterMapper.class);
+        tableMapper = mock(DataTableMapper.class);
+        fieldMapper = mock(DataFieldMapper.class);
         registry = DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties());
-        service = new DorisClusterService(mapper, registry, event -> {});
+        service = new DorisClusterService(mapper, tableMapper, fieldMapper, registry, event -> {});
     }
 
     private DorisCluster datasource() {
@@ -55,7 +61,9 @@ class DorisClusterServiceTest {
         var events = mock(org.springframework.context.ApplicationEventPublisher.class);
         var source = datasource();
         source.setId(12L);
-        DorisCluster cluster = new DorisClusterService(mapper, registry, events).create(source);
+        DorisCluster cluster =
+                new DorisClusterService(mapper, tableMapper, fieldMapper, registry, events)
+                        .create(source);
         assertEquals(1, cluster.getAutoSync());
         assertEquals("0 0 2 * * ?", cluster.getSyncCron());
         verify(events).publishEvent(new MetadataRefresh(12L, null, null, false));
@@ -562,5 +570,54 @@ class DorisClusterServiceTest {
         BusinessException fallbackEx =
                 assertThrows(BusinessException.class, () -> service.create(clusterFor("MYSQL")));
         assertEquals("已存在相同地址的数据源", fallbackEx.getMessage());
+    }
+
+    @Test
+    void deleteRefusesWhenReferencedByTasksOrBatchSyncAndCapsListAtTen() {
+        DorisCluster cluster = clusterFor("DORIS");
+        cluster.setId(5L);
+        cluster.setClusterName("prod-doris");
+        when(mapper.selectById(5L)).thenReturn(cluster);
+        var tableRefs = new java.util.ArrayList<DorisClusterMapper.TaskReference>();
+        for (int i = 1; i <= 10; i++) {
+            tableRefs.add(new DorisClusterMapper.TaskReference(
+                    (long) i, "task_" + i, i == 1 ? "wf_daily" : null));
+        }
+        when(mapper.selectReferencingTasksByTableRelation(5L)).thenReturn(tableRefs);
+        when(tableMapper.selectAllIdsByClusterId(5L)).thenReturn(java.util.List.of(501L));
+        when(mapper.selectActiveBatchSyncTasks()).thenReturn(java.util.List.of(
+                new DorisClusterMapper.BatchSyncTaskReference(
+                        11L, "sync_orders", "wf_sync", "{\"source\":{\"tableId\":501},\"target\":{\"tableId\":999}}"),
+                new DorisClusterMapper.BatchSyncTaskReference(
+                        12L, "sync_by_name", null, "{\"source\":{\"datasource\":\"prod-doris\"}}"),
+                new DorisClusterMapper.BatchSyncTaskReference(
+                        13L, "unrelated", null, "{\"source\":{\"tableId\":888}}")));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.delete(5L));
+        assertTrue(ex.getMessage().contains("prod-doris"));
+        assertTrue(ex.getMessage().contains("工作流「wf_daily」/任务「task_1」"));
+        assertTrue(ex.getMessage().contains("任务「task_10」"));
+        assertTrue(ex.getMessage().contains("等共 12 个"));
+        assertFalse(ex.getMessage().contains("sync_orders"));
+        assertFalse(ex.getMessage().contains("unrelated"));
+        verify(fieldMapper, never()).softDeleteByClusterId(anyLong());
+        verify(tableMapper, never()).softDeleteByClusterId(anyLong());
+        verify(mapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void deleteSoftDeletesFieldsTablesAndClusterWhenUnreferenced() {
+        DorisCluster cluster = clusterFor("MYSQL");
+        cluster.setId(8L);
+        when(mapper.selectById(8L)).thenReturn(cluster);
+        when(mapper.selectReferencingTasksByTableRelation(8L)).thenReturn(Collections.emptyList());
+        when(mapper.selectActiveBatchSyncTasks()).thenReturn(Collections.emptyList());
+
+        service.delete(8L);
+
+        var order = inOrder(fieldMapper, tableMapper, mapper);
+        order.verify(fieldMapper).softDeleteByClusterId(8L);
+        order.verify(tableMapper).softDeleteByClusterId(8L);
+        order.verify(mapper).deleteById(8L);
     }
 }
