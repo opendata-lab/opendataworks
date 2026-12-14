@@ -40,14 +40,12 @@
 
 - **跨源实例别名**（2026-10-30设计确认，2026-11-02保留）：同源禁止多个成员复用同一个数据库账号；同物理实例被登记为不同源仍未去重，不能承诺跨sourceId隔离，需另行设计物理实例与原生身份唯一约束。
 - **能力扩展**（2026-10-30确认延期）：用户组、用户直接资源授权、字段／行级与脱敏、ABAC、审批、所有权移交、PG按创建者设置未来默认权限、Dolphin身份统一、定时漂移对账及全量直连审计。已有直接授权／外部角色可能扩大范围，不由平台自动撤销。原生按名称授权无法检测两次观测间的同名删除重建，严格代际隔离需DDL审计。见同主题设计第10节与[使用说明](handbook/features/users-and-data-permissions.md)。
-- **`DorisAuditAccessSyncTask` 后台定时任务缺少认证主体报错（2026-12-09 环境缺口验收发现）**：现状：启用 Doris 数据源后，定时任务 `DorisAuditAccessSyncTask.syncAuditAccess` 调用 `DorisAuditAccessSyncService.resolveAuditSource` → `DorisConnectionService.getConnection`，因后台线程无登录主体而持续抛 `NullPointerException: 缺少认证主体`。要做：改用平台采集/系统连接路径执行后台审计同步并补单测。来源：[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md#bug-4后台定时任务-dorisauditaccesssynctask-因缺少认证主体持续报错)。
 
 ### 主体映射的验证与使用限制
 
 - **MySQL原生角色的转义库名限制（2026-11-01真实库发现）**：MySQL8.0.45／partial_revokes=OFF下，含`_`／`%`的转义库级ROLE授权存在官方Bug110582；不转义会越权，补当前表不能保证未来对象。生产预览明确拒绝该组合，保留表／视图级授权；不改全局安全配置、不静默展开为当前表。后续在修复版本及partial_revokes=ON隔离环境验证后扩展能力，见[设计10.5](design/2026-10-26-dataagent-datasource-identity-design.md#105-实测mysql库名通配符限制2026-11-01)。
 
 
-- **MySQL 仅视图权限**（来源：2026-10-27 真实 MySQL 8.0.45 HTTP 权限矩阵；2026-11-09 起 MCP 不再做代人 EXPLAIN，此项只剩人在门户内的查询）：人的账号只有视图 SELECT / SHOW VIEW 而无底表 SELECT 时，EXPLAIN 拒绝，代人问数也拒绝；PostgreSQL 16 同场景通过。本轮严格使用 EXPLAIN，不增加回退或自动扩权。若业务必须只授权视图，需要另行评估方案；[设计](design/2026-10-26-dataagent-datasource-identity-design.md#3-代人问数的-explain-检查)、[报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
 - **Doris 内网验证**（来源：2026-10-26 决策，2026-12-09 更新）：2026-12-09 已在本地 Doris 2.0.15 验证通过全部权限隔离项（仅视图授权无底表可查且直查底表被拒、`EXPLAIN` 拒绝无权对象且有权视图通过、`Select_priv` 账号写入被拒、`information_schema.columns` 仅返回有权字段）及 Compose Keycloak 浏览器登录（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余仅限真实内网现场部分：生产内网 Doris 集群与现场第三方 OAuth 提供方回归。
 
 ### PostgreSQL 数据源的后续支持
@@ -57,28 +55,27 @@
 - 数据查询页的语句切分仍按 MySQL 词法处理：`$tag$...$tag$` 美元引号会被错切，`#` 运算符会被当成注释；风险确认里的对象名规范化会丢掉引号，并按空白截断。
 - 血缘解析（`SqlTableMatcherService`）会去掉双引号、空格并统一转小写，大小写敏感的标识符可能漏匹配或误匹配；正则回退只支持反引号。
 - 完整可恢复的 DDL 导出、结构编辑（需要 PostgreSQL 的 `TableEngineHandler`）、schema 快照备份。
-- 新鲜度检查的各个模式（COLUMN / METADATA / PARTITION）和分区详情。
+- 新鲜度检查的 `METADATA` / `PARTITION` 模式与分区详情（2026-12-13 核对：`COLUMN` 与 `CUSTOM_SQL` 模式已支持 PostgreSQL，见 `PostgresqlAdapter` 与 `TableFreshnessServiceTest#postgresql_allowsColumnMode`；剩余 `METADATA` / `PARTITION` 模式及分区详情仍按能力门禁不支持）。
 - domain 类型上的 `NOT NULL` 约束（目前只看 `attnotnull`）。
-- DolphinScheduler 中 PostgreSQL 数据源的调度接入。
 - 真实模型、MCP、Java agent API 到 PostgreSQL 的 NL2SQL 已在 2026-10-27 验证；见文末主体映射结果。Doris 和生产沙箱容器拓扑仍待内网回归。
 - 旧范围解析已在 2026-10-27 删除；实时目录/元数据对象匹配仍须遵循引擎大小写语义（特别是 MySQL/Doris `lower_case_table_names=1/2`），需在相应实例验证。
 - 旧表引用范围解析误拒 `TABLESAMPLE`、`WITH ROLLUP`、`JSON_TABLE` 等语法（2026-10-23 codex 第四轮评审）；范围解析已删除，不再规划替代的范围解析器。只读守卫仍保留，其语法支持单独验证，不能保证删除范围解析就支持全部语法。
-- 数据查询页对 PostgreSQL 实际执行 analyze/execute 的 HTTP 冒烟（含风险确认、取消、超时）和浏览器手工验证。
+- 数据查询页对 PostgreSQL 执行的取消与超时 HTTP 冒烟与浏览器手工验证（2026-12-13 核对：PostgreSQL 16 网页查询与高风险确认执行已在[结果区验收报告](reports/2026-12-08-datastudio-result-grid-verification.md)与[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)通过；剩余取消与超时验证）。
 - DataAgent 旧接口只接受 database 名，多源同名 schema（如 `public`）可能定位冲突；当前定稿仍保留该接口并拒绝歧义，本轮不扩展；后续需单独设计数据源 ID 契约，不能重新依赖已删除的范围配置消歧。
 
 ### 统一 SQL 执行路径（网页查询、MCP、表数据预览）
 
 - **删除数据源后 MCP 按库名查询解析到已删除数据源；删除数据源不检查引用、不清理表元数据（2026-12-09 v1.8 发版验收发现）**：现状：`DatasourceSubjectAccessService.resolveClusterIdFromTables` 按库名在 `data_table` 里找数据源，未排除已删除数据源；`DorisClusterService.delete` 只软删除数据源本身，名下表元数据保留，也不检查引用。删除数据源后用同一地址重新添加（#567 起允许），服务账号经 MCP 查询该库报「cluster_id `3` 不存在」，再采集元数据后报「命中了多个 cluster_id」；Data Studio 带数据源 ID 查询不受影响。v1.7.0 起即存在（删除后新建含同名库的数据源同样触发）。要做（2026-12-09 与用户讨论的方案，用户决定暂不做）：数据源仍被任务引用（任务输入输出表关系、批同步 `sync_config_json` 源／目标）时拒绝删除并列出任务名；无引用时同一事务软删除数据源及其表元数据；迁移清理已删除数据源残留的表元数据。涉及数据迁移，先写设计与计划。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 
-- **现状（2026-11-06 核实）**：同一 `DataQueryService` 里有两套执行代码，表预览（`DorisConnectionService.previewTableData`）是第三套。网页查询（`/v1/data-query/execute` → `executeQuery`/`executeStatement`）与 MCP `odw_query_readonly`（`readQuery`/`executeReadOnlyRows`）的差异：
-  - 权限拒绝：网页直接返回驱动原文，**会泄露托管登录名与内部 IP**（Doris 2.0.15 实测：`denied to user 'default_cluster:odw_m_9_…'@'172.30.80.1'`）；MCP 只返回「没有读取权限：表 …」。
-  - 读取结果：网页自写循环、无大小上限；MCP 用 `BoundedJdbcRows`（128 KiB 完整行预算）。
+- **现状（2026-11-06 核实，2026-12-13 更新）**：同一 `DataQueryService` 里仍有两套执行代码，表预览（`DorisConnectionService.previewTableData`）是第三套。权限拒绝与 MCP 非权限报错已分别在 [PR #574](https://github.com/opendata-lab/opendataworks/pull/574) 与 [PR #577](https://github.com/opendata-lab/opendataworks/pull/577) 对齐为复用 `DataQueryService.permissionMessage` / `sqlErrorMessage`（仅去掉 Doris 的 `errCode = 2, detailMessage = ` 前缀，按 2026-12-09 用户决定不再脱敏登录名与主机）。当前仍存在的差异：
+  - 表预览报错：`DorisConnectionService.previewTableData` 仍直接拼接驱动异常文案，尚未复用 `permissionMessage` / 统一执行器。
+  - 读取结果：网页自写循环、无总大小上限；MCP 用 `BoundedJdbcRows`（128 KiB 完整行预算）。
   - 连接：网页读写连接、无流式读取；MCP 只读连接、流式读取（PostgreSQL fetchSize 100，MySQL/Doris 流式）。
   - （2026-11-09 已删除）服务账号代用户的 `EXPLAIN` 交集检查，见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
   - 查询历史 `result_preview`：网页留空，MCP 写有大小上限的行数组。`execution_account` 一处为 `user@host`、一处为账号名。
   - 网页 `splitStatements` 不识别反引号与反斜杠转义；`SqlQueryRequest.clusterId` 注释为可空，但 `DorisConnectionService.resolveCluster` 为空时直接报错。
-- **要做**：一个执行器供三处共用，负责以调用者自己的数据库登录打开连接、语句设置（只读时流式读取，仅限单个只读结果集）、`BoundedJdbcRows` 读行、错误映射（权限拒绝统一为脱敏提示）和查询历史写入。各自保留：网页的多语句、高危语句强确认与停止；MCP 的单语句只读与响应格式；对外 HTTP/MCP 契约不变；删除重复代码。
-- **已确认的决定（2026-11-06 用户）**：网页结果上限 1 MiB（MCP 保持 128 KiB）；MCP 非权限错误改为返回去掉登录名与主机的数据库错误原文，便于智能体自行修正 SQL；表数据预览在同一次改动中迁到该执行器。
+- **要做**：一个执行器供三处共用，负责以调用者自己的数据库登录打开连接、语句设置（只读时流式读取，仅限单个只读结果集）、`BoundedJdbcRows` 读行、错误映射（沿用 [PR #574](https://github.com/opendata-lab/opendataworks/pull/574) / [PR #577](https://github.com/opendata-lab/opendataworks/pull/577) 的统一规则，让表预览一并接入）和查询历史写入。各自保留：网页的多语句、高危语句强确认与停止；MCP 的单语句只读与响应格式；对外 HTTP/MCP 契约不变；删除重复代码。
+- **已确认的决定（2026-11-06 用户，2026-12-09 更新）**：网页结果上限 1 MiB（MCP 保持 128 KiB）；权限拒绝与 MCP 非权限错误已于 2026-12-09 按用户决定改为直接返回驱动原文（仅去 Doris 前缀，见 [PR #574](https://github.com/opendata-lab/opendataworks/pull/574)、[PR #577](https://github.com/opendata-lab/opendataworks/pull/577)）；表数据预览在同一次改动中迁到该执行器。
 - **注意**：属于中等改动，先写设计与计划文档；保持现有不变量：SQL 原样执行、只靠驱动限制行数与超时、每次以调用者自己的托管登录执行并由数据库按权限中心下发的授权判定、MCP 只读。
 - **补充（2026-12-07）**：MCP 路径的 `BoundedJdbcRows` 也按列名放进 Map，JOIN 结果里的同名列会互相覆盖。网页路径在 [结果区计划](plans/2026-12-07-datastudio-result-grid-actions-plan.md) 任务 1 中修复，统一执行器时 MCP 路径要沿用同样的唯一键规则。
 - **补充（2026-12-08）**：按当日用户决定，本 PR 起网页查询历史不再写入 `result_preview`。MCP 仍写入有大小上限的结果预览，统一执行路径时再决定是否保留。
@@ -89,7 +86,6 @@
 - **现状**（2026-10-26）：阶段一至三、Java 阶段四、能力目录和额外连接字段已实施，已完成部分移至文末。见 [设计](design/2026-10-22-datasource-adapter-design.md)、[计划](plans/2026-10-22-datasource-adapter-plan.md)、[验证报告](reports/2026-10-25-datasource-adapter-verification.md)。
 - **驱动已决定、加载待实施**（2026-10-25 决策；2026-10-26 确认本轮不纳入）：内置为主，保留 Doris/MySQL/PostgreSQL 驱动；外置目录仅可选新增 JDBC 数据库或覆盖内置版本。当前只检查驱动类可用性；后续需 manifest、独立 ClassLoader、Java/依赖/校验和检查、driverId 持久绑定与选择器，并验证双版本隔离不影响平台连接。升级仍无需目录或旧源版本绑定迁移。
 - **Python 与模型全链路（2026-12-09 更新）**：2026-10-27 已删除未使用的 Python 直连 resolver/tool，模型账号已可用；2026-12-09 已在 Compose 门户内嵌独立 DataAgent（`deepseek-flash` + ODW MCP 服务令牌）完成 PostgreSQL 完整问数与刷新后消息持久化验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：生产子容器跳转未验证，见[主体映射报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
-- **验证补齐**（2026-10-25 发现，2026-12-09 更新）：PG/MySQL Java agent HTTP 及结构编辑能力门禁已验证；2026-12-09 已补齐真实 Doris 2.0.15 的 Data Studio 浏览器闭环（元数据采集、表预览、DDL 查看、分区列表、数据新鲜度、物理加列编辑）以及 Doris `EXPLAIN` 拒无权对象与仅视图授权不依赖底表（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。剩余：DolphinScheduler 不可达的既有集成用例需在环境恢复后复跑；本次新发现的 Data Studio 物理改列后 DDL 缓存未失效另记下方条目。
 
 
 ## 采集账号一致性与局部功能整理
@@ -97,8 +93,8 @@
 来源：2026-10-29 用户最终确认顶部“数据开发 / 数据治理 / 智能问数 / 管理中心”，左侧组织现有能力；数据地图在治理内含元数据采集/血缘，资产目录/元数据检索暂不实现；任务调度复用当前工作流/任务/监控，不大动业务。用户随后于同日要求开始实施，已交付局部调整。[设计](design/2026-10-29-portal-information-architecture-design.md)、[实施计划](plans/2026-10-29-portal-information-architecture-plan.md)。
 
 
-- **明确延期的页面**：资产目录、元数据检索尚无独立页面，本次不显示空菜单、不另造实现；后续有需求再按变更大小编写设计/计划。现有 SQL 实时树不直接当作平台资产目录。
-- **原业务重构已缩减**：独立表/任务/运行详情、工作流与运维业务拆分、目录权限服务和通用草稿/返回机制不属于本次。仅导航归位，不将这些作为账号修复的前置或必须完成的后续。
+- **明确延期的页面（2026-12-13 更新）**：跨数据源表/字段元数据检索已通过顶部全局搜索框交付（`GET /v1/tables/search`、`GlobalTableSearch.vue`，见 [PR #611](https://github.com/opendata-lab/opendataworks/pull/611)）；独立的资产目录页与独立元数据检索页仍未实现，不显示空菜单，后续有需求再按变更大小编写设计/计划。现有 SQL 实时树不直接当作平台资产目录。
+- **原业务重构已缩减（2026-12-13 更新）**：独立只读表详情页（`/tables/:id`、`GET /v1/tables/{id}/detail`）已于 [PR #612](https://github.com/opendata-lab/opendataworks/pull/612) 交付；剩余的独立任务/运行详情、工作流与运维业务拆分、目录权限服务和通用草稿/返回机制仍未纳入。仅导航归位，不将这些作为账号修复的前置或必须完成的后续。
 
 此前调研记录的现有能力限制保留如下，仅为后续候选，不扩入当前实施：
 
@@ -107,7 +103,7 @@
 - **完整数据建模**（2026-10-29）：当前主要是业务域/数据域维护；本次只将菜单归为数据建模，页面仍是域管理，不将其当完整维度模型/指标系统。
 - **门户与 Dolphin 数据源映射**（2026-10-29）：当前需显式选择调度端数据源；本次不按名称自动映射，未来统一需独立设计绑定。
 - **跨调度绑定历史定位**（2026-10-29）：仅 workflowId/数字 instanceId 不能证明切换 Dolphin 后的旧实例归属；完整历史定位需独立执行目标快照设计，本次不新增运行详情。
-- **完整运行日志与执行快照**（2026-10-29）：全局监控最近 50 条、平台提交历史不等于全量周期实例，暂无门户原生日志/任意节点重跑/完整运行 SQL 快照契约；本次不扩此能力。
+- **完整运行日志与执行快照**（2026-10-29，2026-12-13 更新）：门户原生任务实例分段日志查看（[PR #605](https://github.com/opendata-lab/opendataworks/pull/605)）以及工作流实例重跑、从失败处重跑、停止与单节点运行（只跑本节点/加下游，[PR #609](https://github.com/opendata-lab/opendataworks/pull/609)）已交付。剩余：全局监控仅展示最近 50 条、平台提交历史不等于全量周期实例、暂无完整运行 SQL 快照契约。
 
 ## 批同步（SeaTunnel）
 
@@ -116,8 +112,6 @@
 - **独立 Dinky 平台上的批作业迁移（2026-12-01 用户确认约 4–5 个）**：现状：Doris ↔ MySQL 批作业跑在一套独立的 Dinky 平台上，本平台从未有过 Dinky 任务。要做：批同步上线后，运维用批同步节点重建到对应工作流，并行核对结果后停掉 Dinky。运维动作，不改代码。
 - **同步节点的权限控制（2026-12-01 Codex 评审 PR #527 发现，用户决定首版不做）**：现状：任务创建只要求登录（`DataTaskController` 的 `@RequireAuth`），同步节点用数据源上的专用同步账号执行，不按提交人身份校验，普通用户可借同步节点读写自己在权限中心无权访问的表；工作流全局参数 `biz_date` 由 Dolphin 按文本替换进过滤条件和删除条件，能编辑工作流的人可借此改变删除范围。要做：参照 DataWorks（数据源只由管理员维护、生产任务用数据源调度身份执行）：① 只有管理员能创建和修改同步节点；② 含同步节点的工作流只有管理员能发布和部署。两处都在服务层检查，覆盖 REST 和 MCP。同步账号按源表、目标表最小授权，凭据文件只放在专用 Worker 组。关联[设计 §8](design/2026-11-30-seatunnel-batch-sync-design.md#8-后续记入-todo)，评审记录见 `~/.agents/handoffs/2026-12-01-codex-pr527-docs-review/`（仓库外）。
 - **批同步的后续能力（2026-12-01 设计时明确不做）**：平台按任务向 Worker 动态下发密码（替代手工维护 `/etc/odw-sync-secrets.env`）；在同步定义里透传 SeaTunnel 特殊参数、多表作业；数据量增大后切 `deployMode = "cluster"`；千万级大表的 Worker 内存与限速压测。
-- **`workflow_runtime_sync_record` 补充 `dolphin_config_id` 隔离跨环境同步基线（2026-12-07 Codex 复审 PR #539）**：现状：`workflow_runtime_sync_record` 表缺少 `dolphin_config_id` 列；虽然 `WorkflowRuntimeSyncService` 在存在 `lastPublishedVersionId` 时已优先使用已发布快照作为基线，但如果工作流切换了 Dolphin 环境且尚未在新环境重新发布，回退查历史同步记录时仍可能命中旧环境的记录。要做：为 `workflow_runtime_sync_record` 新增 `dolphin_config_id` 列（Flyway 迁移），同步写入时持久化并在 `findLatestSyncRecord` 中按环境过滤。来源：2026-12-07 Codex 复审 PR #539。
-- **Doris 2.0.15 Stream Load 同步 PostgreSQL `TIMESTAMPTZ` 在非 `Asia/Shanghai` Doris 上的时区偏移（2026-12-07 任务 9b 验收发现）**：现状：当 Doris `@@global.time_zone = Etc/UTC` 且 Dolphin Worker `TZ = UTC` 时，PostgreSQL `TIMESTAMP` 直读直写无偏移，但 `TIMESTAMPTZ` 被 SeaTunnel `connector-doris` 序列化为带 `+00:00` 偏移的 ISO-8601 字符串后，Doris 2.0.15 Stream Load HTTP 接口在未显式传 `timezone` 请求头时默认按 `Asia/Shanghai`（`+08:00`）解析（`2026-11-29 08:00:00+00` 落库为 `2026-11-29 16:00:00`）。要做：评估在 `BatchSyncHoconRenderer` 的 Doris Sink `doris.config` 中透传与 Doris 时区一致的 `timezone` Stream Load 头（或由数据源配置显式指定），并补齐实测回归。来源：[任务 9b 验收报告](reports/2026-12-01-seatunnel-batch-sync-verification.md)。
 
 ## Data Studio 右键操作与长字段查看
 
@@ -154,6 +148,9 @@
 
 ## 已完成
 
+- **DolphinScheduler 中 PostgreSQL 数据源的调度接入（2026-10-23 发现，2026-12-13 核对已完成）**：SQL 节点已直接拉取并绑定 DolphinScheduler 全类型数据源（含 `POSTGRESQL`，见 `DolphinOpenApiClient.listDatasources`、`WorkflowDefinitionAssembler`），真实 PostgreSQL SQL 任务已在 Dolphin 3.2.2 端到端跑通（[PR #605](https://github.com/opendata-lab/opendataworks/pull/605)、[PR #609](https://github.com/opendata-lab/opendataworks/pull/609)）；SeaTunnel 批同步节点已支持 `POSTGRESQL ↔ DORIS`（[PR #530](https://github.com/opendata-lab/opendataworks/pull/530)–[PR #543](https://github.com/opendata-lab/opendataworks/pull/543)、[PR #570](https://github.com/opendata-lab/opendataworks/pull/570)，见[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)）。门户与 Dolphin 数据源自动映射另在上方通用条目跟踪。
+- **数据源适配器架构验证补齐（2026-10-25 发现，2026-12-13 核对已完成）**：原待补齐项均已完成：① 原 7 项因 DolphinScheduler 不可达未通过的 `WorkflowRuntimeSyncRealIntegrationTest` 已在真实 Dolphin 3.2.2 上 7/7 通过（[PR #493](https://github.com/opendata-lab/opendataworks/pull/493)，见[实施报告](reports/2026-11-03-backend-consolidation-validation.md)，并在 [PR #544](https://github.com/opendata-lab/opendataworks/pull/544) 复验）；② 真实 Doris 2.0.15 的 Data Studio 浏览器闭环与权限校验已于 2026-12-09 通过（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）；③ 验收期间发现的 Data Studio 物理改列后 DDL 缓存未失效已在 [PR #573](https://github.com/opendata-lab/opendataworks/pull/573) 修复。原来源：[数据源适配器验证报告](reports/2026-10-25-datasource-adapter-verification.md)。
+- **MySQL 仅视图权限（2026-10-27 发现，2026-12-13 核对已过时，[PR #511](https://github.com/opendata-lab/opendataworks/pull/511)）**：该限制源自旧版 MCP 代人问数的 `checkReadAccess`（`EXPLAIN` 预检，见[原设计 §3](design/2026-10-26-dataagent-datasource-identity-design.md#3-代人问数的-explain-检查)）。[PR #511](https://github.com/opendata-lab/opendataworks/pull/511)（2026-11-09）已删除 `checkReadAccess`（见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)），门户查询（`DataQueryService.executeQuery`）与 MCP 只读查询均直接执行 SQL、不再自动运行 `EXPLAIN`；MySQL 8.0 仅授视图 `SELECT` 可直接查询视图（仅手动执行 `EXPLAIN` 时受 MySQL 原生行为限制）。原来源：[主体映射报告](reports/2026-10-26-dataagent-datasource-identity-verification.md)。
 - **工作流发布审批只有骨架（2026-12-01 核对 PR #527 评审发现，2026-12-13 决策删除，[PR #620](https://github.com/opendata-lab/opendataworks/pull/620)）**：移除未使用的 `POST /v1/workflows/{id}/publish/{recordId}/approve` 接口、`WorkflowApprovalRequest`、`WorkflowPublishRequest` 中的审批字段、`WorkflowPublishService` 的 `pending_approval`/审批与漂移校验逻辑，以及前端 `workflowApi.approve`、`requireApproval` 参数、`pendingApprovalFlags`/待审批徽标与状态文案，同步清理文档残留；发布保持直接部署，无 DB 迁移（既有 `pending_approval` 历史记录保留）。后续如需审批流将结合平台功能权限模型重新设计。
 - **平台代码里的 Dinky 残留（2026-12-01 发现，2026-12-11 完成，[#584](https://github.com/opendata-lab/opendataworks/issues/584)）**：V68 将 `data_task.engine` 收窄为 `dolphin`（存量 `dinky` 行改为 `dolphin`），删除 `dinky_job_id`；两个工作流生命周期集成测试只读取本次运行创建的任务，不再改动库里的无关任务。
 - **执行信息「结果信息」列过窄，权限拒绝原文看不全（2026-12-09 v1.8 发版验收发现，2026-12-11 完成，[#583](https://github.com/opendata-lab/opendataworks/issues/583)）**：报错行在「结果信息」列完整换行、红字显示原文，其他行保持单行省略并可悬停查看全文。
