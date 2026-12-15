@@ -269,4 +269,60 @@ class DorisAuditAccessSyncServiceTest {
                         now,
                         "READY");
     }
+
+    @Test
+    void querySlowOrLargeQueriesReadsScanMetricsAndSkipsSystemSchemas() throws Exception {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 15, 10, 0, 0);
+
+        Connection metaConn = mock(Connection.class);
+        Statement metaStmt = mock(Statement.class);
+        ResultSet metaRs = mock(ResultSet.class);
+        ResultSetMetaData rsMeta = mock(ResultSetMetaData.class);
+        String[] columns = {"time", "db", "stmt", "user", "query_time", "query_id", "scan_rows", "scan_bytes"};
+        when(metaConn.createStatement()).thenReturn(metaStmt);
+        when(metaStmt.executeQuery(anyString())).thenReturn(metaRs);
+        when(metaRs.getMetaData()).thenReturn(rsMeta);
+        when(rsMeta.getColumnCount()).thenReturn(columns.length);
+        for (int i = 0; i < columns.length; i++) {
+            when(rsMeta.getColumnLabel(i + 1)).thenReturn(columns[i]);
+        }
+
+        Connection nowConn = mock(Connection.class);
+        Statement nowStmt = mock(Statement.class);
+        ResultSet nowRs = mock(ResultSet.class);
+        when(nowConn.createStatement()).thenReturn(nowStmt);
+        when(nowStmt.executeQuery("SELECT NOW() AS source_now")).thenReturn(nowRs);
+        when(nowRs.next()).thenReturn(true);
+        when(nowRs.getObject("source_now")).thenReturn(Timestamp.valueOf(now));
+
+        Connection queryConn = mock(Connection.class);
+        PreparedStatement queryStmt = mock(PreparedStatement.class);
+        ResultSet queryRs = mock(ResultSet.class);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        when(queryConn.prepareStatement(sqlCaptor.capture())).thenReturn(queryStmt);
+        when(queryStmt.executeQuery()).thenReturn(queryRs);
+        when(queryRs.next()).thenReturn(true, true, false);
+        when(queryRs.getString("database_name")).thenReturn("__internal_schema", "analytics");
+        when(queryRs.getString("query_id")).thenReturn("q-slow-1");
+        when(queryRs.getObject("event_time")).thenReturn(Timestamp.valueOf(now.minusMinutes(10)));
+        when(queryRs.getString("user_name")).thenReturn("bi_user");
+        when(queryRs.getString("statement_text")).thenReturn("SELECT * FROM analytics.big_table");
+        when(queryRs.getObject("query_time_ms")).thenReturn(42_000L);
+        when(queryRs.getObject("scan_rows")).thenReturn(120_000_000L);
+        when(queryRs.getObject("scan_bytes")).thenReturn(60L * 1024 * 1024 * 1024);
+
+        when(dorisConnectionService.getSystemConnection(1L))
+                .thenReturn(metaConn, nowConn, queryConn);
+
+        List<DorisAuditQueryRecord> records = syncService.querySlowOrLargeQueries(
+                1L, 24, 30_000L, 100_000_000L, 50L * 1024 * 1024 * 1024, 50);
+
+        assertEquals(true, sqlCaptor.getValue().contains("`scan_rows` > ?"));
+        assertEquals(true, sqlCaptor.getValue().contains("`scan_bytes` > ?"));
+        assertEquals(1, records.size());
+        assertEquals("q-slow-1", records.get(0).getQueryId());
+        assertEquals("analytics", records.get(0).getDatabaseName());
+        assertEquals(42_000L, records.get(0).getQueryTimeMs());
+        assertEquals(120_000_000L, records.get(0).getScanRows());
+    }
 }
