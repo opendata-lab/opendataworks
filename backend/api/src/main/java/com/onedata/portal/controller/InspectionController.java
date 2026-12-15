@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.auth.annotation.RequireRole;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.InspectionRecord;
@@ -30,6 +31,7 @@ public class InspectionController {
      * @param request 请求参数
      * @return 巡检记录
      */
+    @RequireRole("admin")
     @PostMapping("/run")
     public Result<InspectionRecord> runInspection(@RequestBody RunInspectionRequest request) {
         log.info("Manual inspection triggered by: {}", request.getCreatedBy());
@@ -137,6 +139,7 @@ public class InspectionController {
     /**
      * 一键修复问题（按问题类型执行）
      */
+    @RequireRole("admin")
     @PostMapping("/issues/{issueId}/fix")
     public Result<Map<String, Object>> fixIssue(
             @PathVariable Long issueId,
@@ -206,6 +209,7 @@ public class InspectionController {
     /**
      * 更新巡检规则启用状态
      */
+    @RequireRole("admin")
     @PutMapping("/rules/{ruleId}/enabled")
     public Result<Map<String, Object>> updateRuleEnabled(
             @PathVariable Long ruleId,
@@ -221,6 +225,7 @@ public class InspectionController {
     /**
      * 更新巡检规则配置（rule_config / severity / 名称 / 描述）。ruleType 与 ruleCode 不可改。
      */
+    @RequireRole("admin")
     @PutMapping("/rules/{ruleId}")
     public Result<Map<String, Object>> updateRule(
             @PathVariable Long ruleId,

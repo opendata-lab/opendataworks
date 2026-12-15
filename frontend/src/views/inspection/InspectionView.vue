@@ -1,187 +1,228 @@
 <template>
   <div class="inspection-view">
-    <el-card class="header-card">
-      <template #header>
-        <div class="card-header">
-          <div class="header-actions" style="margin-left: auto">
-            <el-button type="primary" :icon="VideoPlay" @click="handleRunInspection" :loading="runningInspection">
-              执行巡检
-            </el-button>
-            <el-button :icon="Refresh" @click="refreshData">刷新</el-button>
+    <div class="inspection-toolbar">
+      <div class="toolbar-title">
+        <h2>数据巡检</h2>
+      </div>
+      <div class="header-actions">
+        <el-button
+          v-if="isAdmin"
+          type="primary"
+          :icon="VideoPlay"
+          @click="handleRunInspection"
+          :loading="runningInspection"
+        >
+          执行巡检
+        </el-button>
+        <el-button :icon="Refresh" @click="refreshData">刷新</el-button>
+      </div>
+    </div>
+
+    <!-- 统计卡片 -->
+    <el-row :gutter="16" class="stats-row">
+      <el-col :span="6">
+        <div class="stat-card">
+          <div class="stat-icon total">
+            <el-icon><Warning /></el-icon>
+          </div>
+          <div class="stat-info">
+            <div class="stat-value">{{ overview.totalOpenIssues || 0 }}</div>
+            <div class="stat-label">待处理问题</div>
           </div>
         </div>
-      </template>
-
-      <!-- 统计卡片 -->
-      <el-row :gutter="20" class="stats-row">
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon total">
-              <el-icon><Warning /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ overview.totalOpenIssues || 0 }}</div>
-              <div class="stat-label">待处理问题</div>
-            </div>
+      </el-col>
+      <el-col :span="6">
+        <div class="stat-card">
+          <div class="stat-icon critical">
+            <el-icon><CircleClose /></el-icon>
           </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon critical">
-              <el-icon><CircleClose /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ overview.severityDistribution?.critical || 0 }}</div>
-              <div class="stat-label">严重问题</div>
-            </div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon high">
-              <el-icon><WarningFilled /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ overview.severityDistribution?.high || 0 }}</div>
-              <div class="stat-label">高危问题</div>
-            </div>
-          </div>
-        </el-col>
-        <el-col :span="6">
-          <div class="stat-card">
-            <div class="stat-icon medium">
-              <el-icon><InfoFilled /></el-icon>
-            </div>
-            <div class="stat-info">
-              <div class="stat-value">{{ overview.severityDistribution?.medium || 0 }}</div>
-              <div class="stat-label">中等问题</div>
-            </div>
-          </div>
-        </el-col>
-      </el-row>
-    </el-card>
-
-    <!-- 巡检规则列表 -->
-    <el-card class="rules-card">
-      <template #header>
-        <div class="card-header">
-          <span>巡检规则</span>
-          <div class="header-actions">
-            <el-button :icon="Refresh" @click="loadRules">刷新规则</el-button>
+          <div class="stat-info">
+            <div class="stat-value">{{ overview.severityDistribution?.critical || 0 }}</div>
+            <div class="stat-label">严重问题</div>
           </div>
         </div>
-      </template>
-
-      <el-alert
-        type="info"
-        :closable="false"
-        style="margin-bottom: 12px"
-        title="提示：默认规则为停用状态，启用后才会在“执行巡检”中生效。"
-      />
-
-      <el-table
-        v-loading="rulesLoading"
-        :data="rulesList"
-        stripe
-        style="width: 100%"
-      >
-        <el-table-column prop="ruleName" label="规则名称" min-width="180" />
-        <el-table-column prop="ruleType" label="规则类型" width="160">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">
-              {{ getIssueTypeText(row.ruleType) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="severity" label="默认严重程度" width="140">
-          <template #default="{ row }">
-            <el-tag :type="getSeverityType(row.severity)" size="small">
-              {{ getSeverityText(row.severity) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="description" label="规则说明" min-width="260" show-overflow-tooltip />
-        <el-table-column prop="enabled" label="启用" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-switch
-              v-model="row.enabled"
-              :loading="!!ruleUpdating[row.id]"
-              :disabled="!!ruleUpdating[row.id]"
-              @change="(val) => handleRuleEnabledChange(row, val)"
-            />
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <!-- 巡检记录列表 -->
-    <el-card class="records-card">
-      <template #header>
-        <div class="card-header">
-          <span>巡检历史</span>
+      </el-col>
+      <el-col :span="6">
+        <div class="stat-card">
+          <div class="stat-icon high">
+            <el-icon><WarningFilled /></el-icon>
+          </div>
+          <div class="stat-info">
+            <div class="stat-value">{{ overview.severityDistribution?.high || 0 }}</div>
+            <div class="stat-label">高危问题</div>
+          </div>
         </div>
-      </template>
+      </el-col>
+      <el-col :span="6">
+        <div class="stat-card">
+          <div class="stat-icon medium">
+            <el-icon><InfoFilled /></el-icon>
+          </div>
+          <div class="stat-info">
+            <div class="stat-value">{{ overview.severityDistribution?.medium || 0 }}</div>
+            <div class="stat-label">中等问题</div>
+          </div>
+        </div>
+      </el-col>
+    </el-row>
 
-      <el-table
-        v-loading="loading"
-        :data="recordsList"
-        stripe
-        style="width: 100%"
-        @row-click="handleViewIssues"
-        :row-style="{ cursor: 'pointer' }"
-      >
-        <el-table-column prop="id" label="巡检ID" width="100" />
-        <el-table-column prop="inspectionType" label="巡检类型" width="120">
-          <template #default="{ row }">
-            <el-tag>{{ getInspectionTypeText(row.inspectionType) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="inspectionTime" label="巡检时间" width="180">
-          <template #default="{ row }">
-            {{ formatDateTime(row.inspectionTime) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="triggerType" label="触发方式" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">
-              {{ getTriggerTypeText(row.triggerType) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)">
-              {{ getStatusText(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="issueCount" label="问题数量" width="100">
-          <template #default="{ row }">
-            <span :class="row.issueCount > 0 ? 'issue-count-warning' : ''">
-              {{ row.issueCount || 0 }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="durationSeconds" label="执行时长" width="120">
-          <template #default="{ row }">
-            {{ formatDuration(row.durationSeconds) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="createdBy" label="创建人" width="120" />
-        <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              size="small"
-              @click.stop="handleViewIssues(row)"
-            >
-              查看问题
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+    <el-tabs v-model="activeTab" class="inspection-tabs">
+      <el-tab-pane :label="`巡检规则 (${rulesList.length})`" name="rules">
+        <el-alert
+          type="info"
+          :closable="false"
+          style="margin-bottom: 12px"
+          title="提示：默认规则为停用状态，启用后才会在“执行巡检”中生效。"
+        />
+
+        <el-table
+          v-loading="rulesLoading"
+          :data="rulesList"
+          stripe
+          style="width: 100%"
+        >
+          <el-table-column prop="ruleName" label="规则名称" min-width="180" />
+          <el-table-column prop="ruleType" label="规则类型" width="160">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">
+                {{ getIssueTypeText(row.ruleType) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="severity" label="默认严重程度" width="140">
+            <template #default="{ row }">
+              <el-tag :type="getSeverityType(row.severity)" size="small">
+                {{ getSeverityText(row.severity) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="规则说明" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="enabled" label="启用" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-switch
+                v-if="isAdmin"
+                v-model="row.enabled"
+                :loading="!!ruleUpdating[row.id]"
+                :disabled="!!ruleUpdating[row.id]"
+                @change="(val) => handleRuleEnabledChange(row, val)"
+              />
+              <el-tag v-else :type="row.enabled ? 'success' : 'info'" size="small">
+                {{ row.enabled ? '已启用' : '已停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="isAdmin" label="操作" width="90" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="handleEditRule(row)">
+                编辑
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane :label="`巡检历史 (${recordsList.length})`" name="records">
+        <el-table
+          v-loading="loading"
+          :data="recordsList"
+          stripe
+          style="width: 100%"
+          @row-click="handleViewIssues"
+          :row-style="{ cursor: 'pointer' }"
+        >
+          <el-table-column prop="id" label="巡检ID" width="100" />
+          <el-table-column prop="inspectionType" label="巡检类型" width="120">
+            <template #default="{ row }">
+              <el-tag>{{ getInspectionTypeText(row.inspectionType) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="inspectionTime" label="巡检时间" width="180">
+            <template #default="{ row }">
+              {{ formatDateTime(row.inspectionTime) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="triggerType" label="触发方式" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">
+                {{ getTriggerTypeText(row.triggerType) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="status" label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag :type="getStatusType(row.status)">
+                {{ getStatusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="issueCount" label="问题数量" width="100">
+            <template #default="{ row }">
+              <span :class="row.issueCount > 0 ? 'issue-count-warning' : ''">
+                {{ row.issueCount || 0 }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="durationSeconds" label="执行时长" width="120">
+            <template #default="{ row }">
+              {{ formatDuration(row.durationSeconds) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="createdBy" label="创建人" width="120" />
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                @click.stop="handleViewIssues(row)"
+              >
+                查看问题
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
+
+    <!-- 编辑巡检规则对话框 -->
+    <el-dialog
+      v-model="editRuleDialogVisible"
+      title="编辑巡检规则"
+      width="560px"
+    >
+      <el-form v-if="editingRule" label-width="110px">
+        <el-form-item label="规则名称">
+          <span>{{ editingRule.ruleName }}</span>
+        </el-form-item>
+        <el-form-item label="规则类型">
+          <el-tag size="small" effect="plain">
+            {{ getIssueTypeText(editingRule.ruleType) }}
+          </el-tag>
+        </el-form-item>
+        <el-form-item label="默认严重程度">
+          <el-select v-model="editRuleForm.severity" style="width: 180px">
+            <el-option label="严重" value="critical" />
+            <el-option label="高危" value="high" />
+            <el-option label="中等" value="medium" />
+            <el-option label="低危" value="low" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="规则配置 (JSON)" :error="editRuleError">
+          <el-input
+            v-model="editRuleForm.ruleConfig"
+            type="textarea"
+            :rows="6"
+            placeholder='请输入 JSON 对象，例如：{"maxSizeGb": 50}'
+            @input="editRuleError = ''"
+          />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="editRuleDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingRule" @click="handleSaveRule">保存</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 问题列表对话框 -->
     <el-dialog
@@ -480,6 +521,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Refresh,
@@ -497,14 +539,20 @@ import {
   getInspectionIssues,
   getIssueFixPlan,
   fixInspectionIssue,
+  updateRule,
   updateRuleEnabled,
   updateIssueStatus
 } from '@/api/inspection'
 import { dorisClusterApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
+import { useAuthStore } from '@/stores/auth'
 import { notifyError } from '@/utils/errorNotification'
 
+const authStore = getActivePinia() ? useAuthStore() : { isAdmin: false, currentUser: null }
+const isAdmin = computed(() => !!authStore.isAdmin)
+
 // 数据定义
+const activeTab = ref('rules')
 const loading = ref(false)
 const runningInspection = ref(false)
 const recordsList = ref([])
@@ -513,6 +561,16 @@ const rulesLoading = ref(false)
 const rulesList = ref([])
 const ruleUpdating = reactive({})
 const clustersList = ref([])
+
+// 编辑规则对话框
+const editRuleDialogVisible = ref(false)
+const editingRule = ref(null)
+const savingRule = ref(false)
+const editRuleError = ref('')
+const editRuleForm = reactive({
+  severity: 'medium',
+  ruleConfig: '{}'
+})
 
 // 对话框控制
 const issuesDialogVisible = ref(false)
@@ -715,9 +773,67 @@ const loadIssues = async () => {
   }
 }
 
+const formatRuleConfigForEdit = (raw) => {
+  if (typeof raw !== 'string' || !raw.trim()) return '{}'
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+}
+
+const parseRuleConfigJson = (raw) => {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text) return { valid: false, error: '规则配置不能为空，请输入合法的 JSON 对象' }
+  try {
+    const parsed = JSON.parse(text)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { valid: false, error: '规则配置必须是 JSON 对象（以 { 开头）' }
+    }
+    return { valid: true, value: JSON.stringify(parsed) }
+  } catch {
+    return { valid: false, error: '规则配置 JSON 格式无效，请检查语法' }
+  }
+}
+
+// 打开规则编辑对话框
+const handleEditRule = (rule) => {
+  if (!isAdmin.value || !rule?.id) return
+  editingRule.value = rule
+  editRuleForm.severity = rule.severity || 'medium'
+  editRuleForm.ruleConfig = formatRuleConfigForEdit(rule.ruleConfig)
+  editRuleError.value = ''
+  editRuleDialogVisible.value = true
+}
+
+// 保存规则配置
+const handleSaveRule = async () => {
+  if (!isAdmin.value || !editingRule.value?.id || savingRule.value) return
+  const parsed = parseRuleConfigJson(editRuleForm.ruleConfig)
+  if (!parsed.valid) {
+    editRuleError.value = parsed.error
+    return
+  }
+
+  savingRule.value = true
+  try {
+    await updateRule(editingRule.value.id, {
+      severity: editRuleForm.severity,
+      ruleConfig: parsed.value
+    })
+    ElMessage.success('规则更新成功')
+    editRuleDialogVisible.value = false
+    await loadRules()
+  } catch (error) {
+    console.error('更新巡检规则失败:', error)
+  } finally {
+    savingRule.value = false
+  }
+}
+
 // 启用/停用规则
 const handleRuleEnabledChange = async (rule, enabled) => {
-  if (!rule?.id) return
+  if (!isAdmin.value || !rule?.id) return
   if (ruleUpdating[rule.id]) return
 
   ruleUpdating[rule.id] = true
@@ -734,6 +850,7 @@ const handleRuleEnabledChange = async (rule, enabled) => {
 
 // 执行巡检
 const handleRunInspection = async () => {
+  if (!isAdmin.value) return
   try {
     await ElMessageBox.confirm(
       '执行全量巡检将检查所有表和任务的合规性,可能需要较长时间,是否继续?',
@@ -750,7 +867,7 @@ const handleRunInspection = async () => {
 
   runningInspection.value = true
   try {
-    await runInspection({ createdBy: 'admin' })
+    await runInspection({ createdBy: authStore.currentUser?.username || 'admin' })
     ElMessage.success('巡检已启动,请稍后查看结果')
 
     // 3秒后刷新数据
@@ -820,7 +937,7 @@ const handleUpdateIssueStatus = async (issue, newStatus) => {
   try {
     await updateIssueStatus(issue.id, {
       status: newStatus,
-      resolvedBy: 'admin',
+      resolvedBy: authStore.currentUser?.username || 'user',
       resolutionNote: newStatus === 'resolved' ? '问题已解决' : '问题已忽略'
     })
 
@@ -837,7 +954,7 @@ const handleUpdateIssueStatus = async (issue, newStatus) => {
 }
 
 const canAutoFix = (issue) => {
-  return issue?.status === 'open' && issue?.issueType === 'replica_count'
+  return isAdmin.value && issue?.status === 'open' && issue?.issueType === 'replica_count'
 }
 
 const handleFixIssue = async (issue) => {
@@ -862,7 +979,7 @@ const handleFixIssue = async (issue) => {
 
   fixingIssueMap[issue.id] = true
   try {
-    const result = await fixInspectionIssue(issue.id, { fixedBy: 'admin' })
+    const result = await fixInspectionIssue(issue.id, { fixedBy: authStore.currentUser?.username || 'admin' })
     if (issue.issueType === 'replica_count') {
       ElMessage.success(`修复成功，目标副本数 ${result?.targetReplicaNum ?? '-'}`)
     } else {
@@ -989,7 +1106,12 @@ const getIssueTypeText = (type) => {
     'service_health': '服务健康检查',
     'doris_node_resources': 'Doris节点资源',
     'orphan_tables': '孤立表检查',
-    'deprecated_tables': '废弃表检查'
+    'deprecated_tables': '废弃表检查',
+    'unpartitioned_large_table': '无分区大表',
+    'missing_retention_policy': '缺少过期策略',
+    'slow_large_query': '慢查询/大查询',
+    'zombie_tables': '僵尸表检查',
+    'column_comment': '列注释检查'
   }
   return typeMap[type] || type
 }
@@ -1039,17 +1161,18 @@ const getClusterName = (clusterId) => {
   padding: 6px;
 }
 
-.header-card,
-.rules-card,
-.records-card {
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.card-header {
+.inspection-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  margin-bottom: 16px;
+}
+
+.toolbar-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #1f2937;
 }
 
 .header-actions {
@@ -1058,7 +1181,11 @@ const getClusterName = (clusterId) => {
 }
 
 .stats-row {
-  margin-top: 10px;
+  margin-bottom: 20px;
+}
+
+.inspection-tabs :deep(.el-tabs__header) {
+  margin-bottom: 16px;
 }
 
 .stat-card {
@@ -1120,14 +1247,6 @@ const getClusterName = (clusterId) => {
 .stat-label {
   font-size: 14px;
   color: #666;
-}
-
-.records-card {
-  margin-top: 20px;
-}
-
-.rules-card {
-  margin-top: 20px;
 }
 
 .issue-count-warning {
