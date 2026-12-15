@@ -111,7 +111,7 @@ class WorkflowDefinitionLifecycleServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new WorkflowDefinitionLifecycleService(
+        service = new WorkflowDefinitionLifecycleService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 runtimeDefinitionService,
                 sqlTableMatcherService,
                 dolphinSchedulerService,

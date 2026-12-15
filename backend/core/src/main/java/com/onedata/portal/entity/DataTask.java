@@ -17,6 +17,8 @@ public class DataTask {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     private String taskName;
 
     private String taskCode;

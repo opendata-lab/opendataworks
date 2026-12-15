@@ -43,6 +43,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowCommandService {
 
+    private final SpaceAccessService spaces;
+
     private static final int SNAPSHOT_SCHEMA_VERSION_DEFINITION = 3;
 
     private final DataWorkflowMapper dataWorkflowMapper;
@@ -62,10 +64,12 @@ public class WorkflowCommandService {
 
     public DataWorkflow createWorkflow(WorkflowDefinitionRequest request) {
         DataWorkflow workflow = new DataWorkflow();
+        workflow.setSpaceId(spaces.target(request.getSpaceId(), true));
         LocalDateTime now = LocalDateTime.now();
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
+        spaces.checkTasks(workflow.getSpaceId(), taskIdsInOrder);
         String effectiveGlobalParams =
                 request.getGlobalParams() != null
                         ? request.getGlobalParams()
@@ -113,9 +117,13 @@ public class WorkflowCommandService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
+        SpaceAccessService.match(workflowId, request.getWorkflowId());
         List<WorkflowTaskBinding> taskBindings = normalizeTaskBindings(request.getTasks());
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
+        spaces.checkTasks(workflow.getSpaceId(), taskIdsInOrder);
         String effectiveGlobalParams =
                 request.getGlobalParams() != null
                         ? request.getGlobalParams()
@@ -168,6 +176,7 @@ public class WorkflowCommandService {
             return;
         }
 
+        spaces.require(workflow.getSpaceId(), true);
         List<Long> taskIds = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId))
@@ -177,6 +186,7 @@ public class WorkflowCommandService {
                 .distinct()
                 .collect(Collectors.toList());
 
+        spaces.checkTasks(workflow.getSpaceId(), taskIds);
         log.info("开始删除工作流: workflowId={}, workflowCode={}, cascadeDeleteTasks={}, taskCount={}",
                 workflowId, workflow.getWorkflowCode(), cascadeDeleteTasks, taskIds.size());
 

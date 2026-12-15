@@ -1,5 +1,6 @@
 package com.onedata.portal.service.freshness;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.dto.TableFreshnessRequest;
@@ -35,6 +36,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class TableFreshnessService {
+
+    private final SpaceAccessService spaces;
 
     private static final int MAX_FILTER_LENGTH = 512;
     private static final int MAX_QUERY_LENGTH = 2048;
@@ -121,15 +124,25 @@ public class TableFreshnessService {
     }
 
     public List<TableFreshnessResult> history(Long tableId, int limit) {
-        return freshnessResultMapper.selectList(
+        var results = freshnessResultMapper.selectList(
                 new LambdaQueryWrapper<TableFreshnessResult>()
                         .eq(TableFreshnessResult::getTableId, tableId)
                         .orderByDesc(TableFreshnessResult::getCreatedAt)
                         .last("LIMIT " + Math.max(1, limit)));
+        results.forEach(this::hideUnavailableRun);
+        return results;
+    }
+
+    private void hideUnavailableRun(TableFreshnessResult result) {
+        if (!spaces.canReadWorkflow(result.getWorkflowId())) {
+            result.setWorkflowId(null);
+            result.setWorkflowInstanceId(null);
+        }
     }
 
     /** 工作流详情页「数据新鲜度」页签：该工作流关联表（读取表与写出表）的最新状态汇总、每次运行的问题表数、逐表最新结果。 */
     public WorkflowFreshnessResponse workflowFreshness(Long workflowId) {
+        spaces.workflow(workflowId, false);
         WorkflowFreshnessResponse response = new WorkflowFreshnessResponse();
         response.setWorkflowId(workflowId);
         WorkflowFreshnessResponse.Summary summary = new WorkflowFreshnessResponse.Summary();
@@ -224,7 +237,7 @@ public class TableFreshnessService {
             response.getTables().add(ts);
         }
 
-        response.setRuns(buildRuns(activeIds));
+        response.setRuns(buildRuns(workflowId, activeIds));
         return response;
     }
 
@@ -248,11 +261,12 @@ public class TableFreshnessService {
     }
 
     /** 按触发实例聚合成「每次运行」，返回每次运行的问题表数。近 500 行内、最近 20 次运行。 */
-    private List<WorkflowFreshnessResponse.Run> buildRuns(List<Long> tableIds) {
+    private List<WorkflowFreshnessResponse.Run> buildRuns(Long workflowId, List<Long> tableIds) {
         List<TableFreshnessResult> rows =
                 freshnessResultMapper.selectList(
                         new LambdaQueryWrapper<TableFreshnessResult>()
                                 .in(TableFreshnessResult::getTableId, tableIds)
+                                .eq(TableFreshnessResult::getWorkflowId, workflowId)
                                 .isNotNull(TableFreshnessResult::getWorkflowInstanceId)
                                 .orderByDesc(TableFreshnessResult::getCreatedAt)
                                 .last("LIMIT 500"));
@@ -479,7 +493,9 @@ public class TableFreshnessService {
                                 .eq(TableFreshnessResult::getTableId, tableId)
                                 .orderByDesc(TableFreshnessResult::getCreatedAt)
                                 .last("LIMIT 1"));
-        return latest.isEmpty() ? null : latest.get(0);
+        if (latest.isEmpty()) return null;
+        hideUnavailableRun(latest.get(0));
+        return latest.get(0);
     }
 
     public static String currentOperator() {

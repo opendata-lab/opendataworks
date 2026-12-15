@@ -30,7 +30,7 @@ class WorkflowPublishControllerTest {
         WorkflowPublishService publishService = mock(WorkflowPublishService.class);
         when(publishService.publish(eq(9L), any())).thenThrow(new BusinessException(message));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                        new WorkflowController(null, publishService, null, null, null, null, null))
+                        new WorkflowController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), null, publishService, null, null, null, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -51,7 +51,7 @@ class WorkflowPublishControllerTest {
         record.setStatus("success");
         when(publishService.publish(eq(9L), any())).thenReturn(record);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                        new WorkflowController(null, publishService, null, null, null, null, null))
+                        new WorkflowController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), null, publishService, null, null, null, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 
@@ -81,7 +81,7 @@ class WorkflowPublishControllerTest {
     void approveEndpointIsRemoved() throws Exception {
         WorkflowPublishService publishService = mock(WorkflowPublishService.class);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
-                        new WorkflowController(null, publishService, null, null, null, null, null))
+                        new WorkflowController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), null, publishService, null, null, null, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
 

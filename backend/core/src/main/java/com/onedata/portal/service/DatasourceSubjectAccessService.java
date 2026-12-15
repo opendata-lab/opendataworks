@@ -111,13 +111,13 @@ public class DatasourceSubjectAccessService {
                 false);
     }
 
-    public void executeAsPrincipal(Long sourceId, String database, String sql) {
+    public void executeAsPrincipal(Long sourceId, String database, String action, String sql) {
         try (Connection c = openPrincipalConnection(sourceId, database, false);
                 java.sql.Statement st = c.createStatement()) {
             st.execute(sql);
         } catch (SQLException e) {
             if (DataQueryService.isPermissionDenied(e)) {
-                throw new IllegalArgumentException(DataQueryService.permissionMessage(e), e);
+                throw new IllegalArgumentException("数据库拒绝" + action + "，请联系管理员调整表权限");
             }
             throw new IllegalArgumentException(
                     DataQueryService.sqlErrorMessage("主体数据库操作失败", e), e);

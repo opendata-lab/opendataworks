@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.entity.DolphinConfig;
@@ -23,6 +24,7 @@ public class DolphinConfigController {
     private final DolphinSchedulerService dolphinSchedulerService;
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/test")
     public Result<Boolean> testConnection(@RequestBody DolphinConfig config) {
         // Use the API client to test connection with the provided config
@@ -31,18 +33,21 @@ public class DolphinConfigController {
         return Result.success(success);
     }
 
+    @RequireRole("admin")
     @GetMapping("/configs")
     public Result<List<DolphinConfig>> listConfigs(
             @RequestParam(required = false) Boolean activeOnly) {
         return Result.success(dolphinConfigService.listAll(activeOnly));
     }
 
+    @RequireRole("admin")
     @GetMapping("/configs/{id}")
     public Result<DolphinConfig> getById(@PathVariable Long id) {
         return Result.success(dolphinConfigService.getById(id));
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/configs")
     public Result<DolphinConfig> create(@RequestBody DolphinConfig config) {
         DolphinConfig created = dolphinConfigService.create(config);
@@ -51,6 +56,7 @@ public class DolphinConfigController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PutMapping("/configs/{id}")
     public Result<DolphinConfig> update(@PathVariable Long id, @RequestBody DolphinConfig config) {
         DolphinConfig updated = dolphinConfigService.update(id, config);
@@ -59,6 +65,7 @@ public class DolphinConfigController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @DeleteMapping("/configs/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         dolphinConfigService.delete(id);
@@ -67,6 +74,7 @@ public class DolphinConfigController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/configs/{id}/default")
     public Result<Void> setDefault(@PathVariable Long id) {
         dolphinConfigService.setDefault(id);
@@ -75,6 +83,7 @@ public class DolphinConfigController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/configs/{id}/test")
     public Result<Boolean> testSavedConnection(@PathVariable Long id) {
         return Result.success(dolphinSchedulerService.testConnection(id));

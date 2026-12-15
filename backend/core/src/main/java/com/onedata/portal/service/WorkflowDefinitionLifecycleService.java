@@ -63,6 +63,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowDefinitionLifecycleService {
 
+    private final SpaceAccessService spaces;
+
     private static final String SOURCE_TYPE_JSON = "json";
     private static final String SOURCE_TYPE_DOLPHIN = "dolphin";
     private static final String RELATION_DECISION_DECLARED = "DECLARED";
@@ -147,6 +149,7 @@ public class WorkflowDefinitionLifecycleService {
             }
             option.setSynced(bound != null);
             if (bound != null) {
+                spaces.require(bound.getSpaceId(), false);
                 option.setLocalWorkflowId(bound.getId());
                 option.setLocalWorkflowName(bound.getWorkflowName());
             }
@@ -232,7 +235,8 @@ public class WorkflowDefinitionLifecycleService {
     }
 
     public WorkflowImportPreviewResponse preview(WorkflowImportPreviewRequest request) {
-        ImportContext context = analyze(buildImportSource(request));
+        Long spaceId = spaces.target(request.getSpaceId(), true);
+        ImportContext context = analyze(buildImportSource(request), spaceId);
         return toPreviewResponse(context);
     }
 
@@ -252,7 +256,8 @@ public class WorkflowDefinitionLifecycleService {
             runtimeBindingLock.acquire();
         }
 
-        ImportContext context = analyze(source);
+        Long spaceId = spaces.target(request.getSpaceId(), true);
+        ImportContext context = analyze(source, spaceId);
         if (!context.getErrors().isEmpty()) {
             throw new IllegalArgumentException("导入预检失败: " + context.getErrors().get(0));
         }
@@ -277,8 +282,9 @@ public class WorkflowDefinitionLifecycleService {
             ensureWorkflowConflictAbsent(runtimeBinding);
         }
 
-        TaskCreateResult taskCreateResult = createTasks(context.getDefinition().getTasks(), operator);
+        TaskCreateResult taskCreateResult = createTasks(context.getDefinition().getTasks(), operator, spaceId);
         WorkflowDefinitionRequest workflowRequest = new WorkflowDefinitionRequest();
+        workflowRequest.setSpaceId(spaceId);
         workflowRequest.setWorkflowName(resolveWorkflowName(context.getDefinition(), context.getRequestedWorkflowName()));
         workflowRequest.setDescription(context.getDefinition().getDescription());
         workflowRequest.setGlobalParams(context.getDefinition().getGlobalParams());
@@ -321,6 +327,7 @@ public class WorkflowDefinitionLifecycleService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), false);
         String content = WorkflowDefinitionAssembler.redactBatchSyncSnapshotForApi(
                 workflowService.buildDefinitionJsonForExport(workflowId));
 
@@ -352,7 +359,7 @@ public class WorkflowDefinitionLifecycleService {
         return response;
     }
 
-    private ImportContext analyze(ImportSource source) {
+    private ImportContext analyze(ImportSource source, Long spaceId) {
         ImportContext context = new ImportContext();
         context.setSourceType(source.getSourceType());
         context.setRequestedWorkflowName(source.getWorkflowName());
@@ -366,7 +373,7 @@ public class WorkflowDefinitionLifecycleService {
         context.setDefinition(definition);
 
         validateWorkflowHeader(context);
-        validateWorkflowNameConflict(context);
+        validateWorkflowNameConflict(context, spaceId);
         resolveRuntimeBinding(context);
         if (!context.getErrors().isEmpty()) {
             return context;
@@ -429,6 +436,7 @@ public class WorkflowDefinitionLifecycleService {
 
         DataWorkflow occupied = findWorkflowByRuntime(dolphinConfigId, projectCode, linkedWorkflowCode);
         if (occupied != null) {
+            spaces.require(occupied.getSpaceId(), false);
             binding.setConflictWorkflowId(occupied.getId());
             binding.setConflictWorkflowName(occupied.getWorkflowName());
             context.getErrors().add(String.format(
@@ -519,7 +527,7 @@ public class WorkflowDefinitionLifecycleService {
         }
     }
 
-    private void validateWorkflowNameConflict(ImportContext context) {
+    private void validateWorkflowNameConflict(ImportContext context, Long spaceId) {
         if (context == null) {
             return;
         }
@@ -530,6 +538,7 @@ public class WorkflowDefinitionLifecycleService {
         }
         DataWorkflow existing = dataWorkflowMapper.selectOne(
                 Wrappers.<DataWorkflow>lambdaQuery()
+                        .eq(DataWorkflow::getSpaceId, spaceId)
                         .eq(DataWorkflow::getWorkflowName, workflowName.trim())
                         .last("LIMIT 1"));
         if (existing != null) {
@@ -996,19 +1005,20 @@ public class WorkflowDefinitionLifecycleService {
         DataWorkflow existing = findWorkflowByRuntime(binding.getDolphinConfigId(),
                 binding.getProjectCode(), binding.getWorkflowCode(), true);
         if (existing != null) {
+            spaces.require(existing.getSpaceId(), false);
             throw new IllegalStateException(String.format(
                     "该 Dolphin 运行态已被平台工作流「%s」(id=%s) 关联，请直接编辑该工作流，或改为不关联导入",
                     existing.getWorkflowName(), existing.getId()));
         }
     }
 
-    private TaskCreateResult createTasks(List<RuntimeTaskDefinition> tasks, String operator) {
+    private TaskCreateResult createTasks(List<RuntimeTaskDefinition> tasks, String operator, Long spaceId) {
         TaskCreateResult result = new TaskCreateResult();
         if (CollectionUtils.isEmpty(tasks)) {
             return result;
         }
         Set<String> reservedTaskNames = dataTaskMapper.selectList(
-                Wrappers.<DataTask>lambdaQuery().select(DataTask::getTaskName)).stream()
+                Wrappers.<DataTask>lambdaQuery().eq(DataTask::getSpaceId, spaceId).select(DataTask::getTaskName)).stream()
                 .map(DataTask::getTaskName)
                 .filter(StringUtils::hasText)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
@@ -1030,6 +1040,7 @@ public class WorkflowDefinitionLifecycleService {
             runtimeTask.setTaskName(resolvedTaskName);
 
             DataTask task = new DataTask();
+            task.setSpaceId(spaceId);
             task.setTaskName(resolvedTaskName);
             task.setTaskCode(resolveUniqueTaskCode(resolvedTaskName, runtimeTask.getTaskCode(), reservedTaskCodes));
             task.setTaskType("batch");

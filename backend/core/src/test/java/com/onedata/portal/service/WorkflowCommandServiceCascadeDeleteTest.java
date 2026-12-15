@@ -42,6 +42,7 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class WorkflowCommandServiceCascadeDeleteTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @BeforeAll
     static void initTableInfo() {

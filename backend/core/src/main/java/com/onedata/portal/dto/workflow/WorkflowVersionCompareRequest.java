@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowVersionCompareRequest {
 
+    private Long spaceId;
+
     /**
      * 左侧基线版本ID，可为空（空基线）
      */

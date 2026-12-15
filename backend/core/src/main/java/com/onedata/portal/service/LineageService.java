@@ -24,6 +24,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class LineageService {
+
+    private final SpaceAccessService spaces;
     private final DatasourceSubjectAccessService datasourceAccess;
 
     private final DataLineageMapper dataLineageMapper;
@@ -117,6 +119,8 @@ public class LineageService {
                         .map(this::buildLineageNode)
                         .collect(Collectors.toList());
 
+        Set<Long> visibleTasks = spaces.visibleTasks(allEdges.stream().map(edge -> edge.taskId)
+                .collect(Collectors.toSet()));
         List<LineageEdge> edges =
                 allEdges.stream()
                         .filter(
@@ -128,7 +132,7 @@ public class LineageService {
                                     LineageEdge lineageEdge = new LineageEdge();
                                     lineageEdge.setSource(String.valueOf(edge.sourceTableId));
                                     lineageEdge.setTarget(String.valueOf(edge.targetTableId));
-                                    lineageEdge.setTaskId(edge.taskId);
+                                    if (visibleTasks.contains(edge.taskId)) lineageEdge.setTaskId(edge.taskId);
                                     return lineageEdge;
                                 })
                         .collect(Collectors.toList());
@@ -449,8 +453,7 @@ public class LineageService {
                                         nested.in(DataLineage::getUpstreamTableId, visibleIds)
                                                 .or()
                                                 .in(DataLineage::getDownstreamTableId, visibleIds))
-                        .orderByAsc(DataLineage::getId)
-                        .last("LIMIT " + Math.max(1, limit));
+                        .orderByAsc(DataLineage::getId);
 
         if (!graphScoped && targetIds != null && !targetIds.isEmpty()) {
             wrapper.and(
@@ -471,7 +474,7 @@ public class LineageService {
                                                             item.getDownstreamTableId()))
                             .collect(Collectors.toList());
         }
-        return toLineageRecords(lineages);
+        return toLineageRecords(lineages).stream().limit(Math.max(1, limit)).toList();
     }
 
     private List<LineageRecordDto> toLineageRecords(List<DataLineage> lineages) {

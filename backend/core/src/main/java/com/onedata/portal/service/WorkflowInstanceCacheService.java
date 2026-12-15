@@ -39,7 +39,7 @@ public class WorkflowInstanceCacheService {
             return;
         }
         List<WorkflowInstanceCache> caches = instances.stream()
-            .map(instance -> buildCache(workflow.getId(), instance))
+            .map(instance -> buildCache(workflow, instance))
             .collect(Collectors.toList());
         caches.forEach(cacheMapper::insert);
     }
@@ -74,10 +74,11 @@ public class WorkflowInstanceCacheService {
         );
     }
 
-    private WorkflowInstanceCache buildCache(Long workflowId,
+    private WorkflowInstanceCache buildCache(DataWorkflow workflow,
                                              WorkflowInstanceSummary instance) {
         WorkflowInstanceCache cache = new WorkflowInstanceCache();
-        cache.setWorkflowId(workflowId);
+        cache.setSpaceId(workflow.getSpaceId());
+        cache.setWorkflowId(workflow.getId());
         cache.setInstanceId(instance.getInstanceId());
         cache.setState(instance.getState());
         cache.setTriggerType(instance.getCommandType());

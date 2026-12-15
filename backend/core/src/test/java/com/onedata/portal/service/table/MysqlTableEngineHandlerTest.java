@@ -27,7 +27,7 @@ class MysqlTableEngineHandlerTest {
 
         verify(jdbcExecutor)
                 .executeAsPrincipal(
-                        8L, "dw", "ALTER TABLE `dw`.`fact_orders` COMMENT = 'order''s table'");
+                        8L, "dw", "修改表注释", "ALTER TABLE `dw`.`fact_orders` COMMENT = 'order''s table'");
     }
 
     @Test
@@ -45,7 +45,7 @@ class MysqlTableEngineHandlerTest {
         verify(jdbcExecutor)
                 .executeAsPrincipal(
                         8L,
-                        "dw",
+                        "dw", "新增字段",
                         "ALTER TABLE `dw`.`fact_orders` ADD COLUMN `amount` BIGINT NOT NULL DEFAULT"
                             + " 0 COMMENT 'order''s amount'");
     }
@@ -70,12 +70,12 @@ class MysqlTableEngineHandlerTest {
         inOrder.verify(jdbcExecutor)
                 .executeAsPrincipal(
                         8L,
-                        "dw",
+                        "dw", "重命名字段",
                         "ALTER TABLE `dw`.`fact_orders` RENAME COLUMN `amount` TO `total_amount`");
         inOrder.verify(jdbcExecutor)
                 .executeAsPrincipal(
                         8L,
-                        "dw",
+                        "dw", "修改字段",
                         "ALTER TABLE `dw`.`fact_orders` MODIFY COLUMN `total_amount` DECIMAL(12,2)"
                             + " NULL COMMENT 'total'");
     }
@@ -88,7 +88,7 @@ class MysqlTableEngineHandlerTest {
 
         verify(jdbcExecutor)
                 .executeAsPrincipal(
-                        8L, "dw", "ALTER TABLE `dw`.`fact_orders` DROP COLUMN `amount`");
+                        8L, "dw", "删除字段", "ALTER TABLE `dw`.`fact_orders` DROP COLUMN `amount`");
     }
 
     @Test

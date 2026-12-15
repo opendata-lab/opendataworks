@@ -82,11 +82,12 @@ class WorkflowVersionOperationServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock private SpaceAccessService spaces;
     private WorkflowVersionOperationService service;
 
     @BeforeEach
     void setUp() {
-        service = new WorkflowVersionOperationService(
+        service = new WorkflowVersionOperationService(spaces,
                 workflowVersionMapper,
                 dataWorkflowMapper,
                 dataTaskMapper,
@@ -96,6 +97,20 @@ class WorkflowVersionOperationServiceTest {
                 workflowService,
                 batchSyncConfigService,
                 objectMapper);
+    }
+
+    @Test
+    void rollbackChecksAllTaskOwnersBeforeRestoringAnyFields() {
+        var workflow = new DataWorkflow();
+        workflow.setId(11L);
+        workflow.setSpaceId(3L);
+        when(dataWorkflowMapper.selectById(11L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(2L)).thenReturn(version(2L, 11L, 2, canonicalSnapshot("wf","t")));
+        org.mockito.Mockito.doThrow(new com.onedata.auth.exception.ForbiddenException("foreign task"))
+                .when(spaces).checkTasks(3L, java.util.List.of(1L));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.rollback(11L, 2L, null));
+        org.mockito.Mockito.verifyNoInteractions(dataTaskService, workflowService);
+        org.mockito.Mockito.verifyNoMoreInteractions(dataWorkflowMapper);
     }
 
     @Test

@@ -67,6 +67,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DataTaskServiceWorkflowMetadataTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @BeforeAll
     static void initTableInfo() {
@@ -473,6 +474,8 @@ class DataTaskServiceWorkflowMetadataTest {
         deletedTask.setId(77L);
         deletedTask.setTaskName("recreated-task");
         deletedTask.setTaskCode("reusable-task-code");
+        when(spaces.target(null, true)).thenReturn(1L);
+        deletedTask.setSpaceId(1L);
         deletedTask.setDeleted(1);
 
         when(dataTaskMapper.selectCount(any())).thenReturn(0L);
@@ -516,6 +519,8 @@ class DataTaskServiceWorkflowMetadataTest {
         deletedTask.setId(78L);
         deletedTask.setTaskName("blocked-recreated-task");
         deletedTask.setTaskCode("blocked-reusable-code");
+        when(spaces.target(null, true)).thenReturn(1L);
+        deletedTask.setSpaceId(1L);
         deletedTask.setDeleted(1);
 
         when(dataTaskMapper.selectCount(any())).thenReturn(0L);

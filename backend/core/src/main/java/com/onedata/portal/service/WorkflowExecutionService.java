@@ -27,6 +27,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowExecutionService {
 
+    private final SpaceAccessService spaces;
+
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final TaskExecutionLogMapper taskExecutionLogMapper;
@@ -40,6 +42,7 @@ public class WorkflowExecutionService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
         Long workflowCode = workflow.getWorkflowCode();
         if (workflowCode == null || workflowCode <= 0) {
             throw new IllegalStateException("工作流尚未部署或缺少 Dolphin 编码");
@@ -47,7 +50,7 @@ public class WorkflowExecutionService {
         if (!"online".equalsIgnoreCase(workflow.getStatus())) {
             throw new IllegalStateException("工作流未上线，请先上线后再执行");
         }
-        TaskExecutionLog executionLog = createWorkflowExecutionLog(workflowId, "manual");
+        TaskExecutionLog executionLog = createWorkflowExecutionLog(workflow, "manual");
         try {
             String executionId = dolphinSchedulerService.startProcessInstance(
                     workflow.getDolphinConfigId(),
@@ -71,6 +74,8 @@ public class WorkflowExecutionService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
         Long workflowCode = workflow.getWorkflowCode();
         if (workflowCode == null || workflowCode <= 0) {
             throw new IllegalStateException("工作流尚未部署或缺少 Dolphin 编码");
@@ -81,7 +86,7 @@ public class WorkflowExecutionService {
         // 先校验再落日志，避免被拒的请求在 task_execution_log 留下垃圾行。
         WorkflowBackfillValidator.validate(request);
 
-        TaskExecutionLog executionLog = createWorkflowExecutionLog(workflowId, "backfill");
+        TaskExecutionLog executionLog = createWorkflowExecutionLog(workflow, "backfill");
         try {
             String triggerId = dolphinSchedulerService.backfillProcessInstance(
                     workflow.getDolphinConfigId(), workflowCode, request);
@@ -111,6 +116,8 @@ public class WorkflowExecutionService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
         Long targetConfigId = request.getDolphinConfigId();
         if (Objects.equals(workflow.getDolphinConfigId(), targetConfigId)) {
             return workflow;
@@ -165,13 +172,16 @@ public class WorkflowExecutionService {
         return workflow;
     }
 
-    private TaskExecutionLog createWorkflowExecutionLog(Long workflowId, String triggerType) {
+    private TaskExecutionLog createWorkflowExecutionLog(DataWorkflow workflow, String triggerType) {
+        Long workflowId = workflow.getId();
         Long taskId = resolveMonitorTaskId(workflowId);
         if (taskId == null) {
             log.warn("No task relation found for workflow {}, skip execution log creation", workflowId);
             return null;
         }
+        spaces.checkTasks(workflow.getSpaceId(), java.util.List.of(taskId));
         TaskExecutionLog logRecord = new TaskExecutionLog();
+        logRecord.setSpaceId(workflow.getSpaceId());
         logRecord.setTaskId(taskId);
         logRecord.setStatus("pending");
         logRecord.setStartTime(LocalDateTime.now());

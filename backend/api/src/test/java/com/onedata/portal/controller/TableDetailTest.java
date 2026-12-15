@@ -44,6 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ExtendWith(MockitoExtension.class)
 class TableDetailTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
     @Mock DataTableMapper tables;
     @Mock DorisClusterMapper clusters;
     @Mock DorisConnectionService connections;
@@ -61,8 +62,8 @@ class TableDetailTest {
         var query = new DataTableQueryService(service, connections, null, null, audit, null,
                 tables, fields, null, null, access, freshness);
         mvc = MockMvcBuilders.standaloneSetup(
-                new DataTableController(service, query, null, freshness),
-                new DashboardController(service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
+                new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, query, null, freshness),
+                new DashboardController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
                         mock(com.onedata.portal.mapper.DataDomainMapper.class),
                         mock(com.onedata.portal.mapper.TaskExecutionLogMapper.class),
                         mock(com.onedata.portal.mapper.InspectionIssueMapper.class), audit),
@@ -168,6 +169,10 @@ class TableDetailTest {
                 .andExpect(jsonPath("$.data[0].secret").doesNotExist());
         mvc.perform(get("/v1/tables/1/ddl")).andExpect(status().isForbidden());
         mvc.perform(get("/v1/tables/1/versions")).andExpect(status().isForbidden());
+        var hidden = field("secret");
+        hidden.setTableId(1L);
+        when(fields.selectById(9L)).thenReturn(hidden);
+        mvc.perform(delete("/v1/tables/1/fields/9")).andExpect(status().isForbidden());
     }
 
     @Test

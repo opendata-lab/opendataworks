@@ -1,0 +1,149 @@
+package com.onedata.portal.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.auth.user.SysUser;
+import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.workflow.*;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class SpaceAccessServiceTest {
+    private final SpaceMapper catalog = mock(SpaceMapper.class);
+    private final SpaceMemberMapper members = mock(SpaceMemberMapper.class);
+    private final SysUserMapper users = mock(SysUserMapper.class);
+    private final DataTaskMapper tasks = mock(DataTaskMapper.class);
+    private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
+    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, tasks, null);
+    private final CurrentPrincipal alice = new CurrentPrincipal("5", "alice", "user", "local");
+    private final CurrentPrincipal admin = new CurrentPrincipal("1", "admin", "admin", "local");
+
+    private Space space(long id) {
+        var row = new Space();
+        row.setId(id);
+        row.setIsDefault(id == 1);
+        return row;
+    }
+
+    private SpaceMember role(long spaceId, String role) {
+        var row = new SpaceMember();
+        row.setSpaceId(spaceId);
+        row.setRole(role);
+        return row;
+    }
+
+    @AfterEach void clear() { PrincipalContextHolder.clear(); }
+
+    @Test
+    void oldServiceTokenUsesOnlyDefaultAndEachRequestReloadsMembership() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "DEVELOPER")));
+        PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
+        assertEquals(1L, access.target(null, true));
+        assertEquals("DEVELOPER", access.list().get(0).role());
+        when(members.selectList(any())).thenReturn(List.of());
+        assertDoesNotThrow(access::requireTableWriter);
+        PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
+        assertTrue(access.list().isEmpty());
+        assertThrows(ForbiddenException.class, () -> access.target(null, false));
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
+    }
+
+    @Test
+    void developmentAnywhereAllowsMetadataButNeverAnotherSpacesPublishOrImport() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "DEVELOPER"), role(2, "VIEWER")));
+        PrincipalContextHolder.setContext(alice);
+        assertThrows(IllegalArgumentException.class, () -> access.target(null, true));
+        assertEquals(1, access.target(1L, true));
+        access.require(2L, false);
+        access.requireTableWriter();
+        var viewerWorkflow = new DataWorkflow();
+        viewerWorkflow.setSpaceId(2L);
+        when(workflows.selectById(8L)).thenReturn(viewerWorkflow);
+        var dolphin = mock(DolphinSchedulerService.class);
+        var publish = new WorkflowPublishService(access, null, null, workflows, tasks, null, null, null,
+                null, null, dolphin, null, null, null, null, null, null, null);
+        var request = new WorkflowPublishRequest();
+        request.setOperation("online");
+        assertThrows(ForbiddenException.class, () -> publish.publish(8L, request));
+        var importer = new WorkflowDefinitionLifecycleService(access, null, null, dolphin, null,
+                null, null, null, workflows, null, null, tasks, null, null, null);
+        var preview = new WorkflowImportPreviewRequest();
+        preview.setSpaceId(2L);
+        assertThrows(ForbiddenException.class, () -> importer.preview(preview));
+        var commit = new WorkflowImportCommitRequest();
+        commit.setSpaceId(2L);
+        assertThrows(ForbiddenException.class, () -> importer.commit(commit));
+        verifyNoInteractions(dolphin);
+        when(members.selectList(any())).thenReturn(List.of(role(2, "VIEWER")));
+        PrincipalContextHolder.setContext(alice);
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
+    }
+
+    @Test
+    void forgedWorkflowTaskAndCascadeFailBeforeMutationEvenForAdmin() {
+        PrincipalContextHolder.setContext(admin);
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setSpaceId(1L);
+        workflow.setWorkflowCode(22L);
+        when(workflows.selectById(5L)).thenReturn(workflow);
+        var relations = mock(WorkflowTaskRelationMapper.class);
+        var relation = new WorkflowTaskRelation();
+        relation.setTaskId(8L);
+        when(relations.selectList(any())).thenReturn(List.of(relation));
+        DataTask task = new DataTask();
+        task.setId(8L);
+        task.setSpaceId(2L);
+        when(tasks.selectBatchIds(anyCollection())).thenReturn(List.of(task));
+        var dolphin = mock(DolphinSchedulerService.class);
+        var bindings = mock(WorkflowTaskRelationService.class);
+        when(bindings.collectTaskIds(any())).thenReturn(List.of(8L));
+        var commands = new WorkflowCommandService(access, workflows, relations, dolphin, tasks, null,
+                null, null, null, null, null, null, null, bindings, null);
+        var request = new WorkflowDefinitionRequest();
+        request.setSpaceId(2L);
+        assertThrows(ForbiddenException.class, () -> commands.updateWorkflow(5L, request));
+        request.setSpaceId(1L);
+        assertThrows(ForbiddenException.class, () -> commands.createWorkflow(request));
+        assertThrows(ForbiddenException.class, () -> commands.deleteWorkflow(5L, true));
+        verifyNoInteractions(dolphin);
+        verify(workflows, never()).insert(any(DataWorkflow.class));
+        verify(tasks, never()).deleteBatchIds(anyCollection());
+
+        task.setDeleted(1);
+        when(tasks.selectDeletedByTaskCode("shared")).thenReturn(task);
+        var archive = new DataTaskIdentityArchiver(tasks);
+        assertThrows(com.onedata.portal.exception.BusinessException.class,
+                () -> archive.releaseDeletedTaskCode(1L, "shared"));
+        verify(tasks, never()).archiveUniqueIdentity(any(), any(), any(), any());
+    }
+
+    @Test
+    void noPrincipalIsDeniedAndMembershipWritesValidateRealAccount() {
+        assertThrows(ForbiddenException.class, () -> access.readable(null));
+        PrincipalContextHolder.setContext(admin);
+        when(catalog.selectList(any())).thenReturn(List.of(space(1)));
+        SysUser user = new SysUser();
+        user.setAccountType("SERVICE");
+        user.setEnabled(false);
+        when(users.selectById(2L)).thenReturn(user);
+        assertThrows(IllegalArgumentException.class,
+                () -> access.saveMember(1L, "SERVICE", 2L, "DEVELOPER", true));
+        user.setEnabled(true);
+        assertThrows(IllegalArgumentException.class,
+                () -> access.saveMember(1L, "USER", 2L, "VIEWER", true));
+        assertThrows(IllegalArgumentException.class,
+                () -> access.saveMember(1L, "SERVICE", 2L, "ADMIN", true));
+        access.saveMember(1L, "SERVICE", 2L, "VIEWER", true);
+        verify(members).insert(any(SpaceMember.class));
+    }
+}

@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class LineageServiceTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock
     private DataLineageMapper dataLineageMapper;
@@ -32,6 +33,17 @@ class LineageServiceTest {
 
     @InjectMocks
     private LineageService lineageService;
+
+    @Test
+    void sharedTablesKeepTheirEdgesButHideOtherTeamsTaskIds() {
+        givenTables(buildTables());
+        when(dataLineageMapper.selectList(any())).thenReturn(buildChainLineages());
+        when(spaces.visibleTasks(any())).thenReturn(Set.of(101L));
+        var edges = lineageService.getLineageGraph().getEdges();
+        assertEquals(4, edges.size());
+        assertEquals(java.util.List.of(101L), edges.stream().map(LineageService.LineageEdge::getTaskId)
+                .filter(java.util.Objects::nonNull).toList());
+    }
 
     @Test
     void getLineageGraphCenterDepthOneReturnsDirectNeighbors() {

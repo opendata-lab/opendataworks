@@ -45,7 +45,7 @@ import static org.mockito.Mockito.when;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流发布预检集成测试")
-class WorkflowPublishPreviewIntegrationTest {
+class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
 
     @Autowired
     private WorkflowPublishService workflowPublishService;

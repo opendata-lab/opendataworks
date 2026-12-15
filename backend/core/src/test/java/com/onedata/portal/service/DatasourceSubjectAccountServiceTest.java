@@ -212,7 +212,7 @@ class DatasourceSubjectAccessServiceTest {
         IllegalArgumentException syntaxEx =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> service.executeAsPrincipal(1L, "demo", "CREATE TABLE t (id BADTYPE)"));
+                        () -> service.executeAsPrincipal(1L, "demo", "创建表", "CREATE TABLE t (id BADTYPE)"));
         assertEquals("主体数据库操作失败：Syntax error in line 1: BADTYPE", syntaxEx.getMessage());
 
         when(stmt.execute("CREATE TABLE t (id INT)"))
@@ -225,11 +225,13 @@ class DatasourceSubjectAccessServiceTest {
         IllegalArgumentException denyEx =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> service.executeAsPrincipal(1L, "demo", "CREATE TABLE t (id INT)"));
-        assertEquals(
-                "没有权限：CREATE command denied to user 'odw_m_19'@'127.0.0.1' for table"
-                        + " 't'（请联系数据源管理员授权）",
-                denyEx.getMessage());
+                        () -> service.executeAsPrincipal(1L, "demo", "创建表", "CREATE TABLE t (id INT)"));
+        assertEquals("数据库拒绝创建表，请联系管理员调整表权限", denyEx.getMessage());
+        when(stmt.execute("ALTER TABLE t COMMENT = 'x'"))
+                .thenThrow(new java.sql.SQLException("ALTER denied", "42000", 1142));
+        var comment = assertThrows(IllegalArgumentException.class,
+                () -> service.executeAsPrincipal(1L, "demo", "修改表注释", "ALTER TABLE t COMMENT = 'x'"));
+        assertEquals("数据库拒绝修改表注释，请联系管理员调整表权限", comment.getMessage());
     }
 
     @Test

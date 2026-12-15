@@ -30,7 +30,7 @@ class TaskExecutionControllerTest {
     void setUp() {
         mockMvc =
                 MockMvcBuilders.standaloneSetup(
-                                new TaskExecutionController(workflowExecutionMonitorService))
+                                new TaskExecutionController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), workflowExecutionMonitorService))
                         .build();
     }
 

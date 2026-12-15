@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.annotation.RequireRole;
@@ -44,6 +45,8 @@ import java.util.Map;
 @RequestMapping("/v1/tables")
 @RequiredArgsConstructor
 public class DataTableController {
+
+    private final SpaceAccessService spaces;
 
     private final DataTableService dataTableService;
     private final DataTableQueryService dataTableQueryService;
@@ -130,6 +133,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody DataField field,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
             return Result.success(dataTableService.createField(id, field, clusterId));
@@ -145,6 +149,7 @@ public class DataTableController {
             @PathVariable Long fieldId,
             @RequestBody DataField field,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         dataTableService.requireVisibleField(dataTableService.requireVisible(id, clusterId), fieldId);
         try {
             return Result.success(dataTableService.updateField(id, fieldId, field, clusterId));
@@ -159,6 +164,7 @@ public class DataTableController {
             @PathVariable Long id,
             @PathVariable Long fieldId,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         dataTableService.requireVisibleField(dataTableService.requireVisible(id, clusterId), fieldId);
         try {
             dataTableService.deleteField(id, fieldId, clusterId);
@@ -190,6 +196,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody DataTable dataTable,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         DataTable table = dataTableService.requireVisible(id, clusterId);
         if ((dataTable.getClusterId() != null && !dataTable.getClusterId().equals(table.getClusterId()))
                 || (dataTable.getDbName() != null && !dataTable.getDbName().equals(table.getDbName()))) {
@@ -205,6 +212,7 @@ public class DataTableController {
     /** 删除表 */
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id, @RequestParam String confirmTableName) {
+        spaces.requireTableWriter();
         DataTable table = dataTableService.requireVisible(id, null);
         if (!DataTableService.isConfirmTableNameMatched(confirmTableName, table.getTableName())) {
             return Result.fail("确认失败：请输入正确的表名 " + table.getTableName());
@@ -220,6 +228,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.updateTableComment(id, body.get("comment"), clusterId);
@@ -236,6 +245,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.softDeleteTable(id, clusterId, confirmTableName);
@@ -258,6 +268,7 @@ public class DataTableController {
     @PostMapping("/{id}/restore")
     public Result<DataTable> restoreTable(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
             return Result.success(dataTableService.catalogEntry(dataTableService.restoreTable(id, clusterId)));
@@ -273,6 +284,7 @@ public class DataTableController {
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
             dataTableService.purgeTableNow(id, clusterId, confirmTableName);
@@ -521,6 +533,7 @@ public class DataTableController {
     @PutMapping("/{id}/freshness")
     public Result<Map<String, Object>> saveFreshness(
             @PathVariable Long id, @RequestBody TableFreshnessRequest request) {
+        spaces.requireTableWriter();
         dataTableService.requireVisibleSchema(id, null);
         try {
             tableFreshnessService.saveFreshness(
@@ -537,6 +550,7 @@ public class DataTableController {
     @RequireAuth
     @DeleteMapping("/{id}/freshness")
     public Result<Map<String, Object>> deleteFreshness(@PathVariable Long id) {
+        spaces.requireTableWriter();
         dataTableService.requireVisible(id, null);
         try {
             tableFreshnessService.deleteFreshness(id);
@@ -552,6 +566,7 @@ public class DataTableController {
     @RequireAuth
     @PostMapping("/{id}/freshness/check")
     public Result<FreshnessCheckResult> checkFreshness(@PathVariable Long id) {
+        spaces.requireTableWriter();
         dataTableService.requireVisibleSchema(id, null);
         try {
             return Result.success(

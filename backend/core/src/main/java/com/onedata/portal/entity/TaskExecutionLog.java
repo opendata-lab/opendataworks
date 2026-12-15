@@ -15,6 +15,8 @@ public class TaskExecutionLog {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     private Long taskId;
 
     private String executionId;

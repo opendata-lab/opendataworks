@@ -103,7 +103,7 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
 
         DolphinSchedulerService dolphin = new DolphinSchedulerService(
                 dolphinConfigService, new ObjectMapper(), openApiClient);
-        executionService = new WorkflowExecutionService(dataWorkflowMapper, workflowTaskRelationMapper,
+        executionService = new WorkflowExecutionService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dataWorkflowMapper, workflowTaskRelationMapper,
                 taskExecutionLogMapper, dolphin, dolphinConfigService, runtimeBindingLock, workflowDefinitionAssembler);
         monitorService = new WorkflowExecutionMonitorService(dataWorkflowMapper, workflowTaskRelationMapper,
                 dataTaskMapper, taskExecutionLogMapper, dolphin, workflowInstanceCacheService);

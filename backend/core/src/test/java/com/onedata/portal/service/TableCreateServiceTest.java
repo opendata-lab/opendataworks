@@ -40,11 +40,12 @@ class TableCreateServiceTest {
     @Mock
     private TableMetadataVersionService tableMetadataVersionService;
 
+    @Mock private DorisConnectionService connections;
     private TableCreateService service;
 
     @BeforeEach
     void setUp() {
-        service = new TableCreateService(
+        service = new TableCreateService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), connections,
                 dataTableMapper,
                 dataFieldMapper,
                 dorisClusterMapper,
@@ -72,6 +73,25 @@ class TableCreateServiceTest {
         RuntimeException exception = assertThrows(RuntimeException.class, () -> service.create(request));
 
         assertEquals("请指定 Doris 数据源", exception.getMessage());
+    }
+
+    @Test
+    void catalogOnlyCreateRequiresVisibleDatabaseEvenWhenItHasNoTables() {
+        var request = request();
+        request.setSyncToDoris(false);
+        request.setDorisClusterId(8L);
+        when(dorisClusterMapper.selectById(8L)).thenReturn(cluster("DORIS"));
+        when(connections.getAllDatabases(8L)).thenReturn(java.util.List.of("other"));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.create(request));
+        org.mockito.Mockito.verifyNoInteractions(dataTableMapper);
+        when(connections.getAllDatabases(8L)).thenReturn(java.util.List.of("dw"));
+        var components = new TableNameGeneratorService.TableNameComponents();
+        components.setTableName("dwd_demo");
+        when(tableNameGeneratorService.buildComponents(org.mockito.ArgumentMatchers.any())).thenReturn(components);
+        when(tableEngineHandlerRegistry.require("DORIS")).thenReturn(
+                org.mockito.Mockito.mock(com.onedata.portal.service.table.TableEngineHandler.class));
+        service.create(request);
+        org.mockito.Mockito.verify(dataTableMapper).insert(org.mockito.ArgumentMatchers.any(com.onedata.portal.entity.DataTable.class));
     }
 
     private TableCreateRequest request() {

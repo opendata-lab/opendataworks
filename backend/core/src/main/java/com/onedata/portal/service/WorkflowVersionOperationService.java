@@ -60,6 +60,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowVersionOperationService {
 
+    private final SpaceAccessService spaces;
+
     private static final int SNAPSHOT_SCHEMA_VERSION_DEFINITION = 3;
 
     private final WorkflowVersionMapper workflowVersionMapper;
@@ -73,6 +75,8 @@ public class WorkflowVersionOperationService {
     private final ObjectMapper objectMapper;
 
     public WorkflowVersionCompareResponse compare(Long workflowId, WorkflowVersionCompareRequest request) {
+        Long spaceId = spaces.workflow(workflowId, false);
+        if (request != null) SpaceAccessService.match(spaceId, request.getSpaceId());
         Long rightVersionId = request != null ? request.getRightVersionId() : null;
         Long leftVersionId = request != null ? request.getLeftVersionId() : null;
 
@@ -138,10 +142,14 @@ public class WorkflowVersionOperationService {
         if (workflow == null) {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_NOT_FOUND, "工作流不存在: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
 
         WorkflowVersion targetVersion = requireVersion(workflowId, targetVersionId);
         requireV3Version(targetVersion, WorkflowVersionErrorCodes.VERSION_ROLLBACK_ONLY_V3, "版本回滚");
         SnapshotNormalized target = normalizeSnapshotForRollback(targetVersion);
+        spaces.checkTasks(workflow.getSpaceId(), target.getTaskSnapshots().stream()
+                .map(TaskSnapshot::getTaskId).toList());
 
         String operator = resolveOperator(request != null ? request.getOperator() : null);
         restoreWorkflowRuntimeFields(workflowId, target.getWorkflow(), target.getSchedule(), operator);
@@ -184,6 +192,7 @@ public class WorkflowVersionOperationService {
         if (workflow == null) {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_NOT_FOUND, "工作流不存在: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
 
         WorkflowVersion targetVersion = requireVersion(workflowId, versionId);
         Long lastSuccessfulPublishedVersionId = resolveLastSuccessfulPublishedVersionId(workflowId);
@@ -550,7 +559,8 @@ public class WorkflowVersionOperationService {
 
     private WorkflowVersion requireVersion(Long workflowId, Long versionId) {
         WorkflowVersion version = workflowVersionMapper.selectById(versionId);
-        if (version == null || !Objects.equals(version.getWorkflowId(), workflowId)) {
+        if (version != null) SpaceAccessService.match(version.getWorkflowId(), workflowId);
+        if (version == null) {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_NOT_FOUND,
                     "版本不存在或不属于当前工作流: versionId=" + versionId);
         }

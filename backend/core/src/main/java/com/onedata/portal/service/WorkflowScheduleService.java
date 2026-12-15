@@ -26,6 +26,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowScheduleService {
 
+    private final SpaceAccessService spaces;
+
     private static final DateTimeFormatter OUTPUT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter[] INPUT_FORMATS = new DateTimeFormatter[] {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
@@ -50,6 +52,8 @@ public class WorkflowScheduleService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
         if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
             throw new IllegalStateException("工作流尚未部署或缺少 Dolphin 编码");
         }
@@ -228,6 +232,7 @@ public class WorkflowScheduleService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
         if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
             throw new IllegalStateException("工作流尚未部署或缺少 Dolphin 编码");
         }

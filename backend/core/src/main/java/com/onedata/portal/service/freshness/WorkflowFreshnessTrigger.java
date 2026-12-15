@@ -46,7 +46,7 @@ public class WorkflowFreshnessTrigger {
                 return;
             }
             List<FreshnessCheckResult> results =
-                freshnessCheckService.checkBatch(tables, "workflow", "system", instanceId);
+                freshnessCheckService.checkBatch(tables, "workflow", "system", workflowId, instanceId);
             if (!results.isEmpty()) {
                 log.info("Workflow {} instance {} freshness check done: associatedTables={}, checked={}",
                     workflowId, instanceId, tables.size(), results.size());

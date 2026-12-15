@@ -61,6 +61,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class WorkflowRuntimeSyncServicePreviewTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock
     private DolphinRuntimeDefinitionService runtimeDefinitionService;
@@ -1433,7 +1434,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
 
     private WorkflowRuntimeSyncService buildServiceWithRealDiff() {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        WorkflowRuntimeSyncService realService = new WorkflowRuntimeSyncService(
+        WorkflowRuntimeSyncService realService = new WorkflowRuntimeSyncService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 runtimeDefinitionService,
                 new WorkflowRuntimeDiffService(realMapper),
                 sqlTableMatcherService,

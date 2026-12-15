@@ -70,6 +70,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowPublishService {
 
+    private final SpaceAccessService spaces;
+
     private static final String PUBLISH_DIFF_CONFIRM_REQUIRED = "PUBLISH_DIFF_CONFIRM_REQUIRED";
     private static final String PUBLISH_PREVIEW_FAILED = "PUBLISH_PREVIEW_FAILED";
     private static final String PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND = "PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND";
@@ -113,6 +115,7 @@ public class WorkflowPublishService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), false);
         try (WorkflowDeployService.PrecheckCacheScope ignored =
                 workflowDeployService != null ? workflowDeployService.openPrecheckCacheScope() : null) {
             return buildPublishPreview(workflow);
@@ -125,6 +128,8 @@ public class WorkflowPublishService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
 
         String operator = request != null && StringUtils.hasText(request.getOperator())
                 ? request.getOperator().trim()
@@ -176,6 +181,8 @@ public class WorkflowPublishService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), true);
+        if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
         if ("deploy".equals(operation)) {
             if (request.getVersionId() != null
                     && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
@@ -195,7 +202,9 @@ public class WorkflowPublishService {
             throw new IllegalArgumentException("Workflow version not found for publish");
         }
 
+        SpaceAccessService.match(version.getWorkflowId(), workflowId);
         WorkflowPublishRecord record = new WorkflowPublishRecord();
+        record.setSpaceId(workflow.getSpaceId());
         record.setWorkflowId(workflowId);
         record.setVersionId(version.getId());
         record.setOperation(operation);

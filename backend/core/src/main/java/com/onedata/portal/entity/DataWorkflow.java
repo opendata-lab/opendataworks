@@ -21,6 +21,8 @@ public class DataWorkflow {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     private Long dolphinConfigId;
 
     private Long workflowCode;

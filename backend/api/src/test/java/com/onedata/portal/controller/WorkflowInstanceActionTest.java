@@ -78,7 +78,7 @@ class WorkflowInstanceActionTest {
                 .andRespond(withSuccess("{\"code\":0}", APPLICATION_JSON));
         var request = post("/v1/executions/workflows/10/instances/456/execute").param("action", action);
         if (taskCode != null) request.param("taskCode", taskCode);
-        MockMvcBuilders.standaloneSetup(new TaskExecutionController(service)).build()
+        MockMvcBuilders.standaloneSetup(new TaskExecutionController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service)).build()
                 .perform(request).andExpect(jsonPath("$.code").value(200));
         server.verify();
     }

@@ -53,6 +53,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DataTaskService {
 
+    private final SpaceAccessService spaces;
+
     private static final int DEFAULT_TASK_PRIORITY = 5;
     private static final int DEFAULT_TASK_VERSION = 1;
     private static final int DEFAULT_TASK_RETRY_TIMES = 1;
@@ -87,9 +89,40 @@ public class DataTaskService {
             Long workflowId,
             Long upstreamTaskId,
             Long downstreamTaskId) {
+        return list(pageNum, pageSize, taskType, dolphinNodeType, status, taskName, workflowId,
+                upstreamTaskId, downstreamTaskId, null);
+    }
+
+    public Page<DataTask> list(
+            int pageNum,
+            int pageSize,
+            String taskType,
+            String dolphinNodeType,
+            String status,
+            String taskName,
+            Long workflowId,
+            Long upstreamTaskId,
+            Long downstreamTaskId, Long spaceId) {
+        return listFiltered(pageNum, pageSize, taskType, dolphinNodeType, status, taskName, workflowId,
+                upstreamTaskId, downstreamTaskId, spaceId, null);
+    }
+
+    public Page<DataTask> listByOwner(String owner, int pageNum, int pageSize, String taskType,
+            String status, Long workflowId, Long upstreamTaskId, Long downstreamTaskId) {
+        return listFiltered(pageNum, pageSize, taskType, null, status, null, workflowId,
+                upstreamTaskId, downstreamTaskId, null, owner);
+    }
+
+    private Page<DataTask> listFiltered(int pageNum, int pageSize, String taskType, String dolphinNodeType,
+            String status, String taskName, Long workflowId, Long upstreamTaskId, Long downstreamTaskId,
+            Long spaceId, String owner) {
+        Set<Long> allowed = spaces.readable(spaceId);
         Page<DataTask> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<DataTask> wrapper = new LambdaQueryWrapper<>();
 
+        if (allowed.isEmpty()) wrapper.apply("1 = 0");
+        else wrapper.in(DataTask::getSpaceId, allowed);
+        if (owner != null) wrapper.eq(DataTask::getOwner, owner);
         if (StringUtils.hasText(taskName)) {
             wrapper.like(DataTask::getTaskName, taskName);
         }
@@ -105,62 +138,25 @@ public class DataTaskService {
         }
 
         if (workflowId != null) {
+            Long parentSpace = spaces.workflow(workflowId, false);
+            SpaceAccessService.match(parentSpace, spaceId);
+            wrapper.eq(DataTask::getSpaceId, parentSpace);
             List<Long> workflowTaskIds = findTaskIdsByWorkflow(workflowId);
             applyIdFilter(wrapper, workflowTaskIds);
         }
 
         if (upstreamTaskId != null) {
+            Long parentSpace = spaces.task(upstreamTaskId);
+            SpaceAccessService.match(parentSpace, spaceId);
+            wrapper.eq(DataTask::getSpaceId, parentSpace);
             List<Long> downstreamTaskIds = findDownstreamTaskIds(upstreamTaskId);
             applyIdFilter(wrapper, downstreamTaskIds);
         }
 
         if (downstreamTaskId != null) {
-            List<Long> upstreamTaskIdsForDownstream = findUpstreamTaskIds(downstreamTaskId);
-            applyIdFilter(wrapper, upstreamTaskIdsForDownstream);
-        }
-
-        wrapper.orderByDesc(DataTask::getCreatedAt);
-        Page<DataTask> result = dataTaskMapper.selectPage(page, wrapper);
-        enrichWorkflowMetadata(result.getRecords());
-        attachExecutionStatus(result.getRecords());
-        hydrateSyncConfigs(result.getRecords());
-        return result;
-    }
-
-    /** 分页查询指定用户的任务列表 */
-    public Page<DataTask> listByOwner(
-            String owner,
-            int pageNum,
-            int pageSize,
-            String taskType,
-            String status,
-            Long workflowId,
-            Long upstreamTaskId,
-            Long downstreamTaskId) {
-        Page<DataTask> page = new Page<>(pageNum, pageSize);
-        LambdaQueryWrapper<DataTask> wrapper = new LambdaQueryWrapper<>();
-
-        // 添加owner过滤条件
-        wrapper.eq(DataTask::getOwner, owner);
-
-        if (taskType != null && !taskType.isEmpty()) {
-            wrapper.eq(DataTask::getTaskType, taskType);
-        }
-        if (status != null && !status.isEmpty()) {
-            wrapper.eq(DataTask::getStatus, status);
-        }
-
-        if (workflowId != null) {
-            List<Long> workflowTaskIds = findTaskIdsByWorkflow(workflowId);
-            applyIdFilter(wrapper, workflowTaskIds);
-        }
-
-        if (upstreamTaskId != null) {
-            List<Long> downstreamTaskIds = findDownstreamTaskIds(upstreamTaskId);
-            applyIdFilter(wrapper, downstreamTaskIds);
-        }
-
-        if (downstreamTaskId != null) {
+            Long parentSpace = spaces.task(downstreamTaskId);
+            SpaceAccessService.match(parentSpace, spaceId);
+            wrapper.eq(DataTask::getSpaceId, parentSpace);
             List<Long> upstreamTaskIdsForDownstream = findUpstreamTaskIds(downstreamTaskId);
             applyIdFilter(wrapper, upstreamTaskIdsForDownstream);
         }
@@ -179,6 +175,7 @@ public class DataTaskService {
         if (task == null) {
             return null;
         }
+        spaces.require(task.getSpaceId(), false);
         enrichWorkflowMetadata(Collections.singletonList(task));
         hydrateSyncConfigs(Collections.singletonList(task));
         return task;
@@ -211,6 +208,10 @@ public class DataTaskService {
             throw new IllegalArgumentException("任务不能为空");
         }
         BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
+        task.setId(null);
+        task.setSpaceId(spaces.target(task.getSpaceId(), true));
+        if (task.getWorkflowId() != null)
+            SpaceAccessService.match(spaces.workflow(task.getWorkflowId(), true), task.getSpaceId());
         List<Long> effectiveInputTableIds = inputTableIds;
         List<Long> effectiveOutputTableIds = outputTableIds;
 
@@ -230,7 +231,7 @@ public class DataTaskService {
         validateTask(task, effectiveInputTableIds, effectiveOutputTableIds, validationMode);
 
         // 检查任务名称是否已存在
-        if (isTaskNameExists(task.getTaskName())) {
+        if (nameExists(task.getTaskName(), null, task.getSpaceId())) {
             throw new BusinessException("任务名称已存在: " + task.getTaskName());
         }
 
@@ -244,7 +245,7 @@ public class DataTaskService {
         if (exists != null) {
             throw new BusinessException("任务编码已存在: " + task.getTaskCode());
         }
-        dataTaskIdentityArchiver.releaseDeletedTaskCode(task.getTaskCode());
+        dataTaskIdentityArchiver.releaseDeletedTaskCode(task.getSpaceId(), task.getTaskCode());
 
         task.setStatus("draft");
 
@@ -359,6 +360,13 @@ public class DataTaskService {
         Long previousWorkflowId =
                 workflowRelation != null ? workflowRelation.getWorkflowId() : null;
         Long effectiveWorkflowId = workflowIdProvided ? task.getWorkflowId() : previousWorkflowId;
+        spaces.require(exists.getSpaceId(), true);
+        SpaceAccessService.match(exists.getSpaceId(), task.getSpaceId());
+        task.setSpaceId(exists.getSpaceId());
+        if (previousWorkflowId != null)
+            SpaceAccessService.match(spaces.workflow(previousWorkflowId, true), exists.getSpaceId());
+        if (effectiveWorkflowId != null && !effectiveWorkflowId.equals(previousWorkflowId))
+            SpaceAccessService.match(spaces.workflow(effectiveWorkflowId, true), exists.getSpaceId());
 
         String effectiveNodeType =
                 normalizeText(
@@ -426,7 +434,7 @@ public class DataTaskService {
         if (!StringUtils.hasText(task.getTaskName())) {
             // taskName 为空时不检查
         } else if (!task.getTaskName().equals(exists.getTaskName())
-                && isTaskNameExists(task.getTaskName(), task.getId())) {
+                && nameExists(task.getTaskName(), task.getId(), exists.getSpaceId())) {
             throw new BusinessException("任务名称已存在: " + task.getTaskName());
         }
 
@@ -473,6 +481,7 @@ public class DataTaskService {
             log.error("任务不存在: taskId={}", taskId);
             throw new RuntimeException("任务不存在: ID=" + taskId);
         }
+        spaces.require(target.getSpaceId(), true);
         if (!"dolphin".equalsIgnoreCase(target.getEngine())) {
             log.error("不支持的引擎类型: taskId={}, engine={}", taskId, target.getEngine());
             throw new RuntimeException("仅支持 Dolphin 引擎任务发布，当前引擎: " + target.getEngine());
@@ -484,11 +493,11 @@ public class DataTaskService {
                 target.getTaskName(),
                 target.getEngine());
 
-        // 查询全部 Dolphin 任务，构建统一工作流
-        log.info("查询所有 Dolphin 引擎任务...");
+        // 旧同步入口只收集本空间的 Dolphin 任务。
         List<DataTask> dolphinTasks =
                 dataTaskMapper.selectList(
                         new LambdaQueryWrapper<DataTask>()
+                                .eq(DataTask::getSpaceId, target.getSpaceId())
                                 .eq(DataTask::getEngine, "dolphin")
                                 .orderByAsc(DataTask::getId));
         if (dolphinTasks.isEmpty()) {
@@ -1001,6 +1010,8 @@ public class DataTaskService {
             return;
         }
 
+        spaces.require(task.getSpaceId(), true);
+        if (workflowId != null) SpaceAccessService.match(spaces.workflow(workflowId, true), task.getSpaceId());
         if (!dataTaskIdentityArchiver.archive(task)) {
             log.info("Task was already deleted while archiving identity: taskId={}", id);
             return;
@@ -1091,29 +1102,16 @@ public class DataTaskService {
 
     /** 获取任务的最近一次执行状态 */
 
-    /** 检查任务名称是否已存在 */
-    public boolean isTaskNameExists(String taskName) {
-        if (!StringUtils.hasText(taskName)) {
-            return false;
-        }
-        return dataTaskMapper.selectCount(
-                        Wrappers.<DataTask>lambdaQuery()
-                                .eq(DataTask::getTaskName, taskName)
-                                .eq(DataTask::getDeleted, 0))
-                > 0;
+    public boolean isTaskNameExists(String taskName, Long excludeId, Long spaceId) {
+        Long target = spaces.target(spaceId, false);
+        if (excludeId != null) SpaceAccessService.match(spaces.task(excludeId), target);
+        return nameExists(taskName, excludeId, target);
     }
 
-    /** 检查任务名称是否已存在（用于更新时排除自身） */
-    public boolean isTaskNameExists(String taskName, Long excludeTaskId) {
-        if (!StringUtils.hasText(taskName) || excludeTaskId == null) {
-            return isTaskNameExists(taskName);
-        }
-        return dataTaskMapper.selectCount(
-                        Wrappers.<DataTask>lambdaQuery()
-                                .eq(DataTask::getTaskName, taskName)
-                                .ne(DataTask::getId, excludeTaskId)
-                                .eq(DataTask::getDeleted, 0))
-                > 0;
+    private boolean nameExists(String name, Long excludeId, Long spaceId) {
+        return StringUtils.hasText(name) && dataTaskMapper.selectCount(Wrappers.<DataTask>lambdaQuery()
+                .eq(DataTask::getSpaceId, spaceId).eq(DataTask::getTaskName, name)
+                .ne(excludeId != null, DataTask::getId, excludeId)) > 0;
     }
 
     /** 生成唯一的任务编码 规则: task_ + 时间戳 + 随机数 */
@@ -1125,6 +1123,7 @@ public class DataTaskService {
 
     /** 获取任务的血缘关系（输入表和输出表ID列表） */
     public TaskLineageResponse getTaskLineage(Long taskId) {
+        spaces.task(taskId);
         // 获取输入表
         List<DataLineage> inputLineages =
                 dataLineageMapper.selectList(
@@ -1680,13 +1679,12 @@ public class DataTaskService {
             if (relation == null) {
                 continue;
             }
+            DataWorkflow workflow = workflowMap.get(relation.getWorkflowId());
+            if (workflow == null || !Objects.equals(workflow.getSpaceId(), task.getSpaceId())) continue;
             task.setWorkflowId(relation.getWorkflowId());
             task.setUpstreamTaskCount(relation.getUpstreamTaskCount());
             task.setDownstreamTaskCount(relation.getDownstreamTaskCount());
-            DataWorkflow workflow = workflowMap.get(relation.getWorkflowId());
-            if (workflow != null) {
-                task.setWorkflowName(workflow.getWorkflowName());
-            }
+            task.setWorkflowName(workflow.getWorkflowName());
         }
     }
 
@@ -1731,6 +1729,7 @@ public class DataTaskService {
             throw new IllegalArgumentException("任务不能为空");
         }
         DataTask task = toTask(request);
+        SpaceAccessService.match(taskId, task.getId());
         task.setId(taskId);
         // DataTask.workflowId is a relation-management field, not a persisted
         // column: DataTaskService.update() treats a null value as "detach the
@@ -1776,7 +1775,12 @@ public class DataTaskService {
     }
 
     private DataTask toTask(TaskDefinitionRequest request) {
-        return objectMapper.convertValue(request.getTask(), DataTask.class);
+        DataTask task = objectMapper.convertValue(request.getTask(), DataTask.class);
+        if (request.getSpaceId() != null) {
+            SpaceAccessService.match(request.getSpaceId(), task.getSpaceId());
+            task.setSpaceId(request.getSpaceId());
+        }
+        return task;
     }
 
     private void applyAuditDefaults(DataTask task, String operator, boolean creating) {

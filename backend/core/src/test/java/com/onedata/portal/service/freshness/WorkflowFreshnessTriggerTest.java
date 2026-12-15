@@ -40,19 +40,19 @@ class WorkflowFreshnessTriggerTest {
     void triggersCheckForAssociatedTables() {
         when(relationMapper.selectAllTableIdsByWorkflow(eq(7L))).thenReturn(Arrays.asList(1L, 2L));
         when(dataTableMapper.selectBatchIds(any())).thenReturn(Arrays.asList(activeTable(1), activeTable(2)));
-        when(checkService.checkBatch(any(), eq("workflow"), eq("system"), any()))
+        when(checkService.checkBatch(any(), eq("workflow"), eq("system"), eq(7L), any()))
             .thenReturn(Collections.emptyList());
 
         trigger.onWorkflowSucceeded(7L, 42L);
 
-        verify(checkService).checkBatch(any(), eq("workflow"), eq("system"), eq(42L));
+        verify(checkService).checkBatch(any(), eq("workflow"), eq("system"), eq(7L), eq(42L));
     }
 
     @Test
     void noAssociatedTables_noCheck() {
         when(relationMapper.selectAllTableIdsByWorkflow(any())).thenReturn(Collections.emptyList());
         trigger.onWorkflowSucceeded(7L, 42L);
-        verify(checkService, never()).checkBatch(any(), any(), any(), any());
+        verify(checkService, never()).checkBatch(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -60,7 +60,7 @@ class WorkflowFreshnessTriggerTest {
         properties.setEnabled(false);
         trigger.onWorkflowSucceeded(7L, 42L);
         verify(relationMapper, never()).selectAllTableIdsByWorkflow(any());
-        verify(checkService, never()).checkBatch(any(), any(), any(), any());
+        verify(checkService, never()).checkBatch(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -69,6 +69,6 @@ class WorkflowFreshnessTriggerTest {
             .thenThrow(new RuntimeException("db down"));
         // 不应抛出
         trigger.onWorkflowSucceeded(7L, 42L);
-        verify(checkService, never()).checkBatch(any(), any(), any(), any());
+        verify(checkService, never()).checkBatch(any(), any(), any(), any(), any());
     }
 }

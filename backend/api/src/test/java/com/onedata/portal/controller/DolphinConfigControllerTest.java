@@ -74,7 +74,7 @@ class DolphinConfigControllerTest {
         DolphinConfigService configService = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
         DolphinConfigController configController =
                 new DolphinConfigController(configService, dolphinOpenApiClient, dolphinSchedulerService);
-        DolphinMetaController metaController = new DolphinMetaController(dolphinSchedulerService);
+        DolphinMetaController metaController = new DolphinMetaController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dolphinSchedulerService);
 
         mockMvc = MockMvcBuilders.standaloneSetup(configController, metaController)
                 .setControllerAdvice(new GlobalExceptionHandler())

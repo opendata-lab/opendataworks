@@ -113,7 +113,7 @@ class WorkflowServiceMetadataPersistenceTest {
                 dataTaskMapper,
                 tableTaskRelationMapper,
                 workflowTaskRelationService);
-        workflowCommandService = new WorkflowCommandService(
+        workflowCommandService = new WorkflowCommandService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 dolphinSchedulerService,

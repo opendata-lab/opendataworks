@@ -96,7 +96,7 @@ class WorkflowSchedulerEngineSwitchTest {
                         dataTaskMapper,
                         tableTaskRelationMapper,
                         workflowTaskRelationService);
-        WorkflowExecutionService workflowExecutionService = new WorkflowExecutionService(
+        WorkflowExecutionService workflowExecutionService = new WorkflowExecutionService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 taskExecutionLogMapper,
@@ -315,7 +315,7 @@ class WorkflowSchedulerEngineSwitchTest {
         WorkflowVersionService workflowVersionService = mock(WorkflowVersionService.class);
         TaskLineageConsistencyChecker lineageConsistencyChecker = mock(TaskLineageConsistencyChecker.class);
 
-        WorkflowPublishService publishService = new WorkflowPublishService(
+        WorkflowPublishService publishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,

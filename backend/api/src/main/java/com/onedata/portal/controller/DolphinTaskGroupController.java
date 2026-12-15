@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.dto.DolphinTaskGroupOption;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.service.DolphinSchedulerService;
@@ -19,6 +20,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DolphinTaskGroupController {
 
+    private final SpaceAccessService spaces;
+
     private final DolphinSchedulerService dolphinSchedulerService;
 
     /**
@@ -27,7 +30,9 @@ public class DolphinTaskGroupController {
     @GetMapping("/task-groups")
     public Result<List<DolphinTaskGroupOption>> listTaskGroups(
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Long dolphinConfigId) {
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long spaceId) {
+        spaces.target(spaceId, false);
         return Result.success(dolphinSchedulerService.listTaskGroups(keyword, dolphinConfigId));
     }
 }

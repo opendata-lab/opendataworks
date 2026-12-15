@@ -50,6 +50,7 @@ import java.util.Map;
 
 @ExtendWith(MockitoExtension.class)
 class DataTableMetadataQueryTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock private DataTableMapper dataTableMapper;
 
@@ -80,6 +81,7 @@ class DataTableMetadataQueryTest {
 
     @org.junit.jupiter.api.BeforeEach
     void liveVisibility() {
+        org.springframework.test.util.ReflectionTestUtils.setField(dataTableService, "spaces", spaces);
         org.springframework.test.util.ReflectionTestUtils.setField(
                 backendAgentMetadataService, "lineageService", lineageService);
         org.springframework.test.util.ReflectionTestUtils.setField(

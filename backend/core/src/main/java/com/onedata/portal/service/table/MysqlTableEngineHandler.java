@@ -36,7 +36,7 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE %s COMMENT = '%s'",
                         qualifiedName(database, tableName), escapedComment);
-        execute(datasourceId, database, sql);
+        access.executeAsPrincipal(datasourceId, database, "修改表注释", sql);
     }
 
     @Override
@@ -47,13 +47,13 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
                         "RENAME TABLE %s TO %s",
                         qualifiedName(database, oldTableName),
                         qualifiedName(database, newTableName));
-        execute(datasourceId, database, sql);
+        access.executeAsPrincipal(datasourceId, database, "重命名表", sql);
     }
 
     @Override
     public void dropTable(Long datasourceId, String database, String tableName) {
         String sql = String.format("DROP TABLE IF EXISTS %s", qualifiedName(database, tableName));
-        execute(datasourceId, database, sql);
+        access.executeAsPrincipal(datasourceId, database, "删除表", sql);
     }
 
     @Override
@@ -71,7 +71,7 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
         if (isPrimary(field)) {
             sql += ", ADD PRIMARY KEY (" + wrapIdentifier(field.getFieldName()) + ")";
         }
-        execute(datasourceId, database, sql);
+        access.executeAsPrincipal(datasourceId, database, "新增字段", sql);
     }
 
     @Override
@@ -93,7 +93,7 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
                             qualifiedName(database, tableName),
                             wrapIdentifier(oldField.getFieldName()),
                             wrapIdentifier(newField.getFieldName()));
-            execute(datasourceId, database, renameSql);
+            access.executeAsPrincipal(datasourceId, database, "重命名字段", renameSql);
             currentColumnName = newField.getFieldName();
         }
         if (isColumnChanged(oldField, newField)) {
@@ -103,7 +103,7 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
                             "ALTER TABLE %s MODIFY COLUMN %s",
                             qualifiedName(database, tableName),
                             buildColumnDefinition(modifiedField, false));
-            execute(datasourceId, database, modifySql);
+            access.executeAsPrincipal(datasourceId, database, "修改字段", modifySql);
         }
     }
 
@@ -114,7 +114,7 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE %s DROP COLUMN %s",
                         qualifiedName(database, tableName), wrapIdentifier(columnName));
-        execute(datasourceId, database, sql);
+        access.executeAsPrincipal(datasourceId, database, "删除字段", sql);
     }
 
     @Override
@@ -131,10 +131,6 @@ public class MysqlTableEngineHandler implements TableEngineHandler {
     public void setReplicationNum(
             Long datasourceId, String database, String tableName, Integer replicaNum) {
         throw new RuntimeException("MySQL 数据源不支持副本数设置");
-    }
-
-    private void execute(Long datasourceId, String database, String sql) {
-        access.executeAsPrincipal(datasourceId, database, sql);
     }
 
     private String buildColumnDefinition(DataField field, boolean includePrimary) {

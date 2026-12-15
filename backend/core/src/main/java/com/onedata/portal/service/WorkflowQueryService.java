@@ -42,6 +42,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class WorkflowQueryService {
 
+    private final SpaceAccessService spaces;
+
     private static final DateTimeFormatter[] DATETIME_FORMATS = new DateTimeFormatter[] {
             DateTimeFormatter.ISO_LOCAL_DATE_TIME,
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
@@ -57,7 +59,10 @@ public class WorkflowQueryService {
     private final DolphinSchedulerService dolphinSchedulerService;
 
     public Page<DataWorkflow> list(WorkflowQueryRequest request) {
-        LambdaQueryWrapper<DataWorkflow> wrapper = Wrappers.lambdaQuery();
+        Set<Long> allowed = spaces.readable(request.getSpaceId());
+        if (allowed.isEmpty()) return new Page<>(request.getPageNum(), request.getPageSize());
+        LambdaQueryWrapper<DataWorkflow> wrapper = Wrappers.<DataWorkflow>lambdaQuery()
+                .in(DataWorkflow::getSpaceId, allowed);
         if (StringUtils.hasText(request.getKeyword())) {
             wrapper.like(DataWorkflow::getWorkflowName, request.getKeyword());
         }
@@ -77,13 +82,16 @@ public class WorkflowQueryService {
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        spaces.require(workflow.getSpaceId(), false);
         List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId)
                         .orderByDesc(WorkflowTaskRelation::getCreatedAt));
+        spaces.checkTasks(workflow.getSpaceId(), relations.stream().map(WorkflowTaskRelation::getTaskId).toList());
         List<WorkflowVersion> versions = workflowVersionService.listByWorkflow(workflowId);
         List<WorkflowPublishRecord> publishRecords = workflowPublishRecordMapper.selectList(
                 Wrappers.<WorkflowPublishRecord>lambdaQuery()
+                        .eq(WorkflowPublishRecord::getSpaceId, workflow.getSpaceId())
                         .eq(WorkflowPublishRecord::getWorkflowId, workflowId)
                         .orderByDesc(WorkflowPublishRecord::getCreatedAt));
         workflow.setCurrentVersionNo(versions.stream()
@@ -147,7 +155,7 @@ public class WorkflowQueryService {
             List<WorkflowInstanceSummary> realtimeSummaries = dolphinSchedulerService
                     .listWorkflowInstances(workflow.getDolphinConfigId(), workflow.getWorkflowCode(), limit);
             workflowInstanceCacheService.replaceCache(workflow, realtimeSummaries);
-            return mapSummariesToCaches(workflow.getId(), realtimeSummaries);
+            return mapSummariesToCaches(workflow, realtimeSummaries);
         } catch (Exception ex) {
             log.warn("Failed to fetch realtime instances for workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
             return workflowInstanceCacheService.listRecent(workflow.getId(), limit);
@@ -186,7 +194,7 @@ public class WorkflowQueryService {
                             .listWorkflowInstances(workflow.getDolphinConfigId(), workflow.getWorkflowCode(), 1);
                     realtimeLoaded = true;
                     if (!summaries.isEmpty()) {
-                        latest = mapSummaryToCache(workflow.getId(), summaries.get(0));
+                        latest = mapSummaryToCache(workflow, summaries.get(0));
                     }
                 } catch (Exception ex) {
                     log.warn("Failed to fetch latest realtime instance for workflow {}: {}",
@@ -242,19 +250,20 @@ public class WorkflowQueryService {
         return null;
     }
 
-    private List<WorkflowInstanceCache> mapSummariesToCaches(Long workflowId,
+    private List<WorkflowInstanceCache> mapSummariesToCaches(DataWorkflow workflow,
             List<WorkflowInstanceSummary> summaries) {
-        if (workflowId == null || CollectionUtils.isEmpty(summaries)) {
+        if (workflow == null || CollectionUtils.isEmpty(summaries)) {
             return Collections.emptyList();
         }
         return summaries.stream()
-                .map(summary -> mapSummaryToCache(workflowId, summary))
+                .map(summary -> mapSummaryToCache(workflow, summary))
                 .collect(Collectors.toList());
     }
 
-    private WorkflowInstanceCache mapSummaryToCache(Long workflowId, WorkflowInstanceSummary summary) {
+    private WorkflowInstanceCache mapSummaryToCache(DataWorkflow workflow, WorkflowInstanceSummary summary) {
         WorkflowInstanceCache cache = new WorkflowInstanceCache();
-        cache.setWorkflowId(workflowId);
+        cache.setWorkflowId(workflow.getId());
+        cache.setSpaceId(workflow.getSpaceId());
         cache.setInstanceId(summary.getInstanceId());
         cache.setState(summary.getState());
         cache.setTriggerType(summary.getCommandType());

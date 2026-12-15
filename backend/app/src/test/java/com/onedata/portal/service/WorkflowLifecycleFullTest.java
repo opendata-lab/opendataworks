@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("工作流生命周期集成测试")
-class WorkflowLifecycleFullTest {
+class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
 
     private static final String RUN_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     private static final long TEST_WORKFLOW_CODE = 900000L;

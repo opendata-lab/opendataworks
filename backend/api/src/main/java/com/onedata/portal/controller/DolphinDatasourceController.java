@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.service.DataTaskService;
@@ -20,6 +21,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DolphinDatasourceController {
 
+    private final SpaceAccessService spaces;
+
     private final DataTaskService dataTaskService;
 
     /**
@@ -29,7 +32,9 @@ public class DolphinDatasourceController {
     public Result<List<DolphinDatasourceOption>> listDatasources(
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Long dolphinConfigId) {
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long spaceId) {
+        spaces.target(spaceId, false);
         String filterType;
         if ("ALL".equalsIgnoreCase(type)) {
             filterType = null;

@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流版本快照持久化集成测试")
-class WorkflowVersionComparePersistenceIntegrationTest {
+class WorkflowVersionComparePersistenceIntegrationTest implements SpaceTestPrincipal {
 
     @Autowired
     private WorkflowService workflowService;

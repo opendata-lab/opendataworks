@@ -47,7 +47,7 @@ import static org.mockito.Mockito.mockingDetails;
 @ActiveProfiles("test")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @DisplayName("工作流完整生命周期集成测试")
-class WorkflowLifecycleIntegrationTest {
+class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
 
     private static final String RUN_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     private static final String TABLE_A_NAME = "test_table_a_" + RUN_ID;

@@ -15,6 +15,8 @@ import lombok.Data;
 @Data
 public class WorkflowScheduleRequest {
 
+    private Long spaceId;
+
     /**
      * Quartz CRON 表达式（7 段），例如：0 0 * * * ? *
      */

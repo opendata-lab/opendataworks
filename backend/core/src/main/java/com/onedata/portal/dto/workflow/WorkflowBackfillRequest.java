@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowBackfillRequest {
 
+    private Long spaceId;
+
     /**
      * range / list
      */

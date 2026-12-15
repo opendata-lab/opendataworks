@@ -62,11 +62,12 @@ class WorkflowQueryServiceTest {
     @Mock
     private DolphinSchedulerService dolphinSchedulerService;
 
+    @Mock private SpaceAccessService spaces;
     private WorkflowQueryService service;
 
     @BeforeEach
     void setUp() {
-        service = new WorkflowQueryService(
+        service = new WorkflowQueryService(spaces,
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 workflowPublishRecordMapper,
@@ -79,6 +80,7 @@ class WorkflowQueryServiceTest {
     @Test
     void listShouldAttachLatestCacheAndCurrentVersion() {
         WorkflowQueryRequest request = new WorkflowQueryRequest();
+        when(spaces.readable(null)).thenReturn(java.util.Set.of(1L));
         request.setKeyword("daily");
         request.setStatus("online");
 

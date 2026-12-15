@@ -66,6 +66,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class WorkflowPublishServiceTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock
     private WorkflowPublishRecordMapper publishRecordMapper;
@@ -246,6 +247,21 @@ class WorkflowPublishServiceTest {
         verify(runtimeDefinitionService, never()).loadRuntimeDefinitionFromExport(any(Long.class), any(Long.class));
         verify(runtimeDefinitionService, never()).loadRuntimeDefinitionFromExport(
                 any(Long.class), any(Long.class), any(Long.class));
+    }
+
+    @Test
+    void publishOnlineRejectsAVersionOfAnotherWorkflowBeforeRecordingPublish() {
+        DataWorkflow workflow = workflow(1L, 90001L, 101L);
+        workflow.setLastPublishedVersionId(88L);
+        WorkflowVersion foreign = version(88L, 3);
+        foreign.setWorkflowId(2L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(88L)).thenReturn(foreign);
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("online");
+
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.publish(1L, request));
+        org.mockito.Mockito.verifyNoInteractions(publishRecordMapper);
     }
 
     @Test
@@ -1356,7 +1372,7 @@ class WorkflowPublishServiceTest {
                 new SeaTunnelConfigRenderer(),
                 dorisConnectionService);
 
-        WorkflowPublishService publishWithRealDeploy = new WorkflowPublishService(
+        WorkflowPublishService publishWithRealDeploy = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1491,7 +1507,7 @@ class WorkflowPublishServiceTest {
     }
 
     private WorkflowPublishService buildPreviewServiceWithRealDiff() {
-        return new WorkflowPublishService(
+        return new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1516,7 +1532,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1584,7 +1600,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1727,7 +1743,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1906,6 +1922,7 @@ class WorkflowPublishServiceTest {
     private WorkflowVersion version(Long id, Integer versionNo) {
         WorkflowVersion version = new WorkflowVersion();
         version.setId(id);
+        version.setWorkflowId(1L);
         version.setVersionNo(versionNo);
         return version;
     }

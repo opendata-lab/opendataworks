@@ -18,7 +18,7 @@ import org.springframework.util.StringUtils;
  * 任务唯一键归档器。
  *
  * <p>{@code data_task} 使用逻辑删除，但 {@code uk_task_code(task_code)} 与
- * {@code uk_task_name(task_name, deleted)} 会继续约束已删除记录。任何软删除路径
+ * {@code uk_task_name(space_id, task_name, deleted)} 会继续约束已删除记录。任何软删除路径
  * 都必须先归档唯一字段，否则同名任务重复创建、删除时会触发 duplicate key。</p>
  *
  * <p>软删除路径不止一条：单任务删除走 {@link DataTaskService#delete(Long)}，
@@ -45,7 +45,7 @@ public class DataTaskIdentityArchiver {
      * 逻辑删除前释放任务名称和编码的唯一键。
      *
      * <p>归档后缀包含任务 ID，因此同名任务反复创建、删除时不会在
-     * {@code uk_task_name(task_name, deleted)} 上发生冲突，也不会继续占用
+     * {@code uk_task_name(space_id, task_name, deleted)} 上发生冲突，也不会继续占用
      * {@code uk_task_code(task_code)}。</p>
      *
      * @return 归档是否成功；返回 {@code false} 表示记录的删除状态已被并发修改
@@ -99,12 +99,12 @@ public class DataTaskIdentityArchiver {
      * <p>工作流导入/同步仍保留其“包含删除记录分配新编码”的既有策略；
      * 普通任务创建则复用用户明确提交的编码，避免全量数据迁移。</p>
      */
-    public void releaseDeletedTaskCode(String taskCode) {
+    public void releaseDeletedTaskCode(Long spaceId, String taskCode) {
         if (!StringUtils.hasText(taskCode)) {
             return;
         }
         DataTask deletedTask = dataTaskMapper.selectDeletedByTaskCode(taskCode);
-        if (deletedTask != null && !archive(deletedTask)) {
+        if (deletedTask != null && (!Objects.equals(spaceId, deletedTask.getSpaceId()) || !archive(deletedTask))) {
             throw new BusinessException("任务编码已存在: " + taskCode);
         }
     }

@@ -23,6 +23,8 @@ public class TableFreshnessResult {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long workflowId;
+
     private Long tableId;
 
     private Long clusterId;

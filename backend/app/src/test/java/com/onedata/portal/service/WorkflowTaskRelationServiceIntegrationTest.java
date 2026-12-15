@@ -36,10 +36,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流任务关系服务集成测试")
-class WorkflowTaskRelationServiceIntegrationTest {
+class WorkflowTaskRelationServiceIntegrationTest implements SpaceTestPrincipal {
 
     @Autowired
     private WorkflowTaskRelationService workflowTaskRelationService;
+
+    @Autowired private SpaceAccessService spaces;
     @Autowired
     private DataWorkflowMapper dataWorkflowMapper;
     @Autowired
@@ -111,6 +113,7 @@ class WorkflowTaskRelationServiceIntegrationTest {
 
     private DataWorkflow workflow(String name) {
         DataWorkflow workflow = new DataWorkflow();
+        workflow.setSpaceId(spaces.target(null, true));
         workflow.setWorkflowName(name);
         workflow.setStatus("draft");
         workflow.setPublishStatus("never");
@@ -126,6 +129,7 @@ class WorkflowTaskRelationServiceIntegrationTest {
 
     private DataTask task(String name) {
         DataTask task = new DataTask();
+        task.setSpaceId(spaces.target(null, true));
         task.setTaskName(name);
         task.setTaskCode(name);
         task.setTaskType("batch");

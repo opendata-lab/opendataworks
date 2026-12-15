@@ -20,6 +20,8 @@ public class WorkflowRuntimeSyncRecord {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     private Long workflowId;
 
     private Long dolphinConfigId;

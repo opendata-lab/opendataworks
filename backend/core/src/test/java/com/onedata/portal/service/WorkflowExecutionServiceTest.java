@@ -52,7 +52,7 @@ class WorkflowExecutionServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new WorkflowExecutionService(
+        service = new WorkflowExecutionService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 taskExecutionLogMapper,

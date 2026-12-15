@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowPublishRequest {
 
+    private Long spaceId;
+
     /**
      * deploy / online / offline
      */

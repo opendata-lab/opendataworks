@@ -75,7 +75,7 @@ class DataTableServiceTest {
     @BeforeEach
     void setUp() {
         service =
-                new DataTableService(
+                new DataTableService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                         null,
                         null,
                         null,

@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowImportCommitRequest {
 
+    private Long spaceId;
+
     /**
      * 导入来源：json / dolphin（默认 json）
      */
