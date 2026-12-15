@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -199,6 +200,109 @@ public class DorisAuditAccessSyncService {
     }
 
     /**
+     * 查询 Doris 审计表中超过耗时或扫描阈值的慢查询/大查询记录。
+     */
+    public List<DorisAuditQueryRecord> querySlowOrLargeQueries(Long clusterId,
+            int lookbackHours,
+            long maxDurationMs,
+            long maxScanRows,
+            long maxScanBytes,
+            int limit) {
+        if (clusterId == null) {
+            return Collections.emptyList();
+        }
+        int safeLookbackHours = Math.max(1, Math.min(lookbackHours, 168));
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        try {
+            AuditSource source = resolveAuditSource(clusterId);
+            if (source == null) {
+                return Collections.emptyList();
+            }
+            List<String> predicates = new ArrayList<>();
+            List<Long> thresholdArgs = new ArrayList<>();
+            if (source.durationColumn != null && maxDurationMs > 0L) {
+                predicates.add(wrapIdentifier(source.durationColumn) + " > ?");
+                thresholdArgs.add(maxDurationMs);
+            }
+            if (source.scanRowsColumn != null && maxScanRows > 0L) {
+                predicates.add(wrapIdentifier(source.scanRowsColumn) + " > ?");
+                thresholdArgs.add(maxScanRows);
+            }
+            if (source.scanBytesColumn != null && maxScanBytes > 0L) {
+                predicates.add(wrapIdentifier(source.scanBytesColumn) + " > ?");
+                thresholdArgs.add(maxScanBytes);
+            }
+            if (predicates.isEmpty()) {
+                return Collections.emptyList();
+            }
+
+            LocalDateTime sourceNow = queryAuditSourceNow(clusterId);
+            LocalDateTime since = sourceNow.minusHours(safeLookbackHours);
+            String userSelect = source.userColumn == null ? "NULL" : wrapIdentifier(source.userColumn);
+            String durationSelect = source.durationColumn == null ? "NULL" : wrapIdentifier(source.durationColumn);
+            String queryIdSelect = source.queryIdColumn == null ? "NULL" : wrapIdentifier(source.queryIdColumn);
+            String scanRowsSelect = source.scanRowsColumn == null ? "NULL" : wrapIdentifier(source.scanRowsColumn);
+            String scanBytesSelect = source.scanBytesColumn == null ? "NULL" : wrapIdentifier(source.scanBytesColumn);
+            String sql = "SELECT "
+                    + wrapIdentifier(source.timeColumn) + " AS event_time, "
+                    + wrapIdentifier(source.dbColumn) + " AS database_name, "
+                    + wrapIdentifier(source.statementColumn) + " AS statement_text, "
+                    + userSelect + " AS user_name, "
+                    + queryIdSelect + " AS query_id, "
+                    + durationSelect + " AS query_time_ms, "
+                    + scanRowsSelect + " AS scan_rows, "
+                    + scanBytesSelect + " AS scan_bytes "
+                    + "FROM " + source.qualifiedName()
+                    + " WHERE " + wrapIdentifier(source.timeColumn) + " >= ?"
+                    + " AND " + wrapIdentifier(source.timeColumn) + " <= ?"
+                    + " AND (" + String.join(" OR ", predicates) + ")"
+                    + " ORDER BY " + wrapIdentifier(source.timeColumn) + " DESC"
+                    + " LIMIT " + safeLimit;
+
+            List<DorisAuditQueryRecord> records = new ArrayList<>();
+            try (Connection connection = dorisConnectionService.getSystemConnection(clusterId);
+                    PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setObject(1, since);
+                statement.setObject(2, sourceNow);
+                for (int i = 0; i < thresholdArgs.size(); i++) {
+                    statement.setLong(3 + i, thresholdArgs.get(i));
+                }
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    while (resultSet.next()) {
+                        String dbName = normalizeIdentifier(resultSet.getString("database_name"));
+                        if (DorisAuditSqlTableParser.isSystemSchema(dbName)) {
+                            continue;
+                        }
+                        String statementText = resultSet.getString("statement_text");
+                        if (StringUtils.hasText(statementText)) {
+                            String lowerStmt = statementText.toLowerCase(Locale.ROOT);
+                            if (lowerStmt.contains("__internal_schema") || lowerStmt.contains("doris_audit_db__")) {
+                                continue;
+                            }
+                        }
+                        DorisAuditQueryRecord record = new DorisAuditQueryRecord();
+                        record.setClusterId(clusterId);
+                        record.setQueryId(resultSet.getString("query_id"));
+                        record.setEventTime(parseLocalDateTime(resultSet.getObject("event_time")));
+                        record.setDatabaseName(dbName);
+                        record.setUserName(resultSet.getString("user_name"));
+                        record.setStatement(statementText);
+                        record.setQueryTimeMs(parseNullableLong(resultSet.getObject("query_time_ms")));
+                        record.setScanRows(parseNullableLong(resultSet.getObject("scan_rows")));
+                        record.setScanBytes(parseNullableLong(resultSet.getObject("scan_bytes")));
+                        records.add(record);
+                    }
+                }
+            }
+            return records;
+        } catch (Exception e) {
+            log.warn("Failed to query slow/large queries from Doris audit log, cluster={}, reason={}",
+                    clusterId, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    /**
      * 汇总只做增量累积，不从审计表回填历史。
      * <p>
      * 覆盖起点即同步启动时间。已有汇总的最早日期只能证明那天存在一条记录，
@@ -362,7 +466,9 @@ public class DorisAuditAccessSyncService {
                 firstPresent(columns, "user", "qualified_user", "username"),
                 firstPresent(columns, "query_time", "query_time_ms", "latency_ms"),
                 queryId,
-                statementId);
+                statementId,
+                firstPresent(columns, "scan_rows", "scanrows"),
+                firstPresent(columns, "scan_bytes", "scanbytes"));
     }
 
     private boolean hasManagedTables(Long clusterId) {
@@ -474,6 +580,8 @@ public class DorisAuditAccessSyncService {
         private final String durationColumn;
         private final String queryIdColumn;
         private final String statementIdColumn;
+        private final String scanRowsColumn;
+        private final String scanBytesColumn;
 
         private AuditSource(String database,
                 String table,
@@ -483,7 +591,9 @@ public class DorisAuditAccessSyncService {
                 String userColumn,
                 String durationColumn,
                 String queryIdColumn,
-                String statementIdColumn) {
+                String statementIdColumn,
+                String scanRowsColumn,
+                String scanBytesColumn) {
             this.database = database;
             this.table = table;
             this.timeColumn = timeColumn;
@@ -493,6 +603,8 @@ public class DorisAuditAccessSyncService {
             this.durationColumn = durationColumn;
             this.queryIdColumn = queryIdColumn;
             this.statementIdColumn = statementIdColumn;
+            this.scanRowsColumn = scanRowsColumn;
+            this.scanBytesColumn = scanBytesColumn;
         }
 
         private String cursorExpression() {

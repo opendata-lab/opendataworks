@@ -28,7 +28,9 @@ class InspectionRuleHandlerCoverageTest {
             "table_naming", "replica_count", "tablet_count", "tablet_size",
             "table_owner", "table_comment", "task_failure", "task_schedule",
             "table_layer", "data_volume_spike", "service_health",
-            "doris_node_resources", "orphan_tables", "deprecated_tables"));
+            "doris_node_resources", "orphan_tables", "deprecated_tables",
+            "unpartitioned_large_table", "missing_retention_policy",
+            "slow_large_query", "zombie_tables", "column_comment"));
 
     private static List<InspectionRuleHandler> allHandlers() {
         return Arrays.asList(
@@ -45,7 +47,12 @@ class InspectionRuleHandlerCoverageTest {
                 new ServiceHealthRuleHandler(null, null),
                 new DorisNodeResourcesRuleHandler(null, null),
                 new OrphanTablesRuleHandler(null, null),
-                new DeprecatedTablesRuleHandler(null, null));
+                new DeprecatedTablesRuleHandler(null, null),
+                new UnpartitionedLargeTableRuleHandler(null, null),
+                new MissingRetentionPolicyRuleHandler(null, null, null),
+                new SlowLargeQueryRuleHandler(null, null),
+                new ZombieTablesRuleHandler(null, null, null),
+                new ColumnCommentRuleHandler(null, null, null));
     }
 
     @Test
@@ -63,6 +70,6 @@ class InspectionRuleHandlerCoverageTest {
                 .map(InspectionRuleHandler::ruleType)
                 .collect(Collectors.toSet());
         assertEquals(EXPECTED_RULE_TYPES, actual);
-        assertEquals(14, allHandlers().size());
+        assertEquals(19, allHandlers().size());
     }
 }

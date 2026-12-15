@@ -55,6 +55,14 @@ public class DorisAuditSqlTableParser {
                     "sys",
                     "performance_schema")));
 
+    public static boolean isSystemSchema(String database) {
+        if (!StringUtils.hasText(database)) {
+            return false;
+        }
+        String normalized = database.replace("`", "").trim().toLowerCase(Locale.ROOT);
+        return SYSTEM_SCHEMAS.contains(normalized);
+    }
+
     public List<AuditTableReference> parse(String sql, String defaultDatabase) {
         if (!StringUtils.hasText(sql)) {
             return new ArrayList<>();
