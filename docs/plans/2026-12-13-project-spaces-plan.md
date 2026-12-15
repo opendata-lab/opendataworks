@@ -22,7 +22,7 @@
 
 ## PR 3　门户与联调（约 850 行）
 
-1. Layout.vue、Pinia 和 router 加空间选择与管理员建空间、维护用户及服务账号的最小入口。按登录人记住选择并重新校验。WorkflowManagement、WorkflowDetail、WorkflowImportDialog、TaskEditDrawer、ExecutionMonitor 随切换重置详情和分页，停止旧轮询，忽略迟到响应。流程详情及导入改读空间环境摘要。
+1. 不改现有顶部导航布局。点「数据开发」先进入空间列表页（名称、我的角色、工作流数），只有一个空间时直接进入；进入后开发页标题栏固定显示「当前空间：XX」和「切换」，返回空间列表。空间内新建、修改一律归当前空间，不再弹窗选择。数据目录、血缘、数据质量、Data Studio、智能问数和管理页面不显示空间。血缘和表详情中的任务标注所属空间：本人所在空间可点击进入该空间打开任务，其他空间只显示「其他空间的任务」。Pinia 和 router 加管理员建空间、维护用户及服务账号的最小入口。按登录人记住选择并重新校验。WorkflowManagement、WorkflowDetail、WorkflowImportDialog、TaskEditDrawer、ExecutionMonitor 随切换重置详情和分页，停止旧轮询，忽略迟到响应。流程详情及导入改读空间环境摘要。
 2. TableDetail、设计器和 Studio 刷新按全部角色显示操作。无空间仍可浏览目录和查数。按设计调整「表权限」文案、隐藏全局管理写按钮，保留管理员绑定所需术语。更新 docs/handbook/authentication.md 及 features 下的 users-and-data-permissions.md、metadata-collection.md 和部署说明。
 
 **验证 1–6**。组件测试覆盖换用户、换空间、只读、撤权、旧响应和空态。协调者用本地隔离门户、浏览器、MCP、Dolphin 3.2.2 和测试库逐项走设计首表。另核对 Studio 成功 ALTER 后 30 秒内可见新增列、两队选同源、表权限独立于入退空间、物理注释失败不误报。PR 逐项记录通过、失败或未跑及原因，不调用付费模型。

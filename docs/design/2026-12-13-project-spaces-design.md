@@ -8,7 +8,7 @@
 |---|---|---|
 |1|管理员升级一次，已有两个调度环境|跑 Flyway 后用原会话和服务 Token 在默认空间读写旧流程。任务、发布、执行历史和项目编码一致，线上调度不动。|
 |2|财务 Bob 每天看两队各十个流程中的本队记录|列表第一页、总数和监控只含财务。直开 A 的详情、实例和日志均 403。共用表的血缘不显示 A 的任务。|
-|3|Alice 每天在 A 开发，在 B 只读|页头切换后 A 能发布，B 能读日志、发布 403。在 B 仍可给可见表改分层。只有 SELECT 时改物理注释报数据库拒绝。|
+|3|Alice 每天在 A 开发，在 B 只读|从空间列表进入或在开发页点「切换」后 A 能发布，B 能读日志、发布 403。在 B 仍可给可见表改分层。只有 SELECT 时改物理注释报数据库拒绝。|
 |4|平台管理员偶尔新建一个空间|提交后 Dolphin 增加一个项目。两队可选同一数据源，新流程只发布到新项目。|
 |5|同一服务账号每天多次调用 MCP|Token 能查获授权的表，只列成员空间的流程。发布其他空间的流程返回 HTTP 403，调度端零写入。|
 |6|每月少量本地和 SSO 新人|开户或首次登录后空间列表为空。授表权限可搜表、查数，不能手动刷新。管理员加为只读仍不能改表，改为开发后可刷新。|
@@ -84,4 +84,4 @@ McpToolHandlers 当前将拒绝包装为 isError 和「403」文本。锚点 5 �
 - 平台管理员选启用环境，DolphinOpenApiClient.createProject 调 [3.2.2 POST /projects](https://github.com/apache/dolphinscheduler/blob/3.2.2/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java#L83-L96)，表单 projectName 必填、description 可选。验 201 和业务成功，存 64 位 [data.code](https://github.com/apache/dolphinscheduler/blob/3.2.2/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ProjectServiceImpl.java#L104-L149)。固定唯一项目名与描述中的请求标识，超时只读核对，不接管同名项目。失败不开放空间，远端孤项由管理员核对。
 - 从空间和原流程构造目标配置副本，拒绝请求覆盖环境和项目，贯穿导入、版本回滚、发布修复、调度、执行、删除、链接和后台同步。复用 `*AtTarget`，按配置、URL、项目名缓存并核对编码，不让普通访问隐式建项目。监控按环境和项目分组，组内匹配 workflowCode。缓存降级先限可读工作流。日志补传 instanceId，核实项目、定义、实例、任务链后读日志或操作实例。
 - **取消 SQL 源映射前置检查**。各空间均可选源。WorkflowDefinitionAssembler 仍在目标环境解析 Dolphin 源名和 ID，SeaTunnel 保留两端校验。无需匹配门户 source_id，也不新增映射表。
-- Layout.vue 切换空间只更新工作流相关列表、按钮和轮询，丢弃旧响应。表按钮结合可见性和全部空间角色。「我的权限」的 MyAccessView.vue:16–36、DataStudioExportDialog.vue:73 和普通错误提示改用「表权限」。UserManagement、SubjectAccessDrawer 和权限中心成员绑定、批量授权、管理连接等仍出现「数据库账号」，仅在管理员需辨认或输入登录名时保留。沿用现有页面。
+- 门户入口参照 DataWorks 数据开发和 Dolphin 项目：不改顶部导航，「数据开发」先进空间列表，进入后开发页固定显示当前空间，空间内操作不再询问空间；目录、血缘、Data Studio 等全局页面不出现空间（DataWorks 数据地图同样租户内共享、读写权限不共享）。切换空间只更新工作流相关列表、按钮和轮询，丢弃旧响应。表按钮结合可见性和全部空间角色。「我的权限」的 MyAccessView.vue:16–36、DataStudioExportDialog.vue:73 和普通错误提示改用「表权限」。UserManagement、SubjectAccessDrawer 和权限中心成员绑定、批量授权、管理连接等仍出现「数据库账号」，仅在管理员需辨认或输入登录名时保留。沿用现有页面。
