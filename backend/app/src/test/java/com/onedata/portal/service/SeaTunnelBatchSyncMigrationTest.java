@@ -176,7 +176,7 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
             try (Statement st = conn.createStatement()) {
                 st.execute("UPDATE dolphin_config SET is_active=0");
             }
-            configureFlyway(schemaUrl).target("70").load().migrate();
+            configureFlyway(schemaUrl).target("71").load().migrate();
             assertEquals(1, queryInt(conn, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id IS NULL"));
             executeReadmeDemoSql(conn, schema);
             assertDemoSqlSeeded(conn);
@@ -331,8 +331,8 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
             }
         }
 
-        // 当前 ORM 和演示脚本需要 V70 的空间列。
-        configureFlyway(schemaUrl).target("70").load().migrate();
+        // 当前 ORM 和演示脚本需要 V71 的空间列。
+        configureFlyway(schemaUrl).target("71").load().migrate();
         // 注意：必须通过命令行参数传 spring.datasource.*，优先级高于外部 OS 环境变量 SPRING_DATASOURCE_*
         try (ConfigurableApplicationContext ctx =
                 new SpringApplicationBuilder(DataPortalApplication.class)
@@ -596,7 +596,7 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
                     "workflow_runtime_sync_record","workflow_instance_cache","task_execution_log");
             Map<String, Integer> counts = new LinkedHashMap<>();
             for (String table : tables) counts.put(table, queryInt(db, "SELECT COUNT(*) FROM " + table));
-            Flyway flyway = configureFlyway(url).target("70").load();
+            Flyway flyway = configureFlyway(url).target("71").load();
             assertEquals(1, flyway.migrate().migrationsExecuted);
             assertEquals(0, flyway.migrate().migrationsExecuted);
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id=701 AND project_code=101"));
