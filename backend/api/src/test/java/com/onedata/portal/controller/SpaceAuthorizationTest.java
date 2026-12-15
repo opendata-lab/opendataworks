@@ -50,6 +50,8 @@ class SpaceAuthorizationTest {
                         && !(controller == SpaceController.class && get.value().length > 0)
                         && !(controller == DorisClusterController.class && String.join("", get.value()).contains("schema-backups")))
                     continue;
+                // Issue triage stays open to logged-in users; issues are filtered by table visibility.
+                if (controller == InspectionController.class && method.getName().equals("updateIssueStatus")) continue;
                 assertNotNull(method.getAnnotation(RequireRole.class), method.toString());
                 when(signature.getMethod()).thenReturn(method);
                 PrincipalContextHolder.setContext(user);

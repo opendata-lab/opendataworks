@@ -116,7 +116,6 @@ public class InspectionController {
      * @param request 请求参数
      * @return 成功消息
      */
-    @RequireRole("admin")
     @PutMapping("/issues/{issueId}/status")
     public Result<Map<String, Object>> updateIssueStatus(
             @PathVariable Long issueId,
