@@ -40,6 +40,7 @@ const buildCtx = () => {
   const tabStates = reactive({
     t1: {
       table: { id: 1, tableName: 'demo_t', dbName: 'db', sourceId: 's1', sourceType: 'DORIS' },
+      dataLoaded: true,
       metaTab: 'basic',
       metaEditing: false,
       metaSaving: false,
@@ -64,6 +65,7 @@ const buildCtx = () => {
   const fn = () => vi.fn()
   return {
     getSourceName: () => '测试连接',
+    canWriteTables: ref(true),
     clusterId: ref('s1'),
     openTabs: ref([{ id: 't1', kind: 'table', tableName: 'demo_t' }]),
     activeTab,
@@ -128,6 +130,17 @@ describe('DataStudioRightPanel mount smoke', () => {
     expect(wrapper.get('.detail-link').attributes('href')).toBe('/tables/1')
     expect(wrapper.find('.inspector-tabs-shell').exists()).toBe(true)
     expect(wrapper.find('.panel-resizer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps table details readable when the last developer role is revoked', async () => {
+    const ctx = buildCtx()
+    const wrapper = shallowMount(DataStudioRightPanel, { global: { provide: { dataStudioCtx: ctx } } })
+    expect(wrapper.find('[data-test="action-refresh-table"]').exists()).toBe(true)
+    ctx.canWriteTables.value = false
+    await nextTick()
+    expect(wrapper.find('.table-actions').exists()).toBe(false)
+    expect(wrapper.find('.detail-link').exists()).toBe(true)
     wrapper.unmount()
   })
 

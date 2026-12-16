@@ -15,6 +15,7 @@
       </el-button>
     </div>
 
+    <p v-if="otherSpaceTasks">其他空间的任务</p>
     <!-- 上游数据流入 -->
     <div class="flow-section">
       <div class="flow-section-title">上游数据流入</div>
@@ -54,17 +55,15 @@
               :key="`write-${task.id}`"
               :data-node-id="`write-task-${task.id}`"
               class="lineage-node task-node"
-              @click="emit('open-task', task.id)"
             >
               <el-icon class="node-icon"><Operation /></el-icon>
               <div class="node-content">
-                <div class="node-name" :title="task.taskName || '-'">{{ task.taskName || '-' }}</div>
-                <div class="node-desc" :title="task.engine || '-'">{{ task.engine || '-' }}</div>
+                <div class="node-name"><TaskLink :task="task" /></div>
               </div>
             </div>
             <div v-if="!writeTasks.length" class="empty-placeholder">暂无写入任务</div>
           </div>
-          <div class="node-actions">
+          <div v-if="canCreate" class="node-actions">
             <el-button
               type="primary"
               size="small"
@@ -156,17 +155,15 @@
               :key="`read-${task.id}`"
               :data-node-id="`read-task-${task.id}`"
               class="lineage-node task-node"
-              @click="emit('open-task', task.id)"
             >
               <el-icon class="node-icon"><Operation /></el-icon>
               <div class="node-content">
-                <div class="node-name" :title="task.taskName || '-'">{{ task.taskName || '-' }}</div>
-                <div class="node-desc" :title="task.engine || '-'">{{ task.engine || '-' }}</div>
+                <div class="node-name"><TaskLink :task="task" /></div>
               </div>
             </div>
             <div v-if="!orderedReadTasks.length" class="empty-placeholder">暂无读取任务</div>
           </div>
-          <div class="node-actions">
+          <div v-if="canCreate" class="node-actions">
             <el-button
               type="primary"
               size="small"
@@ -250,9 +247,12 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Grid, Operation, Plus, QuestionFilled } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
+import TaskLink from '@/views/spaces/TaskLink.vue'
 import { getLayerType } from '../tableFormat'
 
 const props = defineProps({
+  canCreate: Boolean,
+  otherSpaceTasks: Boolean,
   currentTable: {
     type: Object,
     default: () => ({})
@@ -279,7 +279,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['open-table', 'open-task', 'create-task', 'go-lineage'])
+const emit = defineEmits(['open-table', 'create-task', 'go-lineage'])
 
 const upstreamDiagramRef = ref(null)
 const downstreamDiagramRef = ref(null)

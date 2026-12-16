@@ -4,7 +4,7 @@
       <template #header>
         <div class="header">
           <div class="title">
-            <el-button link @click="$router.push('/workflows')">
+            <el-button link @click="$router.push({ path: '/workflows', query: { spaceId: space.id } })">
               <el-icon><ArrowLeft /></el-icon>
             </el-button>
             <span class="name">{{ workflow?.workflow?.workflowName || '工作流详情' }}</span>
@@ -14,7 +14,7 @@
           </div>
           <div class="actions">
             <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="primary"
                :loading="getActionLoading(workflow.workflow.id, 'deploy')"
@@ -24,7 +24,7 @@
                发布
              </el-button>
              <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="primary"
                :loading="getActionLoading(workflow.workflow.id, 'execute')"
@@ -34,7 +34,7 @@
                执行
              </el-button>
              <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="primary"
                :disabled="isBackfillDisabled(workflow.workflow)"
@@ -43,7 +43,7 @@
                补数
              </el-button>
              <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="success"
                :loading="getActionLoading(workflow.workflow.id, 'online')"
@@ -53,7 +53,7 @@
                上线
              </el-button>
              <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="warning"
                :loading="getActionLoading(workflow.workflow.id, 'offline')"
@@ -81,7 +81,7 @@
                导出 JSON
              </el-button>
              <el-button
-               v-if="workflow?.workflow"
+               v-if="canWrite && workflow?.workflow"
                link
                type="danger"
                :icon="Delete"
@@ -100,9 +100,9 @@
             <el-descriptions :column="2" border>
             <!-- Editable Name Field -->
             <el-descriptions-item label="名称">
-              <div v-if="!isEditingName" class="editable-field" @click="startEditName">
+              <div v-if="!isEditingName" :class="{ 'editable-field': canWrite }" @click="canWrite && startEditName()">
                 <span>{{ workflow?.workflow?.workflowName }}</span>
-                <el-icon class="edit-icon"><Edit /></el-icon>
+                <el-icon v-if="canWrite" class="edit-icon"><Edit /></el-icon>
               </div>
               <div v-else class="edit-field">
                 <el-input 
@@ -115,19 +115,18 @@
                 <el-button size="small" @click="cancelEditName">取消</el-button>
               </div>
             </el-descriptions-item>
-            <el-descriptions-item label="项目">{{ workflow?.workflow?.projectCode || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="项目">{{ workflow?.workflow?.projectCode || space.projectName || '-' }}</el-descriptions-item>
             <el-descriptions-item label="调度引擎">
               <div class="scheduler-engine-cell">
-                <el-tag size="small" :type="currentDolphinConfig?.isActive === false ? 'info' : 'success'">
+                <el-tag size="small">
                   {{ currentDolphinConfigName }}
                 </el-tag>
-                <el-button link type="primary" @click="openSchedulerSwitchDialog">切换</el-button>
               </div>
             </el-descriptions-item>
             <el-descriptions-item label="默认任务组">
-              <div v-if="!isEditingTaskGroup" class="editable-field" @click="startEditTaskGroup">
+              <div v-if="!isEditingTaskGroup" :class="{ 'editable-field': canWrite }" @click="canWrite && startEditTaskGroup()">
                 <span>{{ workflow?.workflow?.taskGroupName || '-' }}</span>
-                <el-icon class="edit-icon"><Edit /></el-icon>
+                <el-icon v-if="canWrite" class="edit-icon"><Edit /></el-icon>
               </div>
               <div v-else class="edit-field">
                 <el-select
@@ -166,9 +165,9 @@
             </el-descriptions-item>
             <!-- Editable Description Field -->
             <el-descriptions-item label="描述" :span="2">
-              <div v-if="!isEditingDescription" class="editable-field" @click="startEditDescription">
+              <div v-if="!isEditingDescription" :class="{ 'editable-field': canWrite }" @click="canWrite && startEditDescription()">
                 <span>{{ workflow?.workflow?.description || '-' }}</span>
-                <el-icon class="edit-icon"><Edit /></el-icon>
+                <el-icon v-if="canWrite" class="edit-icon"><Edit /></el-icon>
               </div>
               <div v-else class="edit-field">
                 <el-input 
@@ -222,7 +221,7 @@
                   >
                     {{ workflow.workflow.scheduleState || 'OFFLINE' }}
                   </el-tag>
-                  <el-switch
+                  <el-switch v-if="canWrite"
                     v-model="scheduleEnabled"
                     :disabled="!workflow.workflow.dolphinScheduleId"
                     :loading="scheduleSwitchLoading"
@@ -238,6 +237,7 @@
 
               <el-form
                 ref="scheduleFormRef"
+                :disabled="!canWrite"
                 :model="scheduleForm"
                 :rules="scheduleRules"
                 label-width="110px"
@@ -251,7 +251,7 @@
                     start-placeholder="开始时间"
                     end-placeholder="结束时间"
                     style="width: 100%;"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   />
                 </el-form-item>
                 <el-form-item label="Cron" prop="scheduleCron">
@@ -262,7 +262,7 @@
                         trigger="click"
                         placement="bottom-start"
                         :width="580"
-                        :disabled="isScheduleOnline"
+                        :disabled="!canWrite || isScheduleOnline"
                       >
                         <template #reference>
                           <div class="cron-input-ref">
@@ -270,7 +270,7 @@
                               v-model="scheduleForm.scheduleCron"
                               placeholder="0 0 * * * ? *"
                               readonly
-                              :disabled="isScheduleOnline"
+                              :disabled="!canWrite || isScheduleOnline"
                             />
                           </div>
                         </template>
@@ -284,7 +284,7 @@
                     <el-button
                       type="primary"
                       :loading="schedulePreviewLoading"
-                      :disabled="isScheduleOnline"
+                      :disabled="!canWrite || isScheduleOnline"
                       @click="previewScheduleTimes"
                     >
                       预览
@@ -299,7 +299,7 @@
                     default-first-option
                     placeholder="Asia/Shanghai"
                     style="width: 100%;"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option
                       v-for="tz in timezoneOptions"
@@ -318,7 +318,7 @@
                   </div>
                 </el-form-item>
 	                <el-form-item label="失败策略">
-	                  <el-radio-group v-model="scheduleForm.scheduleFailureStrategy" :disabled="isScheduleOnline">
+	                  <el-radio-group v-model="scheduleForm.scheduleFailureStrategy" :disabled="!canWrite || isScheduleOnline">
 	                    <el-radio value="CONTINUE">CONTINUE（继续）</el-radio>
 	                    <el-radio value="END">END（结束）</el-radio>
 	                  </el-radio-group>
@@ -328,7 +328,7 @@
                     v-model="scheduleForm.scheduleWarningType"
                     placeholder="NONE"
                     style="width: 100%;"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option label="NONE" value="NONE" />
                     <el-option label="SUCCESS" value="SUCCESS" />
@@ -349,7 +349,7 @@
                     placeholder="请选择告警组"
                     style="width: 100%;"
                     :loading="scheduleOptionsLoading"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option
                       v-for="group in alertGroupOptions"
@@ -364,7 +364,7 @@
                     v-model="scheduleForm.scheduleProcessInstancePriority"
                     placeholder="MEDIUM"
                     style="width: 100%;"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option label="HIGHEST" value="HIGHEST" />
                     <el-option label="HIGH" value="HIGH" />
@@ -383,7 +383,7 @@
                     placeholder="default"
                     style="width: 100%;"
                     :loading="scheduleOptionsLoading"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                     @change="handleWorkerGroupChange"
                   >
                     <el-option
@@ -404,7 +404,7 @@
                     placeholder="default"
                     style="width: 100%;"
                     :loading="scheduleOptionsLoading"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option
                       v-for="tenant in tenantOptions"
@@ -422,7 +422,7 @@
                     placeholder="默认(-1)"
                     style="width: 100%;"
                     :loading="scheduleOptionsLoading"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   >
                     <el-option label="默认(-1)" :value="-1" />
                     <el-option
@@ -439,11 +439,11 @@
                     v-model="scheduleForm.scheduleAutoOnline"
                     active-text="工作流上线后自动上线调度"
                     inactive-text="不自动"
-                    :disabled="isScheduleOnline"
+                    :disabled="!canWrite || isScheduleOnline"
                   />
                 </el-form-item>
                 <el-form-item>
-                  <el-button type="success" :loading="savingSchedule" :disabled="isScheduleOnline" @click="saveScheduleConfig">
+                  <el-button v-if="canWrite" type="success" :loading="savingSchedule" :disabled="!canWrite || isScheduleOnline" @click="saveScheduleConfig">
                     保存配置
                   </el-button>
                 </el-form-item>
@@ -628,7 +628,7 @@
                     {{ row.comment }}
                   </template>
                 </el-table-column>
-                <el-table-column label="行动" width="200" fixed="right" align="left">
+                <el-table-column v-if="canWrite" label="行动" width="200" fixed="right" align="left">
                   <template #default="{ row }">
                     <el-tooltip
                       :disabled="!getRollbackDisabledReason(row)"
@@ -691,7 +691,7 @@
           </el-tab-pane>
           <el-tab-pane label="全局变量" name="globals">
             <div class="global-params-section">
-                <div class="params-header">
+                <div v-if="canWrite" class="params-header">
                     <el-button type="primary" size="small" @click="addGlobalParam">
                         <el-icon><Plus /></el-icon> 添加变量
                     </el-button>
@@ -747,7 +747,7 @@
                             </span>
                         </template>
                     </el-table-column>
-                    <el-table-column label="操作" width="120" align="center">
+                    <el-table-column v-if="canWrite" label="操作" width="120" align="center">
                         <template #default="{ row, $index }">
                             <div class="global-param-actions">
                                 <template v-if="row.__editing">
@@ -827,50 +827,6 @@
       <el-empty v-else description="该版本暂无发布记录" />
     </el-dialog>
 
-    <el-dialog
-      v-model="schedulerSwitchDialogVisible"
-      title="切换调度引擎"
-      width="560px"
-      :close-on-click-modal="false"
-    >
-      <el-alert
-        title="旧 Dolphin 不会自动下线或删除，目标 Dolphin 需要重新发布后生成新的运行态工作流。"
-        type="warning"
-        show-icon
-        :closable="false"
-        class="scheduler-switch-alert"
-      />
-      <el-form label-width="110px" class="scheduler-switch-form">
-        <el-form-item label="当前环境">
-          <span>{{ currentDolphinConfigName }}</span>
-        </el-form-item>
-        <el-form-item label="目标环境" required>
-          <el-select
-            v-model="schedulerSwitchForm.dolphinConfigId"
-            placeholder="请选择 Dolphin 环境"
-            filterable
-            :loading="dolphinConfigsLoading"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in dolphinConfigs"
-              :key="item.id"
-              :label="formatDolphinConfigOption(item)"
-              :value="item.id"
-              :disabled="!item.isActive"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="schedulerSwitchDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="schedulerSwitchSaving" @click="switchSchedulerEngine">
-          确认切换
-        </el-button>
-      </template>
-    </el-dialog>
-
     <WorkflowBackfillDialog
       v-model="backfillDialogVisible"
       :workflow="backfillTarget"
@@ -880,13 +836,11 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, onMounted, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
-import { workflowApi } from '@/api/workflow'
-import { taskApi } from '@/api/task'
-import { settingsApi } from '@/api/settings'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import WorkflowTaskManager from './WorkflowTaskManager.vue'
@@ -905,7 +859,6 @@ import {
 } from './publishPreviewHelper'
 import QuartzCronBuilder from '@/components/QuartzCronBuilder.vue'
 import WorkflowInstanceTable from '@/components/WorkflowInstanceTable.vue'
-import { getWorkflowExecutionInstances } from '@/api/execution'
 import {
   getWorkflowStatusType,
   getWorkflowStatusText,
@@ -924,7 +877,6 @@ import {
   formatGlobalParamDisplay
 } from './globalParams'
 import {
-  formatDolphinConfigOption,
   rollbackDisabledReason,
   versionDeleteDisabledReason
 } from './workflowVersion'
@@ -933,14 +885,13 @@ import { useScheduleForm } from './composables/useScheduleForm'
 import { useVersionCompare } from './composables/useVersionCompare'
 import { useVersionMutations } from './composables/useVersionMutations'
 
+const { workflowApi, taskApi, execution: { getWorkflowExecutionInstances }, space, canWrite, signal } = useDevelopment()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const workflow = ref(null)
 const activeTab = ref('tasks')
 const dolphinWebuiUrl = ref('')
-const dolphinConfigs = ref([])
-const dolphinConfigsLoading = ref(false)
 const actionLoading = reactive({})
 const backfillDialogVisible = ref(false)
 const backfillTarget = ref(null)
@@ -1012,39 +963,11 @@ const executionQuery = reactive({
   pageSize: 10
 })
 const changeMode = ref('list')
-const schedulerSwitchDialogVisible = ref(false)
-const schedulerSwitchSaving = ref(false)
-const schedulerSwitchForm = reactive({
-  dolphinConfigId: null
-})
-
-const defaultDolphinConfig = computed(() => {
-  return dolphinConfigs.value.find(item => item?.isDefault === 1) || null
-})
-
-const currentDolphinConfigId = computed(() => {
-  const boundId = workflow.value?.workflow?.dolphinConfigId
-  if (boundId) {
-    return boundId
-  }
-  return defaultDolphinConfig.value?.id || null
-})
-
-const currentDolphinConfig = computed(() => {
-  const id = currentDolphinConfigId.value
-  if (!id) {
-    return null
-  }
-  return dolphinConfigs.value.find(item => item?.id === id) || null
-})
-
+const currentDolphinConfigId = computed(() => workflow.value?.workflow?.dolphinConfigId || space.dolphinConfigId)
 const currentDolphinConfigName = computed(() => {
-  const config = currentDolphinConfig.value
-  if (!config) {
-    return currentDolphinConfigId.value ? `Dolphin #${currentDolphinConfigId.value}` : '默认 Dolphin'
-  }
-  const suffix = config.isDefault === 1 ? '（默认）' : ''
-  return `${config.configName || `Dolphin #${config.id}`}${suffix}`
+  const id = currentDolphinConfigId.value
+  if (!id) return '未绑定'
+  return id === space.dolphinConfigId && space.configName ? space.configName : 'Dolphin #' + id
 })
 
 // Schedule states
@@ -1082,12 +1005,9 @@ const {
   loadWorkflowDetail: (...args) => loadWorkflowDetail(...args),
 })
 
-const buildDolphinConfigParams = () => {
-  return currentDolphinConfigId.value
-    ? { dolphinConfigId: currentDolphinConfigId.value }
-    : {}
-}
-
+const buildDolphinConfigParams = () => ({
+  workflowId: workflow.value?.workflow?.id, dolphinConfigId: currentDolphinConfigId.value
+})
 
 watch(
   () => scheduleForm.scheduleWarningType,
@@ -1372,85 +1292,6 @@ const loadDolphinConfig = async () => {
     dolphinWebuiUrl.value = config?.webuiUrl || ''
   } catch (error) {
     console.warn('加载 Dolphin 配置失败', error)
-  }
-}
-
-const loadDolphinConfigs = async () => {
-  dolphinConfigsLoading.value = true
-  try {
-    const list = await settingsApi.listDolphinConfigs()
-    dolphinConfigs.value = Array.isArray(list) ? list : []
-  } catch (error) {
-    console.warn('加载 Dolphin 环境列表失败', error)
-  } finally {
-    dolphinConfigsLoading.value = false
-  }
-}
-
-
-const openSchedulerSwitchDialog = async () => {
-  if (!workflow.value?.workflow?.id) {
-    return
-  }
-  if (!dolphinConfigs.value.length) {
-    await loadDolphinConfigs()
-  }
-  schedulerSwitchForm.dolphinConfigId = currentDolphinConfigId.value
-  schedulerSwitchDialogVisible.value = true
-}
-
-const switchSchedulerEngine = async () => {
-  const wf = workflow.value?.workflow
-  if (!wf?.id) {
-    return
-  }
-  const targetId = schedulerSwitchForm.dolphinConfigId
-  if (!targetId) {
-    ElMessage.warning('请选择目标 Dolphin 环境')
-    return
-  }
-  if (targetId === currentDolphinConfigId.value) {
-    ElMessage.warning('目标环境与当前绑定环境一致')
-    return
-  }
-
-  const target = dolphinConfigs.value.find(item => item.id === targetId)
-  if (target && !target.isActive) {
-    ElMessage.warning('目标 Dolphin 环境未启用')
-    return
-  }
-
-  try {
-    await ElMessageBox.confirm(
-      `确认切换到「${target?.configName || targetId}」吗？切换后旧 Dolphin 不会自动下线，当前工作流需要重新发布到目标 Dolphin。`,
-      '确认切换调度引擎',
-      {
-        type: 'warning',
-        confirmButtonText: '确认切换',
-        cancelButtonText: '取消'
-      }
-    )
-  } catch {
-    return
-  }
-
-  schedulerSwitchSaving.value = true
-  try {
-    await workflowApi.switchSchedulerEngine(wf.id, {
-      dolphinConfigId: targetId,
-      operator: 'portal-ui'
-    })
-    schedulerSwitchDialogVisible.value = false
-    scheduleOptionsLoaded.value = false
-    taskGroupOptions.value = []
-    ElMessage.success('调度引擎已切换，请重新发布工作流')
-    await loadWorkflowDetail()
-    await loadDolphinConfigs()
-    await loadDolphinConfig()
-  } catch (error) {
-    console.error('切换调度引擎失败', error)
-  } finally {
-    schedulerSwitchSaving.value = false
   }
 }
 
@@ -1943,7 +1784,7 @@ const handleDelete = async (row) => {
   try {
     await workflowApi.delete(row.id, cascadeDeleteTasks)
     ElMessage.success(cascadeDeleteTasks ? '工作流和任务已删除' : '工作流删除成功，任务已保留')
-    router.push('/workflows')
+    router.push({ path: '/workflows', query: { spaceId: space.id } })
   } catch (error) {
     console.error('删除失败', error)
   } finally {
@@ -1991,22 +1832,11 @@ watch(activeTab, (tab) => {
   }
 })
 
-watch(currentDolphinConfigId, async (nextId, prevId) => {
-  if (nextId === prevId) {
-    return
-  }
-  dolphinWebuiUrl.value = ''
-  scheduleOptionsLoaded.value = false
-  taskGroupOptions.value = []
-  if (workflow.value?.workflow?.id) {
-    await loadDolphinConfig()
-  }
-})
-
 onMounted(async () => {
-  await Promise.all([loadDolphinConfigs(), loadWorkflowDetail()])
-  await loadDolphinConfig()
-  consumePublishHint()
+  await loadWorkflowDetail()
+  if (signal?.aborted || !workflow.value?.workflow?.id) return
+  if (currentDolphinConfigId.value) await loadDolphinConfig()
+  if (!signal?.aborted) consumePublishHint()
 })
 
 watch(

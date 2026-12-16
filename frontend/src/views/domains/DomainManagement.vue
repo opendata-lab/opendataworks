@@ -15,7 +15,7 @@
           <template #header>
             <div class="card-header">
               业务域
-              <el-button type="primary" size="small" :disabled="isDemoMode" @click="openBusinessDialog()">
+              <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openBusinessDialog()">
                 <el-icon><Plus /></el-icon>
                 新建
               </el-button>
@@ -26,7 +26,7 @@
             <el-table-column prop="domainCode" label="代码" width="140" />
             <el-table-column prop="domainName" label="名称" />
             <el-table-column prop="description" label="描述" />
-            <el-table-column label="操作" width="150">
+            <el-table-column v-if="auth.isAdmin || isDemoMode" label="操作" width="150">
               <template #default="{ row }">
                 <el-button link type="primary" :disabled="isDemoMode" @click="openBusinessDialog(row)">编辑</el-button>
                 <el-popconfirm title="确定删除该业务域吗?" :disabled="isDemoMode" @confirm="removeBusiness(row.id)">
@@ -60,7 +60,7 @@
                     :value="item.domainCode"
                   />
                 </el-select>
-                <el-button type="primary" size="small" :disabled="isDemoMode" @click="openDataDialog()">
+                <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openDataDialog()">
                   <el-icon><Plus /></el-icon>
                   新建
                 </el-button>
@@ -77,7 +77,7 @@
               </template>
             </el-table-column>
             <el-table-column prop="description" label="描述" />
-            <el-table-column label="操作" width="150">
+            <el-table-column v-if="auth.isAdmin || isDemoMode" label="操作" width="150">
               <template #default="{ row }">
                 <el-button link type="primary" :disabled="isDemoMode" @click="openDataDialog(row)">编辑</el-button>
                 <el-popconfirm title="确定删除该数据域吗?" :disabled="isDemoMode" @confirm="removeDataDomain(row.id)">
@@ -153,6 +153,8 @@
 </template>
 
 <script setup>
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'

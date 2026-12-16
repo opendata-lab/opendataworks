@@ -15,7 +15,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import WorkflowList from './WorkflowList.vue'
 import TaskList from '../tasks/TaskList.vue'
@@ -67,9 +67,6 @@ watch(
   }
 )
 
-onMounted(() => {
-  syncRouteQuery(activeTab.value)
-})
 </script>
 
 <style scoped>

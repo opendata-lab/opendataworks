@@ -1,7 +1,7 @@
 <template>
   <el-drawer
     v-model="visible"
-    :title="isEdit ? '编辑任务' : '创建任务'"
+    :title="!canWrite ? '任务详情' : isEdit ? '编辑任务' : '创建任务'"
     size="50%"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
@@ -11,6 +11,7 @@
     <el-form
       v-if="visible"
       v-loading="drawerOpening"
+      :disabled="!canWrite"
       ref="formRef"
       :model="form"
       :rules="rules"
@@ -123,7 +124,7 @@
 
         <el-form-item label="SQL 脚本" prop="task.taskSql" class="sql-editor-item">
           <div class="sql-workbench">
-            <SqlEditor
+            <SqlEditor :read-only="!canWrite"
               ref="sqlEditorRef"
               v-model="form.task.taskSql"
               class="sql-codemirror"
@@ -587,7 +588,7 @@
         <template v-else>
           <el-form-item label="同步定义" class="sql-editor-item">
             <div class="batch-sync-code-panel">
-              <TextCodeEditor
+              <TextCodeEditor :read-only="!canWrite"
                 :model-value="batchSyncCodeText"
                 class="batch-sync-code-editor"
                 placeholder="请输入 YAML 或 JSON 格式的批同步定义"
@@ -693,21 +694,20 @@
     <template #footer>
       <div style="flex: auto">
         <el-button @click="handleClose">取消</el-button>
-        <el-button type="primary" @click="handleSave" :loading="loading" :disabled="drawerOpening">保存</el-button>
+        <el-button v-if="canWrite" type="primary" @click="handleSave" :loading="loading" :disabled="drawerOpening">保存</el-button>
       </div>
     </template>
   </el-drawer>
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, watch, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, CircleClose, CircleCheck } from '@element-plus/icons-vue'
-import { taskApi } from '@/api/task'
 import { dorisClusterApi } from '@/api/doris'
-import { workflowApi } from '@/api/workflow'
 import { tableApi } from '@/api/table'
 import { notifyError } from '@/utils/errorNotification'
 import TextCodeEditor from '@/components/TextCodeEditor.vue'
@@ -739,6 +739,7 @@ import {
   syncTaskDatasourceType
 } from './taskEditForm'
 
+const { workflowApi, taskApi, canWrite, signal, space } = useDevelopment()
 const SqlEditor = defineAsyncComponent({
   loader: () => import('@/components/SqlEditor.vue'),
   suspensible: false
@@ -1532,9 +1533,14 @@ const fetchDatasourceOptions = async () => {
   datasourceLoading.value = true
   datasourceError.value = ''
   datasourceOptions.value = []
+  if (space.id && !space.projectCode && !configId && !form.task.workflowId) {
+    datasourceLoading.value = false
+    datasourceError.value = '请联系管理员绑定调度环境'
+    return
+  }
   try {
     const params = configId ? { dolphinConfigId: configId } : {}
-    const res = await taskApi.fetchDatasources(params)
+    const res = await taskApi.fetchDatasources({ ...params, workflowId: form.task.workflowId || undefined })
     if (seq !== datasourceSeq || !visible.value) return
     datasourceOptions.value = Array.isArray(res) ? res : []
     syncSqlDatasourceType()
@@ -2022,7 +2028,9 @@ const open = async (id = null, initialData = {}) => {
           if (seq !== drawerOpenSeq || !visible.value) return
         }
       } catch (error) {
+        if (seq !== drawerOpenSeq || signal?.aborted) return
         console.error(error)
+        if (!form.task.id) return handleClose()
       }
     } else {
       if (initialData.taskSql) form.task.taskSql = initialData.taskSql
@@ -2154,7 +2162,7 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
           cancelButtonText: '稍后处理'
         }
       )
-      router.push({ path: '/workflows', query: { tab: 'tasks' } })
+      if (!signal?.aborted) router.push({ path: '/workflows', query: { spaceId: space.id, tab: 'tasks' } })
     } catch (error) {
       // 用户选择稍后处理。
     }
@@ -2171,14 +2179,14 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
         cancelButtonText: '稍后处理'
       }
     )
-    router.push({ path: `/workflows/${workflowId}`, query: { publishHint: '1' } })
+    if (!signal?.aborted) router.push({ path: `/workflows/${workflowId}`, query: { spaceId: space.id, publishHint: '1' } })
   } catch (error) {
     // 用户选择稍后处理。
   }
 }
 
 const handleSave = async () => {
-  if (!formRef.value || drawerOpening.value || loading.value) return
+  if (!canWrite || !formRef.value || drawerOpening.value || loading.value) return
 
   if (taskNameError.value) {
     notifyError('请解决任务名称重复问题')
@@ -2263,6 +2271,7 @@ const handleSave = async () => {
       savedTask = await taskApi.create(payload)
     }
 
+    if (signal?.aborted) return
     if (isBatchSyncNode.value && savedTask?.syncConfig) {
       form.task.syncConfig = savedTask.syncConfig
       applyBatchSyncFormState(toBatchSyncFormState(savedTask.syncConfig))

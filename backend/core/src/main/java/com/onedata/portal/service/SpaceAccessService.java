@@ -43,7 +43,7 @@ public class SpaceAccessService {
     }
 
     public record Summary(Long id, String name, boolean isDefault, String role,
-                          Long dolphinConfigId, String configName, String projectName, String projectCode) {}
+                          Long dolphinConfigId, String configName, String projectName, String projectCode, long workflowCount) {}
 
     public List<Summary> list() {
         Access scope = access();
@@ -51,7 +51,8 @@ public class SpaceAccessService {
             var config = s.getDolphinConfigId() == null ? null : configs.selectById(s.getDolphinConfigId());
             return new Summary(s.getId(), s.getName(), s.getIsDefault(), scope.roles.get(s.getId()),
                     s.getDolphinConfigId(), config == null ? null : config.getConfigName(),
-                    s.getProjectName(), Objects.toString(s.getProjectCode(), null));
+                    s.getProjectName(), Objects.toString(s.getProjectCode(), null),
+                    workflows.selectCount(Wrappers.<DataWorkflow>lambdaQuery().eq(DataWorkflow::getSpaceId, s.getId())));
         }).toList();
     }
 
@@ -94,6 +95,18 @@ public class SpaceAccessService {
         if (workflow == null) throw new ForbiddenException("无权访问该工作流");
         require(workflow.getSpaceId(), write);
         return workflow.getSpaceId();
+    }
+
+    /** Migrated workflows may have a different binding from new drafts in their space. */
+    public DolphinConfig optionTarget(DolphinSchedulerService scheduler, Long spaceId, Long workflowId, Long configId) {
+        Long selected = target(spaceId, false);
+        if (workflowId == null) return scheduler.spaceTarget(selected, configId, null);
+        DataWorkflow workflow = workflows.selectById(workflowId);
+        if (workflow == null) throw new ForbiddenException("无权访问该工作流");
+        match(workflow.getSpaceId(), selected);
+        var config = scheduler.target(workflow);
+        match(config.getId(), configId);
+        return config;
     }
 
     public Long task(Long id) {

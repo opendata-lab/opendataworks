@@ -1,8 +1,7 @@
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, watch, nextTick } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { taskApi } from '@/api/task'
-import { workflowApi } from '@/api/workflow'
 
 // WorkflowDetail 调度表单/选项/预览/上下线（W5，同 composable 套路）。
 // 从 WorkflowDetail.vue 逐字抽出，行为保持不变。调度态由本 composable 拥有并返回；
@@ -13,6 +12,7 @@ export function useScheduleForm({
   buildDolphinConfigParams,
   loadWorkflowDetail,
 }) {
+  const { workflowApi, taskApi } = useDevelopment()
   const scheduleFormRef = ref(null)
   const savingSchedule = ref(false)
   const scheduleSwitchLoading = ref(false)

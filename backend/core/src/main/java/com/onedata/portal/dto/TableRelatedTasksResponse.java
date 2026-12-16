@@ -12,6 +12,7 @@ import lombok.Data;
 @Data
 public class TableRelatedTasksResponse {
 
+    private boolean otherSpaceTasks;
     private List<TableTaskInfo> writeTasks = new ArrayList<>();
     private List<TableTaskInfo> readTasks = new ArrayList<>();
 }

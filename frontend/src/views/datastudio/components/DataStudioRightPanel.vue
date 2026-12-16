@@ -20,7 +20,7 @@
               <el-tag v-if="state.table.layer" size="small" effect="plain">{{ state.table.layer }}</el-tag>
               <el-tooltip content="表描述与字段描述的填写比例" placement="top"><span class="completeness-tag">完善度 {{ completeness }}%</span></el-tooltip>
             </div>
-            <div class="table-actions">
+            <div v-if="canWriteTables && state.dataLoaded" class="table-actions">
               <template v-if="isEditing">
                 <el-button data-test="action-cancel" size="small" :disabled="isSaving" @click="cancelCurrentEdit">取消</el-button>
                 <el-button data-test="action-save" type="primary" size="small" :loading="isSaving" :disabled="isDemoMode" @click="saveCurrentEdit">{{ state.metaTab === 'columns' ? '保存修改' : '保存' }}</el-button>
@@ -116,7 +116,8 @@
         :read-tasks="state.tasks.readTasks"
         :edges="state.lineage.edges || []"
         @open-table="openTableTab"
-        @open-task="openTask"
+        :can-create="isDemoMode || spaces?.canDevelop"
+        :other-space-tasks="state.tasks.otherSpaceTasks"
         @create-task="(type) => goCreateRelatedTask(activeTabId, type)"
         @go-lineage="goLineage(activeTabId)"
       />
@@ -199,13 +200,14 @@ const {
   structureEditBlockedReason,
   isPlatformMetadataMissing,
   canCollectMetadata,
+  canWriteTables,
+  spaces,
   goToMetadataCollection,
   refreshTable,
   loadDdl,
   copyDdl,
   goLineage,
   goCreateRelatedTask,
-  openTask,
   openTableTab,
   startMetaEdit,
   cancelMetaEdit,

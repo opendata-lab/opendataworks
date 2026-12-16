@@ -1,7 +1,6 @@
+import { useDevelopment } from '@/views/spaces/development'
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
-import { taskApi } from '@/api/task'
 
 // WorkflowDetail 名称/任务组/描述的行内编辑（W4，同 DataStudio composable 套路）。
 // 从 WorkflowDetail.vue 逐字抽出，行为保持不变。编辑态 ref 由本 composable 拥有并返回；
@@ -12,6 +11,7 @@ export function useInlineFieldEditing({
   loadWorkflowDetail,
   buildDolphinConfigParams,
 }) {
+  const { workflowApi, taskApi } = useDevelopment()
   const isEditingName = ref(false)
   const isEditingDescription = ref(false)
   const isEditingTaskGroup = ref(false)

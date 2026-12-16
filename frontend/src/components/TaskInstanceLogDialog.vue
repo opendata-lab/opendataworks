@@ -22,10 +22,11 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { getTaskInstanceLog } from '@/api/execution'
 import { getInstanceStatusText } from './workflowInstanceDisplay'
 
+const { execution: { getTaskInstanceLog } } = useDevelopment()
 const props = defineProps({
   instanceId: { type: [Number, String], required: true },
   workflowId: { type: [Number, String], required: true },

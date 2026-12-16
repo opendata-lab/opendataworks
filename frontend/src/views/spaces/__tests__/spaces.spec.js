@@ -1,0 +1,229 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import request from '@/utils/request'
+import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore, checkSpaces } from '@/stores/spaces'
+import Layout from '../../Layout.vue'
+import SpaceAdmin from '../SpaceAdmin.vue'
+import SpaceList from '../SpaceList.vue'
+import WorkflowManagement from '../../workflows/WorkflowManagement.vue'
+import ExecutionMonitor from '../../executions/ExecutionMonitor.vue'
+import WorkflowDetail from '../../workflows/WorkflowDetail.vue'
+import WorkflowList from '../../workflows/WorkflowList.vue'
+import TaskLink from '../TaskLink.vue'
+
+vi.mock('@/router/routeWarmup', () => ({ scheduleRouteWarmup: vi.fn(), preloadRouteComponents: vi.fn() }))
+vi.mock('@/utils/dataagentWidgetLoader', () => ({
+  loadDataAgentWidgetScript: async () => ({ installWidget: () => ({ on() {}, destroy() {}, getPanelLayout: () => ({}) }) }),
+  loadPortalWidgetConfig: async () => ({}), portalWidgetIdentity: () => ({})
+}))
+const A = { id: 1, name: '研发', workflowCount: 10, role: 'DEVELOPER', dolphinConfigId: 7, projectCode: '99' }
+const B = { id: 2, name: '财务', workflowCount: 8, role: 'VIEWER' }
+const adapter = request.defaults.adapter
+let pinia, router, auth, spaces, rows, wrapper, requests, respond
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  pinia = createPinia()
+  setActivePinia(pinia)
+  auth = useAuthStore()
+  auth.currentUser = { userId: '12', role: 'user' }
+  spaces = useSpaceStore()
+  rows = [A, B]
+  requests = []
+  respond = config => {
+    if (config.url === '/v1/spaces') return rows
+    if (config.url === '/v1/tasks/23') return { id: 23, taskName: '汇总', taskSql: 'select 1' }
+    if (config.url === '/v1/dolphin/datasources') return []
+    if (config.url === '/v1/workflows') return { records: [{ id: 5, workflowName: '任务组' + config.params.spaceId }], total: 1 }
+    return { records: [], total: 0 }
+  }
+  request.defaults.adapter = async config => {
+    requests.push(config)
+    return { config, data: { code: 200, data: await respond(config) } }
+  }
+  router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/dashboard', component: { template: '<div />' } },
+    { path: '/spaces', name: 'Spaces', component: SpaceList },
+    { path: '/workflows/:id', name: 'WorkflowDetail', component: WorkflowDetail, meta: { space: true } },
+    { path: '/workflows', name: 'Workflows', component: WorkflowManagement, meta: { space: true } },
+    { path: '/datastudio', name: 'DataStudio', component: { template: '<p>SQL</p>' } }
+  ] })
+  router.beforeResolve(checkSpaces)
+})
+afterEach(() => {
+  wrapper?.unmount()
+  request.defaults.adapter = adapter
+  vi.unstubAllGlobals()
+})
+
+async function start(path) {
+  await router.push(path)
+  wrapper = mount(Layout, { global: { plugins: [pinia, router], stubs: {
+    AiAssistantTrigger: true, GlobalTableSearch: true,
+    SqlEditor: true
+  } } })
+  await flushPromises()
+}
+async function click(text) {
+  await wrapper.findAll('button').find(b => b.text() === text).trigger('click')
+  await flushPromises()
+}
+
+it('lists roles and counts, resets paging, aborts old monitoring and hides writes in a viewer space', async () => {
+  await start('/spaces')
+  expect(wrapper.text()).toContain('研发开发10')
+  expect(wrapper.text()).toContain('财务只读8')
+  expect(wrapper.text()).not.toContain('新建空间')
+  await click('研发')
+  expect(wrapper.text()).toContain('当前空间：研发')
+  expect(wrapper.text()).toContain('新建工作流')
+  const monitor = wrapper.getComponent(ExecutionMonitor).vm
+  monitor.queryParams.pageNum = 3
+  let finish
+  const normal = respond
+  respond = c => c.url.endsWith('workflow-instances') && c.params.pageNum === 3
+    ? new Promise(resolve => { finish = resolve }) : normal(c)
+  monitor.loadExecutionList()
+  await flushPromises()
+  const old = requests.find(c => c.params?.pageNum === 3)
+  expect(old.params.spaceId).toBe(1)
+  await click('切换')
+  expect(old.signal.aborted).toBe(true)
+  await click('财务')
+  finish({ records: [{ workflowName: '过期任务' }], total: 15 })
+  await flushPromises()
+  expect(wrapper.getComponent(ExecutionMonitor).vm.queryParams.pageNum).toBe(1)
+  expect(wrapper.getComponent(ExecutionMonitor).vm.total).toBe(0)
+  expect(wrapper.text()).toContain('当前空间：财务')
+  expect(wrapper.text()).not.toContain('新建工作流')
+  expect(wrapper.text()).not.toContain('新建任务')
+  expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
+  expect(spaces.canWriteTables).toBe(true)
+  for (const url of ['/v1/tasks', '/v1/workflows', '/v1/executions/workflow-instances'])
+    expect(requests.filter(c => c.url === url).at(-1).params.spaceId).toBe(2)
+  rows = [B]
+  await spaces.refresh()
+  expect(spaces.canWriteTables).toBe(false)
+  rows = []
+  await spaces.refresh()
+  expect(wrapper.findComponent(WorkflowManagement).exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('财务')
+})
+
+it('opens the only space, scopes task and workflow bodies, and never puts the Studio draft in the URL', async () => {
+  rows = [A]
+  await start('/spaces')
+  const { workflowApi, taskApi } = wrapper.getComponent(WorkflowList).vm
+  await workflowApi.create({ workflowName: 'daily' })
+  await workflowApi.previewImportDefinition({ dolphinConfigId: 7 })
+  await taskApi.create({ task: { taskName: 'load' } })
+  await taskApi.checkTaskName('load')
+  for (const req of requests.filter(c => c.method === 'post')) expect(JSON.parse(req.data).spaceId).toBe(1)
+  expect(requests.at(-1).params).toMatchObject({ spaceId: 1, taskName: 'load' })
+  await router.push('/datastudio')
+  expect(wrapper.text()).not.toContain('当前空间')
+  spaces.createTask(router, { taskSql: 'select 42' })
+  await flushPromises()
+  expect(wrapper.getComponent({ name: 'TaskEditDrawer' }).vm.form.task.taskSql).toBe('select 42')
+  expect(router.currentRoute.value.fullPath).not.toContain('select')
+  expect(spaces.draft).toBeNull()
+})
+
+it('revalidates each login independently and drops a previous identity’s late membership response', async () => {
+  await start('/workflows?spaceId=2')
+  let finish
+  const normal = respond
+  respond = () => new Promise(resolve => { finish = resolve })
+  const late = spaces.refresh()
+  await flushPromises()
+  auth.currentUser = { userId: '13', role: 'user' }
+  rows = []
+  respond = normal
+  await router.push('/spaces')
+  finish([A, B])
+  await late
+  await flushPromises()
+  expect(wrapper.text()).toContain('尚未加入空间')
+  expect(spaces.lastId).toBe('')
+  await router.push('/datastudio')
+  expect(wrapper.text()).toContain('SQL')
+  auth.currentUser = { userId: '12', role: 'user' }
+  rows = [A, B]
+  await router.push('/workflows')
+  expect(router.currentRoute.value.query.spaceId).toBe('2')
+  rows = [A]
+  await router.push('/spaces?switch=1')
+  expect(spaces.lastId).toBe('')
+})
+
+it('links a readable task to the correct viewer space and redacts the link on revocation', async () => {
+  await start('/datastudio')
+  const link = mount(TaskLink, { props: { task: { id: 23, spaceId: 2, taskName: '汇总' } }, global: { plugins: [pinia, router] } })
+  expect(link.text()).toBe('财务 · 汇总')
+  await link.get('a').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({ spaceId: '2', tab: 'tasks' })
+  expect(requests.find(c => c.url === '/v1/tasks/23').params.spaceId).toBe(2)
+  expect(wrapper.text()).toContain('任务详情')
+  expect(wrapper.findAll('button').some(b => b.text() === '保存')).toBe(false)
+  rows = [A]
+  await spaces.refresh()
+  expect(link.text()).toBe('其他空间的任务')
+  expect(link.find('a').exists()).toBe(false)
+  link.unmount()
+})
+
+it('reads the workflow binding without admin settings and clears the detail on a role change', async () => {
+  rows = [{ ...A, configName: '空间环境' }]
+  const normal = respond
+  respond = c => c.url === '/v1/workflows/5'
+    ? { workflow: { id: 5, workflowName: '日报', dolphinConfigId: 8 }, tasks: [] } : normal(c)
+  await start('/workflows/5?spaceId=1')
+  expect(wrapper.text()).toContain('Dolphin #8')
+  expect(requests.find(c => c.url.endsWith('dolphin-webui')).params)
+    .toMatchObject({ workflowId: 5, dolphinConfigId: 8, spaceId: 1 })
+  expect(requests.some(c => c.url.startsWith('/v1/settings'))).toBe(false)
+  const detail = wrapper.getComponent(WorkflowDetail).vm
+  detail.executionQuery.pageNum = 3
+  rows = [{ ...A, role: 'VIEWER' }]
+  await spaces.refresh()
+  await flushPromises()
+  expect(wrapper.getComponent(WorkflowDetail).vm.executionQuery.pageNum).toBe(1)
+  expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
+})
+
+it('creates a project in an enabled environment and manages user and service memberships', async () => {
+  auth.currentUser.role = 'admin'
+  const normal = respond
+  respond = c => {
+    if (c.url === '/v1/settings/dolphin/configs') return [{ id: 7, configName: '环境' }]
+    if (c.url === '/v1/users') return [{ id: c.params.accountType === 'USER' ? 5 : 9,
+      username: 'member', accountType: c.params.accountType, enabled: true }]
+    if (c.url.endsWith('/members')) return []
+    return normal(c)
+  }
+  await start('/spaces')
+  await click('新建空间')
+  const form = wrapper.getComponent(SpaceAdmin).vm
+  form.name = '新空间'
+  form.configId = form.configs[0].id
+  await form.create()
+  expect(JSON.parse(requests.find(c => c.method === 'post').data)).toEqual({ name: '新空间', dolphinConfigId: 7 })
+  await click('管理成员')
+  const members = wrapper.getComponent(SpaceAdmin).vm
+  expect(members.available.map(u => u.accountType)).toEqual(['USER', 'SERVICE'])
+  for (const user of members.available) {
+    members.subject = user
+    await members.add()
+    expect(JSON.parse(requests.at(-2).data)).toEqual({ subjectType: user.accountType, subjectId: user.id, role: 'VIEWER' })
+  }
+  const service = { subjectType: 'SERVICE', subjectId: 9 }
+  await members.change(service, 'DEVELOPER')
+  expect(requests.at(-2)).toMatchObject({ url: '/v1/spaces/1/members/SERVICE/9', method: 'put' })
+  await members.change(service)
+  expect(requests.at(-2)).toMatchObject({ url: '/v1/spaces/1/members/SERVICE/9', method: 'delete' })
+})

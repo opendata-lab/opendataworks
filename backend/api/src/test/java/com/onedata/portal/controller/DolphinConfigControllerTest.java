@@ -64,6 +64,8 @@ class DolphinConfigControllerTest {
     private final AtomicLong idGenerator = new AtomicLong(0L);
 
     private MockMvc mockMvc;
+    private final com.onedata.portal.service.SpaceAccessService spaces =
+            org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class);
 
     @BeforeEach
     void setUp() {
@@ -74,7 +76,7 @@ class DolphinConfigControllerTest {
         DolphinConfigService configService = new DolphinConfigService(dolphinConfigMapper, runtimeBindingLock);
         DolphinConfigController configController =
                 new DolphinConfigController(configService, dolphinOpenApiClient, dolphinSchedulerService);
-        DolphinMetaController metaController = new DolphinMetaController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dolphinSchedulerService);
+        DolphinMetaController metaController = new DolphinMetaController(spaces, dolphinSchedulerService);
 
         mockMvc = MockMvcBuilders.standaloneSetup(configController, metaController)
                 .setControllerAdvice(new GlobalExceptionHandler())
@@ -225,8 +227,8 @@ class DolphinConfigControllerTest {
         var configA = new DolphinConfig();
         var configB = new DolphinConfig();
         configB.setId(2L);
-        when(dolphinSchedulerService.spaceTarget(0L, 1L, null)).thenReturn(configA);
-        when(dolphinSchedulerService.spaceTarget(0L, 2L, null)).thenReturn(configB);
+        when(spaces.optionTarget(dolphinSchedulerService, null, null, 1L)).thenReturn(configA);
+        when(spaces.optionTarget(dolphinSchedulerService, null, null, 2L)).thenReturn(configB);
         when(dolphinSchedulerService.listEnvironmentsAtTarget(configA)).thenReturn(Collections.singletonList(envA));
         when(dolphinSchedulerService.listEnvironmentsAtTarget(configB)).thenReturn(Collections.singletonList(envB));
 

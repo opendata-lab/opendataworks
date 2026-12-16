@@ -121,8 +121,9 @@ public class DataTaskController {
     @GetMapping("/config/dolphin-webui")
     public Result<Map<String, String>> getDolphinWebuiConfig(
             @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
             @RequestParam(required = false) Long spaceId) {
-        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
         String webuiUrl = dolphinSchedulerService.getWebuiBaseUrlAtTarget(target);
         return Result.success(Collections.singletonMap("webuiUrl", webuiUrl));
     }

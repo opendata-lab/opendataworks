@@ -26,6 +26,15 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 默认 600 秒（镜像入口维护），不要在 Compose 重复写默认。版本升级使用 `compose pull`
 后重建对应服务。
 
+<a id="project-spaces"></a>
+## 项目空间升级（V71）
+
+1. 暂停写入，备份门户库和 Flyway 历史。逐个核对既有流程的环境、项目、定义和调度编码，有冲突先对账。保留旧镜像和调度定义。同步部署匹配的 Java 后端、MCP、前端及技能。
+2. V71 回填默认空间、历史工作流、任务、执行记录和存量账号。迁移期间不会新建 Dolphin 项目或重新发布。用原会话与服务 Token 对照流程、版本、执行历史和调度状态。按[验收计划](../docs/plans/2026-12-13-project-spaces-plan.md)核对后恢复写入。
+3. 默认空间未绑定项目时可浏览目录、使用草稿。管理员配置启用的 Dolphin 环境后，以管理员会话调用 `POST /api/v1/spaces/default/binding`，提交 `{"dolphinConfigId":7,"createProject":false}`（替换为实际环境 ID）。确认项目确实缺失才传 `true` 创建。固定后不能改绑。切换默认环境不会迁移既有项目。
+4. 管理员在「数据开发 → 切换」新建其他空间，每个空间创建一个 Dolphin 项目。环境凭据须能创建和读取项目。超时或核对失败先排查远端项目。按需给用户和服务账号分别授予空间角色和表权限。客户端新建工作流、任务和导入传 `spaceId`，读取任务日志另传 `instanceId`。
+5. 回退时停写，恢复备份库与对应的旧版组件。逐项核对已生效的调度操作和物理 DDL，保留远端项目供人工对账。
+
 ## Deployment Topology
 
 本目录只部署 OpenDataWorks 门户：MySQL、backend 与 frontend（原 `log-collector` 已移除）。DataAgent（智能问数）由独立仓库
@@ -309,7 +318,7 @@ Python 节点由 Dolphin Worker 以 `${PYTHON_LAUNCHER} 脚本文件` 运行。�
 1. DBA 为每个数据源配置一次授权管理连接；平台在首次分配角色时自动创建人的账号和服务账号登录。V55起可用角色中心管理托管授权并核验成员原生权限；账号已有直接授权仍由DBA核对。Doris 使用 `Select_priv`，不依赖驱动只读事务。
 2. 开启平台认证，DataAgent 始终启用统一账号认证。门户内嵌问数时，DataAgent 信任已登记站点 + Origin 白名单 + 纯用户名（无站点访问密钥）：前端直接上报 `/auth/me` 的 `username`（OAuth 用户名与 DataAgent 同规则，见 `docs/handbook/authentication.md`；不再拼 `local:` 前缀），DataAgent 将其对应到同名账号并关联会话，不再要求单独登录 DataAgent；通过 MCP 查数的范围只由智能体的服务账号决定；DataAgent 独立前端仍用它自己的登录。
 3. 管理员在数据源页「权限配置 → 成员」选择人（平台 `sys_user.id`）或服务账号（同为平台 `sys_user.id`，V57后不接受外部agent_id），分配角色，平台自动创建并核验数据库登录；既有手工映射保留。读接口不回传密码，编辑留空保留密码。数据源原账号只用于采集和运维，不用于主体查询；人的目录、查询、写入和结构编辑均由其受限账号执行。
-4. MCP 内置于 Java 后端 `/api/mcp/`（也支持 `/api/mcp`），外部仅使用 `Authorization: Bearer <服务账号Token>`。全部 23 个工具可用；目录、只读查询与物理 DDL 都使用 SERVICE 自身数据库映射；用户头只记审计。按部署填写 `ODW_HTTP_ALLOWED_ORIGINS` 与受信代理 IP，MCP 默认只允许私网访问。
+4. MCP 内置于 Java 后端 `/api/mcp/`（也支持 `/api/mcp`），外部仅使用 `Authorization: Bearer <服务账号Token>`。23 个工具按空间角色和表权限校验。目录、只读查询与物理 DDL 都使用 SERVICE 自身数据库映射；用户头只记审计。按部署填写 `ODW_HTTP_ALLOWED_ORIGINS` 与受信代理 IP，MCP 默认只允许私网访问。
 5. 服务令牌和数据库密码不能注入模型 Bash 环境。DataAgent通过普通HTTP MCP配置的Authorization Bearer服务账号Token访问；平台只按该服务账号自身权限查询；DataAgent后端填写的用户、智能体身份头只写入查询历史。删除旧数据范围配置及范围头。
 
 智能体查询以服务账号身份执行，DBA 不应给问数服务账号授予依赖当前用户/RLS/SECURITY DEFINER 的敏感对象，也不应授予写权限。
@@ -325,7 +334,7 @@ V57增加USER／SERVICE及用途字段和Token摘要表。账号创建时选择�
 
 Token明文只存外部应用的安全配置；平台记录名称、前缀、到期／撤销／最后使用时间。轮换时先创建新Token并更新调用方，验证后撤销旧Token，不需要改角色或数据库账号。已签发Token不允许再次查看。门户停用／删除服务账号默认先逐源回收数据源成员并删除核验过的平台托管登录（可取消勾选）；仅调用后端停用／删除接口时不改动原生数据库账号，DBA 既有账号生命周期仍独立。
 
-服务Token只用于 MCP 入口，全部23个工具可用；开发写操作使用 SERVICE 自身数据库映射和领域预检，operator来自已认证主体，不能沿用可伪造operator头执行。回滚需同时恢复平台备份、旧版本和调用方旧凭据，不能只回退前端。操作见[账号手册](../docs/handbook/features/users-and-data-permissions.md)。
+服务Token只用于 MCP 入口，23 个工具按空间角色和表权限校验。开发写操作使用 SERVICE 自身数据库映射和领域预检，operator来自已认证主体，不能沿用可伪造operator头执行。回滚需同时恢复平台备份、旧版本和调用方旧凭据，不能只回退前端。操作见[账号手册](../docs/handbook/features/users-and-data-permissions.md)。
 
 ## Common Operations
 

@@ -89,6 +89,25 @@ class SpaceAccessServiceTest {
     }
 
     @Test
+    void optionsFollowStoredWorkflowOnlyWithinSelectedSpace() {
+        PrincipalContextHolder.setContext(admin);
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        when(workflows.selectCount(any())).thenReturn(3L);
+        assertEquals(3L, access.list().get(0).workflowCount());
+        var row = new DataWorkflow();
+        row.setSpaceId(1L);
+        when(workflows.selectById(8L)).thenReturn(row);
+        var scheduler = mock(DolphinSchedulerService.class);
+        assertThrows(ForbiddenException.class, () -> access.optionTarget(scheduler, 2L, 8L, null));
+        verifyNoInteractions(scheduler);
+        var legacy = new DolphinConfig();
+        legacy.setId(9L);
+        when(scheduler.target(row)).thenReturn(legacy);
+        assertSame(legacy, access.optionTarget(scheduler, 1L, 8L, 9L));
+        assertThrows(ForbiddenException.class, () -> access.optionTarget(scheduler, 1L, 8L, 10L));
+    }
+
+    @Test
     void forgedWorkflowTaskAndCascadeFailBeforeMutationEvenForAdmin() {
         PrincipalContextHolder.setContext(admin);
         when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));

@@ -162,7 +162,7 @@
     >
       <template #default="{ row }">{{ row.errorMessage || '-' }}</template>
     </el-table-column>
-    <el-table-column v-if="expandable" label="操作" width="176" fixed="right">
+    <el-table-column v-if="canWrite && expandable" label="操作" width="176" fixed="right">
       <template #default="{ row }">
         <el-button
           v-if="row.expandable && row.status === 'running'"
@@ -219,6 +219,7 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 /**
  * 工作流实例表格，供「执行监控」与工作流详情「执行历史」共用。
  *
@@ -229,7 +230,6 @@
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
-import { executeWorkflowInstance, getWorkflowExecutionTasks } from '@/api/execution'
 import { notifyError } from '@/utils/errorNotification'
 import TaskInstanceLogDialog from './TaskInstanceLogDialog.vue'
 import {
@@ -242,6 +242,7 @@ import {
   getTriggerTypeText
 } from './workflowInstanceDisplay'
 
+const { execution: { executeWorkflowInstance, getWorkflowExecutionTasks }, canWrite, signal } = useDevelopment()
 const props = defineProps({
   instances: {
     type: Array,
@@ -276,7 +277,7 @@ const props = defineProps({
 const emit = defineEmits(['refresh'])
 const pending = ref(null)
 const submitting = ref(false)
-const canRerun = row => row.expandable && row.workflowOnline && ['success', 'failed', 'killed'].includes(row.status)
+const canRerun = row => canWrite && row.expandable && row.workflowOnline && ['success', 'failed', 'killed'].includes(row.status)
 
 // Dolphin 异步处理命令。首次刷新仍为原记录或正在停止时，再查一次。
 let refreshTimer
@@ -299,6 +300,7 @@ const submit = async () => {
   submitting.value = true
   try {
     await executeWorkflowInstance(row.workflowId, row.instanceId, action, task?.dolphinTaskCode)
+    if (signal?.aborted) return
     ElMessage.success(`${label}请求已提交`)
     pending.value = null
     refreshAfterSubmit(row)

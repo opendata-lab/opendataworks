@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 
-export const workflowApi = {
+export const createWorkflowApi = request => ({
   list(params = {}) {
     return request.get('/v1/workflows', { params })
   },
@@ -97,4 +97,6 @@ export const workflowApi = {
       }
     })
   }
-}
+})
+
+export const workflowApi = createWorkflowApi(request)

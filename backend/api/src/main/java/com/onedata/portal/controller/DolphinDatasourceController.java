@@ -33,8 +33,9 @@ public class DolphinDatasourceController {
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
             @RequestParam(required = false) Long spaceId) {
-        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
         String filterType;
         if ("ALL".equalsIgnoreCase(type)) {
             filterType = null;

@@ -1250,6 +1250,8 @@ public class DataTableService {
         }
 
         Set<Long> allowed = spaces.readable(null);
+        response.setOtherSpaceTasks(dataTaskMapper.exists(new LambdaQueryWrapper<DataTask>()
+                .in(DataTask::getId, taskIds).notIn(!allowed.isEmpty(), DataTask::getSpaceId, allowed)));
         if (allowed.isEmpty()) return response;
         List<DataTask> tasks = dataTaskMapper.selectList(new LambdaQueryWrapper<DataTask>()
                 .in(DataTask::getId, taskIds).in(DataTask::getSpaceId, allowed));
@@ -1370,6 +1372,7 @@ public class DataTableService {
     private TableTaskInfo buildTaskInfo(DataTask task, String relationType) {
         TableTaskInfo info = new TableTaskInfo();
         info.setId(task.getId());
+        info.setSpaceId(task.getSpaceId());
         info.setTaskName(task.getTaskName());
         info.setTaskCode(task.getTaskCode());
         info.setRelationType(relationType);

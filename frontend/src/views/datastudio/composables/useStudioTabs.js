@@ -343,6 +343,7 @@ export function useStudioTabs({
       }
       lineageCache[state.table.id] = state.lineage
       state.tasks = {
+        otherSpaceTasks: tasksData?.otherSpaceTasks,
         writeTasks: Array.isArray(tasksData?.writeTasks) ? tasksData.writeTasks : [],
         readTasks: Array.isArray(tasksData?.readTasks) ? tasksData.readTasks : []
       }

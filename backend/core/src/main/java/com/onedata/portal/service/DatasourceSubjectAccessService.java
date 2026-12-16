@@ -50,8 +50,7 @@ public class DatasourceSubjectAccessService {
                                 .eq(DatasourceSubjectAccount::getSubjectType, type)
                                 .eq(DatasourceSubjectAccount::getSubjectId, subjectId));
         if (account == null) {
-            throw new IllegalArgumentException(
-                    "未配置" + ("USER".equals(type) ? "用户" : "服务账号") + "的数据源账号映射");
+            throw new IllegalArgumentException("尚未配置表权限，请联系管理员");
         }
         Long uncertain = permissions.countUncertain(sourceId, type, subjectId);
         if (uncertain != null && uncertain > 0) {

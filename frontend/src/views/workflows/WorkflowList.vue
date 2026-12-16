@@ -29,8 +29,8 @@
           <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
         </div>
-        <div class="toolbar-actions">
-          <el-button :disabled="isDemoMode" @click="openImportDialog">导入工作流</el-button>
+        <div v-if="canWrite" class="toolbar-actions">
+          <el-button :disabled="isDemoMode || !space.projectCode" @click="openImportDialog">导入工作流</el-button>
           <el-button type="primary" :icon="Plus" plain :disabled="isDemoMode" @click="openCreateDrawer">
             新建工作流
           </el-button>
@@ -133,9 +133,10 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="460" fixed="right">
+        <el-table-column label="操作" :width="canWrite ? 460 : 170" fixed="right">
           <template #default="{ row }">
             <el-button
+              v-if="canWrite"
               link
               type="primary"
               :loading="getActionLoading(row.id, 'deploy')"
@@ -145,6 +146,7 @@
               发布
             </el-button>
             <el-button
+              v-if="canWrite"
               link
               type="primary"
               :loading="getActionLoading(row.id, 'execute')"
@@ -154,6 +156,7 @@
               执行
             </el-button>
             <el-button
+              v-if="canWrite"
               link
               type="primary"
               :disabled="isBackfillDisabled(row)"
@@ -162,6 +165,7 @@
               补数
             </el-button>
             <el-button
+              v-if="canWrite"
               link
               type="success"
               :loading="getActionLoading(row.id, 'online')"
@@ -171,6 +175,7 @@
               上线
             </el-button>
             <el-button
+              v-if="canWrite"
               link
               type="warning"
               :loading="getActionLoading(row.id, 'offline')"
@@ -214,20 +219,20 @@
 
     <!-- Detail Drawer Removed -->
 
-    <WorkflowCreateDrawer
+    <WorkflowCreateDrawer v-if="canWrite"
       v-model="createDrawerVisible"
       :workflow-id="editingWorkflowId"
       @created="handleCreateSuccess"
       @updated="handleUpdateSuccess"
     />
 
-    <WorkflowBackfillDialog
+    <WorkflowBackfillDialog v-if="canWrite"
       v-model="backfillDialogVisible"
       :workflow="backfillTarget"
       @submitted="handleBackfillSubmitted"
     />
 
-    <WorkflowImportDialog
+    <WorkflowImportDialog v-if="canWrite"
       v-model="importDialogVisible"
       @imported="handleImported"
     />
@@ -235,13 +240,12 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, h } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Link, Plus } from '@element-plus/icons-vue'
-import { workflowApi } from '@/api/workflow'
-import { taskApi } from '@/api/task'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
 import { notifyError } from '@/utils/errorNotification'
 import WorkflowPublishPreviewDialog from './WorkflowPublishPreviewDialog.vue'
@@ -260,6 +264,7 @@ import WorkflowBackfillDialog from './WorkflowBackfillDialog.vue'
 import WorkflowImportDialog from './WorkflowImportDialog.vue'
 import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
 
+const { workflowApi, taskApi, space, canWrite } = useDevelopment()
 const router = useRouter()
 const loading = ref(false)
 const workflows = ref([])
@@ -372,7 +377,7 @@ const handleViewDetail = (row) => {
     showDemoReadonlyMessage('工作流详情')
     return
   }
-  router.push(`/workflows/${row.id}`)
+  router.push({ path: `/workflows/${row.id}`, query: { spaceId: space.id } })
 }
 
 const canJumpToDolphin = (workflow) => {
@@ -910,7 +915,7 @@ const loadDolphinConfig = async () => {
 
 const resolveDolphinWebuiUrl = (workflow) => {
   const configId = workflow?.dolphinConfigId
-  if (configId && dolphinWebuiUrlByConfigId[configId]) {
+  if (configId && configId !== space.dolphinConfigId) {
     return dolphinWebuiUrlByConfigId[configId]
   }
   return dolphinWebuiUrl.value
@@ -920,13 +925,13 @@ const prefetchDolphinWebuiUrls = async (rows) => {
   const ids = Array.from(new Set((rows || [])
     .map(row => row?.dolphinConfigId)
     .filter(Boolean)))
-    .filter(id => !dolphinWebuiUrlByConfigId[id])
+    .filter(id => id !== space.dolphinConfigId && !dolphinWebuiUrlByConfigId[id])
   if (!ids.length) {
     return
   }
   await Promise.all(ids.map(async (id) => {
     try {
-      const config = await taskApi.getDolphinWebuiConfig({ dolphinConfigId: id })
+      const config = await taskApi.getDolphinWebuiConfig({ dolphinConfigId: id, workflowId: rows.find(row => row.dolphinConfigId === id).id })
       dolphinWebuiUrlByConfigId[id] = config?.webuiUrl || ''
     } catch (error) {
       console.warn(`加载 Dolphin WebUI 地址失败: ${id}`, error)
@@ -936,7 +941,7 @@ const prefetchDolphinWebuiUrls = async (rows) => {
 }
 
 onMounted(() => {
-  loadDolphinConfig()
+  if (!space.id || space.projectCode) loadDolphinConfig()
   loadWorkflows()
 })
 </script>
