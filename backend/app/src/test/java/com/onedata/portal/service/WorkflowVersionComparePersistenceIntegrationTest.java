@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
 import com.onedata.portal.dto.workflow.WorkflowVersionCompareRequest;
@@ -14,12 +15,16 @@ import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
+import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -32,6 +37,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -41,7 +48,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流版本快照持久化集成测试")
+// The admin binds the default space to a project after upgrade (see project spaces design).
+@Sql(statements = "UPDATE space SET project_code = 9527 WHERE is_default = 1 AND project_code IS NULL")
 class WorkflowVersionComparePersistenceIntegrationTest implements SpaceTestPrincipal {
+
+    @MockitoBean
+    private DolphinOpenApiClient openApiClient;
 
     @Autowired
     private WorkflowService workflowService;
@@ -63,6 +75,13 @@ class WorkflowVersionComparePersistenceIntegrationTest implements SpaceTestPrinc
 
     @Autowired
     private WorkflowVersionMapper workflowVersionMapper;
+
+    @BeforeEach
+    void mockSpaceProject() {
+        DolphinProject project = new DolphinProject();
+        project.setCode(9527L);
+        when(openApiClient.getProject(any(), any())).thenReturn(project);
+    }
 
     @Test
     @DisplayName("内容未变化时保存不应新增版本")

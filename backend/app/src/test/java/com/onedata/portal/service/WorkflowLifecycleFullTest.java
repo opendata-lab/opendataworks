@@ -4,6 +4,7 @@ import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.jdbc.Sql;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -37,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest
 @ActiveProfiles("test")
 @DisplayName("工作流生命周期集成测试")
+// The admin binds the default space to a project after upgrade (see project spaces design).
+@Sql(statements = "UPDATE space SET project_code = 9527 WHERE is_default = 1 AND project_code IS NULL")
 class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
 
     private static final String RUN_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
@@ -123,6 +127,7 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
         DataTask task1 = dataTaskMapper.selectById(task1Id);
         assertNotNull(task1.getDolphinProcessCode(), "工作流代码应已生成");
         Long workflowCode = task1.getDolphinProcessCode();
+        DolphinConfig project = dolphinSchedulerService.spaceTarget(task1.getSpaceId(), null, null);
 
         System.out.println("✅ 工作流已创建并上线");
         System.out.println("   工作流代码: " + workflowCode);
@@ -130,7 +135,7 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
 
         // 步骤4：下线工作流
         System.out.println("\n[步骤4] 下线工作流\n");
-        dolphinSchedulerService.setWorkflowReleaseState(workflowCode, "OFFLINE");
+        dolphinSchedulerService.setWorkflowReleaseStateAtTarget(project, workflowCode, "OFFLINE");
         System.out.println("✅ 工作流已下线\n");
 
         // 步骤5：添加新任务
@@ -165,7 +170,7 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
 
         // 步骤8：清理
         System.out.println("\n[步骤8] 清理测试数据\n");
-        dolphinSchedulerService.setWorkflowReleaseState(workflowCode, "OFFLINE");
+        dolphinSchedulerService.setWorkflowReleaseStateAtTarget(project, workflowCode, "OFFLINE");
         dataTaskService.delete(task1Id);
         dataTaskService.delete(task2Id);
         dataTaskService.delete(task3Id);
@@ -245,10 +250,12 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
 
     private void configureDolphinSchedulerMock() {
         doNothing().when(dolphinSchedulerService).clearProjectCodeCache();
-        doReturn(Collections.emptyList()).when(dolphinSchedulerService).listTaskGroups(nullable(String.class));
+        doReturn(Collections.emptyList()).when(dolphinSchedulerService)
+                .listTaskGroupsAtTarget(any(DolphinConfig.class), nullable(String.class));
         doReturn(testDatasourceOptions()).when(dolphinSchedulerService)
-                .listDatasources(nullable(String.class), nullable(String.class));
-        doReturn(TEST_WORKFLOW_CODE).when(dolphinSchedulerService).syncWorkflow(
+                .listDatasourcesAtTarget(any(DolphinConfig.class), nullable(String.class), nullable(String.class));
+        doReturn(TEST_WORKFLOW_CODE).when(dolphinSchedulerService).syncWorkflowAtTarget(
+                any(DolphinConfig.class),
                 anyLong(),
                 anyString(),
                 nullable(String.class),
@@ -256,7 +263,8 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
                 anyList(),
                 anyList(),
                 nullable(String.class));
-        doNothing().when(dolphinSchedulerService).setWorkflowReleaseState(anyLong(), anyString());
+        doNothing().when(dolphinSchedulerService)
+                .setWorkflowReleaseStateAtTarget(any(DolphinConfig.class), anyLong(), anyString());
     }
 
     private List<DolphinDatasourceOption> testDatasourceOptions() {

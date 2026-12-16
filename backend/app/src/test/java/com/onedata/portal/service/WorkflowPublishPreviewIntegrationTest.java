@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.dto.workflow.WorkflowDefinitionRequest;
 import com.onedata.portal.dto.workflow.WorkflowPublishPreviewResponse;
 import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
@@ -17,13 +18,16 @@ import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
@@ -35,6 +39,9 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest
@@ -45,7 +52,12 @@ import static org.mockito.Mockito.when;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流发布预检集成测试")
+// The admin binds the default space to a project after upgrade (see project spaces design).
+@Sql(statements = "UPDATE space SET project_code = 9527 WHERE is_default = 1 AND project_code IS NULL")
 class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
+
+    @MockitoBean
+    private DolphinOpenApiClient openApiClient;
 
     @Autowired
     private WorkflowPublishService workflowPublishService;
@@ -68,8 +80,15 @@ class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private DolphinRuntimeDefinitionService runtimeDefinitionService;
+
+    @BeforeEach
+    void mockSpaceProject() {
+        DolphinProject project = new DolphinProject();
+        project.setCode(9527L);
+        when(openApiClient.getProject(any(), any())).thenReturn(project);
+    }
 
     @Test
     @DisplayName("运行态仅有入口边时预检不应误报边变更")
@@ -471,15 +490,10 @@ class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
     }
 
     private void mockRuntimeDefinition(DataWorkflow workflow, RuntimeWorkflowDefinition runtime) {
-        if (workflow.getDolphinConfigId() == null) {
-            when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                    workflow.getProjectCode(),
-                    workflow.getWorkflowCode())).thenReturn(runtime);
-        } else {
-            when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                    workflow.getDolphinConfigId(),
-                    workflow.getProjectCode(),
-                    workflow.getWorkflowCode())).thenReturn(runtime);
-        }
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(
+                argThat(target -> workflow.getDolphinConfigId().equals(target.getId())
+                        && workflow.getProjectCode().toString().equals(target.getProjectCode())),
+                eq(workflow.getProjectCode()),
+                eq(workflow.getWorkflowCode()))).thenReturn(runtime);
     }
 }
