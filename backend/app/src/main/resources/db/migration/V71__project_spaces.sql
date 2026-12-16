@@ -14,7 +14,7 @@ CREATE TABLE space_member_rel (
     space_id BIGINT NOT NULL,
     subject_type ENUM('USER', 'SERVICE') NOT NULL,
     subject_id BIGINT NOT NULL,
-    role ENUM('DEVELOPER', 'VIEWER') NOT NULL,
+    role ENUM('DEVELOPER', 'VIEWER', 'ADMIN') NOT NULL,
     UNIQUE KEY uk_space_member (space_id, subject_type, subject_id),
     KEY idx_member_space (subject_type, subject_id, space_id),
     FOREIGN KEY (space_id) REFERENCES space(id)

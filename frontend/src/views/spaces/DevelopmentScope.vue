@@ -6,7 +6,7 @@ import request from '@/utils/request'
 import { createWorkflowApi } from '@/api/workflow'
 import { createTaskApi } from '@/api/task'
 import { createExecutionApi } from '@/api/execution'
-import { useSpaceStore } from '@/stores/spaces'
+import { canWriteSpace, useSpaceStore } from '@/stores/spaces'
 
 // Layout keys the subtree by user, space, binding, role and page. Never look up
 // the next space from an old dialog, confirmation or asynchronous callback.
@@ -19,7 +19,7 @@ const router = useRouter()
 function taskEntry(drawer) {
   const { taskId, createTask, ...query } = route.query
   if (taskId && /^\d+$/.test(taskId)) drawer.open(Number(taskId))
-  else if (createTask && spaces.draft && space.role === 'DEVELOPER') {
+  else if (createTask && spaces.draft && canWriteSpace(space)) {
     drawer.open(null, spaces.draft)
     spaces.draft = null
   } else return
@@ -41,7 +41,7 @@ const client = {
   put: (url, data, config) => write('put', url, data, config)
 }
 provide('development', {
-  space, signal, taskEntry, canWrite: space.role === 'DEVELOPER',
+  space, signal, taskEntry, canWrite: canWriteSpace(space),
   workflowApi: createWorkflowApi(client),
   taskApi: createTaskApi(client),
   execution: createExecutionApi(send)

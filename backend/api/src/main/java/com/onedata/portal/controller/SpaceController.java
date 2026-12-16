@@ -16,13 +16,14 @@ public class SpaceController {
 
     private final com.onedata.portal.service.SpaceProjectService projects;
 
-    public record Create(String name, Long dolphinConfigId) {}
+    public record Create(String name, Long dolphinConfigId, String adminSubjectType, Long adminSubjectId) {}
     public record Binding(Long dolphinConfigId, boolean createProject) {}
 
     @RequireRole("admin")
     @PostMapping
     public Result<com.onedata.portal.entity.Space> create(@RequestBody Create request) {
-        return Result.success(projects.create(request.name(), request.dolphinConfigId()));
+        return Result.success(projects.create(request.name(), request.dolphinConfigId(),
+                request.adminSubjectType(), request.adminSubjectId()));
     }
 
     @RequireRole("admin")
@@ -36,20 +37,22 @@ public class SpaceController {
         return Result.success(spaces.list());
     }
 
-    @RequireRole("admin")
+    @GetMapping("/{id}/member-options")
+    public Result<List<SpaceAccessService.MemberOption>> memberOptions(@PathVariable Long id) {
+        return Result.success(spaces.memberOptions(id));
+    }
+
     @GetMapping("/{id}/members")
     public Result<List<SpaceMember>> members(@PathVariable Long id) {
         return Result.success(spaces.members(id));
     }
 
-    @RequireRole("admin")
     @PostMapping("/{id}/members")
     public Result<Void> add(@PathVariable Long id, @RequestBody SpaceMember member) {
         spaces.saveMember(id, member.getSubjectType(), member.getSubjectId(), member.getRole(), true);
         return Result.success();
     }
 
-    @RequireRole("admin")
     @PutMapping("/{id}/members/{type}/{subjectId}")
     public Result<Void> update(@PathVariable Long id, @PathVariable String type,
                                @PathVariable Long subjectId, @RequestBody SpaceMember member) {
@@ -57,7 +60,6 @@ public class SpaceController {
         return Result.success();
     }
 
-    @RequireRole("admin")
     @DeleteMapping("/{id}/members/{type}/{subjectId}")
     public Result<Void> delete(@PathVariable Long id, @PathVariable String type, @PathVariable Long subjectId) {
         spaces.removeMember(id, type, subjectId);

@@ -21,15 +21,18 @@ public class SpaceProjectService {
     private final DolphinConfigService configs;
     private final SpaceMapper spaces;
     private final DolphinOpenApiClient client;
+    private final SpaceAccessService access;
 
     @Transactional
-    public Space create(String name, Long configId) {
+    public Space create(String name, Long configId, String adminSubjectType, Long adminSubjectId) {
         lock.acquire();
         if (!StringUtils.hasText(name) || name.trim().length() > 100 || configId == null)
             throw new IllegalArgumentException("请提供空间名称和启用的环境");
         if (spaces.exists(Wrappers.<Space>lambdaQuery().eq(Space::getName, name.trim())))
             throw new IllegalArgumentException("空间名称已存在");
         DolphinConfig config = configs.getEnabledConfig(configId);
+        boolean assignAdmin = adminSubjectType != null || adminSubjectId != null;
+        if (assignAdmin) access.validateSubject(adminSubjectType, adminSubjectId);
         Space space = new Space();
         space.setName(name.trim());
         space.setIsDefault(false);
@@ -37,6 +40,7 @@ public class SpaceProjectService {
         space.setProjectName("odw_" + UUID.randomUUID().toString().replace("-", ""));
         space.setProjectCode(createVerified(config, space.getProjectName()));
         spaces.insert(space);
+        if (assignAdmin) access.insertMember(space.getId(), adminSubjectType, adminSubjectId, "ADMIN");
         return space;
     }
 

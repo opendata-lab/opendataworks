@@ -89,6 +89,20 @@ class SpaceAccessServiceTest {
     }
 
     @Test
+    void spaceAdminCanWriteWorkflowsAndTablesWithoutPlatformRights() {
+        when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN"), role(2, "VIEWER")));
+        var workflow = new DataWorkflow();
+        workflow.setSpaceId(1L);
+        when(workflows.selectById(8L)).thenReturn(workflow);
+        PrincipalContextHolder.setContext(alice);
+        assertEquals(1L, access.target(1L, true));
+        assertEquals(1L, access.workflow(8L, true));
+        access.requireTableWriter();
+        assertThrows(ForbiddenException.class, () -> access.require(2L, true));
+        assertThrows(ForbiddenException.class, () -> access.members(2L));
+    }
+
+    @Test
     void optionsFollowStoredWorkflowOnlyWithinSelectedSpace() {
         PrincipalContextHolder.setContext(admin);
         when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
@@ -161,7 +175,7 @@ class SpaceAccessServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> access.saveMember(1L, "USER", 2L, "VIEWER", true));
         assertThrows(IllegalArgumentException.class,
-                () -> access.saveMember(1L, "SERVICE", 2L, "ADMIN", true));
+                () -> access.saveMember(1L, "SERVICE", 2L, "OWNER", true));
         access.saveMember(1L, "SERVICE", 2L, "VIEWER", true);
         verify(members).insert(any(SpaceMember.class));
     }

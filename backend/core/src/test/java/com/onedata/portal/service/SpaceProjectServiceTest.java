@@ -25,7 +25,7 @@ class SpaceProjectServiceTest {
     private final DolphinConfigService configs = new DolphinConfigService(rows, lock);
     private final SpaceMapper spaces = mock(SpaceMapper.class);
     private final DolphinOpenApiClient api = mock(DolphinOpenApiClient.class);
-    private final SpaceProjectService projects = new SpaceProjectService(lock, configs, spaces, api);
+    private final SpaceProjectService projects = new SpaceProjectService(lock, configs, spaces, api, mock(SpaceAccessService.class));
     private final DolphinConfig env = new DolphinConfig();
     private final long code = 9007199254740993L;
 
@@ -68,7 +68,7 @@ class SpaceProjectServiceTest {
             if (timeout) throw new ResourceAccessException("timeout");
             return code;
         });
-        Space created = projects.create("second", 7L);
+        Space created = projects.create("second", 7L, null, null);
         assertEquals(code, created.getProjectCode());
         assertEquals(remote.get().getName(), created.getProjectName());
         var order = inOrder(lock, rows, api, spaces);
@@ -99,10 +99,10 @@ class SpaceProjectServiceTest {
         var other = new DolphinProject();
         other.setCode(code);
         when(api.getProject(any(), any())).thenReturn(other, null, other);
-        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L));
+        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null));
         verify(api, never()).createProject(any(), any(), any());
         when(api.createProject(any(), any(), any())).thenThrow(new ResourceAccessException("timeout"));
-        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L));
+        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null));
         verify(spaces, never()).insert(any(Space.class));
     }
 

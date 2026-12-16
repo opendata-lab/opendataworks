@@ -201,8 +201,9 @@ it('creates a project in an enabled environment and manages user and service mem
   const normal = respond
   respond = c => {
     if (c.url === '/v1/settings/dolphin/configs') return [{ id: 7, configName: '环境' }]
-    if (c.url === '/v1/users') return [{ id: c.params.accountType === 'USER' ? 5 : 9,
-      username: 'member', accountType: c.params.accountType, enabled: true }]
+    if (c.url === '/v1/users' || c.url.endsWith('/member-options')) return [
+      { id: 5, username: 'member', accountType: 'USER' }, { id: 9, username: 'bot', accountType: 'SERVICE' }
+    ]
     if (c.url.endsWith('/members')) return []
     return normal(c)
   }
@@ -211,9 +212,12 @@ it('creates a project in an enabled environment and manages user and service mem
   const form = wrapper.getComponent(SpaceAdmin).vm
   form.name = '新空间'
   form.configId = form.configs[0].id
+  form.subject = form.users[0]
   await form.create()
-  expect(JSON.parse(requests.find(c => c.method === 'post').data)).toEqual({ name: '新空间', dolphinConfigId: 7 })
-  await click('管理成员')
+  expect(JSON.parse(requests.find(c => c.method === 'post').data)).toEqual({
+    name: '新空间', dolphinConfigId: 7, adminSubjectType: 'USER', adminSubjectId: 5
+  })
+  await click('成员管理')
   const members = wrapper.getComponent(SpaceAdmin).vm
   expect(members.available.map(u => u.accountType)).toEqual(['USER', 'SERVICE'])
   for (const user of members.available) {
@@ -226,4 +230,36 @@ it('creates a project in an enabled environment and manages user and service mem
   expect(requests.at(-2)).toMatchObject({ url: '/v1/spaces/1/members/SERVICE/9', method: 'put' })
   await members.change(service)
   expect(requests.at(-2)).toMatchObject({ url: '/v1/spaces/1/members/SERVICE/9', method: 'delete' })
+})
+
+it('limits member management to my admin space and closes it after self-demotion', async () => {
+  rows = [{ ...A, role: 'ADMIN' }, B]
+  const normal = respond
+  const me = { subjectType: 'USER', subjectId: 12, role: 'ADMIN' }
+  respond = c => {
+    if (c.url === '/v1/spaces/1/member-options') return [{ id: 5, accountType: 'USER', username: 'user' }]
+    if (c.url === '/v1/spaces/1/members') return [me]
+    return normal(c)
+  }
+  await start('/spaces')
+  expect(wrapper.text()).toContain('研发空间管理员10')
+  expect(wrapper.text()).not.toContain('新建空间')
+  expect(wrapper.findAll('button').filter(b => b.text() === '成员管理')).toHaveLength(1)
+  expect(spaces.canWriteTables).toBe(true)
+  await click('研发')
+  expect(wrapper.text()).toContain('新建工作流')
+  await click('切换')
+  await click('成员管理')
+  const dialog = wrapper.getComponent(SpaceAdmin).vm
+  expect(requests.some(c => c.url === '/v1/users')).toBe(false)
+  dialog.subject = dialog.available[0]
+  dialog.role = 'ADMIN'
+  await dialog.add()
+  expect(JSON.parse(requests.at(-2).data)).toEqual({ subjectType: 'USER', subjectId: 5, role: 'ADMIN' })
+  rows = [A, B]
+  await dialog.change(me, 'DEVELOPER')
+  await flushPromises()
+  expect(wrapper.findComponent(SpaceAdmin).exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('成员管理')
+  expect(requests.at(-1).url).toBe('/v1/spaces')
 })

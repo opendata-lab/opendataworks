@@ -5,20 +5,30 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.aspect.AuthorizationAspect;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.auth.user.SysUser;
+import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.exception.GlobalExceptionHandler;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.service.*;
+import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import java.util.List;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -26,7 +36,9 @@ class SpaceAuthorizationTest {
     private final SpaceMapper catalog = mock(SpaceMapper.class);
     private final SpaceMemberMapper members = mock(SpaceMemberMapper.class);
     private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
-    private final SpaceAccessService access = new SpaceAccessService(catalog, members, null, workflows, null, null);
+    private final SysUserMapper users = mock(SysUserMapper.class);
+    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, null,
+            mock(DolphinConfigMapper.class));
     private final CurrentPrincipal user = new CurrentPrincipal("9", "alice", "user", "local");
 
     @AfterEach void clear() { PrincipalContextHolder.clear(); }
@@ -39,7 +51,7 @@ class SpaceAuthorizationTest {
         when(point.getSignature()).thenReturn(signature);
         for (Class<?> controller : List.of(AgentSettingsController.class, BusinessDomainController.class,
                 DataDomainController.class, DolphinConfigController.class, MinioConfigController.class,
-                DorisClusterController.class, InspectionController.class, SpaceController.class)) {
+                DorisClusterController.class, InspectionController.class)) {
             int checked = 0;
             for (var method : controller.getDeclaredMethods()) {
                 var get = method.getAnnotation(GetMapping.class);
@@ -47,7 +59,6 @@ class SpaceAuthorizationTest {
                         && !method.isAnnotationPresent(PutMapping.class)
                         && !method.isAnnotationPresent(DeleteMapping.class)) continue;
                 if (get != null && controller != DolphinConfigController.class && controller != MinioConfigController.class
-                        && !(controller == SpaceController.class && get.value().length > 0)
                         && !(controller == DorisClusterController.class && String.join("", get.value()).contains("schema-backups")))
                     continue;
                 // Issue triage stays open to logged-in users; issues are filtered by table visibility.
@@ -62,6 +73,123 @@ class SpaceAuthorizationTest {
             }
             assertTrue(checked > 0, controller.getName());
         }
+    }
+
+    private static final String BASE = "/v1/spaces";
+    private static final String CREATE = """
+            {"name":"A","dolphinConfigId":7,"adminSubjectType":"USER","adminSubjectId":9}
+            """;
+    private final DolphinOpenApiClient client = mock(DolphinOpenApiClient.class);
+    private final CurrentPrincipal platform = new CurrentPrincipal("1", "admin", "admin", "local");
+
+    private MockMvc spaceApi() {
+        var projects = new SpaceProjectService(mock(RuntimeBindingLock.class), mock(DolphinConfigService.class),
+                catalog, client, access);
+        var proxy = new AspectJProxyFactory(new SpaceController(access, projects));
+        proxy.addAspect(new AuthorizationAspect());
+        SpaceController controller = proxy.getProxy();
+        return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    void createsSpaceWithAnActiveAdminAndListsTheirRole() throws Exception {
+        var mvc = spaceApi();
+        PrincipalContextHolder.setContext(platform);
+        var u = account(9L, "USER");
+        u.setEnabled(false);
+        mvc.perform(post(BASE).contentType("application/json").content(CREATE)).andExpect(status().isBadRequest());
+        verifyNoInteractions(client);
+        u.setEnabled(true);
+        var remote = new DolphinProject();
+        remote.setCode(123L);
+        when(client.getProject(any(), anyString())).thenReturn(null, remote);
+        when(client.createProject(any(), anyString(), anyString())).thenAnswer(call -> {
+            remote.setName(call.getArgument(1));
+            remote.setDescription(call.getArgument(2));
+            return remote.getCode();
+        });
+        when(catalog.insert(any(Space.class))).thenAnswer(call -> {
+            call.getArgument(0, Space.class).setId(1L);
+            return 1;
+        });
+        mvc.perform(post(BASE).contentType("application/json").content(CREATE))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(1));
+        var assigned = ArgumentCaptor.forClass(SpaceMember.class);
+        verify(members).insert(assigned.capture());
+        SpaceMember admin = assigned.getValue();
+        assertEquals(1L, admin.getSpaceId());
+        assertEquals(9L, admin.getSubjectId());
+        assertEquals("USER", admin.getSubjectType());
+        assertEquals("ADMIN", admin.getRole());
+        var a = new Space();
+        a.setId(1L);
+        a.setIsDefault(false);
+        when(catalog.selectList(any())).thenReturn(List.of(a));
+        when(members.selectList(any())).thenReturn(List.of(admin));
+        PrincipalContextHolder.setContext(user);
+        mvc.perform(get(BASE)).andExpect(jsonPath("$.data[0].role").value("ADMIN"));
+    }
+
+    @Test
+    void delegatesMembershipOnlyInAdminSpaceAndKeepsPlatformActionsRestricted() throws Exception {
+        var mvc = spaceApi();
+        var v = account(10L, "USER");
+        var service = account(11L, "SERVICE");
+        var admin = new SpaceMember();
+        admin.setSpaceId(1L);
+        admin.setSubjectId(9L);
+        admin.setRole("ADMIN");
+        var developer = new SpaceMember();
+        developer.setSpaceId(2L);
+        developer.setRole("DEVELOPER");
+        when(members.selectList(any())).thenReturn(List.of(admin, developer), List.of(admin));
+        PrincipalContextHolder.setContext(user);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "users"), SysUser.class);
+        when(users.selectList(any())).thenReturn(List.of(v, service));
+        mvc.perform(get(BASE + "/1/member-options")).andExpect(jsonPath("$.data[1].accountType").value("SERVICE"))
+                .andExpect(jsonPath("$.data[0].email").doesNotExist());
+        String path = BASE + "/1/members";
+        mvc.perform(get(path)).andExpect(jsonPath("$.data[0].subjectId").value(9));
+        String add = """
+                {"subjectType":"USER","subjectId":10,"role":"DEVELOPER"}
+                """;
+        mvc.perform(post(path).contentType("application/json").content(add)).andExpect(status().isOk());
+        mvc.perform(post(path).contentType("application/json").content("""
+                {"subjectType":"SERVICE","subjectId":11,"role":"VIEWER"}
+                """)).andExpect(status().isOk());
+        var added = ArgumentCaptor.forClass(SpaceMember.class);
+        verify(members, times(2)).insert(added.capture());
+        assertEquals(List.of("DEVELOPER", "VIEWER"), added.getAllValues().stream().map(SpaceMember::getRole).toList());
+        when(members.update(any(SpaceMember.class), any())).thenReturn(1);
+        for (String role : List.of("VIEWER", "ADMIN"))
+            mvc.perform(put(path + "/USER/10").contentType("application/json").content("{\"role\":\"" + role + "\"}"))
+                    .andExpect(status().isOk());
+        verify(members).update(argThat((SpaceMember m) -> "ADMIN".equals(m.getRole())), any());
+        mvc.perform(delete(path + "/SERVICE/11")).andExpect(status().isOk());
+        String other = BASE + "/2/members";
+        for (var request : List.of(get(other), get(BASE + "/2/member-options"),
+                post(other).contentType("application/json").content(add),
+                put(other + "/USER/10").contentType("application/json").content(add),
+                delete(other + "/USER/10"), post(BASE).contentType("application/json").content(CREATE),
+                post(BASE + "/default/binding").contentType("application/json").content("{\"dolphinConfigId\":7}")))
+            mvc.perform(request).andExpect(status().isForbidden());
+        mvc.perform(delete(path + "/USER/9")).andExpect(status().isOk());
+        PrincipalContextHolder.setContext(platform);
+        var b = new Space();
+        b.setId(2L);
+        when(catalog.selectList(any())).thenReturn(List.of(b));
+        mvc.perform(get(other)).andExpect(status().isOk());
+        mvc.perform(post(other).contentType("application/json").content(add)).andExpect(status().isOk());
+    }
+
+    private SysUser account(long id, String type) {
+        var account = new SysUser();
+        account.setId(id);
+        account.setAccountType(type);
+        account.setEmail("private@example.org");
+        account.setEnabled(true);
+        when(users.selectById(id)).thenReturn(account);
+        return account;
     }
 
     @Test

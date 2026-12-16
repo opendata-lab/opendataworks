@@ -1,6 +1,6 @@
 # 项目空间 v2 实施计划（#619）
 
-[设计与六个验收锚点](../design/2026-12-13-project-spaces-design.md) · [原始用例](https://github.com/opendata-lab/opendataworks/issues/619)。三个 PR 顺序评审，一次上线。每个 PR 含对应测试，约 3,200 行。累计超过约 6,400 行先停下报告。仅改 Java、门户 MySQL、Vue 和本仓库技能，独立 DataAgent 和部署拓扑不变。
+[设计与七个验收锚点](../design/2026-12-13-project-spaces-design.md) · [原始用例](https://github.com/opendata-lab/opendataworks/issues/619)。四个 PR 顺序评审，一次上线。每个 PR 含对应测试，原三项约 3,200 行，空间管理员另计约 250 行。原三项累计超过约 6,400 行先停下报告。仅改 Java、门户 MySQL、Vue 和本仓库技能，独立 DataAgent 和部署拓扑不变。
 
 ## PR 1　空间、成员和访问检查（约 1,200 行）
 
@@ -26,6 +26,12 @@
 2. TableDetail、设计器和 Studio 刷新按全部角色显示操作。无空间仍可浏览目录和查数。按设计调整「表权限」文案、隐藏全局管理写按钮，保留管理员绑定所需术语。更新 docs/handbook/authentication.md 及 features 下的 users-and-data-permissions.md、metadata-collection.md 和部署说明。
 
 **验证 1–6**。组件测试覆盖换用户、换空间、只读、撤权、旧响应和空态。协调者用本地隔离门户、浏览器、MCP、Dolphin 3.2.2 和测试库逐项走设计首表。另核对 Studio 成功 ALTER 后 30 秒内可见新增列、两队选同源、表权限独立于入退空间、物理注释失败不误报。PR 逐项记录通过、失败或未跑及原因，不调用付费模型。
+
+## PR 4　空间管理员（12 月 15 日补充，约 250 行，超过约 500 行先报告）
+
+1. 在未发布的 V71 增加 ADMIN，保留开发回填。SpaceAccessService 统一判断开发资格和指定空间的成员管理权。SpaceController 保留创建、绑定的平台限制，提供精简候选账号。SpaceProjectService 在调用 Dolphin 前校验可选管理员，随空间保存成员。
+2. 更新 Pinia、空间列表、开发页及成员弹窗，按角色显示入口和操作，同步权限手册。随前三项一起上线和回退。
+3. **验证 7**。用 MockMvc、服务与组件测试覆盖指定管理员、用户及服务账号增改删、授权 ADMIN、跨空间与平台操作拒绝、开发及表写权限。隔离联调时以平台管理员和 U 分别登录复核。
 
 ## 升级对照、发布与回退
 

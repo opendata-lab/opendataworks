@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
@@ -31,7 +32,7 @@ public class SpaceAccessService {
             List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().orderByAsc(Space::getId));
             Map<Long, String> roles = new LinkedHashMap<>();
             if (principal.isAdmin()) {
-                all.forEach(s -> roles.put(s.getId(), "DEVELOPER"));
+                all.forEach(s -> roles.put(s.getId(), "ADMIN"));
             } else {
                 members.selectList(Wrappers.<SpaceMember>lambdaQuery()
                         .eq(SpaceMember::getSubjectType, principal.getAccountType().name())
@@ -62,15 +63,20 @@ public class SpaceAccessService {
         return Set.of(spaceId);
     }
 
+    private static boolean canDevelop(String role) {
+        return "DEVELOPER".equals(role) || "ADMIN".equals(role);
+    }
+
     public void require(Long spaceId, boolean write) {
         String role = access().roles.get(spaceId);
-        if (role == null || (write && !"DEVELOPER".equals(role)))
+        if (role == null || (write && !canDevelop(role)))
             throw new ForbiddenException("无权访问或修改该空间");
     }
 
     public void requireTableWriter() {
         var principal = PrincipalContextHolder.getContext();
-        if (principal == null || (!principal.isAdmin() && !access().roles.containsValue("DEVELOPER")))
+        if (principal == null || (!principal.isAdmin()
+                && access().roles.values().stream().noneMatch(SpaceAccessService::canDevelop)))
             throw new ForbiddenException("需要任一空间的开发权限");
     }
 
@@ -138,9 +144,19 @@ public class SpaceAccessService {
     }
 
     private void requireAdmin(Long spaceId) {
-        var principal = PrincipalContextHolder.getContext();
-        if (principal == null || !principal.isAdmin()) throw new ForbiddenException("需要平台管理员权限");
-        require(spaceId, true);
+        if (!"ADMIN".equals(access().roles.get(spaceId)))
+            throw new ForbiddenException("需要该空间的管理员权限");
+    }
+
+    public record MemberOption(Long id, String accountType, String username, String nickname) {}
+
+    public List<MemberOption> memberOptions(Long spaceId) {
+        requireAdmin(spaceId);
+        return users.selectList(Wrappers.<SysUser>lambdaQuery()
+                        .select(SysUser::getId, SysUser::getAccountType, SysUser::getUsername, SysUser::getNickname)
+                        .eq(SysUser::getEnabled, true).orderByAsc(SysUser::getId))
+                .stream().map(u -> new MemberOption(u.getId(), u.getAccountType(), u.getUsername(), u.getNickname()))
+                .toList();
     }
 
     public List<SpaceMember> members(Long spaceId) {
@@ -148,22 +164,34 @@ public class SpaceAccessService {
         return members.selectList(Wrappers.<SpaceMember>lambdaQuery().eq(SpaceMember::getSpaceId, spaceId));
     }
 
-    public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
-        requireAdmin(spaceId);
+    void validateSubject(String type, Long id) {
         var user = id == null ? null : users.selectById(id);
         if (user == null || !Boolean.TRUE.equals(user.getEnabled()) || !Objects.equals(type, user.getAccountType())
                 || !("USER".equals(type) || "SERVICE".equals(type)))
             throw new IllegalArgumentException("账号不存在、已停用或类型不匹配");
-        if (!"DEVELOPER".equals(role) && !"VIEWER".equals(role))
+    }
+
+    void insertMember(Long spaceId, String type, Long id, String role) {
+        SpaceMember member = new SpaceMember();
+        member.setSpaceId(spaceId);
+        member.setSubjectType(type);
+        member.setSubjectId(id);
+        member.setRole(role);
+        members.insert(member);
+    }
+
+    public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
+        requireAdmin(spaceId);
+        validateSubject(type, id);
+        if (!canDevelop(role) && !"VIEWER".equals(role))
             throw new IllegalArgumentException("无效的空间角色");
+        if (create) {
+            insertMember(spaceId, type, id, role);
+            return;
+        }
         SpaceMember member = new SpaceMember();
         member.setRole(role);
-        if (create) {
-            member.setSpaceId(spaceId);
-            member.setSubjectType(type);
-            member.setSubjectId(id);
-            members.insert(member);
-        } else if (members.update(member, memberKey(spaceId, type, id)) == 0) {
+        if (members.update(member, memberKey(spaceId, type, id)) == 0) {
             throw new IllegalArgumentException("成员不存在");
         }
     }

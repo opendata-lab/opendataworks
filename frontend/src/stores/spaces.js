@@ -3,6 +3,9 @@ import { defineStore } from 'pinia'
 import request from '@/utils/request'
 import { useAuthStore } from './auth'
 
+export const spaceRoles = { VIEWER: '只读', DEVELOPER: '开发', ADMIN: '空间管理员' }
+export const canWriteSpace = space => space.role === 'DEVELOPER' || space.role === 'ADMIN'
+
 export const useSpaceStore = defineStore('spaces', () => {
   const auth = useAuthStore()
   const user = computed(() => auth.currentUser?.userId)
@@ -10,7 +13,7 @@ export const useSpaceStore = defineStore('spaces', () => {
   const lastId = ref('')
   const failed = ref(false)
   const draft = ref(null)
-  const canDevelop = computed(() => items.value.some(item => item.role === 'DEVELOPER'))
+  const canDevelop = computed(() => items.value.some(canWriteSpace))
   const canWriteTables = computed(() => auth.isAdmin || canDevelop.value)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const key = () => 'odw.space.' + user.value
