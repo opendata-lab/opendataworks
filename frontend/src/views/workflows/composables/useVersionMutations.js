@@ -1,6 +1,6 @@
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
 
 // WorkflowDetail 版本变更与发布记录（W7，同 composable 套路）。
 // 从 WorkflowDetail.vue 逐字抽出，行为保持不变：回滚到指定版本、删除版本、查看某版本发布记录。
@@ -15,6 +15,7 @@ export function useVersionMutations({
   loadWorkflowDetail,
   backToPublishRecords,
 }) {
+  const { workflowApi } = useDevelopment()
   const rollbackLoadingVersionId = ref(null)
   const deleteLoadingVersionId = ref(null)
   const versionPublishRecordDialogVisible = ref(false)

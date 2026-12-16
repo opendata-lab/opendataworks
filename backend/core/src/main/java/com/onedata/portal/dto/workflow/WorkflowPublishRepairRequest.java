@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowPublishRepairRequest {
 
+    private Long spaceId;
+
     private String operator;
 }
 

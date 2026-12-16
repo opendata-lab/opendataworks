@@ -103,15 +103,16 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
 import {
   buildBackfillPayload,
   isAfterToday,
   validateBackfillForm
 } from './backfillForm'
 
+const { workflowApi } = useDevelopment()
 const props = defineProps({
   modelValue: {
     type: Boolean,

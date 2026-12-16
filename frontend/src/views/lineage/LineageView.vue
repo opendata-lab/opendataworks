@@ -130,10 +130,12 @@
       </el-descriptions>
 
       <div class="task-section" v-loading="tasksLoading">
+        <p v-if="relatedTasks.otherSpaceTasks">其他空间的任务</p>
         <div class="task-entry">
           <div class="task-entry-header">
             <span>写入任务 ({{ relatedTasks.writeTasks.length }})</span>
             <el-button
+              v-if="spaces.canDevelop || isDemoMode"
               type="primary"
               size="small"
               plain
@@ -147,14 +149,12 @@
           <div v-if="relatedTasks.writeTasks.length" class="task-entry-list">
             <div v-for="task in relatedTasks.writeTasks" :key="task.id" class="task-entry-item">
               <div class="task-entry-title">
-                <el-link type="primary" :disabled="isDemoMode" @click="goTaskDetail(task.id)">
-                  {{ task.taskName || '-' }}
-                </el-link>
-                <el-tag v-if="task.status" size="small" :type="taskStatusTag(task.status)">
+                <TaskLink :task="task" />
+                <el-tag v-if="task.status && (isDemoMode || spaces.find(task.spaceId))" size="small" :type="taskStatusTag(task.status)">
                   {{ task.status }}
                 </el-tag>
               </div>
-              <div class="task-entry-meta">
+              <div v-if="isDemoMode || spaces.find(task.spaceId)" class="task-entry-meta">
                 <span>引擎: {{ task.engine || '-' }}</span>
                 <span v-if="task.taskCode">编码: {{ task.taskCode }}</span>
               </div>
@@ -167,6 +167,7 @@
           <div class="task-entry-header">
             <span>读取任务 ({{ relatedTasks.readTasks.length }})</span>
             <el-button
+              v-if="spaces.canDevelop || isDemoMode"
               type="primary"
               size="small"
               plain
@@ -180,14 +181,12 @@
           <div v-if="relatedTasks.readTasks.length" class="task-entry-list">
             <div v-for="task in relatedTasks.readTasks" :key="task.id" class="task-entry-item">
               <div class="task-entry-title">
-                <el-link type="primary" :disabled="isDemoMode" @click="goTaskDetail(task.id)">
-                  {{ task.taskName || '-' }}
-                </el-link>
-                <el-tag v-if="task.status" size="small" :type="taskStatusTag(task.status)">
+                <TaskLink :task="task" />
+                <el-tag v-if="task.status && (isDemoMode || spaces.find(task.spaceId))" size="small" :type="taskStatusTag(task.status)">
                   {{ task.status }}
                 </el-tag>
               </div>
-              <div class="task-entry-meta">
+              <div v-if="isDemoMode || spaces.find(task.spaceId)" class="task-entry-meta">
                 <span>引擎: {{ task.engine || '-' }}</span>
                 <span v-if="task.taskCode">编码: {{ task.taskCode }}</span>
               </div>
@@ -208,7 +207,7 @@
       </template>
     </el-dialog>
 
-    <TaskEditDrawer ref="taskDrawerRef" @success="handleTaskSuccess" />
+
   </div>
 </template>
 
@@ -222,7 +221,8 @@ import { tableApi } from '@/api/table'
 import { dorisClusterApi } from '@/api/doris'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
 import { ElMessage, ElNotification } from 'element-plus'
-import TaskEditDrawer from '@/components/TaskEditDrawer.vue'
+import TaskLink from '../spaces/TaskLink.vue'
+import { useSpaceStore } from '@/stores/spaces'
 
 const LineageFlow = defineAsyncComponent({
   loader: () => import('./LineageFlow.vue'),
@@ -245,7 +245,7 @@ const dialogVisible = ref(false)
 const currentNode = ref(null)
 const relatedTasks = ref({ writeTasks: [], readTasks: [] })
 const tasksLoading = ref(false)
-const taskDrawerRef = ref(null)
+const spaces = useSpaceStore()
 const lineageFlowRef = ref(null)
 let tableSearchTimer = null
 
@@ -393,7 +393,9 @@ const loadRelatedTasks = async () => {
   tasksLoading.value = true
   try {
     const data = await tableApi.getTasks(tableId)
+    if (currentNode.value?.tableId !== tableId) return
     relatedTasks.value = {
+      otherSpaceTasks: data?.otherSpaceTasks,
       writeTasks: Array.isArray(data?.writeTasks) ? data.writeTasks : [],
       readTasks: Array.isArray(data?.readTasks) ? data.readTasks : []
     }
@@ -572,21 +574,7 @@ const goCreateRelatedTask = (relation) => {
   }
   const tableId = currentNode.value?.tableId
   if (!tableId) return
-  taskDrawerRef.value?.open(null, { relation, tableId })
-}
-
-const goTaskDetail = (taskId) => {
-  if (!taskId) return
-  if (isDemoMode) {
-    showDemoReadonlyMessage('任务详情')
-    return
-  }
-  taskDrawerRef.value?.open(taskId)
-}
-
-const handleTaskSuccess = async () => {
-  await loadRelatedTasks()
-  await loadData()
+  spaces.createTask(router, { relation, tableId })
 }
 
 const taskStatusTag = (status) => {

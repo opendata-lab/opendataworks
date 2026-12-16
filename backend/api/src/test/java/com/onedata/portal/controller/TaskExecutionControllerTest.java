@@ -30,7 +30,7 @@ class TaskExecutionControllerTest {
     void setUp() {
         mockMvc =
                 MockMvcBuilders.standaloneSetup(
-                                new TaskExecutionController(workflowExecutionMonitorService))
+                                new TaskExecutionController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), workflowExecutionMonitorService))
                         .build();
     }
 
@@ -44,7 +44,7 @@ class TaskExecutionControllerTest {
                         .records(Collections.emptyList())
                         .statistics(Collections.emptyMap())
                         .build();
-        when(workflowExecutionMonitorService.listWorkflowInstances(10L, "failed", true, 2, 20))
+        when(workflowExecutionMonitorService.listWorkflowInstances(java.util.Set.of(), 10L, "failed", true, 2, 20))
                 .thenReturn(response);
 
         mockMvc.perform(
@@ -58,6 +58,6 @@ class TaskExecutionControllerTest {
                 .andExpect(jsonPath("$.data.pageNum").value(2))
                 .andExpect(jsonPath("$.data.statistics").isMap());
 
-        verify(workflowExecutionMonitorService).listWorkflowInstances(10L, "failed", true, 2, 20);
+        verify(workflowExecutionMonitorService).listWorkflowInstances(java.util.Set.of(), 10L, "failed", true, 2, 20);
     }
 }

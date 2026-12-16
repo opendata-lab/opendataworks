@@ -76,7 +76,9 @@
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="数据库名" prop="dbName">
-                <el-input v-model="form.dbName" placeholder="如: doris_dwd" />
+                <el-select v-model="form.dbName" filterable placeholder="选择可见数据库">
+                  <el-option v-for="db in databases" :key="db" :value="db" />
+                </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -450,8 +452,25 @@ const loadDataDomains = async () => {
   }
 }
 
+watch(() => form.dbName, () => {
+  preview.dorisDdl = ''
+  ddlEdited.value = false
+  schedulePreview()
+})
+
+const databases = ref([])
+watch(() => form.dorisClusterId, async (id, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  databases.value = []
+  form.dbName = ''
+  if (!id) return
+  const names = await dorisClusterApi.getDatabases(id).catch(() => [])
+  if (active) databases.value = names
+})
+
 const loadDorisClusters = async () => {
-  const clusters = await dorisClusterApi.list()
+  const clusters = (await dorisClusterApi.list()).filter(c => c.sourceType === 'DORIS')
   dorisClusterOptions.value = clusters
   if (!form.dorisClusterId && clusters.length) {
     const defaultCluster = clusters.find(item => item.isDefault === 1) || clusters[0]
@@ -490,6 +509,7 @@ const refreshPreview = async () => {
   try {
     const payload = buildRequestPayload()
     const result = await tableDesignerApi.preview(payload)
+    if (payload.dorisClusterId !== form.dorisClusterId || payload.dbName !== form.dbName) return
     preview.tableName = result.tableName
     ddlEdited.value = false
     preview.dorisDdl = result.dorisDdl
@@ -560,7 +580,7 @@ const handleSubmit = async () => {
   try {
     const payload = buildRequestPayload()
     const result = await tableDesignerApi.create(payload)
-    ElMessage.success('创建成功，已同步到 Doris')
+    ElMessage.success(form.syncToDoris ? '创建成功，已同步到 Doris' : '已创建目录记录')
     emit('created', result)
   } catch (error) {
     console.error('创建失败', error)
@@ -598,7 +618,8 @@ watch(
     } else {
       clearTimeout(previewTimer)
     }
-  }
+  },
+  { immediate: true }
 )
 
 onBeforeUnmount(() => {

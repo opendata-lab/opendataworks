@@ -11,6 +11,8 @@ import lombok.Data;
 @Data
 public class WorkflowDefinitionRequest {
 
+    private Long spaceId;
+
     private Long workflowId;
 
     private String workflowName;

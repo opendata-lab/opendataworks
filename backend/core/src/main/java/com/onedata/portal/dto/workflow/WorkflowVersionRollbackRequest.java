@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowVersionRollbackRequest {
 
+    private Long spaceId;
+
     private String operator;
 
     private String reason;

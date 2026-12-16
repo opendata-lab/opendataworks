@@ -44,8 +44,9 @@ class TableFreshnessServiceTest {
             mock(com.onedata.portal.mapper.DorisClusterMapper.class);
 
     private final DatasourceSubjectAccessService access = mock(DatasourceSubjectAccessService.class);
+    private final com.onedata.portal.service.SpaceAccessService spaces = mock(com.onedata.portal.service.SpaceAccessService.class);
     private final TableFreshnessService service =
-            new TableFreshnessService(
+            new TableFreshnessService(spaces,
                     dataTableMapper,
                     dataFieldMapper,
                     configMapper,
@@ -248,6 +249,26 @@ class TableFreshnessServiceTest {
         assertEquals("column", response.getEffective().getMode());
         assertEquals("table", response.getEffective().getFieldSources().get("mode"));
         assertEquals(2, response.getEffective().getWarnAfter().getCount());
+    }
+
+    @Test
+    void historyKeepsOutcomesWithoutLeakingUnknownOrForeignRunIds() {
+        var previous = new com.onedata.portal.entity.TableFreshnessResult();
+        previous.setWorkflowInstanceId(42L);
+        var other = new com.onedata.portal.entity.TableFreshnessResult();
+        other.setWorkflowId(8L);
+        other.setWorkflowInstanceId(43L);
+        var mine = new com.onedata.portal.entity.TableFreshnessResult();
+        mine.setWorkflowId(9L);
+        mine.setWorkflowInstanceId(44L);
+        when(spaces.canReadWorkflow(9L)).thenReturn(true);
+        when(resultMapper.selectList(any())).thenReturn(Arrays.asList(previous, other, mine));
+        var history = service.history(100L, 3);
+        assertEquals(3, history.size());
+        org.junit.jupiter.api.Assertions.assertNull(history.get(0).getWorkflowInstanceId());
+        org.junit.jupiter.api.Assertions.assertNull(history.get(1).getWorkflowId());
+        org.junit.jupiter.api.Assertions.assertNull(history.get(1).getWorkflowInstanceId());
+        assertEquals(44L, history.get(2).getWorkflowInstanceId());
     }
 
     @Test

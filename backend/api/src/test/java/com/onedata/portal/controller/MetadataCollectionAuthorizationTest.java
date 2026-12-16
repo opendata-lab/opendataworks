@@ -80,8 +80,8 @@ class MetadataCollectionAuthorizationTest {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
         var access = mock(DatasourceSubjectAccessService.class);
         var collector = mock(DorisMetadataSyncService.class);
-        var service = new DataTableMetadataSyncService(collector, history, clusters, tables, access);
-        var controller = proxy(new DataTableController(tables, null, service, null));
+        var service = new DataTableMetadataSyncService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), collector, history, clusters, tables, access);
+        var controller = proxy(new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), tables, null, service, null));
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new com.onedata.portal.exception.GlobalExceptionHandler()).build();
         var source = new DorisCluster();
@@ -104,7 +104,7 @@ class MetadataCollectionAuthorizationTest {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
         DataTableController controller =
                 proxy(
-                        new DataTableController(
+                        new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                                 tables,
                                 mock(DataTableQueryService.class),
                                 sync,
@@ -121,7 +121,7 @@ class MetadataCollectionAuthorizationTest {
     @Test
     void adminSyncDoesNotRequirePersonalTableVisibility() {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
-        DataTableController controller = proxy(new DataTableController(tables, null, sync, null));
+        DataTableController controller = proxy(new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), tables, null, sync, null));
         when(sync.syncTable(2L, 7L)).thenReturn(java.util.Map.of("status", "SUCCESS"));
         assertEquals(200, controller.syncTableMetadata(2L, 7L).getCode());
         verifyNoInteractions(tables);

@@ -2,6 +2,7 @@
   <article v-if="detail" class="table-detail">
     <header>
       <h2>{{ qualifiedName }}</h2>
+      <el-button v-if="spaces.canWriteTables" link type="primary" @click="openStudio">在 Data Studio 中编辑</el-button>
       <p>{{ detail.tableComment || '暂无表描述' }}</p>
     </header>
 
@@ -34,6 +35,16 @@
       </div>
     </section>
 
+    <section v-if="tasks">
+      <h3>关联任务</h3>
+      <div v-for="(label, key) in taskTypes" :key="key" class="neighbors">
+        <span>{{ label }}</span>
+        <TaskLink v-for="task in tasks[key]" :key="task.id" :task="task" />
+        <span v-if="!tasks[key]?.length">暂无可见任务</span>
+      </div>
+      <span v-if="tasks.otherSpaceTasks">其他空间的任务</span>
+    </section>
+
     <section>
       <h3>字段（{{ detail.fields.length }}）</h3>
       <el-table :data="detail.fields" border empty-text="暂无可见字段">
@@ -53,10 +64,21 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useSpaceStore } from '@/stores/spaces'
+import TaskLink from './spaces/TaskLink.vue'
+import { useRouter, useRoute } from 'vue-router'
 import { tableApi } from '@/api/table'
 
 const route = useRoute()
+const router = useRouter()
+const spaces = useSpaceStore()
+const tasks = ref()
+const taskTypes = { writeTasks: '写入任务', readTasks: '读取任务' }
+async function openStudio() {
+  const tableId = route.params.id
+  const { clusterId, dbName } = await tableApi.getById(tableId)
+  if (route.params.id === tableId) router.push({ path: '/datastudio', query: { clusterId, database: dbName, tableId } })
+}
 const detail = ref(null)
 const error = ref('')
 const directions = { upstreamTables: '直接上游', downstreamTables: '直接下游' }
@@ -68,11 +90,15 @@ const qualifiedName = computed(() => {
 watch(() => route.params.id, async (id, _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
+  tasks.value = null
   detail.value = null
   error.value = ''
   try {
     const data = await tableApi.getDetail(id)
-    if (active) detail.value = data
+    if (!active) return
+    detail.value = data
+    const related = await tableApi.getTasks(id).catch(() => null)
+    if (active) tasks.value = related
   } catch (err) {
     if (active) error.value = err.response?.data?.code === 403 ? '无权查看' : '表详情加载失败'
   }

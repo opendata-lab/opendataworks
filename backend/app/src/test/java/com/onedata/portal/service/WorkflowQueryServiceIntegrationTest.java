@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
         "workflow.runtime-sync.enabled=false"
 })
 @DisplayName("工作流查询服务集成测试")
-class WorkflowQueryServiceIntegrationTest {
+class WorkflowQueryServiceIntegrationTest implements SpaceTestPrincipal {
 
     @Autowired
     private WorkflowService workflowService;
@@ -59,6 +59,7 @@ class WorkflowQueryServiceIntegrationTest {
         assertNotNull(workflow.getCurrentVersionId());
 
         WorkflowInstanceCache cache = new WorkflowInstanceCache();
+        cache.setSpaceId(workflow.getSpaceId());
         cache.setWorkflowId(workflow.getId());
         cache.setInstanceId(91001L);
         cache.setState("SUCCESS");

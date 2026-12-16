@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowQueryRequest {
 
+    private Long spaceId;
+
     private Integer pageNum = 1;
 
     private Integer pageSize = 20;

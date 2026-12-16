@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -40,7 +41,7 @@ afterEach(() => {
 it('renders metadata, freshness and 30-day usage and links to neighbors and the graph', async () => {
   request.get.mockResolvedValue(detail)
   await router.push('/tables/1')
-  wrapper = mount(TableDetail, { global: { plugins: [router] } })
+  wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
   expect(request.get).toHaveBeenCalledWith('/v1/tables/1/detail', expect.anything())
   for (const text of ['dw.orders', '订单明细', 'Alice', 'DWD', '交易', '销售', '2026-12-12 09:00:00', '17', '字段（2）']) {
@@ -52,16 +53,16 @@ it('renders metadata, freshness and 30-day usage and links to neighbors and the 
   expect(wrapper.get('a[href="/tables/3"]').text()).toBe('daily')
   await wrapper.get('a[href="/tables/2"]').trigger('click')
   await flushPromises()
-  expect(request.get).toHaveBeenLastCalledWith('/v1/tables/2/detail', expect.anything())
+  expect(request.get).toHaveBeenCalledWith('/v1/tables/2/detail', expect.anything())
 })
 
 it('clears structure on navigation and ignores late success after denial', async () => {
   let finish
-  request.get.mockResolvedValueOnce(detail)
+  request.get.mockResolvedValueOnce(detail).mockResolvedValueOnce({})
     .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     .mockRejectedValueOnce({ response: { data: { code: 403 } } })
   await router.push('/tables/1')
-  wrapper = mount(TableDetail, { global: { plugins: [router] } })
+  wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
   expect(wrapper.text()).toContain('订单编号')
   await router.push('/tables/2')
@@ -84,7 +85,7 @@ it('opens the selected graph node as a table detail route', async () => {
   request.get.mockImplementation(async path => path === '/v1/lineage' ? { nodes: [{ id: 8 }] } : [])
   await router.push('/lineage')
   wrapper = shallowMount(LineageView, { global: {
-    plugins: [router],
+    plugins: [createPinia(), router],
     stubs: {
       ElCard: { template: '<div><slot /></div>' },
       LineageFlow: { template: '<button @click="$emit(\'nodeClick\', { tableId: 8 })" />' },

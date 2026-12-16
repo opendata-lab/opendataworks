@@ -66,6 +66,7 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class WorkflowPublishServiceTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock
     private WorkflowPublishRecordMapper publishRecordMapper;
@@ -246,6 +247,21 @@ class WorkflowPublishServiceTest {
         verify(runtimeDefinitionService, never()).loadRuntimeDefinitionFromExport(any(Long.class), any(Long.class));
         verify(runtimeDefinitionService, never()).loadRuntimeDefinitionFromExport(
                 any(Long.class), any(Long.class), any(Long.class));
+    }
+
+    @Test
+    void publishOnlineRejectsAVersionOfAnotherWorkflowBeforeRecordingPublish() {
+        DataWorkflow workflow = workflow(1L, 90001L, 101L);
+        workflow.setLastPublishedVersionId(88L);
+        WorkflowVersion foreign = version(88L, 3);
+        foreign.setWorkflowId(2L);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(88L)).thenReturn(foreign);
+        WorkflowPublishRequest request = new WorkflowPublishRequest();
+        request.setOperation("online");
+
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.publish(1L, request));
+        org.mockito.Mockito.verifyNoInteractions(publishRecordMapper);
     }
 
     @Test
@@ -446,7 +462,7 @@ class WorkflowPublishServiceTest {
                         "INSERT INTO ads.order_user SELECT * FROM dwd.order_user",
                         Arrays.asList(501L),
                         Arrays.asList(701L))));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         WorkflowPublishPreviewResponse preview = previewService.previewPublish(1L);
@@ -520,7 +536,7 @@ class WorkflowPublishServiceTest {
                         "INSERT INTO dws.t1 SELECT * FROM ods.t1",
                         Collections.emptyList(),
                         Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         RuntimeDiffSummary diff = new RuntimeDiffSummary();
@@ -607,7 +623,7 @@ class WorkflowPublishServiceTest {
                         "INSERT INTO dws.t1 SELECT * FROM ods.runtime_t1",
                         Collections.emptyList(),
                         Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         RuntimeDiffSummary diff = new RuntimeDiffSummary();
@@ -659,7 +675,7 @@ class WorkflowPublishServiceTest {
                         "INSERT INTO dws.t1 SELECT * FROM ods.t1",
                         Collections.emptyList(),
                         Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
@@ -686,7 +702,7 @@ class WorkflowPublishServiceTest {
         runtimeDefinition.setWorkflowName("wf_platform");
         runtimeDefinition.setTasks(Collections.singletonList(
                 runtimeTask(10001L, "task_a", "select 1", Collections.emptyList(), Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         RuntimeDiffSummary diff = new RuntimeDiffSummary();
@@ -729,7 +745,7 @@ class WorkflowPublishServiceTest {
                 runtimeTask(10001L, "task_a", "INSERT INTO dws.t1 SELECT * FROM ods.t1",
                         Collections.emptyList(), Collections.emptyList())));
         runtimeDefinition.setSchedule(null);
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         RuntimeDiffSummary diff = new RuntimeDiffSummary();
@@ -822,7 +838,7 @@ class WorkflowPublishServiceTest {
         runtimeDefinition.setExplicitEdges(Arrays.asList(
                 new RuntimeTaskEdge(0L, 1001L),
                 new RuntimeTaskEdge(1001L, 2002L)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         WorkflowPublishPreviewResponse preview = previewService.previewPublish(1L);
@@ -846,7 +862,7 @@ class WorkflowPublishServiceTest {
         runtimeDefinition.setWorkflowName("wf_platform");
         runtimeDefinition.setTasks(Collections.singletonList(
                 runtimeTask(10001L, "task_a", "select 1", Collections.emptyList(), Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         RuntimeDiffSummary diff = new RuntimeDiffSummary();
@@ -891,7 +907,7 @@ class WorkflowPublishServiceTest {
                         "INSERT INTO dws.t1 SELECT * FROM ods.t1",
                         Collections.emptyList(),
                         Collections.emptyList())));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L))
                 .thenReturn(runtimeDefinition);
 
         when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
@@ -934,7 +950,7 @@ class WorkflowPublishServiceTest {
         runtimeTask.setTaskVersion(3);
         runtimeTask.setTaskGroupName("group_runtime");
         runtimeDefinition.setTasks(Collections.singletonList(runtimeTask));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 5001L)).thenReturn(runtimeDefinition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 5001L)).thenReturn(runtimeDefinition);
 
         WorkflowTaskRelation relation = new WorkflowTaskRelation();
         relation.setWorkflowId(1L);
@@ -973,13 +989,13 @@ class WorkflowPublishServiceTest {
         datasourceOption.setId(501L);
         datasourceOption.setName("ds_a");
         datasourceOption.setType("MYSQL");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.singletonList(datasourceOption));
 
         DolphinTaskGroupOption groupOption = new DolphinTaskGroupOption();
         groupOption.setId(71);
         groupOption.setName("tg_a");
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.singletonList(groupOption));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1003,13 +1019,13 @@ class WorkflowPublishServiceTest {
         workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":10001,\"taskGroupId\":12,"
                 + "\"taskGroupName\":\"tg_a\",\"taskParams\":{}}]}");
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.emptyList());
 
         DolphinTaskGroupOption groupOption = new DolphinTaskGroupOption();
         groupOption.setId(71);
         groupOption.setName("tg_a");
-        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.singletonList(groupOption));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1035,9 +1051,9 @@ class WorkflowPublishServiceTest {
         datasourceOption.setId(501L);
         datasourceOption.setName("ds_a");
         datasourceOption.setType("OCEANBASE");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.singletonList(datasourceOption));
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.singletonList(new DolphinTaskGroupOption()));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1058,7 +1074,7 @@ class WorkflowPublishServiceTest {
         workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":10001,\"taskGroupName\":\"tg_a\","
                 + "\"taskParams\":{\"datasourceName\":\"ds_a\",\"type\":\"MYSQL\"}}]}");
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenThrow(new RuntimeException("401 Unauthorized"));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1077,9 +1093,9 @@ class WorkflowPublishServiceTest {
         workflow.setDefinitionJson("{\"taskDefinitionList\":[{\"taskCode\":10001,\"taskGroupName\":\"tg_a\","
                 + "\"taskParams\":{\"datasourceName\":\"ds_a\",\"type\":\"MYSQL\"}}]}");
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.singletonList(new DolphinTaskGroupOption()));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1104,13 +1120,13 @@ class WorkflowPublishServiceTest {
         datasourceOption.setId(501L);
         datasourceOption.setName("ds_other");
         datasourceOption.setType("MYSQL");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.singletonList(datasourceOption));
 
         DolphinTaskGroupOption groupOption = new DolphinTaskGroupOption();
         groupOption.setId(71);
         groupOption.setName("tg_other");
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.singletonList(groupOption));
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1152,9 +1168,9 @@ class WorkflowPublishServiceTest {
         differentNameSameId.setId(501L);
         differentNameSameId.setName("ds_other");
         differentNameSameId.setType("DORIS");
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null))
                 .thenReturn(Collections.singletonList(differentNameSameId));
-        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null))
                 .thenReturn(Collections.emptyList());
 
         WorkflowPublishRepairRequest request = new WorkflowPublishRepairRequest();
@@ -1356,7 +1372,7 @@ class WorkflowPublishServiceTest {
                 new SeaTunnelConfigRenderer(),
                 dorisConnectionService);
 
-        WorkflowPublishService publishWithRealDeploy = new WorkflowPublishService(
+        WorkflowPublishService publishWithRealDeploy = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1380,8 +1396,8 @@ class WorkflowPublishServiceTest {
         targetConfig.setConfigName("prod-dolphin");
         targetConfig.setWorkerGroup("wg-prod");
         targetConfig.setSeatunnelEnvironmentCode(888001L);
-        when(dolphinSchedulerService.getConfig(2L)).thenReturn(targetConfig);
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(11L);
+        when(dolphinSchedulerService.target(any())).thenReturn(targetConfig);
+        when(dolphinSchedulerService.getProjectCodeAtTarget(targetConfig, true)).thenReturn(11L);
 
         DataWorkflow workflow = workflow(1L, null, 101L);
         workflow.setDolphinConfigId(2L);
@@ -1473,8 +1489,8 @@ class WorkflowPublishServiceTest {
                 .thenReturn(new DolphinSchedulerService.TaskRelationPayload());
         when(dolphinSchedulerService.buildLocation(any(Long.class), any(Integer.class), any(Integer.class)))
                 .thenReturn(new DolphinSchedulerService.TaskLocationPayload());
-        when(dolphinSchedulerService.syncWorkflow(
-                eq(2L), any(Long.class), any(), any(), any(), any(), any(), any()))
+        when(dolphinSchedulerService.syncWorkflowAtTarget(
+                eq(targetConfig), any(Long.class), any(), any(), any(), any(), any(), any()))
                 .thenReturn(90123L);
 
         WorkflowPublishRequest request = new WorkflowPublishRequest();
@@ -1491,7 +1507,7 @@ class WorkflowPublishServiceTest {
     }
 
     private WorkflowPublishService buildPreviewServiceWithRealDiff() {
-        return new WorkflowPublishService(
+        return new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1516,7 +1532,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1584,7 +1600,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1617,7 +1633,7 @@ class WorkflowPublishServiceTest {
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
         when(workflowVersionMapper.selectById(101L)).thenReturn(v1);
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 90010L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 90010L))
                 .thenReturn(new RuntimeWorkflowDefinition());
         when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
 
@@ -1669,7 +1685,7 @@ class WorkflowPublishServiceTest {
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
         when(workflowVersionMapper.selectById(102L)).thenReturn(v2);
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 90010L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 90010L))
                 .thenReturn(new RuntimeWorkflowDefinition());
         when(runtimeDiffService.buildDiff(any(), any())).thenReturn(noiseOnlyDiff());
         when(workflowDeployService.deploy(eq(workflow)))
@@ -1727,7 +1743,7 @@ class WorkflowPublishServiceTest {
         com.fasterxml.jackson.databind.ObjectMapper realMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         WorkflowDefinitionAssembler realAssembler = new WorkflowDefinitionAssembler(
                 realMapper, dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, null);
-        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(
+        WorkflowPublishService realSnapshotPublishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -1816,7 +1832,7 @@ class WorkflowPublishServiceTest {
         shellTask.setTaskParams(Collections.singletonMap("rawScript", leakedShellScript));
         runtimeDef.setTasks(Collections.singletonList(shellTask));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 10001L)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(11L, 90010L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 90010L)).thenReturn(runtimeDef);
 
         WorkflowPublishPreviewResponse preview = previewService.previewPublish(1L);
 
@@ -1906,6 +1922,7 @@ class WorkflowPublishServiceTest {
     private WorkflowVersion version(Long id, Integer versionNo) {
         WorkflowVersion version = new WorkflowVersion();
         version.setId(id);
+        version.setWorkflowId(1L);
         version.setVersionNo(versionNo);
         return version;
     }

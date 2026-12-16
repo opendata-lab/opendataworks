@@ -36,6 +36,9 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class TableCreateService {
 
+    private final SpaceAccessService spaces;
+    private final DorisConnectionService connections;
+
     private final DataTableMapper dataTableMapper;
     private final DataFieldMapper dataFieldMapper;
     private final DorisClusterMapper dorisClusterMapper;
@@ -61,7 +64,10 @@ public class TableCreateService {
     @Transactional
     public DataTable create(TableCreateRequest request) {
         validateRequest(request);
+        spaces.requireTableWriter();
         validateDorisDatasource(request);
+        if (!connections.getAllDatabases(request.getDorisClusterId()).contains(request.getDbName()))
+            throw new com.onedata.auth.exception.ForbiddenException("无权在目标库建表");
         TableNameComponentsWrapper components = buildComponents(request);
         TableEngineHandler dorisHandler = tableEngineHandlerRegistry.require("DORIS");
 
@@ -131,10 +137,7 @@ public class TableCreateService {
     private void validateDorisDatasource(TableCreateRequest request) {
         Long datasourceId = request.getDorisClusterId();
         if (datasourceId == null) {
-            if (!Boolean.FALSE.equals(request.getSyncToDoris())) {
-                throw new RuntimeException("请指定 Doris 数据源");
-            }
-            return;
+            throw new RuntimeException("请指定 Doris 数据源");
         }
         DorisCluster datasource = dorisClusterMapper.selectById(datasourceId);
         if (datasource == null) {

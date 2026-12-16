@@ -424,7 +424,10 @@ UNION ALL
 SELECT dt.id, 'detected_at', 'DATETIME', '识别时间', 0, 1, 0, NULL, 4
 FROM data_table dt WHERE dt.table_name = 'demo_order_risk_alert';
 
+SET @default_space = (SELECT id FROM space WHERE is_default = 1);
+
 INSERT INTO data_task (
+    space_id,
     task_name,
     task_code,
     task_type,
@@ -447,6 +450,7 @@ INSERT INTO data_task (
 )
 VALUES
 (
+    @default_space,
     'README 演示 - 订单明细加工',
     'readme_demo_build_order_detail',
     'batch',
@@ -468,6 +472,7 @@ VALUES
     '2026-03-11 09:32:00'
 ),
 (
+    @default_space,
     'README 演示 - 门店日销售汇总',
     'readme_demo_build_store_sales_daily',
     'batch',
@@ -489,6 +494,7 @@ VALUES
     '2026-03-11 10:06:00'
 ),
 (
+    @default_space,
     'README 演示 - 风险订单识别',
     'readme_demo_build_order_risk_alert',
     'stream',
@@ -587,6 +593,7 @@ JOIN data_table dst ON dst.table_name = 'demo_order_risk_alert'
 WHERE t.task_code = 'readme_demo_build_order_risk_alert';
 
 INSERT INTO data_workflow (
+    space_id,
     workflow_code,
     project_code,
     workflow_name,
@@ -623,6 +630,7 @@ INSERT INTO data_workflow (
 )
 VALUES
 (
+    @default_space,
     NULL,
     20001,
     'README 演示 - 订单主题加工链路',
@@ -670,6 +678,7 @@ VALUES
     '2026-03-11 10:08:00'
 ),
 (
+    @default_space,
     NULL,
     20002,
     'README 演示 - 风险识别链路',
@@ -885,6 +894,7 @@ VALUES
 );
 
 INSERT INTO workflow_instance_cache (
+    space_id,
     workflow_id,
     instance_id,
     state,
@@ -897,6 +907,7 @@ INSERT INTO workflow_instance_cache (
 )
 VALUES
 (
+    @default_space,
     @workflow_order_chain,
     810001,
     'SUCCESS',
@@ -908,6 +919,7 @@ VALUES
     '2026-03-11 09:36:00'
 ),
 (
+    @default_space,
     @workflow_order_chain,
     809998,
     'SUCCESS',
@@ -919,6 +931,7 @@ VALUES
     '2026-03-10 09:37:00'
 ),
 (
+    @default_space,
     @workflow_risk_chain,
     820014,
     'FAILED',
@@ -931,6 +944,7 @@ VALUES
 );
 
 INSERT INTO workflow_publish_record (
+    space_id,
     workflow_id,
     version_id,
     target_engine,
@@ -943,6 +957,7 @@ INSERT INTO workflow_publish_record (
 )
 VALUES
 (
+    @default_space,
     @workflow_order_chain,
     @version_order_chain,
     'dolphin',
@@ -954,6 +969,7 @@ VALUES
     '2026-03-10 09:25:00'
 ),
 (
+    @default_space,
     @workflow_order_chain,
     @version_order_chain,
     'dolphin',
@@ -965,6 +981,7 @@ VALUES
     '2026-03-10 09:26:00'
 ),
 (
+    @default_space,
     @workflow_risk_chain,
     @version_risk_chain,
     'dolphin',
@@ -976,6 +993,7 @@ VALUES
     '2026-03-10 10:16:00'
 ),
 (
+    @default_space,
     @workflow_risk_chain,
     @version_risk_chain,
     'dolphin',
@@ -988,6 +1006,7 @@ VALUES
 );
 
 INSERT INTO task_execution_log (
+    space_id,
     task_id,
     execution_id,
     status,
@@ -1003,6 +1022,7 @@ INSERT INTO task_execution_log (
 )
 VALUES
 (
+    @default_space,
     @task_order_detail,
     'local-demo-810001-01',
     'success',
@@ -1017,6 +1037,7 @@ VALUES
     '2026-03-11 09:32:40'
 ),
 (
+    @default_space,
     @task_order_detail,
     'local-demo-809998-01',
     'success',
@@ -1031,6 +1052,7 @@ VALUES
     '2026-03-10 09:33:05'
 ),
 (
+    @default_space,
     @task_store_sales,
     'local-demo-810001-02',
     'running',
@@ -1045,6 +1067,7 @@ VALUES
     '2026-03-11 10:06:00'
 ),
 (
+    @default_space,
     @task_store_sales,
     'local-demo-809998-02',
     'success',
@@ -1059,6 +1082,7 @@ VALUES
     '2026-03-10 09:36:45'
 ),
 (
+    @default_space,
     @task_risk_alert,
     'local-demo-820014-01',
     'failed',
@@ -1073,6 +1097,7 @@ VALUES
     '2026-03-11 10:12:10'
 ),
 (
+    @default_space,
     @task_risk_alert,
     'local-demo-820008-01',
     'success',

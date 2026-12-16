@@ -549,7 +549,7 @@ class DorisMetadataSyncServiceTest {
                 .thenReturn(List.of(dorisTable("orders_a", "")));
 
         var autoTask = new DataSourceMetadataAutoSyncTask(dorisClusterMapper, lockedService, history);
-        var manualService = new DataTableMetadataSyncService(lockedService, history, clusterService,
+        var manualService = new DataTableMetadataSyncService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), lockedService, history, clusterService,
                 mock(DataTableService.class), mock(DatasourceSubjectAccessService.class));
 
         ExecutorService pool = Executors.newFixedThreadPool(2);

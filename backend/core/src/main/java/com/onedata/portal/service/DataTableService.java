@@ -57,6 +57,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class DataTableService {
+
+    private final SpaceAccessService spaces;
     private final DataDomainMapper dataDomainMapper;
 
     private final BusinessDomainMapper businessDomainMapper;
@@ -1247,7 +1249,12 @@ public class DataTableService {
             return response;
         }
 
-        List<DataTask> tasks = dataTaskMapper.selectBatchIds(taskIds);
+        Set<Long> allowed = spaces.readable(null);
+        response.setOtherSpaceTasks(dataTaskMapper.exists(new LambdaQueryWrapper<DataTask>()
+                .in(DataTask::getId, taskIds).notIn(!allowed.isEmpty(), DataTask::getSpaceId, allowed)));
+        if (allowed.isEmpty()) return response;
+        List<DataTask> tasks = dataTaskMapper.selectList(new LambdaQueryWrapper<DataTask>()
+                .in(DataTask::getId, taskIds).in(DataTask::getSpaceId, allowed));
         Map<Long, DataTask> taskMap =
                 tasks.stream().collect(Collectors.toMap(DataTask::getId, t -> t));
 
@@ -1365,6 +1372,7 @@ public class DataTableService {
     private TableTaskInfo buildTaskInfo(DataTask task, String relationType) {
         TableTaskInfo info = new TableTaskInfo();
         info.setId(task.getId());
+        info.setSpaceId(task.getSpaceId());
         info.setTaskName(task.getTaskName());
         info.setTaskCode(task.getTaskCode());
         info.setRelationType(relationType);
@@ -1421,6 +1429,7 @@ public class DataTableService {
         if (request == null) {
             throw new IllegalArgumentException("request 不能为空");
         }
+        spaces.requireTableWriter();
         DataTable table = resolveWritableTable(request);
         if (request.getFreshness() != null) requireVisibleColumns(table);
 
@@ -1439,7 +1448,12 @@ public class DataTableService {
     private DataTable resolveWritableTable(MetadataCompleteRequest request) {
         if (request.getTableId() != null) {
             DataTable table = dataTableMapper.selectById(request.getTableId());
-            if (!TableVisibility.allowed(datasourceAccess, table)) throw new ForbiddenException("无权查看");
+            if (!TableVisibility.allowed(datasourceAccess, table)
+                    || (StringUtils.hasText(request.getDatabase()) && !table.getDbName().equals(request.getDatabase()))
+                    || (StringUtils.hasText(request.getTable()) && !Objects.equals(
+                            TableVisibility.name(table.getDbName(), table.getTableName()),
+                            TableVisibility.name(table.getDbName(), request.getTable()))))
+                throw new ForbiddenException("无权查看");
             return table;
         }
         String database = metadataTrim(request.getDatabase());
@@ -1600,14 +1614,15 @@ public class DataTableService {
             if (item.getFieldId() != null) {
                 original = byId.get(item.getFieldId());
             }
-            if (original == null && StringUtils.hasText(item.getFieldName())) {
+            if (item.getFieldId() == null && StringUtils.hasText(item.getFieldName())) {
                 original = byName.get(item.getFieldName().trim().toLowerCase(Locale.ROOT));
             }
             String label =
                     StringUtils.hasText(item.getFieldName())
                             ? item.getFieldName().trim()
                             : String.valueOf(item.getFieldId());
-            if (original == null) {
+            if (original == null || (StringUtils.hasText(item.getFieldName())
+                    && !item.getFieldName().trim().equalsIgnoreCase(original.getFieldName()))) {
                 response.getSkipped().add("field:" + label + ": 表中不存在该字段");
                 continue;
             }

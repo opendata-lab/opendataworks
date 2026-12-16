@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isDemoMode } from '@/demo/runtime'
 import { lazyView } from '@/router/lazyView'
+import { checkSpaces } from '@/stores/spaces'
 import { useAuthStore } from '@/stores/auth'
 
 const demoHomePath = '/dashboard'
@@ -41,16 +42,22 @@ const routes = [
         meta: { title: '数据建模' }
       },
       {
+        path: '/spaces',
+        name: 'Spaces',
+        component: lazyView(() => import('@/views/spaces/SpaceList.vue')),
+        meta: { title: '项目空间' }
+      },
+      {
         path: '/workflows',
         name: 'Workflows',
         component: lazyView(() => import('@/views/workflows/WorkflowManagement.vue')),
-        meta: { title: '工作流' }
+        meta: { title: '工作流', space: true }
       },
       {
         path: '/workflows/:id(\\d+)',
         name: 'WorkflowDetail',
         component: lazyView(() => import('@/views/workflows/WorkflowDetail.vue')),
-        meta: { title: '工作流详情' }
+        meta: { title: '工作流详情', space: true }
       },
       {
         path: '/tasks',
@@ -95,7 +102,7 @@ const routes = [
         path: '/integration',
         name: 'Integration',
         component: lazyView(() => import('@/views/integration/DataIntegration.vue')),
-        meta: { title: '数据集成' }
+        meta: { title: '数据集成', space: true }
       },
       {
         path: '/intelligent-query',
@@ -170,6 +177,7 @@ export const createAuthGuard = (getAuthStore = useAuthStore) => async (to) => {
 
 if (!isDemoMode) {
   router.beforeEach(createAuthGuard())
+  router.beforeResolve(checkSpaces)
 }
 
 if (isDemoMode) {

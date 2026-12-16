@@ -12,6 +12,7 @@ import lombok.Data;
 public class TableTaskInfo {
 
     private Long id;
+    private Long spaceId;
     private String taskName;
     private String taskCode;
     private String relationType; // read, write

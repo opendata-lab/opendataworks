@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 
-export const taskApi = {
+export const createTaskApi = request => ({
   // 获取任务列表
   list(params) {
     return request.get('/v1/tasks', { params })
@@ -92,4 +92,6 @@ export const taskApi = {
     return request.post('/v1/dolphin/schedules/preview', payload, { params })
   },
 
-}
+})
+
+export const taskApi = createTaskApi(request)

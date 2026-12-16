@@ -50,8 +50,7 @@ public class DatasourceSubjectAccessService {
                                 .eq(DatasourceSubjectAccount::getSubjectType, type)
                                 .eq(DatasourceSubjectAccount::getSubjectId, subjectId));
         if (account == null) {
-            throw new IllegalArgumentException(
-                    "未配置" + ("USER".equals(type) ? "用户" : "服务账号") + "的数据源账号映射");
+            throw new IllegalArgumentException("尚未配置表权限，请联系管理员");
         }
         Long uncertain = permissions.countUncertain(sourceId, type, subjectId);
         if (uncertain != null && uncertain > 0) {
@@ -111,13 +110,13 @@ public class DatasourceSubjectAccessService {
                 false);
     }
 
-    public void executeAsPrincipal(Long sourceId, String database, String sql) {
+    public void executeAsPrincipal(Long sourceId, String database, String action, String sql) {
         try (Connection c = openPrincipalConnection(sourceId, database, false);
                 java.sql.Statement st = c.createStatement()) {
             st.execute(sql);
         } catch (SQLException e) {
             if (DataQueryService.isPermissionDenied(e)) {
-                throw new IllegalArgumentException(DataQueryService.permissionMessage(e), e);
+                throw new IllegalArgumentException("数据库拒绝" + action + "，请联系管理员调整表权限");
             }
             throw new IllegalArgumentException(
                     DataQueryService.sqlErrorMessage("主体数据库操作失败", e), e);

@@ -66,7 +66,7 @@ public class WorkflowExecutionMonitorService {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowInstanceCacheService workflowInstanceCacheService;
 
-    public WorkflowExecutionPage listWorkflowInstances(Long workflowId,
+    public WorkflowExecutionPage listWorkflowInstances(Set<Long> readable, Long workflowId,
             String status,
             boolean refresh,
             int pageNum,
@@ -74,8 +74,10 @@ public class WorkflowExecutionMonitorService {
         int resolvedPageNum = Math.max(pageNum, 1);
         int resolvedPageSize = Math.min(Math.max(pageSize, 1), 100);
 
+        if (readable.isEmpty()) return emptyPage(resolvedPageNum, resolvedPageSize);
         List<DataWorkflow> workflows = dataWorkflowMapper.selectList(
                 Wrappers.<DataWorkflow>lambdaQuery()
+                        .in(DataWorkflow::getSpaceId, readable)
                         .eq(workflowId != null, DataWorkflow::getId, workflowId));
         if (CollectionUtils.isEmpty(workflows)) {
             return emptyPage(resolvedPageNum, resolvedPageSize);
@@ -122,9 +124,9 @@ public class WorkflowExecutionMonitorService {
             throw new IllegalArgumentException("workflowId and instanceId are required");
         }
         DataWorkflow workflow = requireDeployedWorkflow(workflowId);
-        List<DolphinTaskInstance> instances = dolphinSchedulerService.listTaskInstances(
-                workflow.getDolphinConfigId(), instanceId);
-        Map<Long, DataTask> taskByCode = loadWorkflowTasksByCode(workflowId);
+        List<DolphinTaskInstance> instances = dolphinSchedulerService.verifiedTasks(
+                dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), instanceId);
+        Map<Long, DataTask> taskByCode = loadWorkflowTasksByCode(workflow);
         return instances.stream()
                 .filter(Objects::nonNull)
                 .map(instance -> mapTaskInstance(instance, taskByCode.get(instance.getTaskCode())))
@@ -144,12 +146,12 @@ public class WorkflowExecutionMonitorService {
         if (action != WorkflowInstanceAction.STOP && !isOnline(workflow)) {
             throw new IllegalStateException("工作流未上线，请先上线后再执行");
         }
-        dolphinSchedulerService.executeInstance(
-                workflow.getDolphinConfigId(), workflow.getWorkflowCode(), instanceId, action, taskCode);
+        dolphinSchedulerService.executeInstanceAtTarget(
+                dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), instanceId, action, taskCode);
     }
 
     public TaskInstanceLogChunk getTaskInstanceLog(
-            long workflowId, long taskInstanceId, int skipLineNum, Integer limit) {
+            long workflowId, long instanceId, long taskInstanceId, int skipLineNum, Integer limit) {
         if (skipLineNum < 0) {
             throw new IllegalArgumentException("skipLineNum must be non-negative");
         }
@@ -158,8 +160,8 @@ public class WorkflowExecutionMonitorService {
         }
         int pageLimit = limit == null ? DEFAULT_LOG_LIMIT : Math.min(limit, MAX_LOG_LIMIT);
         DataWorkflow workflow = requireDeployedWorkflow(workflowId);
-        String content = dolphinSchedulerService.getTaskInstanceLog(
-                workflow.getDolphinConfigId(), taskInstanceId, skipLineNum, pageLimit);
+        String content = dolphinSchedulerService.getTaskInstanceLogAtTarget(
+                dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), instanceId, taskInstanceId, skipLineNum, pageLimit);
 
         // A final newline terminates the last line. Keep any actual blank lines in the count.
         int lines = content.isEmpty()
@@ -195,8 +197,8 @@ public class WorkflowExecutionMonitorService {
         List<RuntimeWorkflowInstance> runtimeInstances = new ArrayList<>();
         if (workflow.getWorkflowCode() != null && workflow.getWorkflowCode() > 0) {
             try {
-                List<WorkflowInstanceSummary> summaries = dolphinSchedulerService.listWorkflowInstances(
-                        workflow.getDolphinConfigId(),
+                List<WorkflowInstanceSummary> summaries = dolphinSchedulerService.listWorkflowInstancesAtTarget(
+                        dolphinSchedulerService.target(workflow),
                         workflow.getWorkflowCode(),
                         MAX_INSTANCES_PER_WORKFLOW);
                 workflowInstanceCacheService.replaceCache(workflow, summaries);
@@ -207,7 +209,7 @@ public class WorkflowExecutionMonitorService {
                 log.warn("Failed to refresh workflow executions for workflow {} (refresh={}): {}",
                         workflow.getId(), refresh, ex.getMessage());
                 runtimeInstances = workflowInstanceCacheService
-                        .listRecent(workflow.getId(), MAX_INSTANCES_PER_WORKFLOW)
+                        .listRecent(workflow, MAX_INSTANCES_PER_WORKFLOW)
                         .stream()
                         .map(cache -> RuntimeWorkflowInstance.fromCache(cache, "cache"))
                         .collect(Collectors.toList());
@@ -217,64 +219,34 @@ public class WorkflowExecutionMonitorService {
     }
 
     /**
-     * 不指定工作流时的取数路径：按 dolphinConfigId 分组做项目级查询，取最近
-     * {@link #RECENT_INSTANCE_WINDOW} 条，Dolphin 调用次数等于配置数量而非工作流数量。
+     * 不指定工作流时的取数路径：按环境和项目分组做项目级查询，取最近
+     * {@link #RECENT_INSTANCE_WINDOW} 条，Dolphin 调用次数等于项目数量而非工作流数量。
      * 该路径只读不写缓存——缓存是 per-workflow 语义，由 WorkflowExecutionSyncJob 维护。
      */
     private List<WorkflowInstanceExecution> resolveRecentExecutions(List<DataWorkflow> workflows,
             Map<Long, String> webuiBaseUrlCache) {
-        Map<Long, DataWorkflow> workflowByCode = new LinkedHashMap<>();
-        Map<Long, List<DataWorkflow>> workflowsByConfig = new LinkedHashMap<>();
-        for (DataWorkflow workflow : workflows) {
-            if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
-                continue;
-            }
-            workflowByCode.putIfAbsent(workflow.getWorkflowCode(), workflow);
-            workflowsByConfig
-                    .computeIfAbsent(workflow.getDolphinConfigId(), key -> new ArrayList<>())
-                    .add(workflow);
-        }
-
+        record Project(Long configId, Long projectCode) {}
+        var groups = workflows.stream().filter(w -> w.getWorkflowCode() != null && w.getWorkflowCode() > 0)
+                .collect(Collectors.groupingBy(w -> new Project(w.getDolphinConfigId(), w.getProjectCode())));
         Map<DataWorkflow, List<RuntimeWorkflowInstance>> runtimeByWorkflow = new LinkedHashMap<>();
-        boolean anyConfigFailed = false;
-        for (Long dolphinConfigId : workflowsByConfig.keySet()) {
+        for (var group : groups.values()) {
+            var byCode = group.stream().collect(Collectors.toMap(DataWorkflow::getWorkflowCode, w -> w));
             try {
-                List<WorkflowInstanceSummary> summaries = dolphinSchedulerService
-                        .listRecentProjectInstances(dolphinConfigId, RECENT_INSTANCE_WINDOW);
-                for (WorkflowInstanceSummary summary : summaries) {
-                    DataWorkflow owner = workflowByCode.get(summary.getWorkflowCode());
-                    if (owner == null) {
-                        // 项目里可能有非本平台托管的工作流，其实例直接丢弃。
-                        continue;
-                    }
-                    runtimeByWorkflow
-                            .computeIfAbsent(owner, key -> new ArrayList<>())
+                var target = dolphinSchedulerService.target(group.get(0));
+                for (var summary : dolphinSchedulerService.listRecentProjectInstancesAtTarget(target, RECENT_INSTANCE_WINDOW)) {
+                    DataWorkflow owner = byCode.get(summary.getWorkflowCode());
+                    if (owner != null) runtimeByWorkflow.computeIfAbsent(owner, key -> new ArrayList<>())
                             .add(RuntimeWorkflowInstance.fromSummary(summary, "dolphin"));
                 }
             } catch (Exception ex) {
-                anyConfigFailed = true;
-                log.warn("Failed to list recent instances for dolphin config {}: {}",
-                        dolphinConfigId, ex.getMessage());
-            }
-        }
-
-        if (runtimeByWorkflow.isEmpty() && anyConfigFailed) {
-            Map<Long, DataWorkflow> workflowById = workflows.stream()
-                    .filter(workflow -> workflow.getId() != null)
-                    .collect(Collectors.toMap(
-                            DataWorkflow::getId,
-                            workflow -> workflow,
-                            (left, right) -> left,
-                            LinkedHashMap::new));
-            for (WorkflowInstanceCache cache : workflowInstanceCacheService
-                    .listRecentAcrossWorkflows(RECENT_INSTANCE_WINDOW)) {
-                DataWorkflow owner = workflowById.get(cache.getWorkflowId());
-                if (owner == null) {
-                    continue;
+                log.warn("Failed to list recent project instances: {}", ex.getMessage());
+                var byId = group.stream().collect(Collectors.toMap(DataWorkflow::getId, w -> w));
+                for (var cache : workflowInstanceCacheService.listRecentAcrossWorkflows(group, RECENT_INSTANCE_WINDOW)) {
+                    DataWorkflow owner = byId.get(cache.getWorkflowId());
+                    if (owner != null && Objects.equals(owner.getSpaceId(), cache.getSpaceId()))
+                        runtimeByWorkflow.computeIfAbsent(owner, key -> new ArrayList<>())
+                                .add(RuntimeWorkflowInstance.fromCache(cache, "cache"));
                 }
-                runtimeByWorkflow
-                        .computeIfAbsent(owner, key -> new ArrayList<>())
-                        .add(RuntimeWorkflowInstance.fromCache(cache, "cache"));
             }
         }
 
@@ -386,6 +358,7 @@ public class WorkflowExecutionMonitorService {
         }
         List<TaskExecutionLog> logs = executionLogMapper.selectList(
                 Wrappers.<TaskExecutionLog>lambdaQuery()
+                        .in(TaskExecutionLog::getSpaceId, workflows.stream().map(DataWorkflow::getSpaceId).distinct().toList())
                         .in(TaskExecutionLog::getTaskId, workflowIdByTaskId.keySet())
                         .orderByDesc(TaskExecutionLog::getStartTime)
                         .last("LIMIT " + Math.max(limit, 1)));
@@ -397,7 +370,8 @@ public class WorkflowExecutionMonitorService {
                         Collectors.toList()));
     }
 
-    private Map<Long, DataTask> loadWorkflowTasksByCode(Long workflowId) {
+    private Map<Long, DataTask> loadWorkflowTasksByCode(DataWorkflow workflow) {
+        Long workflowId = workflow.getId();
         List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId));
@@ -409,7 +383,7 @@ public class WorkflowExecutionMonitorService {
             return Collections.emptyMap();
         }
         return dataTaskMapper.selectBatchIds(taskIds).stream()
-                .filter(task -> task.getDolphinTaskCode() != null)
+                .filter(task -> Objects.equals(task.getSpaceId(), workflow.getSpaceId()) && task.getDolphinTaskCode() != null)
                 .collect(Collectors.toMap(
                         DataTask::getDolphinTaskCode,
                         task -> task,
@@ -487,7 +461,7 @@ public class WorkflowExecutionMonitorService {
         }
         String baseUrl = webuiBaseUrlCache.computeIfAbsent(workflow.getDolphinConfigId(), configId -> {
             try {
-                String resolved = dolphinSchedulerService.getWebuiBaseUrl(configId);
+                String resolved = dolphinSchedulerService.getWebuiBaseUrlAtTarget(dolphinSchedulerService.target(workflow));
                 return resolved == null ? "" : resolved;
             } catch (Exception ex) {
                 log.warn("Failed to resolve Dolphin WebUI base url for config {}: {}",

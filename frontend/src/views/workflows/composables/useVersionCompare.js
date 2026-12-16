@@ -1,12 +1,13 @@
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, computed, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
 
 // WorkflowDetail 版本对比交互（W6，同 composable 套路）。
 // 从 WorkflowDetail.vue 逐字抽出，行为保持不变：历史版本多选（≤2）、加载差异、
 // 比较所选、左右步进。版本变更（回滚/删除）与发布记录对话框仍留在组件。
 // workflow/versionList/changeMode 注入；selectedHistoryVersionIds 返回供 isVersionSelectable 使用。
 export function useVersionCompare({ workflow, versionList, changeMode }) {
+  const { workflowApi } = useDevelopment()
   const compareLoading = ref(false)
   const versionCompareResult = ref(null)
   const leftVersionId = ref(null)

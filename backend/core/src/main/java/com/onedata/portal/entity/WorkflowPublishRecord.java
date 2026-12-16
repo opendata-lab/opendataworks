@@ -20,6 +20,8 @@ public class WorkflowPublishRecord {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     private Long workflowId;
 
     private Long versionId;

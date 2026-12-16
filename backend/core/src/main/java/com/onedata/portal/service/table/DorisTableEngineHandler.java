@@ -102,7 +102,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
 
     @Override
     public void executeCreateTable(Long datasourceId, String database, String ddl) {
-        access.executeAsPrincipal(datasourceId, database, ddl);
+        access.executeAsPrincipal(datasourceId, database, "创建表", ddl);
     }
 
     @Override
@@ -114,7 +114,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` MODIFY COMMENT '%s'",
                         database, tableName, escapedComment);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "修改表注释", sql);
         log.info("Altered table comment for {}.{}", database, tableName);
     }
 
@@ -125,14 +125,14 @@ public class DorisTableEngineHandler implements TableEngineHandler {
         String sql =
                 String.format(
                         "ALTER TABLE `%s`.`%s` RENAME `%s`", database, oldTableName, newTableName);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "重命名表", sql);
         log.info("Renamed table {}.{} to {}.{}", database, oldTableName, database, newTableName);
     }
 
     @Override
     public void dropTable(Long clusterId, String database, String tableName) {
         String sql = String.format("DROP TABLE IF EXISTS `%s`.`%s`", database, tableName);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "删除表", sql);
         log.info("Dropped table {}.{}", database, tableName);
     }
 
@@ -211,7 +211,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
         String sql =
                 String.format(
                         "ALTER TABLE `%s`.`%s` DROP COLUMN `%s`", database, tableName, columnName);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "删除字段", sql);
     }
 
     @Override
@@ -465,7 +465,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` SET (\"replication_num\" = \"%d\")",
                         database, tableName, replicaNum);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "修改副本数", sql);
     }
 
     public void modifyDistribution(
@@ -480,7 +480,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                         "ALTER TABLE `%s`.`%s` MODIFY DISTRIBUTION DISTRIBUTED BY HASH(%s) BUCKETS"
                             + " %d",
                         database, tableName, columns, bucketNum);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "修改分桶", sql);
     }
 
     public void renameColumn(
@@ -489,7 +489,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` RENAME COLUMN `%s` `%s`",
                         database, tableName, oldName, newName);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "重命名字段", sql);
     }
 
     public void modifyColumnComment(
@@ -499,7 +499,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` MODIFY COLUMN `%s` COMMENT '%s'",
                         database, tableName, columnName, escapedComment);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "修改字段注释", sql);
     }
 
     public void modifyColumn(
@@ -508,7 +508,7 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` MODIFY COLUMN %s",
                         database, tableName, columnDefinition);
-        access.executeAsPrincipal(clusterId, database, sql);
+        access.executeAsPrincipal(clusterId, database, "修改字段", sql);
     }
 
     public void addColumn(
@@ -517,20 +517,6 @@ public class DorisTableEngineHandler implements TableEngineHandler {
                 String.format(
                         "ALTER TABLE `%s`.`%s` ADD COLUMN %s",
                         database, tableName, columnDefinition);
-        access.executeAsPrincipal(clusterId, database, sql);
-    }
-
-    public void setReplicationNumAsSystem(
-            Long sourceId, String database, String table, Integer replicas) {
-        String sql =
-                String.format(
-                        "ALTER TABLE `%s`.`%s` SET (\"replication_num\" = \"%d\")",
-                        database, table, replicas);
-        try (java.sql.Connection c = access.openSystemConnection(sourceId, database);
-                java.sql.Statement st = c.createStatement()) {
-            st.execute(sql);
-        } catch (java.sql.SQLException e) {
-            throw new IllegalArgumentException("后台副本维护失败", e);
-        }
+        access.executeAsPrincipal(clusterId, database, "新增字段", sql);
     }
 }

@@ -67,7 +67,26 @@ class DataTableServiceTest {
     @Mock private TableMetadataVersionService tableMetadataVersionService;
 
     @Mock private DatasourceSubjectAccessService access;
+    @Mock private SpaceAccessService spaces;
     private DataTableService service;
+
+    @Test
+    void relatedTasksLabelReadableRowsAndOnlySignalOtherSpaces() {
+        var relation = new com.onedata.portal.entity.TableTaskRelation();
+        relation.setTaskId(8L);
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(List.of(relation));
+        when(dataTaskMapper.exists(any())).thenReturn(true);
+        var hidden = service.getRelatedTasks(1L);
+        assertEquals(true, hidden.isOtherSpaceTasks());
+        assertEquals(List.of(), hidden.getReadTasks());
+        verifyNoInteractions(taskExecutionLogMapper);
+        when(spaces.readable(null)).thenReturn(Set.of(2L));
+        var task = new com.onedata.portal.entity.DataTask();
+        task.setId(8L);
+        task.setSpaceId(2L);
+        when(dataTaskMapper.selectList(any())).thenReturn(List.of(task));
+        assertEquals(2L, service.getRelatedTasks(1L).getReadTasks().get(0).getSpaceId());
+    }
     @Mock private org.springframework.context.ApplicationEventPublisher events;
 
     @Mock private TaskLineageWriteService taskLineageWriteService;
@@ -75,7 +94,7 @@ class DataTableServiceTest {
     @BeforeEach
     void setUp() {
         service =
-                new DataTableService(
+                new DataTableService(spaces,
                         null,
                         null,
                         null,

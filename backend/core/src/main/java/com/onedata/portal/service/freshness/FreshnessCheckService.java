@@ -57,25 +57,25 @@ public class FreshnessCheckService {
      */
     public FreshnessCheckResult check(DataTable table, FreshnessContract contract,
                                       String triggerType, String operator) {
-        return check(table, contract, triggerType, operator, null);
+        return check(table, contract, triggerType, operator, null, null);
     }
 
     /**
      * @param workflowInstanceId 触发本次检查的工作流实例ID；按需/单表检查传 null。
      */
     public FreshnessCheckResult check(DataTable table, FreshnessContract contract,
-                                      String triggerType, String operator, Long workflowInstanceId) {
+                                      String triggerType, String operator, Long workflowId, Long workflowInstanceId) {
         FreshnessCheckResult result = evaluate(table, contract);
         result.setTableId(table.getId());
         result.setClusterId(table.getClusterId());
         result.setDbName(table.getDbName());
         result.setTableName(table.getTableName());
-        persist(result, triggerType, operator, workflowInstanceId);
+        persist(result, triggerType, operator, workflowId, workflowInstanceId);
         return result;
     }
 
     public List<FreshnessCheckResult> checkBatch(List<DataTable> tables, String triggerType, String operator) {
-        return checkBatch(tables, triggerType, operator, null);
+        return checkBatch(tables, triggerType, operator, null, null);
     }
 
     /**
@@ -83,7 +83,7 @@ public class FreshnessCheckService {
      * 同一批次的结果共享 {@code workflowInstanceId}，用于按「每次运行」聚合并反查执行。
      */
     public List<FreshnessCheckResult> checkBatch(List<DataTable> tables, String triggerType, String operator,
-                                                 Long workflowInstanceId) {
+                                                 Long workflowId, Long workflowInstanceId) {
         if (tables == null || tables.isEmpty()) {
             return Collections.emptyList();
         }
@@ -106,20 +106,20 @@ public class FreshnessCheckService {
 
         List<FreshnessCheckResult> results = new ArrayList<>();
         for (List<TableWithContract> group : byCluster.values()) {
-            results.addAll(runGroup(group, maxConcurrent, triggerType, operator, workflowInstanceId));
+            results.addAll(runGroup(group, maxConcurrent, triggerType, operator, workflowId, workflowInstanceId));
         }
         return results;
     }
 
     private List<FreshnessCheckResult> runGroup(List<TableWithContract> group, int maxConcurrent,
-                                                String triggerType, String operator, Long workflowInstanceId) {
+                                                String triggerType, String operator, Long workflowId, Long workflowInstanceId) {
         int poolSize = Math.min(maxConcurrent, group.size());
         ExecutorService executor = Executors.newFixedThreadPool(poolSize);
         try {
             List<Callable<FreshnessCheckResult>> tasks = group.stream()
                 .map(t -> (Callable<FreshnessCheckResult>) () -> {
                     try {
-                        return check(t.table, t.contract, triggerType, operator, workflowInstanceId);
+                        return check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId);
                     } catch (Exception e) {
                         log.error("Freshness check failed for table id={}", t.table.getId(), e);
                         return null;
@@ -265,7 +265,7 @@ public class FreshnessCheckService {
         }
     }
 
-    private void persist(FreshnessCheckResult result, String triggerType, String operator, Long workflowInstanceId) {
+    private void persist(FreshnessCheckResult result, String triggerType, String operator, Long workflowId, Long workflowInstanceId) {
         TableFreshnessResult entity = new TableFreshnessResult();
         entity.setTableId(result.getTableId());
         entity.setClusterId(result.getClusterId());
@@ -281,6 +281,7 @@ public class FreshnessCheckService {
         entity.setErrorAfterSeconds(result.getErrorAfterSeconds());
         entity.setErrorMessage(result.getErrorMessage());
         entity.setTriggerType(triggerType);
+        entity.setWorkflowId(workflowId);
         entity.setWorkflowInstanceId(workflowInstanceId);
         entity.setCheckedBy(operator);
         freshnessResultMapper.insert(entity);

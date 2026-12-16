@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.context.PrincipalContextHolder;
@@ -26,6 +27,14 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DataTaskController {
 
+    private final SpaceAccessService spaces;
+
+    @ModelAttribute
+    void checkRequestedSpace(@PathVariable(required = false) Long id,
+                             @RequestParam(required = false) Long spaceId) {
+        if (id != null && spaceId != null) SpaceAccessService.match(spaces.task(id), spaceId);
+    }
+
     private final DataTaskService dataTaskService;
     private final DolphinSchedulerService dolphinSchedulerService;
 
@@ -41,8 +50,8 @@ public class DataTaskController {
             @RequestParam(required = false) String taskName,
             @RequestParam(required = false) Long workflowId,
             @RequestParam(required = false) Long upstreamTaskId,
-            @RequestParam(required = false) Long downstreamTaskId) {
-        // 不强制过滤 owner，允许查看所有任务
+            @RequestParam(required = false) Long downstreamTaskId,
+            @RequestParam(required = false) Long spaceId) {
         Page<DataTask> page =
                 dataTaskService.list(
                         pageNum,
@@ -53,18 +62,16 @@ public class DataTaskController {
                         taskName,
                         workflowId,
                         upstreamTaskId,
-                        downstreamTaskId);
+                        downstreamTaskId, spaceId);
         return Result.success(PageResult.of(page.getTotal(), page.getRecords()));
     }
 
     /** 检查任务名称是否存在 */
     @GetMapping("/check-task-name")
     public Result<Boolean> checkTaskName(
-            @RequestParam String taskName, @RequestParam(required = false) Long excludeId) {
-        boolean exists =
-                excludeId != null
-                        ? dataTaskService.isTaskNameExists(taskName, excludeId)
-                        : dataTaskService.isTaskNameExists(taskName);
+            @RequestParam String taskName, @RequestParam(required = false) Long excludeId,
+            @RequestParam(required = false) Long spaceId) {
+        boolean exists = dataTaskService.isTaskNameExists(taskName, excludeId, spaceId);
         return Result.success(exists);
     }
 
@@ -81,6 +88,10 @@ public class DataTaskController {
         // 设置创建者为当前用户
         String userId = PrincipalContextHolder.getCurrentUserId();
         request.getTask().setOwner(userId);
+        if (request.getSpaceId() != null) {
+            SpaceAccessService.match(request.getSpaceId(), request.getTask().getSpaceId());
+            request.getTask().setSpaceId(request.getSpaceId());
+        }
         DataTask task =
                 dataTaskService.create(
                         request.getTask(), request.getInputTableIds(), request.getOutputTableIds());
@@ -109,8 +120,11 @@ public class DataTaskController {
     /** 获取 DolphinScheduler Web UI 配置 */
     @GetMapping("/config/dolphin-webui")
     public Result<Map<String, String>> getDolphinWebuiConfig(
-            @RequestParam(required = false) Long dolphinConfigId) {
-        String webuiUrl = dolphinSchedulerService.getWebuiBaseUrl(dolphinConfigId);
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
+        String webuiUrl = dolphinSchedulerService.getWebuiBaseUrlAtTarget(target);
         return Result.success(Collections.singletonMap("webuiUrl", webuiUrl));
     }
 
@@ -124,6 +138,7 @@ public class DataTaskController {
     /** 任务创建请求 */
     @Data
     public static class TaskCreateRequest {
+        private Long spaceId;
         private DataTask task;
         private List<Long> inputTableIds;
         private List<Long> outputTableIds;

@@ -94,7 +94,7 @@ import org.springframework.util.StringUtils;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("SeaTunnel 批同步 Flyway V62–V64 迁移与 ORM 验证")
-class SeaTunnelBatchSyncMigrationTest {
+class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
 
     private static final Logger log = LoggerFactory.getLogger(SeaTunnelBatchSyncMigrationTest.class);
 
@@ -172,6 +172,12 @@ class SeaTunnelBatchSyncMigrationTest {
             assertFlywayHistoryV62ToV64Success(conn, "empty-full-migrate");
             assertPostV64Schema(conn, schema);
 
+            configureFlyway(schemaUrl).target("69").load().migrate();
+            try (Statement st = conn.createStatement()) {
+                st.execute("UPDATE dolphin_config SET is_active=0");
+            }
+            configureFlyway(schemaUrl).target("71").load().migrate();
+            assertEquals(1, queryInt(conn, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id IS NULL"));
             executeReadmeDemoSql(conn, schema);
             assertDemoSqlSeeded(conn);
         }
@@ -325,7 +331,8 @@ class SeaTunnelBatchSyncMigrationTest {
             }
         }
 
-        // 4. 启动真实 Spring Boot 上下文（指向升级后的 V64 schema），验证 ORM 读写 SQL 与 SEATUNNEL 任务
+        // 当前 ORM 和演示脚本需要 V71 的空间列。
+        configureFlyway(schemaUrl).target("71").load().migrate();
         // 注意：必须通过命令行参数传 spring.datasource.*，优先级高于外部 OS 环境变量 SPRING_DATASOURCE_*
         try (ConfigurableApplicationContext ctx =
                 new SpringApplicationBuilder(DataPortalApplication.class)
@@ -554,6 +561,62 @@ class SeaTunnelBatchSyncMigrationTest {
         try (Connection conn = DriverManager.getConnection(schemaUrl, username, password)) {
             executeReadmeDemoSql(conn, schema);
             assertDemoSqlSeeded(conn);
+        }
+    }
+
+    @Test
+    void spacesUpgradePreservesHistoryIdentitiesAndEnvironmentBindings() throws Exception {
+        assumeIsolatedMysqlConfigured();
+        String url = schemaJdbcUrl(createIsolatedSchema("odw_spaces"));
+        configureFlyway(url).target("69").load().migrate();
+        try (Connection db = DriverManager.getConnection(url, username, password);
+                Statement st = db.createStatement()) {
+            st.execute("INSERT INTO sys_user(id,username,account_type,enabled,deleted) VALUES "
+                    + "(701,'viewer','USER',1,0),(702,'disabled','USER',0,0),"
+                    + "(703,'service','SERVICE',1,0),(704,'deleted','USER',1,1)");
+            st.execute("INSERT INTO service_account_token(user_id,name,token_hash,token_prefix,expires_at,created_by)"
+                    + " VALUES(703,'old',SHA2('sample',256),'sample','2030-01-01','1')");
+            st.execute("INSERT INTO datasource_subject_account(source_id,subject_type,subject_id,username,managed)"
+                    + " VALUES(1,'USER','701','external',0),(1,'SERVICE','703','managed',1)");
+            st.execute("UPDATE dolphin_config SET is_default=0");
+            st.execute("INSERT INTO dolphin_config(id,url,token,project_name,project_code,is_default) VALUES "
+                    + "(701,'http://localhost','sample','p1','101',1),(702,'http://localhost','sample','p2','102',0)");
+            st.execute("INSERT INTO data_workflow(id,dolphin_config_id,project_code,workflow_code,dolphin_schedule_id,status)"
+                    + " VALUES(701,701,101,301,501,'online'),(702,702,102,302,502,'online')");
+            st.execute("INSERT INTO data_task(id,task_code,task_name,dolphin_node_type,task_sql,deleted) VALUES "
+                    + "(701,'sql','sql','SQL','select 1',0),(702,'sync','sync','SEATUNNEL',null,0),"
+                    + "(703,'old','old','SQL','select 1',1)");
+            st.execute("INSERT INTO workflow_version(id,workflow_id,version_no) VALUES(701,701,1)");
+            st.execute("INSERT INTO workflow_publish_record(workflow_id,version_id) VALUES(701,701)");
+            st.execute("INSERT INTO workflow_runtime_sync_record(workflow_id,dolphin_config_id,project_code)"
+                    + " VALUES(702,702,102),(null,null,null)");
+            st.execute("INSERT INTO workflow_instance_cache(workflow_id,instance_id) VALUES(701,401)");
+            st.execute("INSERT INTO task_execution_log(task_id,status) VALUES(701,'success')");
+            List<String> tables = List.of("data_task","data_workflow","workflow_publish_record",
+                    "workflow_runtime_sync_record","workflow_instance_cache","task_execution_log");
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            for (String table : tables) counts.put(table, queryInt(db, "SELECT COUNT(*) FROM " + table));
+            Flyway flyway = configureFlyway(url).target("71").load();
+            assertEquals(1, flyway.migrate().migrationsExecuted);
+            assertEquals(0, flyway.migrate().migrationsExecuted);
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id=701 AND project_code=101"));
+            assertEquals(queryInt(db, "SELECT COUNT(*) FROM sys_user WHERE deleted=0"),
+                    queryInt(db, "SELECT COUNT(*) FROM space_member_rel m JOIN sys_user u ON m.subject_id=u.id"
+                            + " AND m.subject_type=u.account_type WHERE m.role='DEVELOPER' AND u.deleted=0"));
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM space_member_rel WHERE subject_id=704"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM service_account_token WHERE user_id=703 AND token_hash=SHA2('sample',256)"));
+            assertEquals(2, queryInt(db, "SELECT COUNT(*) FROM datasource_subject_account WHERE (username='external' AND managed=0)"
+                    + " OR (username='managed' AND managed=1)"));
+            for (String table : tables) assertEquals(counts.get(table), queryInt(db,
+                    "SELECT COUNT(*) FROM " + table + " WHERE space_id=(SELECT id FROM space WHERE is_default=1)"));
+            assertEquals(2, queryInt(db, "SELECT COUNT(*) FROM data_workflow WHERE id IN (701,702)"
+                    + " AND id=dolphin_config_id AND project_code=id-600 AND workflow_code=id-400"
+                    + " AND dolphin_schedule_id=id-200 AND status='online'"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM workflow_runtime_sync_record WHERE workflow_id=702 AND dolphin_config_id=702"));
+            st.execute("INSERT INTO space(name) VALUES('second')");
+            st.execute("INSERT INTO data_task(space_id,task_code,task_name,task_sql) VALUES(LAST_INSERT_ID(),'other','sql','select 1')");
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () -> st.execute(
+                    "INSERT INTO data_task(space_id,task_code,task_name,task_sql) VALUES(2,'old','duplicate','select 1')"));
         }
     }
 

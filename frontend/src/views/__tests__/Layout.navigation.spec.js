@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -11,10 +12,13 @@ vi.mock('@/utils/dataagentWidgetLoader', () => ({
 }))
 import Layout from '../Layout.vue'
 it('顶部和侧栏真实菜单切换路由，问数不显示侧栏，管理 query 正确高亮', async () => {
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/dashboard', '/settings', '/datastudio', '/lineage', '/metadata-sync', '/intelligent-query', '/integration', '/domains', '/workflows'].map(path => ({ path, component: { template: '<div>content</div>' } })) })
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/dashboard', '/spaces', '/settings', '/datastudio', '/lineage', '/metadata-sync', '/intelligent-query', '/integration', '/domains', '/workflows'].map(path => ({ path, component: { template: '<div>content</div>' } })) })
   await router.push('/settings?tab=datasource')
-  const wrapper = mount(Layout, { global: { plugins: [router], stubs: { AiAssistantTrigger: true } } })
+  const wrapper = mount(Layout, { global: { plugins: [createPinia(), router], stubs: { AiAssistantTrigger: true } } })
   await wrapper.findAll('.menu > .el-menu-item').find(item => item.text().includes('数据开发')).trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/spaces')
+  await wrapper.findAll('.module-menu .el-menu-item').find(item => item.text().includes('数据开发')).trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/datastudio')
   expect(wrapper.find('.module-menu .el-menu-item.is-active').text()).toBe('数据开发')

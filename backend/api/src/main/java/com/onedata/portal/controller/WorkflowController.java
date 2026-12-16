@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
@@ -46,6 +47,14 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class WorkflowController {
 
+    private final SpaceAccessService spaces;
+
+    @ModelAttribute
+    void checkRequestedSpace(@PathVariable(required = false) Long id,
+                             @RequestParam(required = false) Long spaceId) {
+        if (id != null && spaceId != null) SpaceAccessService.match(spaces.workflow(id, false), spaceId);
+    }
+
     private final WorkflowService workflowService;
     private final WorkflowPublishService workflowPublishService;
     private final WorkflowScheduleService workflowScheduleService;
@@ -70,11 +79,7 @@ public class WorkflowController {
      */
     @GetMapping("/{id}/freshness")
     public Result<WorkflowFreshnessResponse> freshness(@PathVariable Long id) {
-        try {
-            return Result.success(tableFreshnessService.workflowFreshness(id));
-        } catch (Exception e) {
-            return Result.fail(e.getMessage());
-        }
+        return Result.success(tableFreshnessService.workflowFreshness(id));
     }
 
     @PostMapping("/{id}/versions/compare")
@@ -113,16 +118,20 @@ public class WorkflowController {
             @RequestParam(required = false) Long projectCode,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "20") Integer pageSize,
-            @RequestParam(required = false) String keyword) {
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long spaceId) {
+        spaceId = spaces.target(spaceId, true);
         return Result.success(workflowDefinitionLifecycleService.listDolphinWorkflows(
-                dolphinConfigId, projectCode, pageNum, pageSize, keyword));
+                spaceId, dolphinConfigId, projectCode, pageNum, pageSize, keyword));
     }
 
     @GetMapping("/import/dolphin/{workflowCode}")
     public Result<DolphinRuntimeWorkflowOption> findDolphinImportWorkflow(
             @PathVariable Long workflowCode,
-            @RequestParam(required = false) Long dolphinConfigId) {
-        return Result.success(workflowDefinitionLifecycleService.findDolphinWorkflow(dolphinConfigId, workflowCode));
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long spaceId) {
+        spaceId = spaces.target(spaceId, true);
+        return Result.success(workflowDefinitionLifecycleService.findDolphinWorkflow(spaceId, dolphinConfigId, workflowCode));
     }
 
     @PostMapping("/import/commit")
@@ -154,6 +163,7 @@ public class WorkflowController {
      */
     @GetMapping("/{id}/lineage-consistency")
     public Result<WorkflowLineageConsistencyResponse> lineageConsistency(@PathVariable Long id) {
+        spaces.workflow(id, false);
         return Result.success(lineageConsistencyChecker.report(id));
     }
 

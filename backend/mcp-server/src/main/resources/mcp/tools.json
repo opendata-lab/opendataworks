@@ -705,6 +705,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "管理员提供的目标空间 ID，只有全站仅默认空间时可省略"
+        },
         "task": {
           "type": "object",
           "properties": {
@@ -1162,6 +1167,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "指定可读空间 ID，省略返回可读空间并集"
+        },
         "keyword": {
           "type": "string",
           "description": "名称/编码关键字,可选"
@@ -1195,6 +1205,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "管理员提供的目标空间 ID，只有全站仅默认空间时可省略"
+        },
         "workflow": {
           "type": "object",
           "properties": {
@@ -1366,6 +1381,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "指定可读空间 ID，省略返回可读空间并集"
+        },
         "keyword": {
           "type": "string",
           "description": "名称/编码关键字,可选"

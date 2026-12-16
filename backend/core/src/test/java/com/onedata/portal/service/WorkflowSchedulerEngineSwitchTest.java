@@ -74,8 +74,6 @@ class WorkflowSchedulerEngineSwitchTest {
     @Mock
     private WorkflowTopologyService workflowTopologyService;
     @Mock
-    private DolphinConfigService dolphinConfigService;
-    @Mock
     private WorkflowQueryService workflowQueryService;
     @Mock
     private WorkflowTaskRelationService workflowTaskRelationService;
@@ -96,14 +94,12 @@ class WorkflowSchedulerEngineSwitchTest {
                         dataTaskMapper,
                         tableTaskRelationMapper,
                         workflowTaskRelationService);
-        WorkflowExecutionService workflowExecutionService = new WorkflowExecutionService(
+        WorkflowExecutionService workflowExecutionService = new WorkflowExecutionService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 taskExecutionLogMapper,
                 dolphinSchedulerService,
-                dolphinConfigService,
-                runtimeBindingLock,
-                workflowDefinitionAssembler);
+                runtimeBindingLock);
         workflowService = new WorkflowService(
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
@@ -116,92 +112,33 @@ class WorkflowSchedulerEngineSwitchTest {
     }
 
     @Test
-    void switchSchedulerEngineShouldResetRuntimeBindingAndKeepPlatformDefinition() throws Exception {
+    void rejectsMovingADeployedWorkflowToAnotherEnvironment() {
         DataWorkflow workflow = new DataWorkflow();
-        workflow.setId(1L);
         workflow.setDolphinConfigId(1L);
         workflow.setWorkflowCode(5001L);
         workflow.setProjectCode(11L);
-        workflow.setWorkflowName("wf_order");
-        workflow.setStatus("online");
-        workflow.setPublishStatus("published");
-        workflow.setLastPublishedVersionId(88L);
-        workflow.setCurrentVersionId(99L);
-        workflow.setDefinitionJson("{\"processDefinition\":{\"code\":5001,\"workflowCode\":5001,\"projectCode\":11,"
-                + "\"name\":\"wf_order\",\"taskGroupName\":\"tg_default\"},"
-                + "\"taskDefinitionList\":[{\"taskCode\":1001,\"taskGroupId\":12,"
-                + "\"taskGroupName\":\"tg_default\",\"taskParams\":{}}],"
-                + "\"schedule\":{\"id\":900,\"scheduleId\":900,\"dolphinScheduleId\":900,"
-                + "\"crontab\":\"0 0 1 * * ? *\",\"scheduleState\":\"ONLINE\"},"
-                + "\"xPlatformWorkflowMeta\":{\"workflowCode\":5001,\"projectCode\":11}}");
-        workflow.setDolphinScheduleId(900L);
-        workflow.setScheduleState("ONLINE");
-        workflow.setScheduleCron("0 0 1 * * ? *");
-
-        DolphinConfig target = new DolphinConfig();
-        target.setId(2L);
-        target.setConfigName("new-dolphin");
-        target.setIsActive(true);
-        target.setProjectName("new_project");
-
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         WorkflowSchedulerEngineRequest request = new WorkflowSchedulerEngineRequest();
         request.setDolphinConfigId(2L);
-        request.setOperator("tester");
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> workflowService.switchSchedulerEngine(1L, request));
+        verifyNoInteractions(dolphinSchedulerService);
+        verify(dataWorkflowMapper, never()).update(any(), any());
+    }
 
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinConfigService.getEnabledConfig(2L)).thenReturn(target);
-        when(dolphinSchedulerService.testConnection(2L)).thenReturn(true);
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(22L);
-        DolphinTaskGroupOption targetGroup = new DolphinTaskGroupOption();
-        targetGroup.setId(71);
-        targetGroup.setName("tg_default");
-        when(dolphinSchedulerService.listTaskGroups(null, 2L))
-                .thenReturn(Collections.singletonList(targetGroup));
-
-        DataWorkflow result = workflowService.switchSchedulerEngine(1L, request);
-
-        InOrder inOrder = inOrder(runtimeBindingLock, dataWorkflowMapper);
-        inOrder.verify(runtimeBindingLock).acquire();
-        inOrder.verify(dataWorkflowMapper).selectById(1L);
-
-        assertEquals(Long.valueOf(2L), result.getDolphinConfigId());
-        assertNull(result.getWorkflowCode());
-        assertEquals(Long.valueOf(22L), result.getProjectCode());
-        assertNull(result.getDolphinScheduleId());
-        assertEquals("OFFLINE", result.getScheduleState());
-        assertEquals("offline", result.getStatus());
-        assertEquals("never", result.getPublishStatus());
-        assertNull(result.getLastPublishedVersionId());
-        assertEquals(Long.valueOf(99L), result.getCurrentVersionId());
-        assertEquals("0 0 1 * * ? *", result.getScheduleCron());
-
-        ArgumentCaptor<LambdaUpdateWrapper<DataWorkflow>> wrapperCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(dataWorkflowMapper).update(eq(null), wrapperCaptor.capture());
-        verify(dataWorkflowMapper, never()).updateById(org.mockito.ArgumentMatchers.any());
-
-        String sqlSet = wrapperCaptor.getValue().getSqlSet();
-        assertTrue(sqlSet.contains("workflow_code"), sqlSet);
-        assertTrue(sqlSet.contains("dolphin_schedule_id"), sqlSet);
-        assertTrue(sqlSet.contains("last_published_version_id"), sqlSet);
-
-        JsonNode root = new ObjectMapper().readTree(result.getDefinitionJson());
-        JsonNode processDefinition = root.path("processDefinition");
-        assertFalse(processDefinition.has("code"));
-        assertFalse(processDefinition.has("workflowCode"));
-        assertFalse(processDefinition.has("processDefinitionCode"));
-        assertEquals(22L, processDefinition.path("projectCode").asLong());
-        assertFalse(root.path("xPlatformWorkflowMeta").has("workflowCode"));
-        assertEquals(22L, root.path("xPlatformWorkflowMeta").path("projectCode").asLong());
-        assertFalse(root.path("schedule").has("id"));
-        assertFalse(root.path("schedule").has("scheduleId"));
-        assertFalse(root.path("schedule").has("dolphinScheduleId"));
-        assertEquals("OFFLINE", root.path("schedule").path("scheduleState").asText());
-        assertEquals(71, root.path("taskDefinitionList").get(0).path("taskGroupId").asInt());
+    private DataWorkflow resetForImport(DataWorkflow workflow, DolphinConfig target) {
+        WorkflowDefinitionAssembler assembler = new WorkflowDefinitionAssembler(new ObjectMapper(),
+                dolphinSchedulerService, dataTaskMapper, tableTaskRelationMapper, workflowTaskRelationService);
+        workflow.setDefinitionJson(assembler.refreshRuntimeBindings(workflow.getDefinitionJson(), target, 22L));
+        workflow.setDolphinConfigId(2L);
+        workflow.setWorkflowCode(null);
+        workflow.setProjectCode(22L);
+        workflow.setPublishStatus("never");
+        return workflow;
     }
 
     @Test
-    void switchSchedulerEngineShouldReResolveDatasourceByNameInTargetCatalog() throws Exception {
+    void importShouldReResolveDatasourceByNameInTargetCatalog() throws Exception {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
         workflow.setDolphinConfigId(1L);
@@ -222,14 +159,6 @@ class WorkflowSchedulerEngineSwitchTest {
         target.setIsActive(true);
         target.setProjectName("proj_b");
 
-        WorkflowSchedulerEngineRequest request = new WorkflowSchedulerEngineRequest();
-        request.setDolphinConfigId(2L);
-        request.setOperator("tester");
-
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinConfigService.getEnabledConfig(2L)).thenReturn(target);
-        when(dolphinSchedulerService.testConnection(2L)).thenReturn(true);
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(22L);
 
         DolphinDatasourceOption targetDs = new DolphinDatasourceOption();
         targetDs.setId(201L);
@@ -238,7 +167,7 @@ class WorkflowSchedulerEngineSwitchTest {
         when(dolphinSchedulerService.listDatasources(null, null, 2L))
                 .thenReturn(Collections.singletonList(targetDs));
 
-        DataWorkflow result = workflowService.switchSchedulerEngine(1L, request);
+        DataWorkflow result = resetForImport(workflow, target);
 
         JsonNode taskParams = new ObjectMapper().readTree(result.getDefinitionJson())
                 .path("taskDefinitionList").get(0).path("taskParams");
@@ -250,7 +179,7 @@ class WorkflowSchedulerEngineSwitchTest {
     }
 
     @Test
-    void switchSchedulerEngineShouldClearUnmatchedDatasourceIdAndBlockPublishWithReadableMessage() throws Exception {
+    void importShouldClearUnmatchedDatasourceIdAndBlockPublishWithReadableMessage() throws Exception {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
         workflow.setDolphinConfigId(1L);
@@ -275,14 +204,6 @@ class WorkflowSchedulerEngineSwitchTest {
         target.setIsActive(true);
         target.setProjectName("proj_b");
 
-        WorkflowSchedulerEngineRequest request = new WorkflowSchedulerEngineRequest();
-        request.setDolphinConfigId(2L);
-        request.setOperator("tester");
-
-        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
-        when(dolphinConfigService.getEnabledConfig(2L)).thenReturn(target);
-        when(dolphinSchedulerService.testConnection(2L)).thenReturn(true);
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(22L);
 
         // 目标环境 B 存在同数值 ID=10 的不同数据源，但没有同名数据源 ds_only_in_a
         DolphinDatasourceOption unrelatedSameId = new DolphinDatasourceOption();
@@ -292,7 +213,8 @@ class WorkflowSchedulerEngineSwitchTest {
         when(dolphinSchedulerService.listDatasources(null, null, 2L))
                 .thenReturn(Collections.singletonList(unrelatedSameId));
 
-        DataWorkflow switched = workflowService.switchSchedulerEngine(1L, request);
+        DataWorkflow switched = resetForImport(workflow, target);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(switched);
 
         JsonNode taskList = new ObjectMapper().readTree(switched.getDefinitionJson()).path("taskDefinitionList");
         JsonNode sqlTaskParams = taskList.get(0).path("taskParams");
@@ -315,7 +237,7 @@ class WorkflowSchedulerEngineSwitchTest {
         WorkflowVersionService workflowVersionService = mock(WorkflowVersionService.class);
         TaskLineageConsistencyChecker lineageConsistencyChecker = mock(TaskLineageConsistencyChecker.class);
 
-        WorkflowPublishService publishService = new WorkflowPublishService(
+        WorkflowPublishService publishService = new WorkflowPublishService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 publishRecordMapper,
                 workflowVersionMapper,
                 dataWorkflowMapper,
@@ -405,6 +327,6 @@ class WorkflowSchedulerEngineSwitchTest {
         assertEquals(10L, taskNode.path("taskParams").path("datasourceId").asLong());
         assertEquals(10L, taskNode.path("taskParams").path("datasource").asLong());
         verify(dataWorkflowMapper, never()).update(any(), any());
-        verifyNoInteractions(dolphinConfigService, dolphinSchedulerService);
+        verifyNoInteractions(dolphinSchedulerService);
     }
 }

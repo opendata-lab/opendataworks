@@ -116,7 +116,7 @@ import javax.sql.DataSource;
         })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("运行态反向同步真实集成测试")
-class WorkflowRuntimeSyncRealIntegrationTest {
+class WorkflowRuntimeSyncRealIntegrationTest implements SpaceTestPrincipal {
 
     private static final String IT_PREFIX = "it_rt_sync_";
     private static final String IT_PROJECT_NAME = IT_PREFIX + "project";

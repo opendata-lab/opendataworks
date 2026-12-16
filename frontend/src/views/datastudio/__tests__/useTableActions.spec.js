@@ -31,14 +31,14 @@ function setup(overrides = {}) {
   const openTabs = ref([])
   const activeTab = ref('')
   const router = { push: vi.fn(), resolve: vi.fn(() => ({ href: '/metadata-sync?sourceId=s1&database=db&tableName=demo' })) }
-  const taskDrawerRef = ref({ open: vi.fn() })
+  const createTask = vi.fn()
   const deps = {
     clusterId: ref('c1'),
     openTabs,
     activeTab,
     tabStates,
     createDrawerVisible: ref(false),
-    taskDrawerRef,
+    createTask,
     router,
     hasEngineProperties: vi.fn(() => true),
     isPlatformMetadataMissing: vi.fn(() => false),
@@ -53,7 +53,7 @@ function setup(overrides = {}) {
     getTabItemById: vi.fn(() => null),
     ...overrides,
   }
-  return { deps, api: useTableActions(deps), tabStates, openTabs, activeTab, router, taskDrawerRef }
+  return { deps, api: useTableActions(deps), tabStates, openTabs, activeTab, router, createTask }
 }
 
 describe('useTableActions', () => {
@@ -172,14 +172,14 @@ describe('useTableActions', () => {
     expect(router.push).not.toHaveBeenCalled()
   })
 
-  it('saveAsTask requires SQL then opens the task drawer prefilled', () => {
-    const { api, tabStates, taskDrawerRef } = setup()
+  it('saveAsTask requires SQL then starts task creation with the draft', () => {
+    const { api, tabStates, createTask } = setup()
     tabStates.q = { query: { sql: '  ' }, table: {} }
     api.saveAsTask('q')
     expect(ElMessage.warning).toHaveBeenCalled()
     tabStates.q = { query: { sql: 'SELECT 1' }, table: { sourceId: 's1', dbName: 'db' } }
     api.saveAsTask('q')
-    expect(taskDrawerRef.value.open).toHaveBeenCalledWith(null, expect.objectContaining({ taskSql: 'SELECT 1' }))
+    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ taskSql: 'SELECT 1' }))
   })
 
   it('copyDdl copies and reports success', async () => {
@@ -190,15 +190,11 @@ describe('useTableActions', () => {
     expect(ElMessage.success).toHaveBeenCalled()
   })
 
-  it('handleTaskSuccess reloads only active table tabs', async () => {
-    const { deps, api, tabStates, activeTab } = setup({
-      getTabItemById: vi.fn(() => ({ id: 't1', kind: 'table' })),
-    })
-    activeTab.value = 't1'
-    tabStates.t1 = { dataLoaded: true }
-    await api.handleTaskSuccess()
-    expect(tabStates.t1.dataLoaded).toBe(false)
-    expect(deps.loadTabData).toHaveBeenCalledWith('t1')
+  it('passes the relation and table into task creation', () => {
+    const { api, tabStates, createTask } = setup()
+    tabStates.t1 = { table: { id: 1 } }
+    api.goCreateRelatedTask('t1', 'read')
+    expect(createTask).toHaveBeenCalledWith({ relation: 'read', tableId: 1 })
   })
 
   it('管理员从缺失表打开独立采集页，工作区不执行同步', () => {
@@ -224,19 +220,19 @@ describe('useTableActions', () => {
 
 
 it('saving a query task uses execution connection/schema rather than the inspected object', () => {
-  const { api, tabStates, taskDrawerRef } = setup()
+  const { api, tabStates, createTask } = setup()
   tabStates.t1 = { table: { sourceId: 'object-source', dbName: 'object-db' }, query: { sql: 'SELECT 1', sourceId: 'query-source', dbName: 'query-db' } }
   api.saveAsTask('t1')
-  expect(taskDrawerRef.value.open).toHaveBeenCalledWith(null, expect.objectContaining({
+  expect(createTask).toHaveBeenCalledWith(expect.objectContaining({
     taskSql: 'SELECT 1', taskDesc: 'From DataStudio\nCluster: query-source\nDatabase: query-db',
   }))
 })
 
 it('saving a query task passes the execution target for display without choosing a scheduler datasource', () => {
-  const { api, tabStates, taskDrawerRef } = setup({ getSourceName: (id) => (id === 'query-source' ? '生产 Doris' : '') })
+  const { api, tabStates, createTask } = setup({ getSourceName: (id) => (id === 'query-source' ? '生产 Doris' : '') })
   tabStates.t1 = { table: { sourceId: 'object-source', dbName: 'object-db' }, query: { sql: 'SELECT 1', sourceId: 'query-source', dbName: 'query-db' } }
   api.saveAsTask('t1')
-  const initialData = taskDrawerRef.value.open.mock.calls[0][1]
+  const initialData = createTask.mock.calls[0][0]
   expect(initialData.queryTarget).toEqual({ sourceId: 'query-source', sourceName: '生产 Doris', dbName: 'query-db' })
   expect(initialData.taskDesc).toBe('From DataStudio\nCluster: 生产 Doris (query-source)\nDatabase: query-db')
   // 门户连接与调度数据源无映射，不得预填

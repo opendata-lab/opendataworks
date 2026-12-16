@@ -4,6 +4,7 @@ import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.jdbc.Sql;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,14 +42,16 @@ import static org.mockito.Mockito.mockingDetails;
  * 5. 验证所有任务的依赖关系和状态
  *
  * 前置条件：
- * - DolphinScheduler 服务运行中
+ * - DolphinScheduler 外部调用由测试模拟
  * - 数据库已初始化
  */
 @SpringBootTest
 @ActiveProfiles("test")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @DisplayName("工作流完整生命周期集成测试")
-class WorkflowLifecycleIntegrationTest {
+// The admin binds the default space to a project after upgrade (see project spaces design).
+@Sql(statements = "UPDATE space SET project_code = 9527 WHERE is_default = 1 AND project_code IS NULL")
+class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
 
     private static final String RUN_ID = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     private static final String TABLE_A_NAME = "test_table_a_" + RUN_ID;
@@ -107,12 +111,20 @@ class WorkflowLifecycleIntegrationTest {
         System.out.println(separator);
     }
 
+    private void offlineWorkflow() {
+        Long spaceId = dataTaskMapper.selectById(task1Id).getSpaceId();
+        DolphinConfig project = dolphinSchedulerService.spaceTarget(spaceId, null, null);
+        dolphinSchedulerService.setWorkflowReleaseStateAtTarget(project, workflowCode, "OFFLINE");
+    }
+
     private void configureDolphinSchedulerMock() {
         doNothing().when(dolphinSchedulerService).clearProjectCodeCache();
-        doReturn(Collections.emptyList()).when(dolphinSchedulerService).listTaskGroups(nullable(String.class));
+        doReturn(Collections.emptyList()).when(dolphinSchedulerService)
+                .listTaskGroupsAtTarget(any(DolphinConfig.class), nullable(String.class));
         doReturn(testDatasourceOptions()).when(dolphinSchedulerService)
-                .listDatasources(nullable(String.class), nullable(String.class));
-        doReturn(TEST_WORKFLOW_CODE).when(dolphinSchedulerService).syncWorkflow(
+                .listDatasourcesAtTarget(any(DolphinConfig.class), nullable(String.class), nullable(String.class));
+        doReturn(TEST_WORKFLOW_CODE).when(dolphinSchedulerService).syncWorkflowAtTarget(
+                any(DolphinConfig.class),
                 anyLong(),
                 anyString(),
                 nullable(String.class),
@@ -120,7 +132,8 @@ class WorkflowLifecycleIntegrationTest {
                 anyList(),
                 anyList(),
                 nullable(String.class));
-        doNothing().when(dolphinSchedulerService).setWorkflowReleaseState(anyLong(), anyString());
+        doNothing().when(dolphinSchedulerService)
+                .setWorkflowReleaseStateAtTarget(any(DolphinConfig.class), anyLong(), anyString());
     }
 
     private List<DolphinDatasourceOption> testDatasourceOptions() {
@@ -346,7 +359,7 @@ class WorkflowLifecycleIntegrationTest {
         System.out.println("\n⏸️ 下线工作流以添加新任务...\n");
 
         // 下线工作流
-        dolphinSchedulerService.setWorkflowReleaseState(workflowCode, "OFFLINE");
+        offlineWorkflow();
         System.out.println("✅ 工作流已下线 (OFFLINE)");
         System.out.println("   工作流代码: " + workflowCode);
         System.out.println("   现在可以安全地修改工作流");
@@ -511,7 +524,7 @@ class WorkflowLifecycleIntegrationTest {
 
         // 先下线工作流
         if (workflowCode != null) {
-            dolphinSchedulerService.setWorkflowReleaseState(workflowCode, "OFFLINE");
+            offlineWorkflow();
             System.out.println("✅ 工作流已下线");
         }
 

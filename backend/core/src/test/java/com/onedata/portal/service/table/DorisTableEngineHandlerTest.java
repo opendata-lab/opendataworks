@@ -92,7 +92,7 @@ class DorisTableEngineHandlerTest {
         verify(dorisConnectionService)
                 .executeAsPrincipal(
                         eq(8L),
-                        eq("dw"),
+                        eq("dw"), anyString(),
                         org.mockito.ArgumentMatchers.contains(
                                 "MODIFY COLUMN `order_status` COMMENT '订单状态'"));
     }
@@ -112,7 +112,7 @@ class DorisTableEngineHandlerTest {
         verify(dorisConnectionService)
                 .executeAsPrincipal(
                         eq(8L),
-                        eq("dw"),
+                        eq("dw"), anyString(),
                         org.mockito.ArgumentMatchers.contains(
                                 "MODIFY COLUMN `order_status` COMMENT '订单状态'"));
     }
@@ -131,7 +131,7 @@ class DorisTableEngineHandlerTest {
                 field("order_status", "INT", "订单状态", ""));
 
         verify(dorisConnectionService, never())
-                .executeAsPrincipal(anyLong(), anyString(), anyString());
+                .executeAsPrincipal(anyLong(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -149,7 +149,7 @@ class DorisTableEngineHandlerTest {
         // key 列必须带 KEY 标记，否则 Doris 报 Invalid column order. value should be after key
         verify(dorisConnectionService)
                 .executeAsPrincipal(
-                        eq(8L), eq("dw"), org.mockito.ArgumentMatchers.contains("BIGINT KEY"));
+                        eq(8L), eq("dw"), anyString(), org.mockito.ArgumentMatchers.contains("BIGINT KEY"));
     }
 
     @Test
@@ -167,7 +167,7 @@ class DorisTableEngineHandlerTest {
         verify(dorisConnectionService)
                 .executeAsPrincipal(
                         eq(8L),
-                        eq("dw"),
+                        eq("dw"), anyString(),
                         org.mockito.ArgumentMatchers.argThat(
                                 sql -> sql.contains("BIGINT") && !sql.contains("BIGINT KEY")));
     }
@@ -185,6 +185,6 @@ class DorisTableEngineHandlerTest {
                 field("amount", "BIGINT", "金额", null));
 
         verify(dorisConnectionService, never())
-                .executeAsPrincipal(anyLong(), anyString(), anyString());
+                .executeAsPrincipal(anyLong(), anyString(), anyString(), anyString());
     }
 }

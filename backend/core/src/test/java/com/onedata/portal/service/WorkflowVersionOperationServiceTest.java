@@ -82,11 +82,12 @@ class WorkflowVersionOperationServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock private SpaceAccessService spaces;
     private WorkflowVersionOperationService service;
 
     @BeforeEach
     void setUp() {
-        service = new WorkflowVersionOperationService(
+        service = new WorkflowVersionOperationService(spaces,
                 workflowVersionMapper,
                 dataWorkflowMapper,
                 dataTaskMapper,
@@ -96,6 +97,20 @@ class WorkflowVersionOperationServiceTest {
                 workflowService,
                 batchSyncConfigService,
                 objectMapper);
+    }
+
+    @Test
+    void rollbackChecksAllTaskOwnersBeforeRestoringAnyFields() {
+        var workflow = new DataWorkflow();
+        workflow.setId(11L);
+        workflow.setSpaceId(3L);
+        when(dataWorkflowMapper.selectById(11L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(2L)).thenReturn(version(2L, 11L, 2, canonicalSnapshot("wf","t")));
+        org.mockito.Mockito.doThrow(new com.onedata.auth.exception.ForbiddenException("foreign task"))
+                .when(spaces).checkTasks(3L, java.util.List.of(1L));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.rollback(11L, 2L, null));
+        org.mockito.Mockito.verifyNoInteractions(dataTaskService, workflowService);
+        org.mockito.Mockito.verifyNoMoreInteractions(dataWorkflowMapper);
     }
 
     @Test
@@ -243,6 +258,8 @@ class WorkflowVersionOperationServiceTest {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(11L);
         workflow.setWorkflowName("wf");
+        workflow.setSpaceId(7L);
+        workflow.setDolphinConfigId(9L);
         workflow.setProjectCode(9527L);
         workflow.setDescription("desc");
         workflow.setGlobalParams("[]");
@@ -251,6 +268,7 @@ class WorkflowVersionOperationServiceTest {
 
         Map<String, Object> task = taskNode(10L, "task_a", "select 1", "mysql_ds",
                 Collections.singletonList(1L), Collections.singletonList(2L));
+        task.put("dolphinTaskCode", 9999L);
         task.put("dolphinFlag", "NO");
         WorkflowVersion target = versionWithSchema(88L, 11L, 8,
                 canonicalSnapshot("wf", Collections.singletonList(task), Collections.emptyList()), 3);
@@ -304,6 +322,12 @@ class WorkflowVersionOperationServiceTest {
                 eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
                 eq(false));
         assertEquals("NO", taskCaptor.getValue().getDolphinFlag());
+        assertEquals(10L, taskCaptor.getValue().getDolphinTaskCode());
+        var draft = ArgumentCaptor.forClass(com.onedata.portal.dto.workflow.WorkflowDefinitionRequest.class);
+        verify(workflowService).updateWorkflow(eq(11L), draft.capture());
+        assertEquals(7L, draft.getValue().getSpaceId());
+        assertEquals(9L, draft.getValue().getDolphinConfigId());
+        assertEquals(9527L, draft.getValue().getProjectCode());
     }
 
     @Test

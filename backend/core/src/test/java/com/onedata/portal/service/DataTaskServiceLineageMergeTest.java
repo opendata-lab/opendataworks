@@ -71,7 +71,7 @@ class DataTaskServiceLineageMergeTest {
 
     private void initService(TaskLineageConsistencyChecker checker) {
         service =
-                new DataTaskService(
+                new DataTaskService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                         dataTaskMapper,
                         new DataTaskIdentityArchiver(dataTaskMapper),
                         dataLineageMapper,

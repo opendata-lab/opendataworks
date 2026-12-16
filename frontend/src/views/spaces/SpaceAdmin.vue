@@ -1,0 +1,116 @@
+<template>
+  <el-dialog :model-value="true" :title="space.id ? space.name + ' · 成员管理' : '新建空间'"
+             width="min(640px, 94vw)" :before-close="close">
+    <el-form v-if="!space.id" label-width="100px" @submit.prevent="create">
+      <el-form-item label="空间名称"><el-input v-model.trim="name" maxlength="100" /></el-form-item>
+      <el-form-item label="调度环境">
+        <el-select v-model="configId" placeholder="选择启用的 Dolphin 环境">
+          <el-option v-for="c in configs" :key="c.id" :value="c.id" :label="c.configName" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="空间管理员">
+        <el-select v-model="subject" value-key="id" filterable clearable placeholder="可选，创建后也可指定">
+          <el-option v-for="user in users" :key="user.id" :value="user" :label="label(user)" />
+        </el-select>
+      </el-form-item>
+      <el-form-item><el-button type="primary" native-type="submit" :loading="busy" :disabled="!name || !configId">创建空间及 Dolphin 项目</el-button></el-form-item>
+    </el-form>
+    <template v-else>
+      <div class="add">
+        <el-select v-model="subject" value-key="id" filterable placeholder="用户或服务账号">
+          <el-option v-for="user in available" :key="user.id" :value="user" :label="label(user)" />
+        </el-select>
+        <el-select v-model="role" aria-label="新增成员角色">
+          <el-option v-for="(text, key) in roles" :key="key" :value="key" :label="text" />
+        </el-select>
+        <el-button type="primary" :disabled="busy || !subject" @click="add">添加</el-button>
+      </div>
+      <el-table :data="members" v-loading="busy" max-height="380">
+        <el-table-column label="成员" min-width="160">
+          <template #default="{ row }">{{ label(users.find(u => u.id === row.subjectId)) || row.subjectType + ' #' + row.subjectId }}</template>
+        </el-table-column>
+        <el-table-column label="角色" width="160">
+          <template #default="{ row }">
+            <el-select :model-value="row.role" @change="value => change(row, value)">
+              <el-option v-for="(text, key) in roles" :key="key" :value="key" :label="text" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column width="80">
+          <template #default="{ row }">
+            <el-popconfirm title="确认移除此成员？" @confirm="change(row)">
+              <template #reference><el-button link type="danger">移除</el-button></template>
+            </el-popconfirm>
+          </template>
+        </el-table-column>
+      </el-table>
+    </template>
+  </el-dialog>
+</template>
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { usersApi } from '@/api/users'
+import { settingsApi } from '@/api/settings'
+import { useAuthStore } from '@/stores/auth'
+import { spaceRoles as roles, useSpaceStore } from '@/stores/spaces'
+import request from '@/utils/request'
+
+const props = defineProps({ space: Object })
+const emit = defineEmits(['close'])
+const spaces = useSpaceStore()
+const auth = useAuthStore()
+const name = ref(''), configId = ref(), configs = ref([])
+const users = ref([]), members = ref([]), subject = ref(), role = ref('VIEWER')
+const busy = ref(false)
+const close = () => { if (!busy.value) emit('close') }
+const url = '/v1/spaces/' + props.space.id + '/members'
+const label = u => u && (u.accountType === 'SERVICE' ? '服务账号 · ' : '用户 · ') + (u.nickname || u.username) + ' (' + u.username + ')'
+const available = computed(() => users.value.filter(u => !members.value.some(m => m.subjectId === u.id)))
+
+async function run(action) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await action()
+    if (props.space.id && (auth.isAdmin || spaces.find(props.space.id)?.role === 'ADMIN')) {
+      members.value = await request.get(url)
+    }
+  } catch {
+    // request reports the server error.
+  } finally { busy.value = false }
+}
+
+onMounted(() => run(async () => {
+  if (props.space.id) {
+    users.value = await request.get('/v1/spaces/' + props.space.id + '/member-options')
+  } else {
+    const [environments, accounts] = await Promise.all([
+      settingsApi.listDolphinConfigs({ activeOnly: true }), usersApi.list({ enabled: true })
+    ])
+    configs.value = environments
+    users.value = accounts
+  }
+}))
+const create = () => run(async () => {
+  if (!name.value || !configId.value) return
+  await request.post('/v1/spaces', {
+    name: name.value, dolphinConfigId: configId.value,
+    adminSubjectType: subject.value?.accountType, adminSubjectId: subject.value?.id
+  })
+  await spaces.refresh()
+  emit('close')
+})
+const add = () => run(async () => {
+  await request.post(url, { subjectType: subject.value.accountType, subjectId: subject.value.id, role: role.value })
+  subject.value = null
+})
+const change = (row, value) => run(async () => {
+  const path = url + '/' + row.subjectType + '/' + row.subjectId
+  if (value) await request.put(path, { role: value })
+  else await request.delete(path)
+  if (String(row.subjectId) === String(auth.currentUser?.userId)) await spaces.refresh()
+})
+</script>
+<style scoped>
+.add { display: grid; grid-template-columns: 1fr 150px auto; gap: 8px; margin-bottom: 14px; }
+</style>

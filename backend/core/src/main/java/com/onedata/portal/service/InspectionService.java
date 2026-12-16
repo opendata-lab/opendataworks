@@ -32,6 +32,8 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class InspectionService {
+
+    private final SpaceAccessService spaces;
     private final com.onedata.portal.service.table.DorisTableEngineHandler dorisTableEngineHandler;
 
     private final InspectionRecordMapper inspectionRecordMapper;
@@ -147,7 +149,20 @@ public class InspectionService {
             wrapper.eq(InspectionIssue::getResourceName, tableName.trim());
         }
         wrapper.orderByDesc(InspectionIssue::getCreatedTime);
-        return inspectionIssueMapper.selectList(wrapper).stream().filter(this::visibleIssue).toList();
+        List<InspectionIssue> issues = inspectionIssueMapper.selectList(wrapper);
+        return visibleIssues(issues);
+    }
+
+    private List<InspectionIssue> visibleIssues(List<InspectionIssue> issues) {
+        Set<Long> taskIds = new HashSet<>();
+        for (var issue : issues) {
+            if ("task".equals(issue.getResourceType()) && issue.getResourceId() != null)
+                taskIds.add(issue.getResourceId());
+        }
+        Set<Long> visible = taskIds.isEmpty() ? Set.of() : spaces.visibleTasks(taskIds);
+        return issues.stream().filter(issue -> "task".equals(issue.getResourceType())
+                ? issue.getResourceId() != null && visible.contains(issue.getResourceId())
+                : visibleIssue(issue)).toList();
     }
 
     private boolean visibleIssue(InspectionIssue issue) {
@@ -158,7 +173,7 @@ public class InspectionService {
 
     private InspectionIssue requireVisibleIssue(Long id) {
         InspectionIssue issue = inspectionIssueMapper.selectById(id);
-        if (issue == null || !visibleIssue(issue)) throw new ForbiddenException("无权查看");
+        if (issue == null || visibleIssues(List.of(issue)).isEmpty()) throw new ForbiddenException("无权查看");
         return issue;
     }
 
@@ -215,7 +230,7 @@ public class InspectionService {
         IssueTableContext context = resolveIssueTableContext(issue);
 
         int targetReplicaNum = resolveTargetReplicaNum(issue);
-        dorisTableEngineHandler.setReplicationNumAsSystem(
+        dorisTableEngineHandler.setReplicationNum(
                 context.getClusterId(),
                 context.getDatabase(),
                 context.getTableName(),
@@ -536,15 +551,16 @@ public class InspectionService {
             throw new ForbiddenException("无权查看");
         }
 
-        Long clusterId = issue.getClusterId() != null ? issue.getClusterId() : table.getClusterId();
+        Long clusterId = table.getClusterId();
+        if ((issue.getClusterId() != null && !issue.getClusterId().equals(clusterId))
+                || (StringUtils.hasText(issue.getDbName()) && !issue.getDbName().equals(table.getDbName()))) {
+            throw new ForbiddenException("巡检记录与当前表不匹配");
+        }
         if (clusterId == null) {
             throw new IllegalArgumentException("缺少数据源(clusterId)");
         }
 
-        String database =
-                StringUtils.hasText(issue.getDbName())
-                        ? issue.getDbName().trim()
-                        : table.getDbName();
+        String database = table.getDbName();
         if (!StringUtils.hasText(database)) {
             throw new IllegalArgumentException("缺少数据库名(dbName)");
         }

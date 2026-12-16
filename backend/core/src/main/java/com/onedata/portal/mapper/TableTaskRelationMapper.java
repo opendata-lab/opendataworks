@@ -83,7 +83,9 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
         "  AND t_write.deleted = 0 " +
         "  AND t_read.relation_type = 'read' " +
         "  AND t_write.relation_type = 'write' " +
-        "  AND t_write.task_id <> t_read.task_id")
+        "  AND t_write.task_id <> t_read.task_id " +
+        "  AND EXISTS (SELECT 1 FROM data_task u JOIN data_task d ON u.space_id = d.space_id " +
+        "              WHERE u.id = t_write.task_id AND d.id = t_read.task_id AND u.deleted = 0 AND d.deleted = 0)")
     int countUpstreamTasks(Long taskId);
 
     @Select("SELECT COUNT(DISTINCT t_read.task_id) " +
@@ -94,6 +96,8 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
         "  AND t_read.deleted = 0 " +
         "  AND t_write.relation_type = 'write' " +
         "  AND t_read.relation_type = 'read' " +
-        "  AND t_read.task_id <> t_write.task_id")
+        "  AND t_read.task_id <> t_write.task_id " +
+        "  AND EXISTS (SELECT 1 FROM data_task u JOIN data_task d ON u.space_id = d.space_id " +
+        "              WHERE u.id = t_write.task_id AND d.id = t_read.task_id AND u.deleted = 0 AND d.deleted = 0)")
     int countDownstreamTasks(Long taskId);
 }

@@ -121,6 +121,7 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -131,13 +132,12 @@ import {
   Search,
   Timer
 } from '@element-plus/icons-vue'
-import { getWorkflowExecutionInstances } from '@/api/execution'
-import { workflowApi } from '@/api/workflow'
 import WorkflowInstanceTable from '@/components/WorkflowInstanceTable.vue'
 import { formatDurationSeconds } from '@/components/workflowInstanceDisplay'
 import { buildWorkflowExecutionParams } from './executionMonitorModel'
 
 // 与后端 WorkflowExecutionMonitorService.RECENT_INSTANCE_WINDOW 保持一致，仅用于文案。
+const { workflowApi, signal, execution: { getWorkflowExecutionInstances } } = useDevelopment()
 const RECENT_INSTANCE_WINDOW = 50
 
 const loading = ref(false)
@@ -183,7 +183,7 @@ const loadExecutionList = async (refresh = false) => {
     total.value = response.total || 0
     statistics.value = response.statistics || {}
   } catch (error) {
-    console.error('加载执行监控失败:', error)
+    if (!signal?.aborted) console.error('加载执行监控失败:', error)
   } finally {
     loading.value = false
   }

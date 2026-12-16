@@ -1,6 +1,6 @@
 // 模块仅组织现有路由；不存在的资产功能不生成入口。
 export const navigationModules = [
-  { key: 'development', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
+  { key: 'development', label: '数据开发', icon: 'DataLine', target: '/spaces' },
   { key: 'governance', label: '数据治理', icon: 'Connection', target: '/lineage' },
   { key: 'query', label: '智能问数', icon: 'ChatDotRound', target: '/intelligent-query' },
   { key: 'management', label: '管理中心', icon: 'Setting', target: '/settings?tab=datasource' }
@@ -23,8 +23,8 @@ export const moduleMenus = {
   management: [
     { key: 'datasource', label: '数据源', icon: 'Coin', target: '/settings?tab=datasource' },
     { key: 'users', label: '账号管理', icon: 'User', target: '/settings?tab=users', admin: true },
-    { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin' },
-    { key: 'minio', label: 'MinIO 管理', icon: 'FolderOpened', target: '/settings?tab=minio' },
+    { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin', admin: true },
+    { key: 'minio', label: 'MinIO 管理', icon: 'FolderOpened', target: '/settings?tab=minio', admin: true },
     { key: 'agent', label: '智能助手', icon: 'MagicStick', target: '/settings?tab=agent' }
   ]
 }
@@ -42,6 +42,7 @@ export function resolveNavigation(route) {
   const path = route.path || ''
   let moduleKey = '', key = ''
   if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
+  else if (path === '/spaces') { moduleKey = 'development' }
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
   else if (/^\/(workflows|tasks|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'scheduling' }

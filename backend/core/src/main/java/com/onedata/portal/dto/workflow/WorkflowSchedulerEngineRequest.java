@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class WorkflowSchedulerEngineRequest {
 
+    private Long spaceId;
+
     private Long dolphinConfigId;
 
     private String operator;

@@ -20,28 +20,7 @@
       </el-form-item>
 
       <el-form-item label="目标 Dolphin" prop="dolphinConfigId">
-        <div class="inline-field">
-          <el-select
-            v-model="form.dolphinConfigId"
-            placeholder="请选择目标 Dolphin 环境"
-            filterable
-            :loading="dolphinConfigsLoading"
-            class="grow"
-            @change="handleDolphinConfigChange"
-          >
-            <el-option
-              v-for="item in dolphinConfigs"
-              :key="item.id"
-              :label="formatDolphinConfigLabel(item)"
-              :value="item.id"
-              :disabled="item.isActive === false"
-            />
-          </el-select>
-          <el-button link type="primary" @click="goToDolphinSettings">管理 Dolphin</el-button>
-        </div>
-        <div v-if="!dolphinConfigsLoading && !selectableConfigCount" class="field-hint is-warning">
-          还没有可用的 Dolphin 连接，请先前往「管理 Dolphin」完成配置
-        </div>
+        {{ space.configName || '请联系管理员绑定调度环境' }} {{ space.projectName }}
       </el-form-item>
 
       <template v-if="form.importMode === 'json'">
@@ -263,11 +242,9 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
-import { settingsApi } from '@/api/settings'
 import { notifyError } from '@/utils/errorNotification'
 import {
   buildImportPayload,
@@ -275,12 +252,11 @@ import {
   createRequestGuard,
   describeRuntimeBinding,
   describeRuntimeConflict,
-  formatDolphinConfigLabel,
   formatRuntimeWorkflowLabel,
   parseDefinitionHints,
-  resolveDefaultDolphinConfigId
 } from './importFormHelper'
 
+const { workflowApi, space, signal } = useDevelopment()
 const props = defineProps({
   modelValue: {
     type: Boolean,
@@ -290,7 +266,6 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'imported'])
 
-const router = useRouter()
 const formRef = ref(null)
 const fileInputRef = ref(null)
 const fileName = ref('')
@@ -306,7 +281,7 @@ const form = reactive({
 })
 
 const rules = {
-  dolphinConfigId: [{ required: true, message: '请选择目标 Dolphin 环境', trigger: 'change' }],
+  dolphinConfigId: [{ required: true, message: '请联系管理员绑定调度环境', trigger: 'change' }],
   definitionJson: [{ required: true, message: '请选择文件或粘贴 JSON', trigger: 'blur' }],
   workflowName: [{ required: true, message: '请填写新工作流名称', trigger: 'blur' }],
   dolphinWorkflow: [{
@@ -318,8 +293,6 @@ const rules = {
   }]
 }
 
-const dolphinConfigs = ref([])
-const dolphinConfigsLoading = ref(false)
 
 const runtimeWorkflows = ref([])
 const runtimeLoading = ref(false)
@@ -340,10 +313,6 @@ const previewGuard = createRequestGuard()
 
 // 预检结果对应的表单指纹；与当前表单不一致就不允许提交
 const previewedSignature = ref('')
-
-const selectableConfigCount = computed(
-  () => dolphinConfigs.value.filter((item) => item.isActive !== false).length
-)
 
 const selectedRuntimeWorkflow = computed(
   () => runtimeWorkflows.value.find((item) => item.workflowCode === form.linkedWorkflowCode) || null
@@ -383,38 +352,9 @@ const canCommit = computed(() => {
 
 watch(() => props.modelValue, (visible) => {
   if (!visible) return
-  loadDolphinConfigs()
+  form.dolphinConfigId = space.dolphinConfigId
+  if (form.dolphinConfigId) refreshRuntimeSources()
 })
-
-const loadDolphinConfigs = async () => {
-  dolphinConfigsLoading.value = true
-  try {
-    const list = await settingsApi.listDolphinConfigs()
-    dolphinConfigs.value = Array.isArray(list) ? list : (list?.records || [])
-    if (!form.dolphinConfigId) {
-      form.dolphinConfigId = resolveDefaultDolphinConfigId(dolphinConfigs.value)
-    }
-    if (form.dolphinConfigId) {
-      refreshRuntimeSources()
-    }
-  } catch (error) {
-    console.error('加载 Dolphin 配置失败', error)
-  } finally {
-    dolphinConfigsLoading.value = false
-  }
-}
-
-const goToDolphinSettings = () => {
-  router.push({ path: '/settings', query: { tab: 'dolphin' } })
-}
-
-const handleDolphinConfigChange = () => {
-  invalidatePreview()
-  form.linkedWorkflowCode = null
-  form.dolphinWorkflow = null
-  dolphinPagination.pageNum = 1
-  refreshRuntimeSources()
-}
 
 const refreshRuntimeSources = async () => {
   if (form.importMode === 'dolphin') {
@@ -571,6 +511,12 @@ const handleDolphinCurrentChange = (row) => {
   }
 }
 
+function importPayload() {
+  const payload = buildImportPayload(form)
+  if (form.importMode === 'dolphin') payload.projectCode = space.projectCode
+  return payload
+}
+
 const handlePreview = async () => {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
@@ -578,7 +524,7 @@ const handlePreview = async () => {
   const signature = currentSignature.value
   previewLoading.value = true
   try {
-    const result = await workflowApi.previewImportDefinition(buildImportPayload(form))
+    const result = await workflowApi.previewImportDefinition(importPayload())
     // 期间表单又变了，这次结果已经过期
     if (previewGuard.isStale(token)) return
     previewResult.value = result
@@ -606,11 +552,12 @@ const handleCommit = async () => {
   }
   commitLoading.value = true
   try {
-    const payload = buildImportPayload(form)
+    const payload = importPayload()
     if (!previewResult.value?.relationDecisionRequired) {
       delete payload.relationDecision
     }
     const result = await workflowApi.commitImportDefinition(payload)
+    if (signal?.aborted) return
     ElMessage.success(`导入成功：${result?.workflowName || ''}`)
     emit('imported', result)
     handleClose()
@@ -651,6 +598,8 @@ const resetState = () => {
     fileInputRef.value.value = ''
   }
 }
+
+signal?.addEventListener('abort', resetState, { once: true })
 
 const handleClose = () => {
   resetState()

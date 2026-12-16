@@ -4,7 +4,7 @@
     <UserManagement v-else-if="activeTab === 'users'" />
     <DolphinConfig v-else-if="activeTab === 'dolphin'" />
     <MinioConfigManagement v-else-if="activeTab === 'minio'" />
-    <AgentSettings v-else-if="activeTab === 'agent'" />
+    <AgentSettings v-else-if="activeTab === 'agent'" :readonly="!canManage" />
   </section>
 </template>
 <script setup>
@@ -20,11 +20,11 @@ import AgentSettings from './AgentSettings.vue'
 const route = useRoute()
 const router = useRouter()
 const authStore = getActivePinia() ? useAuthStore() : null
-const canManageUsers = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
+const canManage = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
 const activeTab = computed(() => {
   const tab = route?.query?.tab
-  if (tab === 'users') return canManageUsers.value ? 'users' : 'datasource'
-  return ['datasource', 'dolphin', 'minio', 'agent'].includes(tab) ? tab : 'datasource'
+  if (['users', 'minio', 'dolphin'].includes(tab)) return canManage.value ? tab : 'datasource'
+  return tab === 'agent' ? tab : 'datasource'
 })
 watch(() => route?.query?.tab, tab => {
   if (['dataagent', 'skills'].includes(tab)) router.replace('/intelligent-query')

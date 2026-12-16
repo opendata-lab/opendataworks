@@ -13,7 +13,7 @@ export function useTableActions({
   activeTab,
   tabStates,
   createDrawerVisible,
-  taskDrawerRef,
+  createTask,
   router,
   canCollectMetadata = () => false,
   // 组件内判定助手
@@ -29,7 +29,6 @@ export function useTableActions({
   openTableTab,
   loadTabData,
   handleTabRemove,
-  getTabItemById,
   getSourceName = () => '',
 }) {
   const pending = new Map()
@@ -113,7 +112,7 @@ export function useTableActions({
     const database = state.query.dbName ?? state.table?.dbName ?? ''
     const sourceName = sourceId ? getSourceName(sourceId) : ''
     // 门户连接与 Dolphin 调度数据源没有映射，只传执行目标供抽屉展示并要求手动选择，不预填数据源
-    taskDrawerRef.value?.open(null, {
+    createTask({
       taskSql: state.query.sql,
       taskName: `新建查询任务_${Date.now()}`,
       taskDesc: `From DataStudio\nCluster: ${sourceName ? `${sourceName} (${sourceId})` : sourceId}\nDatabase: ${database}`,
@@ -299,15 +298,6 @@ export function useTableActions({
     }
   }
 
-  const openTask = (taskId) => {
-    if (!taskId) return
-    if (isDemoMode) {
-      showDemoReadonlyMessage('任务详情')
-      return
-    }
-    taskDrawerRef.value?.open(taskId)
-  }
-
   const goCreateRelatedTask = (tabId, relation) => {
     if (isDemoMode) {
       showDemoReadonlyMessage('新增关联任务')
@@ -320,17 +310,7 @@ export function useTableActions({
       ElMessage.warning('请先选择表')
       return
     }
-    taskDrawerRef.value?.open(null, { relation, tableId })
-  }
-
-  const handleTaskSuccess = async () => {
-    const id = String(activeTab.value || '')
-    const tab = getTabItemById(id)
-    if (tab?.kind !== 'table') return
-    if (tabStates[id]) {
-      tabStates[id].dataLoaded = false
-    }
-    await loadTabData(id)
+    createTask({ relation, tableId })
   }
 
   const goLineage = (tabId) => {
@@ -352,9 +332,7 @@ export function useTableActions({
     loadDdl,
     loadAccessStats,
     copyDdl,
-    openTask,
     goCreateRelatedTask,
-    handleTaskSuccess,
     goLineage,
   }
 }

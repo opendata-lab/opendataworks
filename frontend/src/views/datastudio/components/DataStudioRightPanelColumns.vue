@@ -116,7 +116,7 @@
                 >
                   <el-icon class="smart-col-info"><InfoFilled /></el-icon>
                 </el-tooltip>
-                <el-button link type="primary" size="small" @click="generateMetadata(activeTabId)">采纳描述</el-button>
+                <el-button v-if="ctx.canWriteTables.value" link type="primary" size="small" @click="generateMetadata(activeTabId)">采纳描述</el-button>
               </span>
             </template>
             <template #default="{ row }">

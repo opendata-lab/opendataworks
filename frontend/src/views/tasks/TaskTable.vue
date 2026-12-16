@@ -52,7 +52,7 @@
         <el-button type="primary" size="small" @click="handleFilter">查询</el-button>
         <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
-      <el-button type="primary" size="small" :disabled="isDemoMode" @click="openCreateDrawer">
+      <el-button v-if="canWrite" type="primary" size="small" :disabled="isDemoMode" @click="openCreateDrawer">
         <el-icon><Plus /></el-icon>
         新建任务
       </el-button>
@@ -162,19 +162,19 @@
       </el-table-column>
       <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" :disabled="isDemoMode" @click="openEditDrawer(row)">编辑</el-button>
+          <el-button link type="primary" :disabled="isDemoMode" @click="openEditDrawer(row)">{{ canWrite ? '编辑' : '详情' }}</el-button>
           <el-button link type="info" @click="openDolphinTask(row)" v-if="row.executionStatus && row.executionStatus.dolphinTaskUrl">
             查看任务
           </el-button>
           <el-button 
-            v-if="showRemoveAction" 
+            v-if="canWrite && showRemoveAction"
             link 
             type="warning"
             @click="handleRemove(row.id)"
           >
             移除
           </el-button>
-          <el-popconfirm v-if="!hideDeleteAction" title="确定删除吗?" @confirm="handleDelete(row.id)">
+          <el-popconfirm v-if="canWrite && !hideDeleteAction" title="确定删除吗?" @confirm="handleDelete(row.id)">
             <template #reference>
               <el-button link type="danger" :disabled="isDemoMode">删除</el-button>
             </template>
@@ -199,16 +199,16 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import { taskApi } from '@/api/task'
-import { workflowApi } from '@/api/workflow'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
 import { notifyError } from '@/utils/errorNotification'
 import TaskEditDrawer from '@/components/TaskEditDrawer.vue'
 import { buildRelationCountFilter } from './taskListFilters'
 
+const { workflowApi, taskApi, canWrite, space, taskEntry } = useDevelopment()
 const props = defineProps({
   workflowId: {
     type: Number,
@@ -386,9 +386,7 @@ const loadDolphinConfig = async () => {
 }
 
 const buildDolphinConfigParams = () => {
-  return props.dolphinConfigId
-    ? { dolphinConfigId: props.dolphinConfigId }
-    : {}
+  return { dolphinConfigId: props.dolphinConfigId, workflowId: props.workflowId }
 }
 
 const loadWorkflowOptions = async () => {
@@ -583,8 +581,10 @@ const openDolphinTask = (row) => {
   }
 }
 
-onMounted(async () => {
-  await Promise.all([loadDolphinConfig(), loadWorkflowOptions()])
+onMounted(() => {
+  if (!props.workflowId && !props.nodeType) taskEntry?.(drawerRef.value)
+  if (!space.id || space.projectCode || props.dolphinConfigId) loadDolphinConfig()
+  loadWorkflowOptions()
   loadData()
 })
 

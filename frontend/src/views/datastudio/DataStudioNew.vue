@@ -9,7 +9,7 @@
               <template #prefix><el-icon><Search /></el-icon></template>
             </el-input>
             <el-button size="small" text :loading="dbLoading" aria-label="刷新全部连接" title="刷新全部连接" @click="refreshCatalog"><el-icon><Refresh /></el-icon></el-button>
-            <el-button size="small" text :disabled="isDemoMode" aria-label="新建表" title="新建表" @click="handleCreateTable"><el-icon><Plus /></el-icon></el-button>
+            <el-button v-if="canWriteTables" size="small" text :disabled="isDemoMode" aria-label="新建表" title="新建表" @click="handleCreateTable"><el-icon><Plus /></el-icon></el-button>
             <el-dropdown trigger="click" @command="handleCatalogSort">
               <el-button size="small" text aria-label="目录排序选项" :title="`排序：${catalogSortOptions.find(item => item.value === sortField)?.label}，${sortOrder === 'asc' ? '升序' : '降序'}`"><el-icon><Sort /></el-icon></el-button>
               <template #dropdown>
@@ -158,9 +158,7 @@
       </aside>
     </div>
 
-    <CreateTableDrawer v-if="createDrawerVisible" v-model="createDrawerVisible" @created="handleCreateSuccess" />
-    <TaskEditDrawer ref="taskDrawerRef" @success="handleTaskSuccess" />
-
+    <CreateTableDrawer v-if="createDrawerVisible && canWriteTables" v-model="createDrawerVisible" @created="handleCreateSuccess" />
   </div>
 </template>
 
@@ -180,7 +178,7 @@ import {
 import { tableApi } from '@/api/table'
 import { taskApi } from '@/api/task'
 import PersistentTabs from '@/components/PersistentTabs.vue'
-import TaskEditDrawer from '@/components/TaskEditDrawer.vue'
+import { useSpaceStore } from '@/stores/spaces'
 import DataStudioResultPanel from '@/views/datastudio/components/DataStudioResultPanel.vue'
 import DataStudioQueryPanel from '@/views/datastudio/components/DataStudioQueryPanel.vue'
 import DataStudioCatalogNode from '@/views/datastudio/components/DataStudioCatalogNode.vue'
@@ -240,6 +238,14 @@ const toggleDetails = async () => {
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const spaces = useSpaceStore()
+const canWriteTables = computed(() => isDemoMode || spaces.canWriteTables)
+watch(canWriteTables, allowed => {
+  if (allowed) return
+  createDrawerVisible.value = false
+  metadataDialogVisible.value = false
+  for (const state of Object.values(tabStates)) state.metaEditing = state.fieldsEditing = false
+})
 const canCollectMetadata = computed(() => authStore.isAdmin)
 const createDrawerVisible = ref(false)
 
@@ -423,8 +429,6 @@ const {
   getResultSetByIndex,
 })
 
-	const taskDrawerRef = ref(null)
-
 const layerOptions = [
   { label: 'ODS - 原始数据层', value: 'ODS' },
   { label: 'DWD - 明细数据层', value: 'DWD' },
@@ -591,7 +595,6 @@ const {
   handleCloseRight,
   handleCloseAll,
   handleTabAdd,
-  getTabItemById,
 } = useStudioTabs({
   clusterId,
   openTabs,
@@ -628,9 +631,7 @@ const {
   loadDdl,
   loadAccessStats,
   copyDdl,
-  openTask,
   goCreateRelatedTask,
-  handleTaskSuccess,
   goLineage,
 } = useTableActions({
   columnStore,
@@ -639,7 +640,7 @@ const {
   activeTab,
   tabStates,
   createDrawerVisible,
-  taskDrawerRef,
+  createTask: data => spaces.createTask(router, data),
   router,
   canCollectMetadata: () => canCollectMetadata.value,
   hasEngineProperties,
@@ -650,7 +651,6 @@ const {
   openTableTab,
   loadTabData,
   handleTabRemove,
-  getTabItemById,
   getSourceName,
 })
 
@@ -740,12 +740,14 @@ watch(
   () => route.query.create,
   (value) => {
     if (!value) return
-    createDrawerVisible.value = true
+    createDrawerVisible.value = canWriteTables.value
     clearCreateQuery()
   }
 )
 
   provide('dataStudioCtx', {
+  canWriteTables,
+  spaces,
   canCollectMetadata,
   getSourceName,
     clusterId,
@@ -781,7 +783,6 @@ watch(
     formatDateTime,
     goLineage,
     goCreateRelatedTask,
-    openTask,
     openTableTab,
     generateMetadata,
     adoptMetadata,
@@ -793,6 +794,7 @@ watch(
 
 // 查询结果面板契约（P2-2 F16a）：DataStudioResultPanel 消费,键集合与该组件解构保持一致
 provide('dataStudioQueryCtx', {
+  spaces,
   tabStates,
   dataSources,
   getSourceName,
@@ -944,7 +946,7 @@ const initializeWorkspaceForCurrentUser = async () => {
   await loadActiveQueryContext()
   if (seq !== workspaceLoadSeq) return
   if (route.query.create) {
-    createDrawerVisible.value = true
+    createDrawerVisible.value = canWriteTables.value
     clearCreateQuery()
   }
   await nextTick()

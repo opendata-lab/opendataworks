@@ -9,6 +9,8 @@ import lombok.Data;
 @Data
 public class RuntimeSyncExecuteRequest {
 
+    private Long spaceId;
+
     private Long dolphinConfigId;
 
     private Long projectCode;

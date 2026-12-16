@@ -1,0 +1,208 @@
+package com.onedata.portal.service;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.auth.user.SysUser;
+import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import java.util.*;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class SpaceAccessService {
+    private final SpaceMapper spaces;
+    private final SpaceMemberMapper members;
+    private final SysUserMapper users;
+    private final DataWorkflowMapper workflows;
+    private final DataTaskMapper tasks;
+    private final DolphinConfigMapper configs;
+
+    private record Access(List<Space> all, Map<Long, String> roles) {}
+
+    private Access access() {
+        var principal = PrincipalContextHolder.getContext();
+        if (principal == null) throw new ForbiddenException("缺少空间访问主体");
+        return PrincipalContextHolder.cached(SpaceAccessService.class, () -> {
+            List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().orderByAsc(Space::getId));
+            Map<Long, String> roles = new LinkedHashMap<>();
+            if (principal.isAdmin()) {
+                all.forEach(s -> roles.put(s.getId(), "ADMIN"));
+            } else {
+                members.selectList(Wrappers.<SpaceMember>lambdaQuery()
+                        .eq(SpaceMember::getSubjectType, principal.getAccountType().name())
+                        .eq(SpaceMember::getSubjectId, principal.getSubjectId()))
+                        .forEach(m -> roles.put(m.getSpaceId(), m.getRole()));
+            }
+            return new Access(all, roles);
+        });
+    }
+
+    public record Summary(Long id, String name, boolean isDefault, String role,
+                          Long dolphinConfigId, String configName, String projectName, String projectCode, long workflowCount) {}
+
+    public List<Summary> list() {
+        Access scope = access();
+        return scope.all.stream().filter(s -> scope.roles.containsKey(s.getId())).map(s -> {
+            var config = s.getDolphinConfigId() == null ? null : configs.selectById(s.getDolphinConfigId());
+            return new Summary(s.getId(), s.getName(), s.getIsDefault(), scope.roles.get(s.getId()),
+                    s.getDolphinConfigId(), config == null ? null : config.getConfigName(),
+                    s.getProjectName(), Objects.toString(s.getProjectCode(), null),
+                    workflows.selectCount(Wrappers.<DataWorkflow>lambdaQuery().eq(DataWorkflow::getSpaceId, s.getId())));
+        }).toList();
+    }
+
+    public Set<Long> readable(Long spaceId) {
+        if (spaceId == null) return access().roles.keySet();
+        require(spaceId, false);
+        return Set.of(spaceId);
+    }
+
+    private static boolean canDevelop(String role) {
+        return "DEVELOPER".equals(role) || "ADMIN".equals(role);
+    }
+
+    public void require(Long spaceId, boolean write) {
+        String role = access().roles.get(spaceId);
+        if (role == null || (write && !canDevelop(role)))
+            throw new ForbiddenException("无权访问或修改该空间");
+    }
+
+    public void requireTableWriter() {
+        var principal = PrincipalContextHolder.getContext();
+        if (principal == null || (!principal.isAdmin()
+                && access().roles.values().stream().noneMatch(SpaceAccessService::canDevelop)))
+            throw new ForbiddenException("需要任一空间的开发权限");
+    }
+
+    public Long target(Long id, boolean write) {
+        if (id == null) {
+            List<Space> all = access().all;
+            if (all.size() != 1 || !all.get(0).getIsDefault())
+                throw new IllegalArgumentException("请指定 spaceId");
+            id = all.get(0).getId();
+        }
+        require(id, write);
+        return id;
+    }
+
+    public static void match(Long actual, Long requested) {
+        if (requested != null && !requested.equals(actual))
+            throw new ForbiddenException("资源不属于指定空间");
+    }
+
+    public Long workflow(Long id, boolean write) {
+        DataWorkflow workflow = workflows.selectById(id);
+        if (workflow == null) throw new ForbiddenException("无权访问该工作流");
+        require(workflow.getSpaceId(), write);
+        return workflow.getSpaceId();
+    }
+
+    /** Migrated workflows may have a different binding from new drafts in their space. */
+    public DolphinConfig optionTarget(DolphinSchedulerService scheduler, Long spaceId, Long workflowId, Long configId) {
+        Long selected = target(spaceId, false);
+        if (workflowId == null) return scheduler.spaceTarget(selected, configId, null);
+        DataWorkflow workflow = workflows.selectById(workflowId);
+        if (workflow == null) throw new ForbiddenException("无权访问该工作流");
+        match(workflow.getSpaceId(), selected);
+        var config = scheduler.target(workflow);
+        match(config.getId(), configId);
+        return config;
+    }
+
+    public Long task(Long id) {
+        DataTask task = tasks.selectById(id);
+        if (task == null) throw new ForbiddenException("无权访问该任务");
+        require(task.getSpaceId(), false);
+        return task.getSpaceId();
+    }
+
+    public void checkTasks(Long spaceId, Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return;
+        Set<Long> unique = new HashSet<>(ids);
+        var rows = tasks.selectBatchIds(unique);
+        if (rows.size() != unique.size() || rows.stream().anyMatch(t -> !spaceId.equals(t.getSpaceId())))
+            throw new ForbiddenException("任务不存在或不属于当前空间");
+    }
+
+    public Set<Long> visibleTasks(Collection<Long> ids) {
+        Set<Long> allowed = readable(null);
+        if (ids.isEmpty() || allowed.isEmpty()) return Set.of();
+        return tasks.selectList(Wrappers.<DataTask>lambdaQuery().select(DataTask::getId)
+                .in(DataTask::getId, ids).in(DataTask::getSpaceId, allowed))
+                .stream().map(DataTask::getId).collect(Collectors.toSet());
+    }
+
+    public boolean canReadWorkflow(Long id) {
+        DataWorkflow row = id == null ? null : workflows.selectById(id);
+        return row != null && readable(null).contains(row.getSpaceId());
+    }
+
+    private void requireAdmin(Long spaceId) {
+        if (!"ADMIN".equals(access().roles.get(spaceId)))
+            throw new ForbiddenException("需要该空间的管理员权限");
+    }
+
+    public record MemberOption(Long id, String accountType, String username, String nickname) {}
+
+    public List<MemberOption> memberOptions(Long spaceId) {
+        requireAdmin(spaceId);
+        return users.selectList(Wrappers.<SysUser>lambdaQuery()
+                        .select(SysUser::getId, SysUser::getAccountType, SysUser::getUsername, SysUser::getNickname)
+                        .eq(SysUser::getEnabled, true).orderByAsc(SysUser::getId))
+                .stream().map(u -> new MemberOption(u.getId(), u.getAccountType(), u.getUsername(), u.getNickname()))
+                .toList();
+    }
+
+    public List<SpaceMember> members(Long spaceId) {
+        requireAdmin(spaceId);
+        return members.selectList(Wrappers.<SpaceMember>lambdaQuery().eq(SpaceMember::getSpaceId, spaceId));
+    }
+
+    void validateSubject(String type, Long id) {
+        var user = id == null ? null : users.selectById(id);
+        if (user == null || !Boolean.TRUE.equals(user.getEnabled()) || !Objects.equals(type, user.getAccountType())
+                || !("USER".equals(type) || "SERVICE".equals(type)))
+            throw new IllegalArgumentException("账号不存在、已停用或类型不匹配");
+    }
+
+    void insertMember(Long spaceId, String type, Long id, String role) {
+        SpaceMember member = new SpaceMember();
+        member.setSpaceId(spaceId);
+        member.setSubjectType(type);
+        member.setSubjectId(id);
+        member.setRole(role);
+        members.insert(member);
+    }
+
+    public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
+        requireAdmin(spaceId);
+        validateSubject(type, id);
+        if (!canDevelop(role) && !"VIEWER".equals(role))
+            throw new IllegalArgumentException("无效的空间角色");
+        if (create) {
+            insertMember(spaceId, type, id, role);
+            return;
+        }
+        SpaceMember member = new SpaceMember();
+        member.setRole(role);
+        if (members.update(member, memberKey(spaceId, type, id)) == 0) {
+            throw new IllegalArgumentException("成员不存在");
+        }
+    }
+
+    public void removeMember(Long spaceId, String type, Long id) {
+        requireAdmin(spaceId);
+        members.delete(memberKey(spaceId, type, id));
+    }
+
+    private LambdaQueryWrapper<SpaceMember> memberKey(Long spaceId, String type, Long id) {
+        return Wrappers.<SpaceMember>lambdaQuery().eq(SpaceMember::getSpaceId, spaceId)
+                .eq(SpaceMember::getSubjectType, type).eq(SpaceMember::getSubjectId, id);
+    }
+}

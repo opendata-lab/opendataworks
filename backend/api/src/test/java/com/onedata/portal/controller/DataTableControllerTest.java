@@ -42,7 +42,7 @@ class DataTableControllerTest {
 
     @BeforeEach
     void setUp() {
-        DataTableController controller = new DataTableController(
+        DataTableController controller = new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataTableService,
                 dataTableQueryService,
                 dataTableMetadataSyncService,

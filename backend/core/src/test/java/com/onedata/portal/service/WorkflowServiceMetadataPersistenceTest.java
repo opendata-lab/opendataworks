@@ -1,4 +1,5 @@
 package com.onedata.portal.service;
+import static org.mockito.ArgumentMatchers.eq;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -100,6 +101,11 @@ class WorkflowServiceMetadataPersistenceTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(dolphinSchedulerService.target(any())).thenAnswer(call -> {
+            var config = new com.onedata.portal.entity.DolphinConfig();
+            config.setId(((DataWorkflow) call.getArgument(0)).getDolphinConfigId());
+            return config;
+        });
         objectMapper = new ObjectMapper();
         workflowTaskRelationService = new WorkflowTaskRelationService(
                 workflowTaskRelationMapper,
@@ -113,7 +119,7 @@ class WorkflowServiceMetadataPersistenceTest {
                 dataTaskMapper,
                 tableTaskRelationMapper,
                 workflowTaskRelationService);
-        workflowCommandService = new WorkflowCommandService(
+        workflowCommandService = new WorkflowCommandService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
                 dolphinSchedulerService,
@@ -150,13 +156,13 @@ class WorkflowServiceMetadataPersistenceTest {
         datasourceOption.setId(999L);
         datasourceOption.setName("ds_main");
         datasourceOption.setType("MYSQL");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasources(null, null, 1L))
                 .thenReturn(Collections.singletonList(datasourceOption));
 
         DolphinTaskGroupOption taskGroupOption = new DolphinTaskGroupOption();
         taskGroupOption.setId(88);
         taskGroupOption.setName("tg_default");
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any()))
                 .thenReturn(Collections.singletonList(taskGroupOption));
 
         service.normalizeAndPersistMetadata(1L, "tester");
@@ -192,7 +198,7 @@ class WorkflowServiceMetadataPersistenceTest {
         datasourceOption.setId(999L);
         datasourceOption.setName("ds_main");
         datasourceOption.setType("OCEANBASE");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasources(null, null, 1L))
                 .thenReturn(Collections.singletonList(datasourceOption));
 
         service.normalizeAndPersistMetadata(1L, "tester");
@@ -220,9 +226,9 @@ class WorkflowServiceMetadataPersistenceTest {
         DataTask task = baseTask();
 
         mockNormalizeContext(workflow, task);
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasources(null, null, 1L))
                 .thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any()))
                 .thenReturn(Collections.emptyList());
 
         service.normalizeAndPersistMetadata(1L, "tester");
@@ -257,7 +263,7 @@ class WorkflowServiceMetadataPersistenceTest {
         DolphinTaskGroupOption prodTaskGroup = new DolphinTaskGroupOption();
         prodTaskGroup.setId(92);
         prodTaskGroup.setName("tg_default");
-        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any()))
                 .thenReturn(Collections.singletonList(prodTaskGroup));
 
         service.normalizeAndPersistMetadata(1L, "tester");
@@ -298,7 +304,7 @@ class WorkflowServiceMetadataPersistenceTest {
         DolphinTaskGroupOption prodTaskGroup = new DolphinTaskGroupOption();
         prodTaskGroup.setId(92);
         prodTaskGroup.setName("tg_default");
-        when(dolphinSchedulerService.listTaskGroups(null, 2L))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any()))
                 .thenReturn(Collections.singletonList(prodTaskGroup));
 
         WorkflowVersion createdVersion = new WorkflowVersion();
@@ -359,6 +365,10 @@ class WorkflowServiceMetadataPersistenceTest {
         request.setDescription("desc");
         request.setOperator("tester");
         request.setProjectCode(77L);
+        org.mockito.Mockito.doAnswer(call -> {
+            ((DataWorkflow) call.getArgument(0)).setDolphinConfigId(1L);
+            return null;
+        }).when(dolphinConfigService).bindDraft(any(), any(), eq(77L));
         request.setTaskGroupName("tg_default");
 
         WorkflowTaskBinding binding = new WorkflowTaskBinding();
@@ -388,13 +398,13 @@ class WorkflowServiceMetadataPersistenceTest {
         datasourceOption.setId(999L);
         datasourceOption.setName("ds_main");
         datasourceOption.setType("MYSQL");
-        when(dolphinSchedulerService.listDatasources(null, null))
+        when(dolphinSchedulerService.listDatasources(null, null, 1L))
                 .thenReturn(Collections.singletonList(datasourceOption));
 
         DolphinTaskGroupOption taskGroupOption = new DolphinTaskGroupOption();
         taskGroupOption.setId(88);
         taskGroupOption.setName("tg_default");
-        when(dolphinSchedulerService.listTaskGroups(null))
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any()))
                 .thenReturn(Collections.singletonList(taskGroupOption));
 
         WorkflowVersion createdVersion = new WorkflowVersion();
@@ -478,13 +488,13 @@ class WorkflowServiceMetadataPersistenceTest {
         relation2.setWorkflowId(1L);
         relation2.setTaskId(20L);
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(relation1, relation2));
-        when(dolphinSchedulerService.checkWorkflowExists(9L, 12345L)).thenReturn(true);
+        when(dolphinSchedulerService.checkWorkflowExistsAtTarget(any(), eq(12345L))).thenReturn(true);
 
         service.deleteWorkflow(1L, false);
 
-        verify(dolphinSchedulerService).offlineWorkflowSchedule(9L, 6789L);
-        verify(dolphinSchedulerService).setWorkflowReleaseState(9L, 12345L, "OFFLINE");
-        verify(dolphinSchedulerService).deleteWorkflow(9L, 12345L);
+        verify(dolphinSchedulerService).offlineWorkflowScheduleAtTarget(any(), eq(6789L));
+        verify(dolphinSchedulerService).setWorkflowReleaseStateAtTarget(any(), eq(12345L), eq("OFFLINE"));
+        verify(dolphinSchedulerService).deleteWorkflowAtTarget(any(), eq(12345L));
         verify(workflowTaskRelationMapper).hardDeleteByWorkflowId(1L);
         verify(dataWorkflowMapper).deleteById(1L);
         verify(dataLineageMapper, never()).delete(any());
@@ -548,6 +558,7 @@ class WorkflowServiceMetadataPersistenceTest {
 
     private DataWorkflow baseWorkflow(String definitionJson) {
         DataWorkflow workflow = new DataWorkflow();
+        workflow.setDolphinConfigId(1L);
         workflow.setId(1L);
         workflow.setWorkflowName("wf_meta");
         workflow.setTaskGroupName("tg_default");

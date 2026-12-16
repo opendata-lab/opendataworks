@@ -27,6 +27,12 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import request from '@/utils/request'
+import { taskApi } from '@/api/task'
+import { workflowApi } from '@/api/workflow'
+
+vi.mock('@/views/spaces/development', () => ({
+  useDevelopment: () => ({ taskApi, workflowApi, space: { projectCode: '99' } }),
+}))
 import WorkflowCreateDrawer from '../WorkflowCreateDrawer.vue'
 import { useInlineFieldEditing } from '../composables/useInlineFieldEditing'
 

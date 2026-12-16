@@ -25,6 +25,8 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class DataTableMetadataSyncService {
 
+    private final SpaceAccessService spaces;
+
     private final DorisMetadataSyncService dorisMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
     private final DorisClusterService dorisClusterService;
@@ -32,6 +34,7 @@ public class DataTableMetadataSyncService {
     private final DatasourceSubjectAccessService access;
 
     public Long refreshVisible(Long clusterId, String database, String tableName) {
+        spaces.requireTableWriter();
         if (!access.isVisible(clusterId, database, tableName)) {
             throw new ForbiddenException("无权刷新该表");
         }

@@ -28,7 +28,7 @@
           />
         </el-form-item>
 
-        <el-form-item label="默认任务组">
+        <el-form-item v-if="space.projectCode" label="默认任务组">
           <el-select
             v-model="form.taskGroupName"
             placeholder="可选"
@@ -108,12 +108,12 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { workflowApi } from '@/api/workflow'
-import { taskApi } from '@/api/task'
 import { notifyError } from '@/utils/errorNotification'
 
+const { workflowApi, taskApi, space } = useDevelopment()
 const props = defineProps({
   modelValue: {
     type: Boolean,
@@ -187,7 +187,7 @@ const initialize = async () => {
     if (!taskOptions.value.length) {
       await loadTaskOptions()
     }
-    if (!taskGroupOptions.value.length) {
+    if (space.projectCode && !taskGroupOptions.value.length) {
       await loadTaskGroupOptions()
     }
     const targetId = workflowNumericId.value

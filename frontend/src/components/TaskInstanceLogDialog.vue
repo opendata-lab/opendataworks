@@ -22,11 +22,13 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { getTaskInstanceLog } from '@/api/execution'
 import { getInstanceStatusText } from './workflowInstanceDisplay'
 
+const { execution: { getTaskInstanceLog } } = useDevelopment()
 const props = defineProps({
+  instanceId: { type: [Number, String], required: true },
   workflowId: { type: [Number, String], required: true },
   task: { type: Object, required: true }
 })
@@ -46,7 +48,7 @@ const loadNext = async () => {
   error.value = ''
   const skipLineNum = nextSkipLineNum.value
   try {
-    const chunk = await getTaskInstanceLog(props.workflowId, props.task.taskInstanceId, { skipLineNum })
+    const chunk = await getTaskInstanceLog(props.workflowId, props.instanceId, props.task.taskInstanceId, { skipLineNum })
     content.value = skipLineNum === 0 ? chunk.content : content.value + chunk.content
     nextSkipLineNum.value = chunk.nextSkipLineNum
     hasMore.value = chunk.hasMore

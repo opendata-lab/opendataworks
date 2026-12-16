@@ -1,8 +1,9 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.dto.Result;
-import com.onedata.portal.service.DataTaskService;
+import com.onedata.portal.service.DolphinSchedulerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,7 +21,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DolphinDatasourceController {
 
-    private final DataTaskService dataTaskService;
+    private final SpaceAccessService spaces;
+
+    private final DolphinSchedulerService dolphinSchedulerService;
 
     /**
      * 查询可用的 Dolphin 数据源
@@ -29,7 +32,10 @@ public class DolphinDatasourceController {
     public Result<List<DolphinDatasourceOption>> listDatasources(
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Long dolphinConfigId) {
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
         String filterType;
         if ("ALL".equalsIgnoreCase(type)) {
             filterType = null;
@@ -37,7 +43,7 @@ public class DolphinDatasourceController {
             filterType = type;
         }
         List<DolphinDatasourceOption> options =
-                dataTaskService.listDatasourceOptions(filterType, keyword, dolphinConfigId);
+                dolphinSchedulerService.listDatasourcesAtTarget(target, filterType, keyword);
         return Result.success(options);
     }
 }

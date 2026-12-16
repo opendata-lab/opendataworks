@@ -16,7 +16,7 @@
 
       <el-alert v-if="typeError" :title="typeError" type="error" :closable="false" />
       <el-table v-loading="loading" :data="clusters" border style="width: 100%">
-        <el-table-column type="expand" width="42">
+        <el-table-column v-if="authStore.isAdmin" type="expand" width="42">
           <template #default="{ row }">
             <SchemaBackupManager v-if="!capabilityReason(row.typeDefinition, 'backup')" :cluster="row" />
             <el-text v-else type="info">{{ capabilityReason(row.typeDefinition, 'backup') }}</el-text>

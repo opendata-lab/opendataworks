@@ -2,10 +2,10 @@
   <div class="workflow-task-manager">
     <div class="task-layout">
       <!-- Left Panel: Available Tasks (not in any workflow) -->
-      <div class="left-panel">
+      <div v-if="canWrite" class="left-panel">
         <div class="panel-header">
           <span class="panel-title">可添加任务</span>
-          <div class="panel-actions">
+          <div v-if="canWrite" class="panel-actions">
             <el-input
               v-model="leftSearch"
               placeholder="搜索任务"
@@ -60,7 +60,7 @@
       <div class="right-panel">
         <div class="panel-header">
           <span class="panel-title">当前工作流任务</span>
-          <div class="panel-actions">
+          <div v-if="canWrite" class="panel-actions">
             <el-tag v-if="newlyAddedTasks.length > 0" type="warning" size="small" effect="light">
               有 {{ newlyAddedTasks.length }} 个未保存任务
             </el-tag>
@@ -93,14 +93,14 @@
 </template>
 
 <script setup>
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, computed, onMounted, watch, toRaw } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Right, Refresh } from '@element-plus/icons-vue'
-import { taskApi } from '@/api/task'
-import { workflowApi } from '@/api/workflow'
 import { notifyError } from '@/utils/errorNotification'
 import TaskTable from '../tasks/TaskTable.vue'
 
+const { workflowApi, taskApi, canWrite } = useDevelopment()
 const props = defineProps({
   workflowId: {
     type: Number,
@@ -266,7 +266,7 @@ defineExpose({
 })
 
 onMounted(() => {
-  loadAvailableTasks()
+  if (canWrite) loadAvailableTasks()
 })
 </script>
 

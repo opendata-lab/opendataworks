@@ -15,6 +15,8 @@ import java.util.Map;
 @Data
 public class TaskDefinitionRequest {
 
+    private Long spaceId;
+
     @NotNull(message = "task 不能为空")
     private Map<String, Object> task;
 

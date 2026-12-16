@@ -70,7 +70,7 @@
       title="查询结果没有全部返回，这里只导出已返回的行。要更多行请选「重新查询全量」。"
     />
 
-    <p class="export-note" data-test="export-note">使用你自己的数据库账号执行。{{ binaryExportNote }}。</p>
+    <p class="export-note" data-test="export-note">按你的表权限执行。{{ binaryExportNote }}。</p>
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>

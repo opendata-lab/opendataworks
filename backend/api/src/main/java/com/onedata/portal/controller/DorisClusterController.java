@@ -299,12 +299,14 @@ public class DorisClusterController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @GetMapping("/{id}/schema-backups")
     public Result<List<SchemaBackupItem>> listSchemaBackups(@PathVariable Long id) {
         return Result.success(schemaBackupService.listSchemaBackupItems(id));
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @GetMapping("/{id}/schema-backups/{schema}")
     public Result<SchemaBackupItem> getSchemaBackup(
             @PathVariable Long id, @PathVariable String schema) {
@@ -312,6 +314,7 @@ public class DorisClusterController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PutMapping("/{id}/schema-backups/{schema}")
     public Result<SchemaBackupItem> saveSchemaBackup(
             @PathVariable Long id,
@@ -321,6 +324,7 @@ public class DorisClusterController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/{id}/schema-backups/{schema}/backup")
     public Result<SchemaBackupTriggerResponse> triggerSchemaBackup(
             @PathVariable Long id, @PathVariable String schema) {
@@ -328,6 +332,7 @@ public class DorisClusterController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @GetMapping("/{id}/schema-backups/{schema}/snapshots")
     public Result<List<SchemaBackupSnapshot>> listSnapshots(
             @PathVariable Long id, @PathVariable String schema) {
@@ -335,6 +340,7 @@ public class DorisClusterController {
     }
 
     @RequireAuth
+    @RequireRole("admin")
     @PostMapping("/{id}/schema-backups/{schema}/restore")
     public Result<SchemaBackupRestoreResponse> restoreSnapshot(
             @PathVariable Long id,

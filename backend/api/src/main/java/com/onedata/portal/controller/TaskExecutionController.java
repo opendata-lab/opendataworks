@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
 import com.onedata.portal.dto.execution.WorkflowExecutionPage;
@@ -21,6 +22,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TaskExecutionController {
 
+    private final SpaceAccessService spaces;
+
     private final WorkflowExecutionMonitorService workflowExecutionMonitorService;
 
     /**
@@ -33,14 +36,16 @@ public class TaskExecutionController {
      */
     @GetMapping("/workflow-instances")
     public Result<WorkflowExecutionPage> getWorkflowInstances(
+            @RequestParam(required = false) Long spaceId,
             @RequestParam(required = false) Long workflowId,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "false") boolean refresh,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize) {
+        if (workflowId != null) SpaceAccessService.match(spaces.workflow(workflowId, false), spaceId);
         return Result.success(
                 workflowExecutionMonitorService.listWorkflowInstances(
-                        workflowId, status, refresh, pageNum, pageSize));
+                        spaces.readable(spaceId), workflowId, status, refresh, pageNum, pageSize));
     }
 
     @PostMapping("/workflows/{workflowId}/instances/{instanceId}/execute")
@@ -49,6 +54,7 @@ public class TaskExecutionController {
             @PathVariable long instanceId,
             @RequestParam WorkflowInstanceAction action,
             @RequestParam(required = false) Long taskCode) {
+        spaces.workflow(workflowId, true);
         workflowExecutionMonitorService.executeInstance(workflowId, instanceId, action, taskCode);
         return Result.success();
     }
@@ -57,6 +63,7 @@ public class TaskExecutionController {
     @GetMapping("/workflows/{workflowId}/instances/{instanceId}/tasks")
     public Result<List<WorkflowTaskInstanceExecution>> getWorkflowTaskInstances(
             @PathVariable Long workflowId, @PathVariable Long instanceId) {
+        spaces.workflow(workflowId, false);
         return Result.success(
                 workflowExecutionMonitorService.listTaskInstances(workflowId, instanceId));
     }
@@ -65,9 +72,11 @@ public class TaskExecutionController {
     public Result<TaskInstanceLogChunk> getTaskInstanceLog(
             @PathVariable long workflowId,
             @PathVariable long taskInstanceId,
+            @RequestParam long instanceId,
             @RequestParam(defaultValue = "0") int skipLineNum,
             @RequestParam(required = false) Integer limit) {
+        spaces.workflow(workflowId, false);
         return Result.success(workflowExecutionMonitorService.getTaskInstanceLog(
-                workflowId, taskInstanceId, skipLineNum, limit));
+                workflowId, instanceId, taskInstanceId, skipLineNum, limit));
     }
 }

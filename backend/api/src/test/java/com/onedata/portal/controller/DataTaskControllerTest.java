@@ -42,7 +42,7 @@ class DataTaskControllerTest {
     @BeforeEach
     void setUp() {
         DataTaskController controller =
-                new DataTaskController(dataTaskService, dolphinSchedulerService);
+                new DataTaskController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dataTaskService, dolphinSchedulerService);
         mockMvc =
                 MockMvcBuilders.standaloneSetup(controller)
                         .setControllerAdvice(new GlobalExceptionHandler())

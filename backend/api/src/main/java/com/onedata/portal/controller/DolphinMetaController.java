@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.dto.DolphinAlertGroupOption;
 import com.onedata.portal.dto.DolphinEnvironmentOption;
 import com.onedata.portal.dto.Result;
@@ -24,37 +25,59 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DolphinMetaController {
 
+    private final SpaceAccessService spaces;
+
     private final DolphinSchedulerService dolphinSchedulerService;
 
     @GetMapping("/worker-groups")
-    public Result<List<String>> listWorkerGroups(@RequestParam(required = false) Long dolphinConfigId) {
-        return Result.success(dolphinSchedulerService.listWorkerGroups(dolphinConfigId));
+    public Result<List<String>> listWorkerGroups(@RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
+        return Result.success(dolphinSchedulerService.listWorkerGroupsAtTarget(target));
     }
 
     @GetMapping("/tenants")
-    public Result<List<String>> listTenants(@RequestParam(required = false) Long dolphinConfigId) {
-        return Result.success(dolphinSchedulerService.listTenants(dolphinConfigId));
+    public Result<List<String>> listTenants(@RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
+        return Result.success(dolphinSchedulerService.listTenantsAtTarget(target));
     }
 
     @GetMapping("/alert-groups")
     public Result<List<DolphinAlertGroupOption>> listAlertGroups(
-            @RequestParam(required = false) Long dolphinConfigId) {
-        return Result.success(dolphinSchedulerService.listAlertGroups(dolphinConfigId));
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
+        return Result.success(dolphinSchedulerService.listAlertGroupsAtTarget(target));
     }
 
     @GetMapping("/environments")
     public Result<List<DolphinEnvironmentOption>> listEnvironments(
-            @RequestParam(required = false) Long dolphinConfigId) {
-        return Result.success(dolphinSchedulerService.listEnvironments(dolphinConfigId));
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        // Admin config editor can inspect an environment before binding it to a space.
+        var principal = com.onedata.auth.context.PrincipalContextHolder.getContext();
+        if (spaceId == null && workflowId == null && dolphinConfigId != null
+                && principal != null && principal.isAdmin())
+            return Result.success(dolphinSchedulerService.listEnvironments(dolphinConfigId));
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
+        return Result.success(dolphinSchedulerService.listEnvironmentsAtTarget(target));
     }
 
     @PostMapping("/schedules/preview")
     public Result<List<String>> previewSchedule(@RequestBody SchedulePreviewRequest request,
-            @RequestParam(required = false) Long dolphinConfigId) {
+            @RequestParam(required = false) Long dolphinConfigId,
+            @RequestParam(required = false) Long workflowId,
+            @RequestParam(required = false) Long spaceId) {
+        var target = spaces.optionTarget(dolphinSchedulerService, spaceId, workflowId, dolphinConfigId);
         if (request == null || !StringUtils.hasText(request.getSchedule())) {
             return Result.fail("schedule is required");
         }
-        return Result.success(dolphinSchedulerService.previewSchedule(request.getSchedule(), dolphinConfigId));
+        return Result.success(dolphinSchedulerService.previewScheduleAtTarget(target, request.getSchedule()));
     }
 
     @Data

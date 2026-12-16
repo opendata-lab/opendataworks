@@ -398,7 +398,7 @@
                 link
                 type="success"
                 size="small"
-                v-if="row.status === 'open'"
+                v-if="isAdmin && row.status === 'open'"
                 @click="handleUpdateIssueStatus(row, 'resolved')"
               >
                 标记已解决
@@ -417,7 +417,7 @@
                 link
                 type="info"
                 size="small"
-                v-if="row.status === 'open'"
+                v-if="isAdmin && row.status === 'open'"
                 @click="handleUpdateIssueStatus(row, 'ignored')"
               >
                 忽略

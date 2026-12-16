@@ -49,7 +49,6 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
     @Mock private DolphinOpenApiClient openApiClient;
     @Mock private WorkflowInstanceCacheService workflowInstanceCacheService;
     @Mock private RuntimeBindingLock runtimeBindingLock;
-    @Mock private WorkflowDefinitionAssembler workflowDefinitionAssembler;
 
     private final List<TaskExecutionLog> storedLogs = new ArrayList<>();
     private final AtomicLong logIdSeq = new AtomicLong(1L);
@@ -86,7 +85,7 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
         relation.setTaskId(101L);
         relation.setIsEntry(true);
 
-        lenient().when(dolphinConfigService.resolveActiveOrTargetConfig(20L)).thenReturn(config);
+        lenient().when(dolphinConfigService.target(workflow)).thenReturn(config);
         lenient().when(openApiClient.getProject(config, "demo_proj")).thenReturn(project);
         lenient().when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow);
         lenient().when(dataWorkflowMapper.selectList(any())).thenReturn(List.of(workflow));
@@ -103,8 +102,8 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
 
         DolphinSchedulerService dolphin = new DolphinSchedulerService(
                 dolphinConfigService, new ObjectMapper(), openApiClient);
-        executionService = new WorkflowExecutionService(dataWorkflowMapper, workflowTaskRelationMapper,
-                taskExecutionLogMapper, dolphin, dolphinConfigService, runtimeBindingLock, workflowDefinitionAssembler);
+        executionService = new WorkflowExecutionService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dataWorkflowMapper, workflowTaskRelationMapper,
+                taskExecutionLogMapper, dolphin, runtimeBindingLock);
         monitorService = new WorkflowExecutionMonitorService(dataWorkflowMapper, workflowTaskRelationMapper,
                 dataTaskMapper, taskExecutionLogMapper, dolphin, workflowInstanceCacheService);
     }
@@ -121,9 +120,9 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
 
         mockDolphinInstances(dolphinInstance(9101L, "SUCCESS", "START_PROCESS"));
 
-        assertSingleRow(monitorService.listWorkflowInstances(null, null, false, 1, 20), 9101L, "success", "manual");
-        assertSingleRow(monitorService.listWorkflowInstances(10L, null, false, 1, 20), 9101L, "success", "manual");
-        assertEquals(0, monitorService.listWorkflowInstances(null, "running", false, 1, 20).getTotal());
+        assertSingleRow(monitorService.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20), 9101L, "success", "manual");
+        assertSingleRow(monitorService.listWorkflowInstances(java.util.Set.of(1L), 10L, null, false, 1, 20), 9101L, "success", "manual");
+        assertEquals(0, monitorService.listWorkflowInstances(java.util.Set.of(1L), null, "running", false, 1, 20).getTotal());
     }
 
     @Test
@@ -143,8 +142,8 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
         assertEquals("13895123456789", executionService.backfillWorkflow(10L, request));
         mockDolphinInstances(dolphinInstance(9102L, "FAILURE", "COMPLEMENT_DATA"));
 
-        assertSingleRow(monitorService.listWorkflowInstances(null, null, false, 1, 20), 9102L, "failed", "backfill");
-        assertSingleRow(monitorService.listWorkflowInstances(10L, null, false, 1, 20), 9102L, "failed", "backfill");
+        assertSingleRow(monitorService.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20), 9102L, "failed", "backfill");
+        assertSingleRow(monitorService.listWorkflowInstances(java.util.Set.of(1L), 10L, null, false, 1, 20), 9102L, "failed", "backfill");
     }
 
     @Test
@@ -156,7 +155,7 @@ class WorkflowExecutionTriggerMonitorRegressionTest {
 
         assertThrows(RuntimeException.class, () -> executionService.executeWorkflow(10L));
 
-        WorkflowExecutionPage page = monitorService.listWorkflowInstances(null, null, false, 1, 20);
+        WorkflowExecutionPage page = monitorService.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20);
         assertEquals(1, page.getTotal());
         WorkflowInstanceExecution row = page.getRecords().get(0);
         assertNull(row.getInstanceId());

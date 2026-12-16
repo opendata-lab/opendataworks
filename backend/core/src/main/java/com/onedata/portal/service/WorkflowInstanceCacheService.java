@@ -39,15 +39,16 @@ public class WorkflowInstanceCacheService {
             return;
         }
         List<WorkflowInstanceCache> caches = instances.stream()
-            .map(instance -> buildCache(workflow.getId(), instance))
+            .map(instance -> buildCache(workflow, instance))
             .collect(Collectors.toList());
         caches.forEach(cacheMapper::insert);
     }
 
-    public List<WorkflowInstanceCache> listRecent(Long workflowId, int limit) {
+    public List<WorkflowInstanceCache> listRecent(DataWorkflow workflow, int limit) {
         return cacheMapper.selectList(
             Wrappers.<WorkflowInstanceCache>lambdaQuery()
-                .eq(WorkflowInstanceCache::getWorkflowId, workflowId)
+                .eq(WorkflowInstanceCache::getSpaceId, workflow.getSpaceId())
+                .eq(WorkflowInstanceCache::getWorkflowId, workflow.getId())
                 .orderByDesc(WorkflowInstanceCache::getStartTime)
                 .last("LIMIT " + limit)
         );
@@ -57,27 +58,32 @@ public class WorkflowInstanceCacheService {
      * 跨工作流取最近若干条缓存实例，用于执行监控全局查询失败时的降级。
      * 一次索引查询取代按工作流逐个读取。
      */
-    public List<WorkflowInstanceCache> listRecentAcrossWorkflows(int limit) {
+    public List<WorkflowInstanceCache> listRecentAcrossWorkflows(List<DataWorkflow> workflows, int limit) {
+        if (workflows.isEmpty()) return List.of();
         return cacheMapper.selectList(
             Wrappers.<WorkflowInstanceCache>lambdaQuery()
+                .in(WorkflowInstanceCache::getSpaceId, workflows.stream().map(DataWorkflow::getSpaceId).distinct().toList())
+                .in(WorkflowInstanceCache::getWorkflowId, workflows.stream().map(DataWorkflow::getId).toList())
                 .orderByDesc(WorkflowInstanceCache::getStartTime)
                 .last("LIMIT " + Math.max(limit, 1))
         );
     }
 
-    public WorkflowInstanceCache findLatest(Long workflowId) {
+    public WorkflowInstanceCache findLatest(DataWorkflow workflow) {
         return cacheMapper.selectOne(
             Wrappers.<WorkflowInstanceCache>lambdaQuery()
-                .eq(WorkflowInstanceCache::getWorkflowId, workflowId)
+                .eq(WorkflowInstanceCache::getSpaceId, workflow.getSpaceId())
+                .eq(WorkflowInstanceCache::getWorkflowId, workflow.getId())
                 .orderByDesc(WorkflowInstanceCache::getStartTime)
                 .last("LIMIT 1")
         );
     }
 
-    private WorkflowInstanceCache buildCache(Long workflowId,
+    private WorkflowInstanceCache buildCache(DataWorkflow workflow,
                                              WorkflowInstanceSummary instance) {
         WorkflowInstanceCache cache = new WorkflowInstanceCache();
-        cache.setWorkflowId(workflowId);
+        cache.setSpaceId(workflow.getSpaceId());
+        cache.setWorkflowId(workflow.getId());
         cache.setInstanceId(instance.getInstanceId());
         cache.setState(instance.getState());
         cache.setTriggerType(instance.getCommandType());

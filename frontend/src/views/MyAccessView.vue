@@ -13,8 +13,8 @@
     <section class="sources-section">
       <div class="section-heading">
         <div>
-          <h3>数据源权限</h3>
-          <p class="hint">展示您本人在各数据源的角色及个人数据库账号映射状态；如需调整请联系管理员。</p>
+          <h3>表权限</h3>
+          <p class="hint">这里显示您在各数据源的角色和表权限配置状态。如需调整，请联系管理员。</p>
         </div>
         <el-button size="small" :loading="loading" @click="load">刷新</el-button>
       </div>
@@ -33,7 +33,7 @@
             <span v-else class="muted">未分配</span>
           </template>
         </el-table-column>
-        <el-table-column label="个人数据库账号状态" width="160">
+        <el-table-column label="表权限配置" width="160">
           <template #default="{ row }">
             <el-tag size="small" :type="statusMeta(row.accountStatus).type">{{ statusMeta(row.accountStatus).label }}</el-tag>
           </template>

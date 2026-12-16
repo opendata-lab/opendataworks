@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.onedata.portal.dto.DashboardExecutionStatistics;
 import com.onedata.portal.dto.DashboardIssueStatistics;
@@ -33,6 +34,8 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class DashboardController {
 
+    private final SpaceAccessService spaces;
+
     private final DataTableService tables;
     private final DataTableMapper dataTableMapper;
     private final DataTaskMapper dataTaskMapper;
@@ -45,7 +48,9 @@ public class DashboardController {
      * 获取控制台统计数据
      */
     @GetMapping("/statistics")
-    public Result<DashboardStatistics> getStatistics(@RequestParam(required = false) Long clusterId) {
+    public Result<DashboardStatistics> getStatistics(@RequestParam(required = false) Long clusterId,
+                                                      @RequestParam(required = false) Long spaceId) {
+        var allowed = spaces.readable(spaceId);
         try {
             // 1. 统计表数量
             QueryWrapper<DataTable> tableWrapper = new QueryWrapper<>();
@@ -58,7 +63,8 @@ public class DashboardController {
             long totalTables = visibleIds.size();
 
             // 2. 统计任务数量
-            Long totalTasks = dataTaskMapper.selectCount(null);
+            Long totalTasks = allowed.isEmpty() ? 0L :
+                    dataTaskMapper.selectCount(new QueryWrapper<DataTask>().in("space_id", allowed));
 
             // 3. 统计域数量
             Long totalDomains = dataDomainMapper.selectCount(null);
@@ -67,7 +73,7 @@ public class DashboardController {
             LocalDateTime todayStart = LocalDate.now().atStartOfDay();
             LocalDateTime tomorrowStart = todayStart.plusDays(1);
             DashboardExecutionStatistics executionStats =
-                    taskExecutionLogMapper.selectDashboardStatistics(todayStart, tomorrowStart);
+                    taskExecutionLogMapper.selectDashboardStatistics(todayStart, tomorrowStart, allowed);
             Long totalExecutions = executionStats == null || executionStats.getTotalExecutions() == null
                     ? 0L : executionStats.getTotalExecutions();
             Long successExecutions = executionStats == null || executionStats.getSuccessExecutions() == null
@@ -97,7 +103,7 @@ public class DashboardController {
             Long openIssues = 0L;
             Long criticalIssues = 0L;
             try {
-                DashboardIssueStatistics issueStats = inspectionIssueMapper.selectDashboardStatistics();
+                DashboardIssueStatistics issueStats = inspectionIssueMapper.selectDashboardStatistics(allowed);
                 if (issueStats != null) {
                     openIssues = issueStats.getOpenIssues() == null ? 0L : issueStats.getOpenIssues();
                     criticalIssues = issueStats.getCriticalIssues() == null ? 0L : issueStats.getCriticalIssues();

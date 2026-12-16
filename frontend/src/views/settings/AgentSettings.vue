@@ -3,7 +3,7 @@
     <SettingsSection title="智能助手">
       <template #actions>
         <el-button :disabled="loading || saving" :icon="Refresh" @click="load">刷新</el-button>
-        <el-button type="primary" :loading="saving" :disabled="loading || !dirty" @click="save">保存</el-button>
+        <el-button v-if="!readonly" type="primary" :loading="saving" :disabled="loading || !dirty" @click="save">保存</el-button>
       </template>
 
       <el-alert v-if="alert" :type="alert.type" :closable="false" show-icon class="agent-alert">
@@ -16,7 +16,7 @@
             v-model="form[field.key]"
             class="agent-input"
             clearable
-            :disabled="loading || saving"
+            :disabled="readonly || loading || saving"
             :placeholder="`请输入${field.label} ID（例如：agent_default）`"
           />
           <el-tag :type="statusTag(field.key).type" size="small" effect="plain">{{ statusTag(field.key).text }}</el-tag>
@@ -35,6 +35,7 @@ import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
 import SettingsSection from './components/SettingsSection.vue'
 import SettingsRow from './components/SettingsRow.vue'
 
+defineProps({ readonly: Boolean })
 const FIELDS = [
   { key: 'queryAgentId', label: '智能问数助手', description: '门户「智能问数」菜单页与悬浮窗使用' },
   { key: 'metadataAgentId', label: '智能元数据助手', description: '用于生成表与字段描述' }

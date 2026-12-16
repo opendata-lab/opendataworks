@@ -29,7 +29,7 @@
           </el-menu-item>
         </el-menu>
         <div v-if="!isDemoMode && authStore.currentUser" class="user-area">
-          <GlobalTableSearch :key="authStore.currentUser.id" />
+          <GlobalTableSearch :key="authStore.currentUser.userId" />
           <el-dropdown trigger="click" @command="handleUserCommand">
             <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
@@ -67,9 +67,17 @@
     <el-main>
       <header class="portal-page-header">
         <h1>{{ pageTitle }}</h1>
+        <template v-if="space">
+          <span>当前空间：{{ space.name }}</span>
+          <el-button link type="primary" @click="router.push({ path: '/spaces', query: { switch: '1', integration: route.name === 'Integration' ? '1' : undefined } })">切换</el-button>
+        </template>
         <AiAssistantTrigger v-if="!isDemoMode" :prompts="assistantPrompts" />
       </header>
-      <div class="portal-page-content"><router-view /></div>
+      <div class="portal-page-content">
+        <DevelopmentScope v-if="space" :key="scopeKey" :space="space"><router-view /></DevelopmentScope>
+        <router-view v-else-if="!route.meta?.space || isDemoMode" :key="authStore.currentUser?.userId" />
+        <el-empty v-else description="当前空间不可用"><router-link to="/spaces">返回空间列表</router-link></el-empty>
+      </div>
     </el-main>
     </div>
 
@@ -110,6 +118,8 @@ import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity
 import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
 import GlobalTableSearch from '@/components/GlobalTableSearch.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
+import { useSpaceStore } from '@/stores/spaces'
+import DevelopmentScope from './spaces/DevelopmentScope.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
 import { notifyError } from '@/utils/errorNotification'
@@ -125,6 +135,10 @@ const dataStudioPrompts = ['帮我编写数据查询 SQL', '帮我分析数据�
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const spaces = useSpaceStore()
+const space = computed(() => route.meta?.space && !isDemoMode && spaces.find(route.query.spaceId))
+const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
+  space.value.dolphinConfigId, space.value.projectCode].join('/'))
 const isLocalAuth = computed(() => authStore.currentUser?.authSource === 'local')
 
 const passwordDialogVisible = ref(false)
@@ -200,7 +214,9 @@ const submitChangePassword = async () => {
 }
 const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, Download, Coin, Cpu, FolderOpened, MagicStick }
 const navigation = computed(() => resolveNavigation(route))
-const menuItems = computed(() => navigationModules.filter(item => !isDemoMode || item.key !== 'management'))
+const menuItems = computed(() => navigationModules
+  .filter(item => !isDemoMode || item.key !== 'management')
+  .map(item => isDemoMode && item.key === 'development' ? { ...item, target: '/datastudio' } : item))
 const activeMenu = computed(() => navigation.value.moduleKey)
 const activeLeaf = computed(() => navigation.value.key)
 const activeModuleLabel = computed(() => navigationModules.find(item => item.key === activeMenu.value)?.label || '')

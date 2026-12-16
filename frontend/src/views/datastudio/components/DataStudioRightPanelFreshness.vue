@@ -6,16 +6,16 @@
         <div class="section-actions">
           <!-- 查看态：操作集中在右上角 -->
           <template v-if="!editing">
-            <el-button size="small" :disabled="!tableId || loading || loadError || busy || isDemoMode" :loading="checking" :title="demoTitle" @click="checkNow">
+            <el-button v-if="canWrite" size="small" :disabled="!tableId || loading || loadError || busy || isDemoMode" :loading="checking" :title="demoTitle" @click="checkNow">
               立即检查
             </el-button>
             <el-button size="small" :disabled="!tableId" @click="openHistory">历史</el-button>
-            <el-button size="small" type="primary" :disabled="!tableId || loading || loadError || busy || isDemoMode" :title="demoTitle" @click="beginEdit">
+            <el-button v-if="canWrite" size="small" type="primary" :disabled="!tableId || loading || loadError || busy || isDemoMode" :title="demoTitle" @click="beginEdit">
               {{ configured ? '编辑' : '配置' }}
             </el-button>
           </template>
           <!-- 编辑态：删除 / 取消 / 保存 -->
-          <template v-else>
+          <template v-else-if="canWrite">
             <el-button v-if="configured" size="small" text type="danger" :loading="deleting" :disabled="saving" @click="removeConfig">删除</el-button>
             <el-button size="small" :disabled="busy" @click="cancelEdit">取消</el-button>
             <el-button size="small" type="primary" :loading="saving" :disabled="!tableId || deleting" @click="save">保存</el-button>
@@ -38,7 +38,7 @@
           :image-size="70"
           description="尚未配置新鲜度"
         >
-          <el-button type="primary" size="small" :disabled="busy || isDemoMode" :title="demoTitle" @click="beginEdit">配置新鲜度</el-button>
+          <el-button v-if="canWrite" type="primary" size="small" :disabled="busy || isDemoMode" :title="demoTitle" @click="beginEdit">配置新鲜度</el-button>
         </el-empty>
 
         <!-- 查看态：只读描述卡 -->
@@ -206,6 +206,7 @@ const DEMO_NOTE = '演示样例：展示固定的检查结果与历史，配置�
 const demoTitle = isDemoMode ? '演示环境仅支持浏览，配置与检查不可用' : undefined
 
 const ctx = inject('dataStudioCtx', null)
+const canWrite = computed(() => isDemoMode || ctx.canWriteTables?.value)
 if (!ctx) {
   throw new Error('DataStudioRightPanelFreshness 需要 dataStudioCtx')
 }
@@ -226,6 +227,7 @@ const saving = ref(false)
 const deleting = ref(false)
 const busy = computed(() => checking.value || saving.value || deleting.value)
 const editing = ref(false)
+watch(canWrite, value => { if (!value) editing.value = false })
 const resp = ref(null)
 const loadError = ref('')
 const fields = ref([])

@@ -26,6 +26,7 @@ import java.util.Map;
 
 @ExtendWith(MockitoExtension.class)
 class DataTableMetadataSyncServiceTest {
+    @org.mockito.Mock private com.onedata.portal.service.SpaceAccessService spaces;
 
     @Mock private DorisMetadataSyncService dorisMetadataSyncService;
 

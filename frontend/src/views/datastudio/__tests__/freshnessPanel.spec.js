@@ -30,6 +30,7 @@ import { ElMessageBox } from 'element-plus'
 
 const buildCtx = (activeTab, tabStates) => ({
   activeTab,
+  canWriteTables: ref(true),
   tabStates,
   formatDateTime: (v) => String(v ?? '-'),
 })

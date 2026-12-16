@@ -41,7 +41,7 @@ class McpContractTest {
                         tasks,
                         workflows,
                         publish,
-                        mock(WorkflowScheduleService.class));
+                        mock(WorkflowScheduleService.class), mock(SpaceAccessService.class));
         PrincipalContextHolder.setContext(CurrentPrincipal.service(7L, "agent_x", "local:admin"));
     }
 
@@ -217,7 +217,7 @@ class McpContractTest {
     void omittedArgumentsAreEmptyObjectsButRequiredArgumentsStillFail() {
         when(tables.inspect(any(), any(), any(), anyInt()))
                 .thenReturn(new com.onedata.portal.dto.TableInspectionResponse());
-        when(tasks.listTasks(any(), any(), anyInt())).thenReturn(List.of());
+        when(tasks.listTasks(any(), any(), anyInt(), any())).thenReturn(List.of());
         when(workflows.list(any()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
         for (String tool : List.of("odw_search_tables", "odw_list_tasks", "odw_list_workflows"))
@@ -415,6 +415,7 @@ class McpContractTest {
         var createRes = handlers.call(
                 "odw_create_task",
                 Map.of(
+                        "spaceId", 19,
                         "task", Map.of(
                                 "taskName", "ods_orders_sync",
                                 "dolphinNodeType", "SEATUNNEL",
@@ -422,6 +423,7 @@ class McpContractTest {
         assertFalse(createRes.isError());
         var createCaptor = ArgumentCaptor.forClass(com.onedata.portal.dto.TaskDefinitionRequest.class);
         verify(tasks).createFromDefinition(createCaptor.capture(), eq("7"));
+        assertEquals(19L, createCaptor.getValue().getSpaceId());
         assertNull(createCaptor.getValue().getInputTableIds());
         assertNull(createCaptor.getValue().getOutputTableIds());
         assertEquals(syncConfigArg, createCaptor.getValue().getTask().get("syncConfig"));
@@ -454,7 +456,7 @@ class McpContractTest {
 
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.onedata.portal.entity.DataTask>();
         page.setRecords(List.of(persisted));
-        when(tasks.listTasks("ods", null, 50)).thenReturn(page);
+        when(tasks.listTasks("ods", null, 50, null)).thenReturn(page);
         var listRes = handlers.call("odw_list_tasks", Map.of("keyword", "ods"));
         assertFalse(listRes.isError());
         var listBody = mapper.valueToTree(listRes.structuredContent());

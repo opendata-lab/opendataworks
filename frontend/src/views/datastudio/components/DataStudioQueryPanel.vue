@@ -8,7 +8,7 @@
         <el-button size="small" text aria-label="停止查询" title="停止查询" :loading="tabStates[tab.id].queryStopping" :disabled="!tabStates[tab.id].queryCancelable || tabStates[tab.id].queryStopping" @click="stopQuery(tab.id)"><el-icon><VideoPause /></el-icon>停止</el-button>
         <el-button size="small" text title="查看 SQL 执行计划" :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping" @click="executeQuery(tab.id, { explain: true })"><el-icon><DataAnalysis /></el-icon>解释</el-button>
         <span class="query-divider"></span>
-        <el-button size="small" text :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping || isDemoMode" @click="saveAsTask(tab.id)"><el-icon><FolderAdd /></el-icon>存为任务</el-button>
+        <el-button v-if="isDemoMode || ctx.spaces?.canDevelop" size="small" text :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping || isDemoMode" @click="saveAsTask(tab.id)"><el-icon><FolderAdd /></el-icon>存为任务</el-button>
         <el-dropdown trigger="click" @command="resetQuery(tab.id)">
           <el-button size="small" text aria-label="更多查询操作" title="更多查询操作"><el-icon><MoreFilled /></el-icon></el-button>
           <template #dropdown><el-dropdown-menu><el-dropdown-item :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping" command="reset">重置 SQL</el-dropdown-item></el-dropdown-menu></template>

@@ -3,6 +3,8 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.Space;
 import com.onedata.portal.mapper.DolphinConfigMapper;
 
 import lombok.RequiredArgsConstructor;
@@ -240,7 +242,7 @@ public class DolphinConfigService {
      */
     private long countRuntimeBoundWorkflows(Long id) {
         Long count = dolphinConfigMapper.countRuntimeBoundWorkflows(id);
-        long total = count == null ? 0L : count;
+        long total = dolphinConfigMapper.countSpaces(id) + (count == null ? 0L : count);
         if (isCurrentDefault(id)) {
             Long orphan = dolphinConfigMapper.countRuntimeBoundWorkflowsWithoutConfig();
             total += orphan == null ? 0L : orphan;
@@ -282,7 +284,8 @@ public class DolphinConfigService {
     private boolean runtimeIdentityChanged(DolphinConfig existing, DolphinConfig next) {
         return !Objects.equals(
                         trimTrailingSlash(existing.getUrl()), trimTrailingSlash(next.getUrl()))
-                || !Objects.equals(existing.getProjectName(), next.getProjectName());
+                || !Objects.equals(existing.getProjectName(), next.getProjectName())
+                || !Objects.equals(existing.getProjectCode(), next.getProjectCode());
     }
 
     private void resetDefault(Long excludeId) {
@@ -316,6 +319,46 @@ public class DolphinConfigService {
         return StringUtils.hasText(config.getConfigName())
                 ? config.getConfigName()
                 : String.valueOf(config.getId());
+    }
+
+    // Only migrated workflows in the default space may have their own legacy environment.
+    public void bindDraft(DataWorkflow workflow, Long requestedConfig, Long requestedProject) {
+        bind(workflow, requestedConfig, requestedProject);
+    }
+
+    private Space bind(DataWorkflow workflow, Long requestedConfig, Long requestedProject) {
+        Space space = dolphinConfigMapper.space(workflow.getSpaceId());
+        if (space == null) throw new IllegalStateException("空间不存在");
+        if (workflow.getDolphinConfigId() == null) workflow.setDolphinConfigId(space.getDolphinConfigId());
+        if (Objects.equals(space.getDolphinConfigId(), workflow.getDolphinConfigId())) {
+            if (workflow.getProjectCode() == null || workflow.getProjectCode() == 0)
+                workflow.setProjectCode(space.getProjectCode());
+            else if (!space.getIsDefault()) SpaceAccessService.match(space.getProjectCode(), workflow.getProjectCode());
+        } else if (!space.getIsDefault()) {
+            throw new IllegalStateException("工作流环境与空间不一致");
+        }
+        SpaceAccessService.match(workflow.getDolphinConfigId(), requestedConfig);
+        if (requestedProject != null && requestedProject > 0)
+            SpaceAccessService.match(workflow.getProjectCode(), requestedProject);
+        return space;
+    }
+
+    public DolphinConfig target(DataWorkflow workflow) {
+        DataWorkflow binding = new DataWorkflow();
+        binding.setSpaceId(workflow.getSpaceId());
+        binding.setDolphinConfigId(workflow.getDolphinConfigId());
+        binding.setProjectCode(workflow.getProjectCode());
+        Space space = bind(binding, null, null);
+        if (binding.getDolphinConfigId() == null) throw new IllegalStateException("请先绑定空间的 Dolphin 项目");
+        DolphinConfig config = resolveActiveOrTargetConfig(binding.getDolphinConfigId());
+        if (config.getId().equals(space.getDolphinConfigId())) {
+            if (binding.getProjectCode() == null && workflow.getWorkflowCode() == null)
+                throw new IllegalStateException("请管理员先核对并绑定默认空间的项目");
+            config.setProjectName(space.getProjectName());
+        }
+        if (binding.getProjectCode() != null && binding.getProjectCode() > 0)
+            config.setProjectCode(binding.getProjectCode().toString());
+        return config;
     }
 
     public DolphinConfig resolveActiveOrTargetConfig(Long id) {
