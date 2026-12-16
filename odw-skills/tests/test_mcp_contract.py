@@ -33,6 +33,11 @@ def test_tool_schemas_register_all_tools_without_legacy_wrapper():
         assert re.fullmatch(r'[一-龯]{2,6}', tool['title']), tool['name']
         schema = tool['inputSchema']
         assert schema['additionalProperties'] is False
+        scoped = tool['name'] in {'odw_create_task', 'odw_create_workflow', 'odw_list_tasks', 'odw_list_workflows'}
+        assert ('spaceId' in schema['properties']) == scoped
+        if scoped:
+            assert schema['properties']['spaceId']['type'] == 'integer'
+            assert 'spaceId' not in schema.get('required', [])
         assert 'params' not in schema['properties']
         assert 'preview_token' not in json.dumps(schema)
         assert not re.search(r'\b(?:table_id|field_id|field_name|input_tableIds|output_tableIds)\b', json.dumps(tool))
@@ -128,6 +133,9 @@ def test_data_dev_skill_docs_and_examples_cover_batch_sync():
         cleaned = '\n'.join(line for line in raw.splitlines() if not line.lstrip().startswith('//'))
         parsed_examples.append(json.loads(cleaned))
 
+    template = json.loads((ROOT / 'odw-skills/opendataworks-data-dev/assets/task-template.json').read_text())
+    assert {'spaceId', 'task', 'inputTableIds', 'outputTableIds'} <= template.keys()
+    assert all(ex.get('spaceId') == 7 for ex in parsed_examples if 'task' in ex or 'workflow' in ex)
     task_examples = [ex for ex in parsed_examples if 'task' in ex]
     assert len(task_examples) >= 2, 'expected at least 2 JSON batch-sync task examples in 30-tool-recipes.md'
     for example in task_examples:

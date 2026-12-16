@@ -84,7 +84,7 @@
                   v-if="task.taskInstanceId != null"
                   link
                   type="primary"
-                  @click="selectedLog = { workflowId: row.workflowId, task }"
+                  @click="selectedLog = { workflowId: row.workflowId, instanceId: row.instanceId, task }"
                 >日志</el-button>
                 <el-button
                   v-if="canRerun(row) && task.flag !== 'NO' && task.dolphinTaskCode > 0"
@@ -212,6 +212,7 @@
   <TaskInstanceLogDialog
     v-if="selectedLog"
     :workflow-id="selectedLog.workflowId"
+    :instance-id="selectedLog.instanceId"
     :task="selectedLog.task"
     @closed="selectedLog = null"
   />

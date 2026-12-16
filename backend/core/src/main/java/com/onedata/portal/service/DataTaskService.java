@@ -181,16 +181,6 @@ public class DataTaskService {
         return task;
     }
 
-    /** 获取 DolphinScheduler 数据源选项 */
-    public List<DolphinDatasourceOption> listDatasourceOptions(String type, String keyword) {
-        return dolphinSchedulerService.listDatasources(type, keyword);
-    }
-
-    public List<DolphinDatasourceOption> listDatasourceOptions(
-            String type, String keyword, Long dolphinConfigId) {
-        return dolphinSchedulerService.listDatasources(type, keyword, dolphinConfigId);
-    }
-
     /** 创建任务 */
     @Transactional
     public DataTask create(DataTask task, List<Long> inputTableIds, List<Long> outputTableIds) {
@@ -504,6 +494,15 @@ public class DataTaskService {
             log.error("未找到任何 Dolphin 引擎任务");
             throw new RuntimeException("未找到任何 Dolphin 引擎任务");
         }
+        // The default space may contain legacy workflows from several environments.
+        var owners = workflowTaskRelationMapper.selectList(Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                        .in(WorkflowTaskRelation::getTaskId, dolphinTasks.stream().map(DataTask::getId).toList()))
+                .stream().collect(Collectors.toMap(WorkflowTaskRelation::getTaskId, WorkflowTaskRelation::getWorkflowId));
+        Long parentId = owners.get(taskId);
+        DataWorkflow parent = parentId == null ? null : dataWorkflowMapper.selectById(parentId);
+        if (parentId != null && (parent == null || !Objects.equals(parent.getSpaceId(), target.getSpaceId())))
+            throw new com.onedata.auth.exception.ForbiddenException("工作流不属于当前空间");
+        dolphinTasks = dolphinTasks.stream().filter(task -> Objects.equals(owners.get(task.getId()), parentId)).toList();
         log.info("找到 {} 个 Dolphin 引擎任务", dolphinTasks.size());
         validatePublishMetadata(dolphinTasks);
         var lineage = getTaskLineage(taskId);
@@ -535,6 +534,7 @@ public class DataTaskService {
                         .findFirst()
                         .orElse(null);
 
+        if (parent != null) existingWorkflowCode = parent.getWorkflowCode();
         long workflowCode = existingWorkflowCode != null ? existingWorkflowCode : 0L;
         log.info(
                 "使用 workflow code: {} ({})", workflowCode, workflowCode > 0 ? "更新现有工作流" : "创建新工作流");
@@ -547,7 +547,9 @@ public class DataTaskService {
         List<DolphinSchedulerService.TaskRelationPayload> relations = new ArrayList<>();
         List<DolphinSchedulerService.TaskLocationPayload> locations = new ArrayList<>();
 
-        List<DolphinTaskGroupOption> allTaskGroups = dolphinSchedulerService.listTaskGroups(null);
+        var project = parent == null ? dolphinSchedulerService.spaceTarget(target.getSpaceId(), null, null)
+                : dolphinSchedulerService.target(parent);
+        List<DolphinTaskGroupOption> allTaskGroups = dolphinSchedulerService.listTaskGroupsAtTarget(project, null);
         Map<String, DolphinTaskGroupOption> taskGroupMap =
                 allTaskGroups.stream()
                         .collect(
@@ -558,7 +560,7 @@ public class DataTaskService {
         Map<String, DolphinDatasourceOption> datasourceByName =
                 dolphinTasks.stream()
                                 .anyMatch(task -> StringUtils.hasText(task.getDatasourceName()))
-                        ? loadDatasourceCatalogByName()
+                        ? loadDatasourceCatalogByName(project)
                         : Collections.emptyMap();
 
         int index = 0;
@@ -588,7 +590,7 @@ public class DataTaskService {
                 DolphinTaskGroupOption group = taskGroupMap.get(groupName);
                 if (group == null) {
                     List<DolphinTaskGroupOption> refreshed =
-                            dolphinSchedulerService.listTaskGroups(groupName);
+                            dolphinSchedulerService.listTaskGroupsAtTarget(project, groupName);
                     group =
                             refreshed.stream()
                                     .filter(g -> Objects.equals(g.getName(), groupName))
@@ -606,7 +608,7 @@ public class DataTaskService {
             }
 
             Map<String, Object> definition =
-                    dolphinSchedulerService.buildTaskDefinition(
+                    dolphinSchedulerService.buildTaskDefinitionAtTarget(project,
                             dataTask.getDolphinTaskCode(),
                             version,
                             dataTask.getTaskName(),
@@ -657,13 +659,13 @@ public class DataTaskService {
         try {
             if (workflowCode > 0) {
                 log.info("将现有工作流置为 OFFLINE 后再同步: workflowCode={}", workflowCode);
-                dolphinSchedulerService.setWorkflowReleaseState(workflowCode, "OFFLINE");
+                dolphinSchedulerService.setWorkflowReleaseStateAtTarget(project, workflowCode, "OFFLINE");
             }
 
             String workflowName = resolveWorkflowDisplayName(target);
 
             long actualWorkflowCode =
-                    dolphinSchedulerService.syncWorkflow(
+                    dolphinSchedulerService.syncWorkflowAtTarget(project,
                             workflowCode,
                             workflowName,
                             null,
@@ -684,7 +686,7 @@ public class DataTaskService {
 
             // Auto-release workflow to ONLINE state
             log.info("设置工作流状态为 ONLINE: workflowCode={}", actualWorkflowCode);
-            dolphinSchedulerService.setWorkflowReleaseState(actualWorkflowCode, "ONLINE");
+            dolphinSchedulerService.setWorkflowReleaseStateAtTarget(project, actualWorkflowCode, "ONLINE");
 
             target.setStatus("published");
             target.setDolphinProcessCode(actualWorkflowCode);
@@ -705,8 +707,8 @@ public class DataTaskService {
         }
     }
 
-    private Map<String, DolphinDatasourceOption> loadDatasourceCatalogByName() {
-        List<DolphinDatasourceOption> options = dolphinSchedulerService.listDatasources(null, null);
+    private Map<String, DolphinDatasourceOption> loadDatasourceCatalogByName(com.onedata.portal.entity.DolphinConfig project) {
+        List<DolphinDatasourceOption> options = dolphinSchedulerService.listDatasourcesAtTarget(project, null, null);
         if (CollectionUtils.isEmpty(options)) {
             return Collections.emptyMap();
         }
@@ -1168,6 +1170,7 @@ public class DataTaskService {
         List<TaskExecutionLog> logs =
                 executionLogMapper.selectList(
                         Wrappers.<TaskExecutionLog>lambdaQuery()
+                                .in(TaskExecutionLog::getSpaceId, tasks.stream().map(DataTask::getSpaceId).distinct().toList())
                                 .in(TaskExecutionLog::getTaskId, taskIds)
                                 .orderByDesc(TaskExecutionLog::getStartTime));
 
@@ -1212,8 +1215,7 @@ public class DataTaskService {
             List<DataTask> workflowTasks = entry.getValue();
             try {
                 List<WorkflowInstanceSummary> workflowInstances =
-                        dolphinSchedulerService.listWorkflowInstances(
-                                workflow.getDolphinConfigId(), workflow.getWorkflowCode(), 1);
+                        dolphinSchedulerService.listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), 1);
                 if (workflowInstances.isEmpty()) {
                     workflowTasks.forEach(task -> task.setExecutionStatus(null));
                     continue;
@@ -1221,8 +1223,7 @@ public class DataTaskService {
 
                 WorkflowInstanceSummary latestWorkflowInstance = workflowInstances.get(0);
                 List<DolphinTaskInstance> taskInstances =
-                        dolphinSchedulerService.listTaskInstances(
-                                workflow.getDolphinConfigId(),
+                        dolphinSchedulerService.listTaskInstancesAtTarget(dolphinSchedulerService.target(workflow),
                                 latestWorkflowInstance.getInstanceId());
                 Map<Long, DolphinTaskInstance> instanceByTaskCode =
                         taskInstances.stream()
@@ -1334,11 +1335,9 @@ public class DataTaskService {
         status.setDolphinProjectName(workflow.getWorkflowName());
         try {
             status.setDolphinWorkflowUrl(
-                    dolphinSchedulerService.getWorkflowDefinitionUrl(
-                            workflow.getDolphinConfigId(), workflow.getWorkflowCode()));
+                    dolphinSchedulerService.getWorkflowDefinitionUrlAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode()));
             status.setDolphinTaskUrl(
-                    dolphinSchedulerService.getTaskDefinitionUrl(
-                            workflow.getDolphinConfigId(), task.getDolphinTaskCode()));
+                    dolphinSchedulerService.getTaskDefinitionUrlAtTarget(dolphinSchedulerService.target(workflow), task.getDolphinTaskCode()));
         } catch (Exception ex) {
             log.debug(
                     "Failed to build Dolphin links for task {}: {}", task.getId(), ex.getMessage());
@@ -1760,7 +1759,7 @@ public class DataTaskService {
         return task;
     }
 
-    public Object listTasks(String keyword, String status, int limit) {
+    public Object listTasks(String keyword, String status, int limit, Long spaceId) {
         int pageSize = limit <= 0 ? 50 : Math.min(limit, MAX_LIMIT);
         return this.list(
                 1,
@@ -1771,7 +1770,7 @@ public class DataTaskService {
                 StringUtils.hasText(keyword) ? keyword : null,
                 null,
                 null,
-                null);
+                null, spaceId);
     }
 
     private DataTask toTask(TaskDefinitionRequest request) {

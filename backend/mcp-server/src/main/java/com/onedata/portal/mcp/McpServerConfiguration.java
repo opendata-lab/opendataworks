@@ -16,7 +16,7 @@ import java.util.*;
 @Configuration
 public class McpServerConfiguration {
     @Bean
-    RouterFunction<ServerResponse> mcpRoutes(
+    public RouterFunction<ServerResponse> mcpRoutes(
             McpToolSchemaRegistry schemas, McpToolHandlers handlers) {
         // Both concrete paths reach the same handlers without POST redirects.
         RouterFunction<ServerResponse> routes = null;
@@ -73,6 +73,15 @@ public class McpServerConfiguration {
                                     request -> ServerResponse.status(405).build());
             routes = routes == null ? transportRoutes : routes.and(transportRoutes);
         }
-        return routes;
+        return routes.filter((request, next) -> {
+            if (request.method() != org.springframework.http.HttpMethod.POST) return next.handle(request);
+            byte[] body = request.body(byte[].class);
+            try {
+                handlers.checkSpace(body);
+            } catch (com.onedata.auth.exception.ForbiddenException denied) {
+                return ServerResponse.status(403).build();
+            }
+            return next.handle(ServerRequest.from(request).body(body).build());
+        });
     }
 }

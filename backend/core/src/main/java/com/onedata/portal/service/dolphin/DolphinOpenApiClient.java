@@ -140,18 +140,19 @@ public class DolphinOpenApiClient {
 
     /** Create a new project. */
     public Long createProject(DolphinConfig targetConfig, String projectName, String description) {
-        try {
-            String path = "/projects";
-            MultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
-            formData.add("projectName", projectName);
-            formData.add("description", description != null ? description : "");
-
-            JsonNode data = postForm(targetConfig, path, formData);
-            return data.path("code").asLong();
-        } catch (Exception e) {
-            log.error("Failed to create project {}", projectName, e);
-            throw new RuntimeException("Failed to create project: " + e.getMessage());
-        }
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("projectName", projectName);
+        form.add("description", description);
+        var response = getRestClient(targetConfig).post().uri("/projects")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form)
+                .retrieve().toEntity(JsonNode.class);
+        JsonNode body = response.getBody();
+        if (response.getStatusCode().value() != 201 || body == null || body.path("code").asInt(-1) != 0)
+            throw new IllegalStateException("Dolphin 创建项目失败");
+        JsonNode code = body.path("data").path("code");
+        long value = Long.parseLong(code.asText());
+        if (value <= 0) throw new IllegalStateException("Dolphin 返回无效项目编码");
+        return value;
     }
 
     /** List datasources. */

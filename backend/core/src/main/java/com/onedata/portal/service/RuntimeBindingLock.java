@@ -16,9 +16,9 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>导入时把工作流绑定到目标 Dolphin 的既有运行态</li>
  *   <li>发布时创建、更新并固化 Dolphin 运行态绑定</li>
- *   <li>切换调度环境时清空旧运行态并把工作流指向目标 Dolphin</li>
+ *   <li>创建空间或核对并固定默认空间项目</li>
  *   <li>修改或删除 Dolphin 环境（两者都是"先统计绑定数量、再写"的读改写）</li>
- *   <li>{@code WorkflowRuntimeSyncService} 当前无对外入口；未来接入时也必须在首次读库前取锁</li>
+ *   <li>{@code WorkflowRuntimeSyncService} 在写入事务开始时重新核对归属</li>
  * </ul>
  *
  * <p>为什么不按 Dolphin 环境分别加锁：占用判定落在

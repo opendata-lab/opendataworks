@@ -11,6 +11,12 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface DolphinConfigMapper extends BaseMapper<DolphinConfig> {
 
+    @Select("SELECT * FROM space WHERE id = #{id}")
+    com.onedata.portal.entity.Space space(Long id);
+
+    @Select("SELECT COUNT(1) FROM space WHERE dolphin_config_id = #{id}")
+    long countSpaces(Long id);
+
     @Select("SELECT COUNT(1) FROM data_workflow "
             + "WHERE dolphin_config_id = #{configId} "
             + "AND workflow_code IS NOT NULL "

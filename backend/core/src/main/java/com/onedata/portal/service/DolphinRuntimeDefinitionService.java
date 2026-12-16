@@ -311,6 +311,11 @@ public class DolphinRuntimeDefinitionService {
 
         Long exportedWorkflowCode =
                 readLong(definition, "code", "workflowCode", "processDefinitionCode");
+        if (exportedWorkflowCode != null && exportedWorkflowCode > 0 && !exportedWorkflowCode.equals(workflowCode))
+            throw new IllegalStateException("Dolphin 导出定义与目标工作流不一致");
+        Long exportedProject = readLong(definition, "projectCode");
+        if (exportedProject != null && exportedProject > 0 && exportedProject != resolvedProjectCode)
+            throw new IllegalStateException("Dolphin 导出定义与目标项目不一致");
         long resolvedWorkflowCode =
                 exportedWorkflowCode != null && exportedWorkflowCode > 0
                         ? exportedWorkflowCode
@@ -1394,21 +1399,14 @@ public class DolphinRuntimeDefinitionService {
         return "NO".equals(normalized) ? "NO" : "YES";
     }
 
-    /**
-     * 本服务只读运行态，解析项目编码必须走只读查询： {@code getProjectCode()} 在项目缺失时会顺手在 Dolphin 里建一个项目，
-     * 打开导入弹窗这类纯浏览动作不该产生这种副作用。
-     */
     private long resolveProjectCodeAtTarget(
             com.onedata.portal.entity.DolphinConfig targetConfig, Long projectCode) {
-        if (projectCode != null && projectCode > 0) {
-            return projectCode;
-        }
-        // 传 null 表示沿用当前 withConfig 作用域内的配置
         Long currentProjectCode =
                 dolphinSchedulerService.findProjectCodeAtTarget(targetConfig, null);
         if (currentProjectCode == null || currentProjectCode <= 0) {
             throw new IllegalStateException("无法获取 Dolphin projectCode");
         }
+        if (projectCode != null && projectCode > 0) SpaceAccessService.match(currentProjectCode, projectCode);
         return currentProjectCode;
     }
 

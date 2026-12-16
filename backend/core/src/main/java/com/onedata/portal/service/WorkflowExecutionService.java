@@ -4,14 +4,12 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowSchedulerEngineRequest;
 import com.onedata.portal.entity.DataWorkflow;
-import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import java.time.LocalDateTime;
-import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -33,9 +31,7 @@ public class WorkflowExecutionService {
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final TaskExecutionLogMapper taskExecutionLogMapper;
     private final DolphinSchedulerService dolphinSchedulerService;
-    private final DolphinConfigService dolphinConfigService;
     private final RuntimeBindingLock runtimeBindingLock;
-    private final WorkflowDefinitionAssembler workflowDefinitionAssembler;
 
     public String executeWorkflow(Long workflowId) {
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
@@ -52,8 +48,8 @@ public class WorkflowExecutionService {
         }
         TaskExecutionLog executionLog = createWorkflowExecutionLog(workflow, "manual");
         try {
-            String executionId = dolphinSchedulerService.startProcessInstance(
-                    workflow.getDolphinConfigId(),
+            String executionId = dolphinSchedulerService.startProcessInstanceAtTarget(
+                    dolphinSchedulerService.target(workflow),
                     workflowCode,
                     null,
                     workflow.getWorkflowName());
@@ -88,8 +84,8 @@ public class WorkflowExecutionService {
 
         TaskExecutionLog executionLog = createWorkflowExecutionLog(workflow, "backfill");
         try {
-            String triggerId = dolphinSchedulerService.backfillProcessInstance(
-                    workflow.getDolphinConfigId(), workflowCode, request);
+            String triggerId = dolphinSchedulerService.backfillProcessInstanceAtTarget(
+                    dolphinSchedulerService.target(workflow), workflowCode, request);
             if (executionLog != null) {
                 executionLog.setExecutionId(triggerId);
                 executionLog.setStatus("running");
@@ -109,8 +105,7 @@ public class WorkflowExecutionService {
         if (request == null || request.getDolphinConfigId() == null || request.getDolphinConfigId() <= 0) {
             throw new IllegalArgumentException("dolphinConfigId 不能为空");
         }
-        // 切换会把工作流从原运行态解绑并指向目标 Dolphin。必须在外层事务第一次读库前取锁，
-        // 否则目标配置可能在绑定数量检查之后被并发删除，留下悬空的 dolphin_config_id。
+        // 兼容同一环境的重复提交，禁止通过此入口改绑。
         runtimeBindingLock.acquire();
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
@@ -118,57 +113,7 @@ public class WorkflowExecutionService {
         }
         spaces.require(workflow.getSpaceId(), true);
         if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
-        Long targetConfigId = request.getDolphinConfigId();
-        if (Objects.equals(workflow.getDolphinConfigId(), targetConfigId)) {
-            return workflow;
-        }
-        DolphinConfig targetConfig = dolphinConfigService.getEnabledConfig(targetConfigId);
-        if (!dolphinSchedulerService.testConnection(targetConfigId)) {
-            throw new IllegalStateException("目标 Dolphin 环境连接失败: " + targetConfig.getConfigName());
-        }
-        Long targetProjectCode = dolphinSchedulerService.getProjectCode(targetConfigId, true);
-        if (targetProjectCode == null || targetProjectCode <= 0) {
-            throw new IllegalStateException("目标 Dolphin 项目不可用: " + targetConfig.getProjectName());
-        }
-
-        String operator = StringUtils.hasText(request.getOperator()) ? request.getOperator().trim() : "system";
-        LocalDateTime updatedAt = LocalDateTime.now();
-
-        workflow.setDolphinConfigId(targetConfigId);
-        workflow.setWorkflowCode(null);
-        workflow.setProjectCode(targetProjectCode);
-        workflow.setDolphinScheduleId(null);
-        workflow.setScheduleState("OFFLINE");
-        workflow.setStatus("offline");
-        workflow.setPublishStatus("never");
-        workflow.setLastPublishedVersionId(null);
-        workflow.setRuntimeSyncStatus(null);
-        workflow.setRuntimeSyncMessage(null);
-        workflow.setRuntimeSyncHash(null);
-        workflow.setRuntimeSyncAt(null);
-        workflow.setUpdatedBy(operator);
-        workflow.setUpdatedAt(updatedAt);
-        workflow.setDefinitionJson(workflowDefinitionAssembler.refreshRuntimeBindings(
-                workflow.getDefinitionJson(),
-                targetConfigId,
-                targetProjectCode));
-        dataWorkflowMapper.update(null, Wrappers.<DataWorkflow>lambdaUpdate()
-                .eq(DataWorkflow::getId, workflowId)
-                .set(DataWorkflow::getDolphinConfigId, targetConfigId)
-                .set(DataWorkflow::getWorkflowCode, null)
-                .set(DataWorkflow::getProjectCode, targetProjectCode)
-                .set(DataWorkflow::getDolphinScheduleId, null)
-                .set(DataWorkflow::getScheduleState, "OFFLINE")
-                .set(DataWorkflow::getStatus, "offline")
-                .set(DataWorkflow::getPublishStatus, "never")
-                .set(DataWorkflow::getLastPublishedVersionId, null)
-                .set(DataWorkflow::getRuntimeSyncStatus, null)
-                .set(DataWorkflow::getRuntimeSyncMessage, null)
-                .set(DataWorkflow::getRuntimeSyncHash, null)
-                .set(DataWorkflow::getRuntimeSyncAt, null)
-                .set(DataWorkflow::getDefinitionJson, workflow.getDefinitionJson())
-                .set(DataWorkflow::getUpdatedBy, operator)
-                .set(DataWorkflow::getUpdatedAt, updatedAt));
+        SpaceAccessService.match(workflow.getDolphinConfigId(), request.getDolphinConfigId());
         return workflow;
     }
 

@@ -861,7 +861,7 @@ class DataTaskServiceWorkflowMetadataTest {
 
         dataTaskService.publish(10L);
 
-        verify(dolphinSchedulerService).buildTaskDefinition(
+        verify(dolphinSchedulerService).buildTaskDefinitionAtTarget(isNull(),
                 eq(1001L), eq(1), eq("script"), isNull(), eq(script), anyString(),
                 eq(1), eq(1), eq(60), eq(nodeType), isNull(), any(), any(), any(), any());
     }
@@ -888,19 +888,19 @@ class DataTaskServiceWorkflowMetadataTest {
         when(dataTaskMapper.selectById(10L)).thenReturn(target);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(target));
         when(dataLineageMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listTaskGroups(null)).thenReturn(Collections.emptyList());
+        when(dolphinSchedulerService.listTaskGroupsAtTarget(null, null)).thenReturn(Collections.emptyList());
 
         DolphinDatasourceOption option = new DolphinDatasourceOption();
         option.setId(901L);
         option.setName("oceanbase_prod");
         option.setType("OCEANBASE");
-        when(dolphinSchedulerService.listDatasources(null, null)).thenReturn(Collections.singletonList(option));
+        when(dolphinSchedulerService.listDatasourcesAtTarget(null, null, null)).thenReturn(Collections.singletonList(option));
         when(dataTaskMapper.updateById(any(DataTask.class))).thenReturn(1);
 
         dataTaskService.publish(10L);
 
         ArgumentCaptor<String> datasourceTypeCaptor = ArgumentCaptor.forClass(String.class);
-        verify(dolphinSchedulerService).buildTaskDefinition(
+        verify(dolphinSchedulerService).buildTaskDefinitionAtTarget(isNull(),
                 anyLong(), anyInt(), anyString(), isNull(), anyString(),
                 anyString(), anyInt(), anyInt(), anyInt(), eq("SQL"), eq(901L), datasourceTypeCaptor.capture(),
                 anyString(), any(), any());
@@ -1075,12 +1075,12 @@ class DataTaskServiceWorkflowMetadataTest {
                 .startTime("2026-07-31 09:00:00")
                 .endTime("2026-07-31 09:05:00")
                 .build();
-        when(dolphinSchedulerService.listWorkflowInstances(20L, 3001L, 1))
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(null, 3001L, 1))
                 .thenReturn(Collections.singletonList(workflowInstance));
 
         DolphinTaskInstance firstInstance = taskInstance(8001L, 1001L, "SUCCESS");
         DolphinTaskInstance secondInstance = taskInstance(8002L, 1002L, "FAILURE");
-        when(dolphinSchedulerService.listTaskInstances(20L, 9001L))
+        when(dolphinSchedulerService.listTaskInstancesAtTarget(null, 9001L))
                 .thenReturn(Arrays.asList(firstInstance, secondInstance));
 
         Page<DataTask> result = dataTaskService.list(
@@ -1089,8 +1089,8 @@ class DataTaskServiceWorkflowMetadataTest {
         assertEquals("success", result.getRecords().get(0).getExecutionStatus().getStatus());
         assertEquals("failed", result.getRecords().get(1).getExecutionStatus().getStatus());
         assertEquals("schedule", result.getRecords().get(0).getExecutionStatus().getTriggerType());
-        verify(dolphinSchedulerService, times(1)).listWorkflowInstances(20L, 3001L, 1);
-        verify(dolphinSchedulerService, times(1)).listTaskInstances(20L, 9001L);
+        verify(dolphinSchedulerService, times(1)).listWorkflowInstancesAtTarget(null, 3001L, 1);
+        verify(dolphinSchedulerService, times(1)).listTaskInstancesAtTarget(null, 9001L);
     }
 
     @Test
@@ -1112,12 +1112,12 @@ class DataTaskServiceWorkflowMetadataTest {
         DataWorkflow workflow = deployedWorkflow(12L, 22L, 3003L);
         when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(workflow));
         when(executionLogMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listWorkflowInstances(22L, 3003L, 1))
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(null, 3003L, 1))
                 .thenReturn(Collections.singletonList(WorkflowInstanceSummary.builder()
                         .instanceId(9003L)
                         .state("RUNNING_EXECUTION")
                         .build()));
-        when(dolphinSchedulerService.listTaskInstances(22L, 9003L))
+        when(dolphinSchedulerService.listTaskInstancesAtTarget(null, 9003L))
                 .thenThrow(new RuntimeException("offline"));
 
         Page<DataTask> result = dataTaskService.list(
@@ -1134,14 +1134,14 @@ class DataTaskServiceWorkflowMetadataTest {
         DataWorkflow workflow = deployedWorkflow(11L, 21L, 3002L);
         when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(workflow));
         when(executionLogMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listWorkflowInstances(21L, 3002L, 1))
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(null, 3002L, 1))
                 .thenReturn(Collections.singletonList(WorkflowInstanceSummary.builder()
                         .instanceId(9002L)
                         .state(workflowState)
                         .commandType("START_PROCESS")
                         .startTime("2026-07-31 10:00:00")
                         .build()));
-        when(dolphinSchedulerService.listTaskInstances(21L, 9002L))
+        when(dolphinSchedulerService.listTaskInstancesAtTarget(null, 9002L))
                 .thenReturn(Collections.emptyList());
 
         Page<DataTask> result = dataTaskService.list(

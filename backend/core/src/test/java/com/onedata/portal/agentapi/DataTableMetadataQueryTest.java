@@ -377,6 +377,12 @@ class DataTableMetadataQueryTest {
         verify(dataTableService).updateField(eq(1L), eq(11L), any(DataField.class), eq(7L));
         verify(tableFreshnessService)
                 .saveFreshness(eq(1L), any(TableFreshnessRequest.class), eq("agent:topic-1"));
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("denied"))
+                .when(dataTableService).updateTableComment(1L, "订单明细表", 7L);
+        var mixed = dataTableService.completeMetadata(request, "agent:topic-1");
+        assertTrue(mixed.getApplied().contains("attributes"));
+        assertTrue(mixed.getFailed().stream().anyMatch(item -> item.contains("table_comment") && item.contains("denied")));
     }
 
     @Test

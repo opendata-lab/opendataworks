@@ -36,15 +36,16 @@ public class TaskExecutionController {
      */
     @GetMapping("/workflow-instances")
     public Result<WorkflowExecutionPage> getWorkflowInstances(
+            @RequestParam(required = false) Long spaceId,
             @RequestParam(required = false) Long workflowId,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "false") boolean refresh,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize) {
-        if (workflowId != null) spaces.workflow(workflowId, false);
+        if (workflowId != null) SpaceAccessService.match(spaces.workflow(workflowId, false), spaceId);
         return Result.success(
                 workflowExecutionMonitorService.listWorkflowInstances(
-                        workflowId, status, refresh, pageNum, pageSize));
+                        spaces.readable(spaceId), workflowId, status, refresh, pageNum, pageSize));
     }
 
     @PostMapping("/workflows/{workflowId}/instances/{instanceId}/execute")
@@ -71,10 +72,11 @@ public class TaskExecutionController {
     public Result<TaskInstanceLogChunk> getTaskInstanceLog(
             @PathVariable long workflowId,
             @PathVariable long taskInstanceId,
+            @RequestParam long instanceId,
             @RequestParam(defaultValue = "0") int skipLineNum,
             @RequestParam(required = false) Integer limit) {
         spaces.workflow(workflowId, false);
         return Result.success(workflowExecutionMonitorService.getTaskInstanceLog(
-                workflowId, taskInstanceId, skipLineNum, limit));
+                workflowId, instanceId, taskInstanceId, skipLineNum, limit));
     }
 }

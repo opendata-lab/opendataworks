@@ -14,6 +14,23 @@ import org.springframework.web.bind.annotation.*;
 public class SpaceController {
     private final SpaceAccessService spaces;
 
+    private final com.onedata.portal.service.SpaceProjectService projects;
+
+    public record Create(String name, Long dolphinConfigId) {}
+    public record Binding(Long dolphinConfigId, boolean createProject) {}
+
+    @RequireRole("admin")
+    @PostMapping
+    public Result<com.onedata.portal.entity.Space> create(@RequestBody Create request) {
+        return Result.success(projects.create(request.name(), request.dolphinConfigId()));
+    }
+
+    @RequireRole("admin")
+    @PostMapping("/default/binding")
+    public Result<com.onedata.portal.entity.Space> bindDefault(@RequestBody Binding request) {
+        return Result.success(projects.bindDefault(request.dolphinConfigId(), request.createProject()));
+    }
+
     @GetMapping
     public Result<List<SpaceAccessService.Summary>> list() {
         return Result.success(spaces.list());

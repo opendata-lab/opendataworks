@@ -106,7 +106,12 @@ class WorkflowDeployServiceTest {
         defaultConfig.setId(1L);
         defaultConfig.setConfigName("default-dolphin");
         defaultConfig.setWorkerGroup("wg-default");
-        lenient().when(dolphinSchedulerService.getConfig(null)).thenReturn(defaultConfig);
+        lenient().when(dolphinSchedulerService.target(any())).thenReturn(defaultConfig);
+        lenient().when(dolphinSchedulerService.listTaskGroupsAtTarget(any(), any())).thenAnswer(call -> {
+            var group = new com.onedata.portal.dto.DolphinTaskGroupOption();
+            group.setId(call.getArgument(0) == defaultConfig ? 77 : 88);
+            return java.util.List.of(group);
+        });
     }
 
     @Test
@@ -132,9 +137,9 @@ class WorkflowDeployServiceTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
         assertTrue(ex.getMessage().contains("缺少 Dolphin 元数据"));
-        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
-        verify(dolphinSchedulerService, never()).syncWorkflow(
-                eq(1L),
+        verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).syncWorkflowAtTarget(
+                eq(defaultConfig),
                 anyLong(),
                 anyString(),
                 anyString(),
@@ -225,8 +230,8 @@ class WorkflowDeployServiceTest {
                         invocation.getArgument(3)));
         when(dolphinSchedulerService.buildLocation(anyLong(), anyInt(), anyInt()))
                 .thenAnswer(invocation -> dolphinLocation(invocation.getArgument(0)));
-        when(dolphinSchedulerService.syncWorkflow(
-                eq(1L),
+        when(dolphinSchedulerService.syncWorkflowAtTarget(
+                eq(defaultConfig),
                 anyLong(),
                 anyString(),
                 anyString(),
@@ -235,7 +240,7 @@ class WorkflowDeployServiceTest {
                 anyList(),
                 any()))
                 .thenReturn(90001L);
-        when(dolphinSchedulerService.getProjectCode(1L, true)).thenReturn(11L);
+        when(dolphinSchedulerService.getProjectCodeAtTarget(defaultConfig, true)).thenReturn(11L);
 
         WorkflowDeployService.DeploymentResult result = service.deploy(workflow);
         assertEquals(90001L, result.getWorkflowCode());
@@ -260,8 +265,8 @@ class WorkflowDeployServiceTest {
         assertEquals(Integer.valueOf(180), timeoutCaptor.getValue());
 
         verify(dolphinSchedulerService).buildRelation(1001L, 3, 2002L, 5);
-        verify(dolphinSchedulerService).syncWorkflow(
-                eq(1L),
+        verify(dolphinSchedulerService).syncWorkflowAtTarget(
+                eq(defaultConfig),
                 anyLong(),
                 eq("wf_test"),
                 eq("workflow deploy description"),
@@ -269,7 +274,7 @@ class WorkflowDeployServiceTest {
                 anyList(),
                 anyList(),
                 eq("[]"));
-        verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
+        verify(dolphinSchedulerService, never()).checkWorkflowExistsAtTarget(any(), anyLong());
         verify(dolphinSchedulerService, never()).listDatasources(any(), any());
         verify(dolphinSchedulerService, never()).listTaskGroups(any());
     }
@@ -320,9 +325,9 @@ class WorkflowDeployServiceTest {
                         invocation.getArgument(3)));
         when(dolphinSchedulerService.buildLocation(anyLong(), anyInt(), anyInt()))
                 .thenAnswer(invocation -> dolphinLocation(invocation.getArgument(0)));
-        when(dolphinSchedulerService.getProjectCode(1L, true)).thenReturn(22L);
-        when(dolphinSchedulerService.syncWorkflow(
-                eq(1L),
+        when(dolphinSchedulerService.getProjectCodeAtTarget(defaultConfig, true)).thenReturn(22L);
+        when(dolphinSchedulerService.syncWorkflowAtTarget(
+                eq(defaultConfig),
                 anyLong(),
                 anyString(),
                 anyString(),
@@ -337,8 +342,8 @@ class WorkflowDeployServiceTest {
         assertEquals(90002L, result.getWorkflowCode());
         ArgumentCaptor<Long> workflowCodeCaptor = ArgumentCaptor.forClass(Long.class);
         ArgumentCaptor<List<Map<String, Object>>> definitions = ArgumentCaptor.captor();
-        verify(dolphinSchedulerService).syncWorkflow(
-                eq(1L),
+        verify(dolphinSchedulerService).syncWorkflowAtTarget(
+                eq(defaultConfig),
                 workflowCodeCaptor.capture(),
                 eq("wf_switched"),
                 eq("switched workflow"),
@@ -350,7 +355,7 @@ class WorkflowDeployServiceTest {
         Map<String, Object> definition = definitions.getValue().get(0);
         assertEquals(nodeType, definition.get("taskType"));
         assertEquals(script, new ObjectMapper().valueToTree(definition.get("taskParams")).path("rawScript").asText());
-        verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
+        verify(dolphinSchedulerService, never()).checkWorkflowExistsAtTarget(any(), anyLong());
     }
 
     @Test
@@ -383,9 +388,9 @@ class WorkflowDeployServiceTest {
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("task_a"));
         assertTrue(ex.getMessage().contains("task_b"));
-        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
-        verify(dolphinSchedulerService, never()).syncWorkflow(
-                eq(1L),
+        verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).syncWorkflowAtTarget(
+                eq(defaultConfig),
                 anyLong(),
                 anyString(),
                 anyString(),
@@ -401,7 +406,7 @@ class WorkflowDeployServiceTest {
         DolphinConfig boundConfig = new DolphinConfig();
         boundConfig.setId(2L);
         boundConfig.setWorkerGroup("wg-prod");
-        when(dolphinSchedulerService.getConfig(2L)).thenReturn(boundConfig);
+        when(dolphinSchedulerService.target(any())).thenReturn(boundConfig);
 
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
@@ -467,9 +472,9 @@ class WorkflowDeployServiceTest {
                         invocation.getArgument(3)));
         when(dolphinSchedulerService.buildLocation(anyLong(), anyInt(), anyInt()))
                 .thenAnswer(invocation -> dolphinLocation(invocation.getArgument(0)));
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(30002L);
-        when(dolphinSchedulerService.syncWorkflow(
-                eq(2L),
+        when(dolphinSchedulerService.getProjectCodeAtTarget(boundConfig, true)).thenReturn(30002L);
+        when(dolphinSchedulerService.syncWorkflowAtTarget(
+                eq(boundConfig),
                 anyLong(),
                 anyString(),
                 anyString(),
@@ -483,7 +488,7 @@ class WorkflowDeployServiceTest {
 
         assertEquals(90009L, result.getWorkflowCode());
         assertEquals(30002L, result.getProjectCode());
-        verify(dolphinSchedulerService).getConfig(2L);
+        verify(dolphinSchedulerService).target(workflow);
         verify(dolphinSchedulerService, never()).getConfig(null);
         verify(dolphinSchedulerService, never()).buildTaskDefinition(
                 anyLong(), anyInt(), anyString(), anyString(), anyString(),
@@ -499,8 +504,8 @@ class WorkflowDeployServiceTest {
         assertEquals("wg-prod", configCaptor.getValue().getWorkerGroup());
 
         ArgumentCaptor<List<Map<String, Object>>> defsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(dolphinSchedulerService).syncWorkflow(
-                eq(2L), eq(0L), eq("wf_bound_prod"), eq("prod deploy"),
+        verify(dolphinSchedulerService).syncWorkflowAtTarget(
+                eq(boundConfig), eq(0L), eq("wf_bound_prod"), eq("prod deploy"),
                 defsCaptor.capture(), anyList(), anyList(), eq("[]"));
         assertEquals(1, defsCaptor.getValue().size());
         assertEquals("wg-prod", defsCaptor.getValue().get(0).get("workerGroup"));
@@ -514,7 +519,7 @@ class WorkflowDeployServiceTest {
         boundConfig.setConfigName("prod-dolphin");
         boundConfig.setWorkerGroup("wg-prod");
         boundConfig.setSeatunnelEnvironmentCode(888800001111L);
-        when(dolphinSchedulerService.getConfig(2L)).thenReturn(boundConfig);
+        when(dolphinSchedulerService.target(any())).thenReturn(boundConfig);
 
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
@@ -593,9 +598,9 @@ class WorkflowDeployServiceTest {
                         invocation.getArgument(2), invocation.getArgument(3)));
         when(dolphinSchedulerService.buildLocation(anyLong(), anyInt(), anyInt()))
                 .thenAnswer(invocation -> dolphinLocation(invocation.getArgument(0)));
-        when(dolphinSchedulerService.getProjectCode(2L, true)).thenReturn(30002L);
-        when(dolphinSchedulerService.syncWorkflow(
-                eq(2L), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any()))
+        when(dolphinSchedulerService.getProjectCodeAtTarget(boundConfig, true)).thenReturn(30002L);
+        when(dolphinSchedulerService.syncWorkflowAtTarget(
+                eq(boundConfig), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any()))
                 .thenReturn(91001L);
 
         WorkflowDeployService.DeploymentResult result = service.deploy(workflow);
@@ -620,8 +625,8 @@ class WorkflowDeployServiceTest {
 
         // 验证发送给 Dolphin 的定义：SEATUNNEL 用目标 Environment，SQL 仍用 -1，两者都用 wg-prod
         ArgumentCaptor<List<Map<String, Object>>> defsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(dolphinSchedulerService).syncWorkflow(
-                eq(2L), eq(0L), eq("wf_batch_sync"), eq("batch sync pipeline"),
+        verify(dolphinSchedulerService).syncWorkflowAtTarget(
+                eq(boundConfig), eq(0L), eq("wf_batch_sync"), eq("batch sync pipeline"),
                 defsCaptor.capture(), anyList(), anyList(), anyString());
         List<Map<String, Object>> sentDefs = defsCaptor.getValue();
         assertEquals(2, sentDefs.size());
@@ -642,7 +647,7 @@ class WorkflowDeployServiceTest {
         configWithoutEnv.setConfigName("prod-dolphin");
         configWithoutEnv.setWorkerGroup("wg-prod");
         configWithoutEnv.setSeatunnelEnvironmentCode(null);
-        when(dolphinSchedulerService.getConfig(2L)).thenReturn(configWithoutEnv);
+        when(dolphinSchedulerService.target(any())).thenReturn(configWithoutEnv);
 
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
@@ -682,11 +687,11 @@ class WorkflowDeployServiceTest {
                         && ex.getMessage().contains("pg_meta_reader"),
                 "物理表不可见/不存在应给出任务、数据源、表与元数据账号: " + ex.getMessage());
 
-        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
-        verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
-        verify(dolphinSchedulerService, never()).setWorkflowReleaseState(anyLong(), anyLong(), anyString());
-        verify(dolphinSchedulerService, never()).syncWorkflow(
-                anyLong(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
+        verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).checkWorkflowExistsAtTarget(any(), anyLong());
+        verify(dolphinSchedulerService, never()).setWorkflowReleaseStateAtTarget(any(), anyLong(), anyString());
+        verify(dolphinSchedulerService, never()).syncWorkflowAtTarget(
+                any(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
     }
 
     @Test
@@ -721,11 +726,11 @@ class WorkflowDeployServiceTest {
         assertTrue(ex.getMessage().contains("循环依赖"));
         assertTrue(ex.getMessage().contains("sync_mysql_to_doris"));
         assertTrue(ex.getMessage().contains("sync_doris_to_mysql"));
-        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
-        verify(dolphinSchedulerService, never()).checkWorkflowExists(any(), anyLong());
-        verify(dolphinSchedulerService, never()).setWorkflowReleaseState(anyLong(), anyLong(), anyString());
-        verify(dolphinSchedulerService, never()).syncWorkflow(
-                anyLong(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
+        verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).checkWorkflowExistsAtTarget(any(), anyLong());
+        verify(dolphinSchedulerService, never()).setWorkflowReleaseStateAtTarget(any(), anyLong(), anyString());
+        verify(dolphinSchedulerService, never()).syncWorkflowAtTarget(
+                any(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
     }
 
     @Test
@@ -1097,8 +1102,8 @@ class WorkflowDeployServiceTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.deploy(workflow));
         assertTrue(ex.getMessage().contains("task_missing_metadata"), ex.getMessage());
         assertTrue(ex.getMessage().contains(message), ex.getMessage());
-        verify(dolphinSchedulerService, never()).getProjectCode(any(), anyBoolean());
-        verify(dolphinSchedulerService, never()).syncWorkflow(
+        verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
+        verify(dolphinSchedulerService, never()).syncWorkflowAtTarget(
                 any(), anyLong(), anyString(), anyString(), anyList(), anyList(), anyList(), any());
     }
 }

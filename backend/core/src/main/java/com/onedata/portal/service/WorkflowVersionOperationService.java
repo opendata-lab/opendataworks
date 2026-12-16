@@ -164,6 +164,8 @@ public class WorkflowVersionOperationService {
         definitionRequest.setDescription(readText(target.getWorkflow(), "description", workflow.getDescription()));
         definitionRequest.setGlobalParams(readText(target.getWorkflow(), "globalParams", workflow.getGlobalParams()));
         definitionRequest.setTaskGroupName(readText(target.getWorkflow(), "taskGroupName", workflow.getTaskGroupName()));
+        definitionRequest.setSpaceId(workflow.getSpaceId());
+        definitionRequest.setDolphinConfigId(workflow.getDolphinConfigId());
         definitionRequest.setProjectCode(workflow.getProjectCode());
         definitionRequest.setTasks(bindings);
         definitionRequest.setOperator(operator);
@@ -298,8 +300,8 @@ public class WorkflowVersionOperationService {
             payload.setPriority(readInteger(taskSnapshot.getNode(), "priority", existing.getPriority()));
             payload.setOwner(StringUtils.hasText(existing.getOwner()) ? existing.getOwner() : operator);
             payload.setDolphinProcessCode(existing.getDolphinProcessCode());
-            payload.setDolphinTaskCode(readLong(taskSnapshot.getNode(), "dolphinTaskCode", existing.getDolphinTaskCode()));
-            payload.setDolphinTaskVersion(readInteger(taskSnapshot.getNode(), "dolphinTaskVersion", existing.getDolphinTaskVersion()));
+            payload.setDolphinTaskCode(existing.getDolphinTaskCode());
+            payload.setDolphinTaskVersion(existing.getDolphinTaskVersion());
             payload.setWorkflowId(workflowId);
 
             if (isSeatunnel) {
@@ -337,8 +339,6 @@ public class WorkflowVersionOperationService {
                 null,
                 Wrappers.<DataWorkflow>lambdaUpdate()
                         .eq(DataWorkflow::getId, workflowId)
-                        .set(DataWorkflow::getDolphinScheduleId, readLong(scheduleNode, "dolphinScheduleId", null))
-                        .set(DataWorkflow::getScheduleState, readText(scheduleNode, "scheduleState", null))
                         .set(DataWorkflow::getScheduleCron, readText(scheduleNode, "scheduleCron", null))
                         .set(DataWorkflow::getScheduleTimezone, readText(scheduleNode, "scheduleTimezone", null))
                         .set(DataWorkflow::getScheduleStartTime, readDateTime(scheduleNode, "scheduleStartTime", null))

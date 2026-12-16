@@ -12,6 +12,7 @@ import com.onedata.portal.dto.execution.WorkflowInstanceAction;
 import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import com.onedata.portal.util.DolphinTaskCodeGenerator;
 
@@ -85,48 +86,34 @@ public class DolphinSchedulerService {
                 dolphinConfigService.resolveActiveOrTargetConfig(null), forceRefresh);
     }
 
-    public Long getProjectCodeAtTarget(DolphinConfig targetConfig, boolean forceRefresh) {
-        DolphinConfig activeConfig = targetConfig;
-        String cacheKey = configCacheKey(activeConfig);
-        if (!forceRefresh && cachedProjectCodeByConfigId.containsKey(cacheKey)) {
-            return cachedProjectCodeByConfigId.get(cacheKey);
+    public DolphinConfig target(DataWorkflow workflow) {
+        return dolphinConfigService.target(workflow);
+    }
+
+    public DolphinConfig spaceTarget(Long spaceId, Long configId, Long projectCode) {
+        var draft = new DataWorkflow();
+        draft.setSpaceId(spaceId);
+        var target = target(draft);
+        SpaceAccessService.match(target.getId(), configId);
+        if (projectCode != null && projectCode > 0)
+            SpaceAccessService.match(Long.valueOf(target.getProjectCode()), projectCode);
+        return target;
+    }
+
+    public synchronized Long getProjectCodeAtTarget(DolphinConfig targetConfig, boolean forceRefresh) {
+        String key = configCacheKey(targetConfig);
+        if (forceRefresh) cachedProjectCodeByConfigId.remove(key);
+        Long code = cachedProjectCodeByConfigId.get(key);
+        if (code == null) {
+            DolphinProject project = openApiClient.getProject(targetConfig, targetConfig.getProjectName());
+            if (project != null) code = project.getCode();
         }
-
-        synchronized (this) {
-            if (!forceRefresh && cachedProjectCodeByConfigId.containsKey(cacheKey)) {
-                return cachedProjectCodeByConfigId.get(cacheKey);
-            }
-
-            String projectName = activeConfig.getProjectName();
-            try {
-                DolphinProject project = openApiClient.getProject(targetConfig, projectName);
-                if (project != null) {
-                    cachedProjectCodeByConfigId.put(cacheKey, project.getCode());
-                    log.info("Queried project code for {}: {}", projectName, project.getCode());
-                    return project.getCode();
-                } else {
-                    log.info("Project {} not found. Attempting to create it...", projectName);
-                    try {
-                        Long newCode =
-                                openApiClient.createProject(
-                                        targetConfig, projectName, "Auto-created by OpenDataWorks");
-                        if (newCode != null && newCode > 0) {
-                            cachedProjectCodeByConfigId.put(cacheKey, newCode);
-                            log.info("Created project {}: {}", projectName, newCode);
-                            return newCode;
-                        }
-                    } catch (Exception ex) {
-                        log.error("Failed to auto-create project {}", projectName, ex);
-                    }
-
-                    log.warn("Project {} could not be found or created", projectName);
-                    return null;
-                }
-            } catch (Exception e) {
-                log.warn("Failed to query project code for {}: {}", projectName, e.getMessage());
-                return null;
-            }
-        }
+        String expected = targetConfig.getProjectCode();
+        if (StringUtils.hasText(expected) && !"0".equals(expected) && !expected.equals(String.valueOf(code)))
+            throw new IllegalStateException("Dolphin 项目编码与绑定不符，请管理员核对");
+        if (code == null || code <= 0) return null;
+        cachedProjectCodeByConfigId.put(key, code);
+        return code;
     }
 
     /** Clear the cached project code. Use this when DolphinScheduler is reset. */
@@ -147,41 +134,13 @@ public class DolphinSchedulerService {
         return getProjectCodeAtTarget(targetConfig, forceRefresh);
     }
 
-    /**
-     * 只读解析项目编码：项目不存在时返回 null，不会自动创建。 导入预检这类只读路径必须用这个方法，避免 {@link #getProjectCode(boolean)}
-     * 的自动建项目副作用。
-     */
     public Long findProjectCode(Long dolphinConfigId) {
         return findProjectCodeAtTarget(
                 dolphinConfigService.resolveActiveOrTargetConfig(dolphinConfigId), dolphinConfigId);
     }
 
     public Long findProjectCodeAtTarget(DolphinConfig targetConfig, Long dolphinConfigId) {
-        return lookupProjectCodeReadOnlyAtTarget(targetConfig);
-    }
-
-    private Long lookupProjectCodeReadOnlyAtTarget(DolphinConfig targetConfig) {
-        DolphinConfig activeConfig = targetConfig;
-        String cacheKey = configCacheKey(activeConfig);
-        Long cached = cachedProjectCodeByConfigId.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            DolphinProject project =
-                    openApiClient.getProject(targetConfig, activeConfig.getProjectName());
-            if (project == null || project.getCode() == null) {
-                return null;
-            }
-            cachedProjectCodeByConfigId.put(cacheKey, project.getCode());
-            return project.getCode();
-        } catch (Exception e) {
-            log.warn(
-                    "Failed to resolve project code for {}: {}",
-                    activeConfig.getProjectName(),
-                    e.getMessage());
-            return null;
-        }
+        return getProjectCodeAtTarget(targetConfig);
     }
 
     public boolean testConnection(Long dolphinConfigId) {
@@ -330,7 +289,7 @@ public class DolphinSchedulerService {
     public void setWorkflowReleaseStateAtTarget(
             DolphinConfig targetConfig, long workflowCode, String releaseState) {
         Long projectCode = getProjectCodeAtTarget(targetConfig);
-        if (projectCode == null) return;
+        if (projectCode == null) throw new IllegalStateException("未找到 Dolphin 项目");
 
         openApiClient.releaseProcessDefinition(
                 targetConfig, projectCode, workflowCode, releaseState);
@@ -1018,7 +977,7 @@ public class DolphinSchedulerService {
         if (workflowCode == null) return;
 
         Long projectCode = getProjectCodeAtTarget(targetConfig);
-        if (projectCode == null) return;
+        if (projectCode == null) throw new IllegalStateException("未找到 Dolphin 项目");
 
         // Ensure offline before delete
         try {
@@ -1278,32 +1237,43 @@ public class DolphinSchedulerService {
         return listTaskInstancesAtTarget(targetConfig, workflowInstanceId);
     }
 
-    public void executeInstance(Long dolphinConfigId, long workflowCode, long instanceId,
-            WorkflowInstanceAction action, Long taskCode) {
-        DolphinConfig target = dolphinConfigService.resolveActiveOrTargetConfig(dolphinConfigId);
-        Long projectCode = getProjectCodeAtTarget(target);
-        if (projectCode == null) {
-            throw new IllegalStateException("未找到 Dolphin 项目");
-        }
-        DolphinProcessInstance instance = openApiClient.getProcessInstance(target, projectCode, instanceId);
-        if (instance == null || !Objects.equals(instance.getProcessDefinitionCode(), workflowCode)) {
+    private DolphinProcessInstance requireInstance(DolphinConfig target, long workflowCode, long instanceId) {
+        Long project = getProjectCodeAtTarget(target);
+        if (project == null) throw new IllegalStateException("未找到 Dolphin 项目");
+        var instance = openApiClient.getProcessInstance(target, project, instanceId);
+        if (instance == null || !Objects.equals(instanceId, instance.getId())
+                || !Objects.equals(instance.getProcessDefinitionCode(), workflowCode))
             throw new IllegalStateException("无法核对工作流实例，请刷新后重试");
-        }
-        if (!action.supports(DolphinExecutionMapper.mapStatus(instance.getState()))) {
-            throw new IllegalStateException("当前实例状态不支持该操作，请刷新后重试");
-        }
-        openApiClient.executeInstance(target, projectCode, instanceId, action, taskCode);
+        return instance;
     }
 
-    public String getTaskInstanceLog(
-            Long dolphinConfigId, long taskInstanceId, int skipLineNum, int limit) {
-        DolphinConfig targetConfig = dolphinConfigService.resolveActiveOrTargetConfig(dolphinConfigId);
-        Long projectCode = getProjectCodeAtTarget(targetConfig);
-        if (projectCode == null) {
-            throw new IllegalStateException("Cannot read task instance log: Project not found");
-        }
-        return openApiClient.getTaskInstanceLog(
-                targetConfig, projectCode, taskInstanceId, skipLineNum, limit);
+    private List<DolphinTaskInstance> instanceTasks(DolphinConfig target, long instanceId) {
+        return listTaskInstancesAtTarget(target, instanceId).stream()
+                .filter(t -> t != null && Objects.equals(t.getWorkflowInstanceId(), instanceId)).toList();
+    }
+
+    public List<DolphinTaskInstance> verifiedTasks(DolphinConfig target, long workflowCode, long instanceId) {
+        requireInstance(target, workflowCode, instanceId);
+        return instanceTasks(target, instanceId);
+    }
+
+    public void executeInstanceAtTarget(DolphinConfig target, long workflowCode, long instanceId,
+            WorkflowInstanceAction action, Long taskCode) {
+        var instance = requireInstance(target, workflowCode, instanceId);
+        if (!action.supports(DolphinExecutionMapper.mapStatus(instance.getState())))
+            throw new IllegalStateException("当前实例状态不支持该操作，请刷新后重试");
+        if (action.isTaskAction() && instanceTasks(target, instanceId).stream()
+                .noneMatch(t -> Objects.equals(t.getTaskCode(), taskCode)))
+            throw new com.onedata.auth.exception.ForbiddenException("任务不属于该实例");
+        openApiClient.executeInstance(target, getProjectCodeAtTarget(target), instanceId, action, taskCode);
+    }
+
+    public String getTaskInstanceLogAtTarget(DolphinConfig target, long workflowCode, long instanceId,
+            long taskInstanceId, int skipLineNum, int limit) {
+        if (verifiedTasks(target, workflowCode, instanceId).stream()
+                .noneMatch(t -> Objects.equals(t.getId(), taskInstanceId)))
+            throw new com.onedata.auth.exception.ForbiddenException("任务不属于该实例");
+        return openApiClient.getTaskInstanceLog(target, getProjectCodeAtTarget(target), taskInstanceId, skipLineNum, limit);
     }
 
     private List<DolphinProcessInstance> collectWorkflowInstancesAtTarget(
@@ -1898,7 +1868,7 @@ public class DolphinSchedulerService {
                 if (StringUtils.hasText(keyword) && !group.getName().contains(keyword)) {
                     continue;
                 }
-                if (hasProjectCode && currentProjectCode != null) {
+                if (hasProjectCode) {
                     Long groupProjectCode = group.getProjectCode();
                     // projectCode=0 视为全局任务组，允许跨项目复用；其余项目级任务组需与当前项目一致。
                     if (groupProjectCode != null

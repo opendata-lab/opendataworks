@@ -81,6 +81,7 @@ McpToolHandlers 当前将拒绝包装为 isError 和「403」文本。锚点 5 �
 ## Dolphin 项目与界面
 
 - 默认空间沿用 V51 选出的有效默认环境及项目。存量多环境流程保留各自配置、项目、定义和调度编码，升级前只读核对，冲突先对账。无配置可用目录与草稿，配置后由管理员核实并固定，缺项目时显式创建。新空间各建一个项目。RuntimeBindingLock 同时保护空间和既有绑定，切全局默认不迁移项目。
+- 管理员调用 `POST /v1/spaces`，请求体为 `{"name":"示例","dolphinConfigId":7}`。系统生成唯一项目名。迁移后默认空间无项目编码时，管理员用 `POST /v1/spaces/default/binding` 提交 `{"dolphinConfigId":7,"createProject":false}` 核对并固定配置中的项目，确认缺失后可显式传 `true` 创建。已固定的项目不能改绑，原切换环境接口仅接受原环境。
 - 平台管理员选启用环境，DolphinOpenApiClient.createProject 调 [3.2.2 POST /projects](https://github.com/apache/dolphinscheduler/blob/3.2.2/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/controller/ProjectController.java#L83-L96)，表单 projectName 必填、description 可选。验 201 和业务成功，存 64 位 [data.code](https://github.com/apache/dolphinscheduler/blob/3.2.2/dolphinscheduler-api/src/main/java/org/apache/dolphinscheduler/api/service/impl/ProjectServiceImpl.java#L104-L149)。固定唯一项目名与描述中的请求标识，超时只读核对，不接管同名项目。失败不开放空间，远端孤项由管理员核对。
 - 从空间和原流程构造目标配置副本，拒绝请求覆盖环境和项目，贯穿导入、版本回滚、发布修复、调度、执行、删除、链接和后台同步。复用 `*AtTarget`，按配置、URL、项目名缓存并核对编码，不让普通访问隐式建项目。监控按环境和项目分组，组内匹配 workflowCode。缓存降级先限可读工作流。日志补传 instanceId，核实项目、定义、实例、任务链后读日志或操作实例。
 - **取消 SQL 源映射前置检查**。各空间均可选源。WorkflowDefinitionAssembler 仍在目标环境解析 Dolphin 源名和 ID，SeaTunnel 保留两端校验。无需匹配门户 source_id，也不新增映射表。

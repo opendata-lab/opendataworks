@@ -42,11 +42,7 @@ class WorkflowExecutionServiceTest {
     @Mock
     private DolphinSchedulerService dolphinSchedulerService;
     @Mock
-    private DolphinConfigService dolphinConfigService;
-    @Mock
     private RuntimeBindingLock runtimeBindingLock;
-    @Mock
-    private WorkflowDefinitionAssembler workflowDefinitionAssembler;
 
     private WorkflowExecutionService service;
 
@@ -57,9 +53,7 @@ class WorkflowExecutionServiceTest {
                 workflowTaskRelationMapper,
                 taskExecutionLogMapper,
                 dolphinSchedulerService,
-                dolphinConfigService,
-                runtimeBindingLock,
-                workflowDefinitionAssembler);
+                runtimeBindingLock);
     }
 
     @Test
@@ -69,7 +63,7 @@ class WorkflowExecutionServiceTest {
         AtomicReference<String> insertedStatus = new AtomicReference<>();
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(relation);
-        when(dolphinSchedulerService.startProcessInstance(2L, 5001L, null, "wf_order"))
+        when(dolphinSchedulerService.startProcessInstanceAtTarget(null, 5001L, null, "wf_order"))
                 .thenReturn("pi-100");
         doAnswer(invocation -> {
             TaskExecutionLog inserted = invocation.getArgument(0);
@@ -102,7 +96,7 @@ class WorkflowExecutionServiceTest {
         RuntimeException failure = new RuntimeException("dolphin failed");
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(monitorRelation());
-        when(dolphinSchedulerService.startProcessInstance(2L, 5001L, null, "wf_order"))
+        when(dolphinSchedulerService.startProcessInstanceAtTarget(null, 5001L, null, "wf_order"))
                 .thenThrow(failure);
 
         RuntimeException thrown = assertThrows(RuntimeException.class, () -> service.executeWorkflow(1L));
@@ -121,7 +115,7 @@ class WorkflowExecutionServiceTest {
         DataWorkflow workflow = onlineWorkflow();
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
-        when(dolphinSchedulerService.startProcessInstance(2L, 5001L, null, "wf_order"))
+        when(dolphinSchedulerService.startProcessInstanceAtTarget(null, 5001L, null, "wf_order"))
                 .thenReturn("pi-101");
 
         String executionId = service.executeWorkflow(1L);
@@ -139,7 +133,7 @@ class WorkflowExecutionServiceTest {
                 assertThrows(IllegalArgumentException.class, () -> service.backfillWorkflow(1L, null));
 
         assertEquals("补数参数不能为空", thrown.getMessage());
-        verify(dolphinSchedulerService, never()).backfillProcessInstance(any(), any(), any());
+        verify(dolphinSchedulerService, never()).backfillProcessInstanceAtTarget(any(), any(), any());
     }
 
     @Test
@@ -157,7 +151,7 @@ class WorkflowExecutionServiceTest {
 
         assertTrue(thrown.getMessage().startsWith("补数时间不能晚于今天"));
         verify(taskExecutionLogMapper, never()).insert(any());
-        verify(dolphinSchedulerService, never()).backfillProcessInstance(any(), any(), any());
+        verify(dolphinSchedulerService, never()).backfillProcessInstanceAtTarget(any(), any(), any());
     }
 
     @Test
@@ -170,7 +164,10 @@ class WorkflowExecutionServiceTest {
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         when(dataWorkflowMapper.selectById(1L)).thenReturn(onlineWorkflow());
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(monitorRelation());
-        when(dolphinSchedulerService.backfillProcessInstance(eq(2L), eq(5001L), eq(request)))
+        var target = new com.onedata.portal.entity.DolphinConfig();
+        target.setProjectCode("77");
+        when(dolphinSchedulerService.target(onlineWorkflow())).thenReturn(target);
+        when(dolphinSchedulerService.backfillProcessInstanceAtTarget(eq(target), eq(5001L), eq(request)))
                 .thenReturn("backfill-1");
 
         String triggerId = service.backfillWorkflow(1L, request);
@@ -183,6 +180,22 @@ class WorkflowExecutionServiceTest {
         verify(taskExecutionLogMapper).updateById(updateCaptor.capture());
         assertEquals("backfill-1", updateCaptor.getValue().getExecutionId());
         assertEquals("running", updateCaptor.getValue().getStatus());
+    }
+
+    @Test
+    void scheduleStateChangesStayInTheWorkflowProject() {
+        var workflow = onlineWorkflow();
+        workflow.setDolphinScheduleId(81L);
+        var target = new com.onedata.portal.entity.DolphinConfig();
+        target.setProjectCode("77");
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(dolphinSchedulerService.target(workflow)).thenReturn(target);
+        var schedules = new WorkflowScheduleService(org.mockito.Mockito.mock(SpaceAccessService.class),
+                dataWorkflowMapper, dolphinSchedulerService, null);
+        schedules.onlineSchedule(1L);
+        schedules.offlineSchedule(1L);
+        verify(dolphinSchedulerService).onlineWorkflowScheduleAtTarget(target, 81L);
+        verify(dolphinSchedulerService).offlineWorkflowScheduleAtTarget(target, 81L);
     }
 
     private DataWorkflow onlineWorkflow() {

@@ -87,12 +87,7 @@ public class WorkflowCommandService {
         workflow.setTaskGroupName(request.getTaskGroupName());
         workflow.setStatus("draft");
         workflow.setPublishStatus("never");
-        workflow.setDolphinConfigId(resolveDolphinConfigId(request.getDolphinConfigId()));
-        workflow.setProjectCode(resolveProjectCode(request.getProjectCode()));
-        workflow.setCreatedBy(request.getOperator());
-        workflow.setUpdatedBy(request.getOperator());
-        workflow.setCreatedAt(now);
-        workflow.setUpdatedAt(now);
+        dolphinConfigService.bindDraft(workflow, request.getDolphinConfigId(), request.getProjectCode());
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
         dataWorkflowMapper.insert(workflow);
 
@@ -140,12 +135,7 @@ public class WorkflowCommandService {
         workflow.setTaskGroupName(request.getTaskGroupName());
         workflow.setUpdatedBy(request.getOperator());
         workflow.setUpdatedAt(LocalDateTime.now());
-        if (workflow.getDolphinConfigId() == null) {
-            workflow.setDolphinConfigId(resolveDolphinConfigId(request.getDolphinConfigId()));
-        }
-        if (workflow.getProjectCode() == null || workflow.getProjectCode() == 0) {
-            workflow.setProjectCode(resolveProjectCode(request.getProjectCode()));
-        }
+        dolphinConfigService.bindDraft(workflow, request.getDolphinConfigId(), request.getProjectCode());
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
 
         workflowTaskRelationService.persistTaskRelations(workflowId, taskBindings, workflow.getCurrentVersionId(), topology);
@@ -193,24 +183,24 @@ public class WorkflowCommandService {
         try {
             if (workflow.getWorkflowCode() != null && workflow.getWorkflowCode() > 0) {
                 try {
-                    Long dolphinConfigId = workflow.getDolphinConfigId();
-                    boolean dolphinWorkflowExists = dolphinSchedulerService.checkWorkflowExists(
-                            dolphinConfigId, workflow.getWorkflowCode());
+                    DolphinConfig target = dolphinSchedulerService.target(workflow);
+                    boolean dolphinWorkflowExists = dolphinSchedulerService.checkWorkflowExistsAtTarget(
+                            target, workflow.getWorkflowCode());
                     if (!dolphinWorkflowExists) {
                         log.info("DolphinScheduler中不存在工作流，跳过同步删除: {}", workflow.getWorkflowCode());
                     } else {
                         if (workflow.getDolphinScheduleId() != null && workflow.getDolphinScheduleId() > 0) {
                             try {
-                                dolphinSchedulerService.offlineWorkflowSchedule(
-                                        dolphinConfigId, workflow.getDolphinScheduleId());
+                                dolphinSchedulerService.offlineWorkflowScheduleAtTarget(
+                                        target, workflow.getDolphinScheduleId());
                             } catch (Exception ex) {
                                 log.warn("Failed to offline schedule {} before workflow delete: {}",
                                         workflow.getDolphinScheduleId(), ex.getMessage());
                             }
                         }
-                        dolphinSchedulerService.setWorkflowReleaseState(
-                                dolphinConfigId, workflow.getWorkflowCode(), "OFFLINE");
-                        dolphinSchedulerService.deleteWorkflow(dolphinConfigId, workflow.getWorkflowCode());
+                        dolphinSchedulerService.setWorkflowReleaseStateAtTarget(
+                                target, workflow.getWorkflowCode(), "OFFLINE");
+                        dolphinSchedulerService.deleteWorkflowAtTarget(target, workflow.getWorkflowCode());
                         log.info("已删除DolphinScheduler中的工作流定义: {}", workflow.getWorkflowCode());
                     }
                 } catch (Exception e) {
@@ -387,21 +377,6 @@ public class WorkflowCommandService {
             return Collections.emptyList();
         }
         return tasks;
-    }
-
-    private Long resolveProjectCode(Long requestProjectCode) {
-        if (requestProjectCode != null && requestProjectCode > 0) {
-            return requestProjectCode;
-        }
-        return null;
-    }
-
-    private Long resolveDolphinConfigId(Long requestDolphinConfigId) {
-        if (requestDolphinConfigId != null && requestDolphinConfigId > 0) {
-            return dolphinConfigService.getEnabledConfig(requestDolphinConfigId).getId();
-        }
-        DolphinConfig config = dolphinConfigService.getDefaultConfig();
-        return config != null ? config.getId() : null;
     }
 
     private void validateWorkflowGlobalParamsForBatchSync(String globalParams, List<Long> taskIds) {

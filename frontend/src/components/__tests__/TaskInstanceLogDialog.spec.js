@@ -8,7 +8,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => vi.resetAllMocks())
 
 const mountDialog = (status = 'running') => mount(TaskInstanceLogDialog, {
-  props: { workflowId: 10, task: { taskInstanceId: 456, taskName: '批同步', status } },
+  props: { workflowId: 10, instanceId: 9001, task: { taskInstanceId: 456, taskName: '批同步', status } },
   global: {
     stubs: { ElDialog: { template: '<section><slot /><footer><slot name="footer" /></footer></section>' } }
   }
@@ -24,11 +24,11 @@ it('loads from zero on open and appends the next page', async () => {
   const wrapper = mountDialog()
   await flushPromises()
 
-  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(1, 10, 456, { skipLineNum: 0 })
+  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(1, 10, 9001, 456, { skipLineNum: 0 })
   await clickButton(wrapper, '加载更多')
   await flushPromises()
 
-  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 456, { skipLineNum: 1000 })
+  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 9001, 456, { skipLineNum: 1000 })
   expect(wrapper.get('pre').element.textContent).toBe('first\r\nsecond\r\n')
   expect(wrapper.text()).not.toContain('加载更多')
 })
@@ -43,7 +43,7 @@ it('refreshes from the current offset and appends new output', async () => {
   await clickButton(wrapper, '刷新')
   await flushPromises()
 
-  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 456, { skipLineNum: 1 })
+  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 9001, 456, { skipLineNum: 1 })
   expect(wrapper.get('pre').element.textContent).toBe('first\nnew\n')
 })
 
@@ -58,7 +58,7 @@ it('refreshes a header-only log without duplicating the header', async () => {
   await clickButton(wrapper, '刷新')
   await flushPromises()
 
-  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 456, { skipLineNum: 0 })
+  expect(getTaskInstanceLog).toHaveBeenNthCalledWith(2, 10, 9001, 456, { skipLineNum: 0 })
   expect(wrapper.get('pre').element.textContent).toBe(`${header}new\r\n`)
 })
 

@@ -1,5 +1,7 @@
 # 工具配方（调用顺序与参数）
 
+示例中的 `spaceId: 7` 请替换为管理员提供的数字空间 ID。列表可用 `odw_list_workflows { spaceId: 7 }` 或 `odw_list_tasks { spaceId: 7 }` 限定空间，省略则返回可读并集。
+
 全部为 ODW MCP 工具。`default` 权限模式下所有写工具都会触发对话内确认；`acceptEdits` 下草稿写操作自动执行，高危工具（`odw_create_table`、`odw_publish_workflow`、`odw_workflow_schedule_online`）仍触发确认；`bypassPermissions` 下写工具自动执行；deploy/online/schedule-online 执行时重新预检，无后端预览令牌。
 
 ## 1. 探查表与 SQL
@@ -43,6 +45,7 @@ odw_create_table {
 
 ```
 odw_create_task {
+  spaceId: 7,
   task: { taskName, taskType:"batch", engine:"dolphin",
           dolphinNodeType:"SQL", taskSql, datasourceName, datasourceType,
           taskDesc, status:"draft" },
@@ -76,6 +79,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 // 示例 1：入仓（MySQL -> Doris UNIQUE 表，append）
 // 若 source.where 引用了 ${biz_date}，工作流 globalParams 必须定义 biz_date
 {
+  "spaceId": 7,
   "task": {
     "taskName": "ods_orders_sync_di",
     "taskType": "batch",
@@ -112,6 +116,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 // 示例 2：入仓按业务日期覆盖（MySQL -> Doris DUPLICATE / UNIQUE 表，overwrite；DUPLICATE 表仅支持 overwrite）
 // partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族；UNIQUE 表要求其在 Unique Key 列中，分区表要求其等于单分区列；工作流须定义 biz_date
 {
+  "spaceId": 7,
   "task": {
     "taskName": "ods_events_sync_di",
     "taskType": "batch",
@@ -145,6 +150,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 // 示例 3：出仓按业务日期覆盖（Doris -> PostgreSQL 非 public schema，overwrite）
 // partitionColumn 须在源/目标同名列映射中且两端同为 DATE 族或同为字符族，工作流须定义 biz_date
 {
+  "spaceId": 7,
   "task": {
     "taskName": "ads_orders_export_pg_di",
     "taskType": "batch",
@@ -180,7 +186,7 @@ odw_update_task { taskId, task: { taskDesc: "..." } }
 ## 4. 组装工作流（draft）
 
 ```
-odw_create_workflow { workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
+odw_create_workflow { spaceId: 7, workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
 odw_update_workflow { workflowId, workflow: {...} }
 ```
 含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `workflow.globalParams` 中定义 `biz_date`。注意：MCP schema 中 `workflow.globalParams` 的类型是 **JSON 字符串**（序列化后的 Dolphin 3.2.2 Property 数组字符串，而非 JSON 数组）：
@@ -188,6 +194,7 @@ odw_update_workflow { workflowId, workflow: {...} }
 ```json
 // odw_create_workflow（带 biz_date 全局参数的批同步工作流示例）
 {
+  "spaceId": 7,
   "workflow": {
     "workflowName": "wf_orders_batch_sync",
     "tasks": [

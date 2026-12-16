@@ -45,7 +45,7 @@ class WorkflowInstanceActionTest {
         config.setUrl("http://dolphin.test");
         config.setToken("test-token");
         config.setProjectName("test");
-        when(configs.resolveActiveOrTargetConfig(20L)).thenReturn(config);
+        when(configs.target(workflow)).thenReturn(config);
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         ObjectMapper json = new ObjectMapper();
@@ -70,6 +70,10 @@ class WorkflowInstanceActionTest {
             "RUNNING_EXECUTION,STOP,", "FAILURE,TASK_ONLY,7001", "SUCCESS,TASK_POST,7001"})
     void submitsConfirmedActionToDolphin(String state, String action, String taskCode) throws Exception {
         expectInstance(state);
+        if (taskCode != null) server.expect(requestTo(startsWith("http://dolphin.test/projects/123/task-instances?")))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":{"totalList":[{"id":88,"processInstanceId":456,"taskCode":7001}]}}
+                        """, APPLICATION_JSON));
         String endpoint = taskCode == null ? "execute" : "execute-task";
         String form = taskCode == null ? "executeType=" + action : "startNodeList=7001&taskDependType=" + action;
         server.expect(requestTo("http://dolphin.test/projects/123/executors/" + endpoint))
@@ -90,6 +94,34 @@ class WorkflowInstanceActionTest {
         workflow.setWorkflowCode(code);
         expectInstance(state);
         assertThrows(IllegalStateException.class, () -> service.executeInstance(10, 456, action, taskCode));
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void rejectsForeignTaskBeforeLogOrRerun(boolean log) {
+        expectInstance("SUCCESS");
+        server.expect(requestTo(startsWith("http://dolphin.test/projects/123/task-instances?")))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":{"totalList":[{"id":8,"processInstanceId":999,"taskCode":7}]}}
+                        """, APPLICATION_JSON));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> {
+            if (log) service.getTaskInstanceLog(10, 456, 8, 0, 20);
+            else service.executeInstance(10, 456, WorkflowInstanceAction.TASK_ONLY, 7L);
+        });
+        server.verify();
+    }
+
+    @Test
+    void readsVerifiedLogFromTheParentProject() {
+        expectInstance("SUCCESS");
+        server.expect(requestTo(startsWith("http://dolphin.test/projects/123/task-instances?")))
+                .andRespond(withSuccess("""
+                        {"code":0,"data":{"totalList":[{"id":8,"processInstanceId":456,"taskCode":7}]}}
+                        """, APPLICATION_JSON));
+        server.expect(requestTo(startsWith("http://dolphin.test/log/123/detail?taskInstanceId=8")))
+                .andRespond(withSuccess("{\"code\":0,\"data\":\"ok\"}", APPLICATION_JSON));
+        service.getTaskInstanceLog(10, 456, 8, 0, 20);
         server.verify();
     }
 

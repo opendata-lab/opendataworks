@@ -96,6 +96,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
     @Mock
     private WorkflowService workflowService;
 
+    @Mock private RuntimeBindingLock runtimeBindingLock;
+
     @Mock
     private TransactionTemplate transactionTemplate;
 
@@ -115,6 +117,17 @@ class WorkflowRuntimeSyncServicePreviewTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(dolphinSchedulerService.spaceTarget(any(), any(), any())).thenAnswer(call -> {
+            DolphinConfig config = new DolphinConfig();
+            config.setId(call.getArgument(1));
+            return config;
+        });
+        lenient().when(dolphinSchedulerService.target(any())).thenAnswer(call -> {
+            DolphinConfig config = new DolphinConfig();
+            config.setId(((DataWorkflow) call.getArgument(0)).getDolphinConfigId());
+            return config;
+        });
+        lenient().when(dolphinSchedulerService.findProjectCodeAtTarget(any(), any())).thenReturn(1L);
         ReflectionTestUtils.setField(service, "runtimeSyncEnabled", true);
         ReflectionTestUtils.setField(service, "runtimeSyncIngestMode", "export_only");
 
@@ -133,7 +146,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         lenient()
                 .when(workflowRuntimeSyncRecordMapper.selectLatestSuccessByCodeAndConfig(any(), any(), any()))
                 .thenReturn(null);
-        lenient().when(dolphinSchedulerService.listDatasources(any(), any()))
+        lenient().when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
     }
 
@@ -161,7 +174,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         when(client.exportDefinitionByCode(any(DolphinConfig.class), eq(1L), eq(1001L))).thenReturn(exported);
         DolphinRuntimeDefinitionService parser =
                 new DolphinRuntimeDefinitionService(client, dolphinSchedulerService, mapper);
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L)))
                 .thenAnswer(invocation -> parser.loadRuntimeDefinitionFromExport(1L, 1001L));
 
         WorkflowRuntimeSyncService sync = buildServiceWithRealDiff();
@@ -188,7 +201,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         shellTask.setNodeType("SHELL");
         definition.setTasks(Collections.singletonList(shellTask));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
 
         RuntimeSyncPreviewRequest request = new RuntimeSyncPreviewRequest();
         request.setProjectCode(1L);
@@ -208,7 +221,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
 
         SqlTableAnalyzeResponse analyze = matchedAnalyze(11L, 22L);
         analyze.setAmbiguous(Collections.singletonList("dws.t1"));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq(sqlTask.getSql()), eq("SQL"))).thenReturn(analyze);
 
         RuntimeSyncPreviewRequest request = new RuntimeSyncPreviewRequest();
@@ -227,7 +240,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         RuntimeTaskDefinition sqlTask = sqlTask(1L, "task_a", "UPDATE dws.t1 SET c1 = 1", 10L);
         definition.setTasks(Collections.singletonList(sqlTask));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq(sqlTask.getSql()), eq("SQL")))
                 .thenReturn(outputOnlyAnalyze(22L));
 
@@ -252,7 +265,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 1L),
                 new RuntimeTaskEdge(1L, 2L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq(taskUpdate.getSql()), eq("SQL")))
                 .thenReturn(outputOnlyAnalyze(501L));
         when(sqlTableMatcherService.analyze(eq(taskInsert.getSql()), eq("SQL")))
@@ -285,7 +298,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL")))
                 .thenReturn(matchedAnalyze(101L, 201L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL")))
@@ -325,7 +338,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL")))
                 .thenReturn(matchedAnalyze(101L, 201L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL")))
@@ -355,7 +368,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL")))
                 .thenReturn(matchedAnalyze(101L, 201L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL")))
@@ -394,7 +407,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(1L, 1001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(definition);
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL")))
                 .thenReturn(matchedAnalyze(101L, 201L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL")))
@@ -446,8 +459,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 5001L),
                 new RuntimeTaskEdge(5001L, 5002L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(publishedVersion);
@@ -520,7 +533,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 "{\"taskDefinitionList\":[{\"code\":5001,\"taskType\":\"SEATUNNEL\","
                         + "\"taskParams\":{\"rawScript\":\"password=ManualPlaintextPwd#88\",\"others\":\"--secret=XYZ\"}}]}");
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(publishedVersion);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
@@ -562,7 +575,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         RuntimeWorkflowDefinition unknownDef = baseDefinition();
         unknownDef.setTasks(Collections.singletonList(
                 seatunnelRuntimeTask(7001L, "unknown_sync", 9001L, "env {}", "local", "seatunnel.sh", true)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(unknownDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(unknownDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
 
         RuntimeSyncPreviewRequest req = new RuntimeSyncPreviewRequest();
@@ -581,7 +594,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         RuntimeWorkflowDefinition missingBaseDef = baseDefinition();
         missingBaseDef.setTasks(Collections.singletonList(
                 seatunnelRuntimeTask(5001L, "sync_orders", 9001L, "env {}", "local", "seatunnel.sh", true)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(missingBaseDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(missingBaseDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(wfNoBaseline);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.singletonList(rel1));
@@ -600,8 +613,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         RuntimeWorkflowDefinition typeChangedDef = baseDefinition();
         typeChangedDef.setTasks(Collections.singletonList(
                 sqlTask(5001L, "sync_orders", "SELECT 1", 10L)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(typeChangedDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(typeChangedDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(wfPublished);
         when(workflowVersionMapper.selectById(201L)).thenReturn(pubVer);
@@ -617,7 +630,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         // 4) Published SEATUNNEL deleted from Dolphin (only a SQL task remains)
         RuntimeWorkflowDefinition deletedDef = baseDefinition();
         deletedDef.setTasks(Collections.singletonList(sqlTask(9999L, "other_sql", "INSERT INTO dws.t1 SELECT 1", 10L)));
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(deletedDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(deletedDef);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(sqlTableMatcherService.analyze(eq("INSERT INTO dws.t1 SELECT 1"), eq("SQL")))
                 .thenReturn(outputOnlyAnalyze(303L));
@@ -650,7 +663,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 seatunnelRuntimeTask(5001L, "sync_env2", 9002L, env2Script, "local", "seatunnel.sh", true)));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(wfEnv2);
         when(workflowVersionMapper.selectById(202L)).thenReturn(env2Published);
         when(dataTaskMapper.selectList(any())).thenReturn(Arrays.asList(taskEnv1, taskEnv2));
@@ -692,7 +705,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 seatunnelRuntimeTask(5001L, "sync_orders", 9001L, v1Script, "local", "seatunnel.sh", true)));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
         when(workflowVersionMapper.selectById(202L)).thenReturn(version(202L, 2));
@@ -756,8 +769,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 5001L),
                 new RuntimeTaskEdge(5001L, 5002L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(v1Sql, "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
@@ -809,8 +822,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         foreignSuccessRecord.setSnapshotJson(
                 "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_env1_success\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
@@ -861,7 +874,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 seatunnelRuntimeTask(5001L, "sync_orders", 9001L, secretHocon, "local", "seatunnel.sh", true)));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
 
@@ -921,8 +934,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         runtimeDef.setTasks(Collections.singletonList(changedToShell));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5001L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L)).thenReturn(Collections.emptyList());
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any())).thenReturn(Collections.emptyList());
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
@@ -984,8 +997,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 new RuntimeTaskEdge(0L, 5001L),
                 new RuntimeTaskEdge(5001L, 5002L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(dolphinEditedSql, "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
@@ -1050,7 +1063,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         staleRecordFromOldEnv.setSnapshotJson(
                 "{\"workflow\":{\"projectCode\":1,\"workflowCode\":1001,\"workflowName\":\"wf_old_env\"},\"tasks\":[],\"edges\":[],\"schedule\":{}}");
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.singletonList(syncTask));
@@ -1087,8 +1100,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         runtimeDef.setTasks(Collections.singletonList(rtSql));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 5002L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectById(50L)).thenReturn(switchedWorkflow);
@@ -1168,8 +1181,8 @@ class WorkflowRuntimeSyncServicePreviewTest {
         DataTask createdTask = sqlDataTask(11L, 5002L, "dwd_orders");
         DataWorkflow createdWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, null);
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 1L, 1001L)).thenReturn(runtimeDef);
-        when(dolphinSchedulerService.listDatasources(null, null, 2L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1001L))).thenReturn(runtimeDef);
+        when(dolphinSchedulerService.listDatasourcesAtTarget(any(), any(), any()))
                 .thenReturn(Collections.singletonList(datasource(10L, "doris_ds")));
         when(sqlTableMatcherService.analyze(rtSql.getSql(), "SQL")).thenReturn(matchedAnalyze(202L, 303L));
         when(dataWorkflowMapper.selectOne(any())).thenReturn(null);
@@ -1198,7 +1211,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
 
         // 2) 导出阶段即失败时也应持久化 dolphinConfigId
         org.mockito.Mockito.reset(workflowRuntimeSyncRecordMapper);
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(3L, 1L, 1002L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(1L), eq(1002L)))
                 .thenThrow(new IllegalStateException("未找到目标工作流"));
 
         RuntimeSyncExecuteRequest failedReq = new RuntimeSyncExecuteRequest();
@@ -1316,7 +1329,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         runtimeDef.setTasks(Collections.singletonList(rtTask));
         runtimeDef.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1796677421005L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(2L, 191740857856960L, 191740950423488L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(any(), eq(191740857856960L), eq(191740950423488L)))
                 .thenReturn(runtimeDef);
         when(dataWorkflowMapper.selectOne(any())).thenReturn(localWorkflow);
         when(workflowVersionMapper.selectById(201L)).thenReturn(v1Published);
@@ -1446,7 +1459,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
                 workflowRuntimeSyncRecordMapper,
                 dataTaskService,
                 workflowService,
-                transactionTemplate,
+                runtimeBindingLock, transactionTemplate,
                 realMapper);
         ReflectionTestUtils.setField(realService, "runtimeSyncEnabled", true);
         ReflectionTestUtils.setField(realService, "runtimeSyncIngestMode", "export_only");

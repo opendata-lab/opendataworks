@@ -104,7 +104,7 @@ class SpaceAuthorizationTest {
         when(workflows.selectById(6L)).thenReturn(row);
         PrincipalContextHolder.setContext(user);
         for (var path : List.of("/workflow-instances?workflowId=6", "/workflows/6/instances/3/tasks",
-                "/workflows/6/task-instances/9/log"))
+                "/workflows/6/task-instances/9/log?instanceId=3"))
             mvc.perform(get("/v1/executions" + path)).andExpect(status().isForbidden());
         verifyNoInteractions(monitor);
     }

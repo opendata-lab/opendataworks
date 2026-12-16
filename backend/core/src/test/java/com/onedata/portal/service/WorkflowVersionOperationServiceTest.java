@@ -258,6 +258,8 @@ class WorkflowVersionOperationServiceTest {
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(11L);
         workflow.setWorkflowName("wf");
+        workflow.setSpaceId(7L);
+        workflow.setDolphinConfigId(9L);
         workflow.setProjectCode(9527L);
         workflow.setDescription("desc");
         workflow.setGlobalParams("[]");
@@ -266,6 +268,7 @@ class WorkflowVersionOperationServiceTest {
 
         Map<String, Object> task = taskNode(10L, "task_a", "select 1", "mysql_ds",
                 Collections.singletonList(1L), Collections.singletonList(2L));
+        task.put("dolphinTaskCode", 9999L);
         task.put("dolphinFlag", "NO");
         WorkflowVersion target = versionWithSchema(88L, 11L, 8,
                 canonicalSnapshot("wf", Collections.singletonList(task), Collections.emptyList()), 3);
@@ -319,6 +322,12 @@ class WorkflowVersionOperationServiceTest {
                 eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
                 eq(false));
         assertEquals("NO", taskCaptor.getValue().getDolphinFlag());
+        assertEquals(10L, taskCaptor.getValue().getDolphinTaskCode());
+        var draft = ArgumentCaptor.forClass(com.onedata.portal.dto.workflow.WorkflowDefinitionRequest.class);
+        verify(workflowService).updateWorkflow(eq(11L), draft.capture());
+        assertEquals(7L, draft.getValue().getSpaceId());
+        assertEquals(9L, draft.getValue().getDolphinConfigId());
+        assertEquals(9527L, draft.getValue().getProjectCode());
     }
 
     @Test

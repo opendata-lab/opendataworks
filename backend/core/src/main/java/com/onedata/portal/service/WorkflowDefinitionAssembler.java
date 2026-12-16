@@ -13,6 +13,7 @@ import com.onedata.portal.dto.workflow.WorkflowTaskBinding;
 import com.onedata.portal.dto.workflow.WorkflowTopologyResult;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
@@ -79,7 +80,7 @@ public class WorkflowDefinitionAssembler {
         return mergeAndNormalizeDefinitionJson(definition,
                 workflow != null ? workflow.getDefinitionJson() : null,
                 incomingDefinitionJson,
-                workflow != null ? workflow.getDolphinConfigId() : null);
+                workflow);
     }
 
     public String sanitizeDefinitionJsonForExport(String definitionJson) {
@@ -412,7 +413,7 @@ public class WorkflowDefinitionAssembler {
         if (CollectionUtils.isEmpty(tasks)) {
             return;
         }
-        DatasourceCatalog datasourceCatalog = tasks.stream()
+        DatasourceCatalog datasourceCatalog = dolphinConfigId != null && tasks.stream()
                 .filter(Objects::nonNull)
                 .map(DataTask::getDatasourceName)
                 .anyMatch(StringUtils::hasText)
@@ -474,7 +475,7 @@ public class WorkflowDefinitionAssembler {
         }
     }
 
-    public String refreshRuntimeBindings(String definitionJson, Long dolphinConfigId, Long projectCode) {
+    public String refreshRuntimeBindings(String definitionJson, DolphinConfig target, Long projectCode) {
         if (!StringUtils.hasText(definitionJson)) {
             return definitionJson;
         }
@@ -485,16 +486,16 @@ public class WorkflowDefinitionAssembler {
             }
             ObjectNode rootObject = (ObjectNode) root;
             resetDefinitionRuntimeBinding(rootObject, projectCode);
-            enrichMetadataFromCatalog(rootObject, dolphinConfigId);
+            enrichMetadataFromCatalog(rootObject, target);
             return objectMapper.writeValueAsString(root);
         } catch (Exception ex) {
             log.warn("Failed to refresh workflow definition metadata for Dolphin config {}: {}",
-                    dolphinConfigId, ex.getMessage());
+                    target.getId(), ex.getMessage());
             return definitionJson;
         }
     }
 
-    public void enrichMetadataFromCatalog(ObjectNode rootNode, Long dolphinConfigId) {
+    public void enrichMetadataFromCatalog(ObjectNode rootNode, DolphinConfig target) {
         if (rootNode == null || rootNode.isNull() || rootNode.isMissingNode()) {
             return;
         }
@@ -537,10 +538,10 @@ public class WorkflowDefinitionAssembler {
         }
 
         DatasourceCatalog datasourceCatalog = needDatasourceResolve
-                ? loadDatasourceCatalog(dolphinConfigId)
+                ? loadDatasourceCatalog(target.getId())
                 : DatasourceCatalog.empty();
         Map<String, DolphinTaskGroupOption> taskGroupByName = needTaskGroupResolve
-                ? loadTaskGroupCatalogByName(dolphinConfigId)
+                ? loadTaskGroupCatalogByName(target)
                 : Collections.emptyMap();
 
         for (JsonNode taskNode : (ArrayNode) taskListNode) {
@@ -614,7 +615,7 @@ public class WorkflowDefinitionAssembler {
     private String mergeAndNormalizeDefinitionJson(Map<String, Object> generatedDefinition,
             String persistedDefinitionJson,
             String incomingDefinitionJson,
-            Long dolphinConfigId) {
+            DataWorkflow workflow) {
         try {
             ObjectNode generatedNode = objectMapper.valueToTree(generatedDefinition);
             if (generatedNode == null || generatedNode.isNull() || generatedNode.isMissingNode()) {
@@ -622,7 +623,8 @@ public class WorkflowDefinitionAssembler {
             }
             applyDefinitionMetadataSeed(generatedNode, persistedDefinitionJson);
             applyDefinitionMetadataSeed(generatedNode, incomingDefinitionJson);
-            enrichMetadataFromCatalog(generatedNode, dolphinConfigId);
+            if (workflow != null && workflow.getDolphinConfigId() != null)
+                enrichMetadataFromCatalog(generatedNode, dolphinSchedulerService.target(workflow));
             return objectMapper.writeValueAsString(generatedNode);
         } catch (Exception ex) {
             return toJson(generatedDefinition);
@@ -1345,9 +1347,8 @@ public class WorkflowDefinitionAssembler {
 
     private DatasourceCatalog loadDatasourceCatalog(Long dolphinConfigId) {
         try {
-            List<DolphinDatasourceOption> options = dolphinConfigId == null
-                    ? dolphinSchedulerService.listDatasources(null, null)
-                    : dolphinSchedulerService.listDatasources(null, null, dolphinConfigId);
+            if (dolphinConfigId == null) return DatasourceCatalog.empty();
+            List<DolphinDatasourceOption> options = dolphinSchedulerService.listDatasources(null, null, dolphinConfigId);
             if (CollectionUtils.isEmpty(options)) {
                 return DatasourceCatalog.empty();
             }
@@ -1387,11 +1388,9 @@ public class WorkflowDefinitionAssembler {
         return null;
     }
 
-    private Map<String, DolphinTaskGroupOption> loadTaskGroupCatalogByName(Long dolphinConfigId) {
+    private Map<String, DolphinTaskGroupOption> loadTaskGroupCatalogByName(DolphinConfig target) {
         try {
-            List<DolphinTaskGroupOption> options = dolphinConfigId == null
-                    ? dolphinSchedulerService.listTaskGroups(null)
-                    : dolphinSchedulerService.listTaskGroups(null, dolphinConfigId);
+            List<DolphinTaskGroupOption> options = dolphinSchedulerService.listTaskGroupsAtTarget(target, null);
             if (CollectionUtils.isEmpty(options)) {
                 return Collections.emptyMap();
             }

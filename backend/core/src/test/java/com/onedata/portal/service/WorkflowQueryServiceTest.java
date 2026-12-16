@@ -98,7 +98,7 @@ class WorkflowQueryServiceTest {
         latest.setState("SUCCESS");
         latest.setStartTime(new Date(1710000000000L));
         latest.setEndTime(new Date(1710003600000L));
-        when(workflowInstanceCacheService.findLatest(1L)).thenReturn(latest);
+        when(workflowInstanceCacheService.findLatest(workflow)).thenReturn(latest);
 
         WorkflowVersion version = new WorkflowVersion();
         version.setId(7L);
@@ -114,7 +114,7 @@ class WorkflowQueryServiceTest {
         assertNotNull(row.getLatestInstanceStartTime());
         assertNotNull(row.getLatestInstanceEndTime());
         assertEquals(4, row.getCurrentVersionNo());
-        verify(workflowInstanceCacheService).findLatest(1L);
+        verify(workflowInstanceCacheService).findLatest(workflow);
         verify(dolphinSchedulerService, never()).listWorkflowInstances(any(), any(), anyInt());
     }
 
@@ -155,7 +155,7 @@ class WorkflowQueryServiceTest {
                 .rawJson("{\"id\":88}")
                 .build();
         List<WorkflowInstanceSummary> summaries = Collections.singletonList(summary);
-        when(dolphinSchedulerService.listWorkflowInstances(3L, 1001L, 10)).thenReturn(summaries);
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(null, 1001L, 10)).thenReturn(summaries);
 
         WorkflowDetailResponse detail = service.getDetail(2L);
 
@@ -168,7 +168,7 @@ class WorkflowQueryServiceTest {
         assertEquals(88L, detail.getRecentInstances().get(0).getInstanceId());
         assertEquals("RUNNING", detail.getRecentInstances().get(0).getState());
         verify(workflowInstanceCacheService).replaceCache(eq(workflow), eq(summaries));
-        verify(workflowInstanceCacheService, never()).listRecent(eq(2L), anyInt());
+        verify(workflowInstanceCacheService, never()).listRecent(eq(workflow), anyInt());
     }
 
     @Test
@@ -180,7 +180,7 @@ class WorkflowQueryServiceTest {
         when(dataWorkflowMapper.selectById(2L)).thenReturn(workflow);
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(workflowPublishRecordMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(workflowInstanceCacheService.listRecent(2L, 10)).thenReturn(Collections.emptyList());
+        when(workflowInstanceCacheService.listRecent(workflow, 10)).thenReturn(Collections.emptyList());
 
         String rawSnapshot = "{\"schemaVersion\":3,\"processDefinition\":{\"name\":\"sync_wf\"},"
                 + "\"taskDefinitionList\":[{\"code\":5001,\"taskCode\":5001,\"name\":\"sync_orders\","

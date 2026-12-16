@@ -32,7 +32,7 @@ public class DolphinTaskGroupController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
-        return Result.success(dolphinSchedulerService.listTaskGroups(keyword, dolphinConfigId));
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        return Result.success(dolphinSchedulerService.listTaskGroupsAtTarget(target, keyword));
     }
 }

@@ -222,8 +222,13 @@ class DolphinConfigControllerTest {
         envB.setName("seatunnel-stage");
         envB.setWorkerGroups(Collections.singletonList("default"));
 
-        when(dolphinSchedulerService.listEnvironments(1L)).thenReturn(Collections.singletonList(envA));
-        when(dolphinSchedulerService.listEnvironments(2L)).thenReturn(Collections.singletonList(envB));
+        var configA = new DolphinConfig();
+        var configB = new DolphinConfig();
+        configB.setId(2L);
+        when(dolphinSchedulerService.spaceTarget(0L, 1L, null)).thenReturn(configA);
+        when(dolphinSchedulerService.spaceTarget(0L, 2L, null)).thenReturn(configB);
+        when(dolphinSchedulerService.listEnvironmentsAtTarget(configA)).thenReturn(Collections.singletonList(envA));
+        when(dolphinSchedulerService.listEnvironmentsAtTarget(configB)).thenReturn(Collections.singletonList(envB));
 
         mockMvc.perform(get("/v1/dolphin/environments").param("dolphinConfigId", "1"))
                 .andExpect(status().isOk())
@@ -237,8 +242,8 @@ class DolphinConfigControllerTest {
                 .andExpect(jsonPath("$.data[0].codeStr").value("15368923819200"))
                 .andExpect(jsonPath("$.data[0].name").value("seatunnel-stage"));
 
-        verify(dolphinSchedulerService).listEnvironments(1L);
-        verify(dolphinSchedulerService).listEnvironments(2L);
+        verify(dolphinSchedulerService).listEnvironmentsAtTarget(configA);
+        verify(dolphinSchedulerService).listEnvironmentsAtTarget(configB);
     }
 
     @SuppressWarnings("unchecked")

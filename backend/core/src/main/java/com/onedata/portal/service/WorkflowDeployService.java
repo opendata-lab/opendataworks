@@ -254,6 +254,7 @@ public class WorkflowDeployService {
         }
 
         Map<Long, DeployedBatchSyncPayload> deployedBatchSyncPayloads = new LinkedHashMap<>();
+        Set<Integer> allowedGroups = null;
 
         for (DataTask task : orderedTasks) {
             WorkflowTaskRelation binding = bindingByTaskId.get(task.getId());
@@ -313,6 +314,11 @@ public class WorkflowDeployService {
                     ? task.getTaskGroupName()
                     : workflow.getTaskGroupName();
             Integer taskGroupId = deployMetadata.getTaskGroupId();
+            if (taskGroupId != null && taskGroupId > 0) {
+                if (allowedGroups == null) allowedGroups = dolphinSchedulerService.listTaskGroupsAtTarget(deployConfig, null)
+                        .stream().map(group -> group.getId()).collect(Collectors.toSet());
+                if (!allowedGroups.contains(taskGroupId)) throw new BusinessException("任务组不属于目标项目，请修复元数据");
+            }
             if (StringUtils.hasText(groupName) && (taskGroupId == null || taskGroupId <= 0)) {
                 throw new BusinessException(String.format(
                         "Task '%s' 缺少 taskGroupId 元数据(任务组=%s)，请先执行“修复元数据”后再发布",
@@ -397,26 +403,25 @@ public class WorkflowDeployService {
         }
 
         // 所有本地校验（任务元数据、DAG 环检测、批同步预检与渲染）全部通过后，再触达 Dolphin 远端
-        // （包括可能会自动建项目的 getProjectCode(..., true)、下线已有工作流与 syncWorkflow）。
-        Long actualProjectCode = dolphinSchedulerService.getProjectCode(dolphinConfigId, true);
+        Long actualProjectCode = dolphinSchedulerService.getProjectCodeAtTarget(deployConfig, true);
+        if (actualProjectCode == null || actualProjectCode <= 0) throw new IllegalStateException("请先绑定 Dolphin 项目");
 
         long workflowCode = isFirstDeploy(workflow) ? 0L : workflow.getWorkflowCode();
         boolean existingWorkflow = workflowCode > 0;
         if (existingWorkflow) {
             // Check if the workflow definition actually exists in DolphinScheduler
-            boolean workflowExists = dolphinSchedulerService.checkWorkflowExists(dolphinConfigId, workflowCode);
+            boolean workflowExists = dolphinSchedulerService.checkWorkflowExistsAtTarget(deployConfig, workflowCode);
             if (!workflowExists) {
                 log.warn("Workflow {} no longer exists in DolphinScheduler, creating new definition", workflowCode);
                 existingWorkflow = false;
                 workflowCode = 0L; // Reset to 0 to force creation
             } else {
                 log.info("Workflow {} already exists, switch OFFLINE before redeploy", workflowCode);
-                dolphinSchedulerService.setWorkflowReleaseState(dolphinConfigId, workflowCode, "OFFLINE");
+                dolphinSchedulerService.setWorkflowReleaseStateAtTarget(deployConfig, workflowCode, "OFFLINE");
             }
         }
 
-        long deployedCode = dolphinSchedulerService.syncWorkflow(
-                dolphinConfigId,
+        long deployedCode = dolphinSchedulerService.syncWorkflowAtTarget(deployConfig,
                 workflowCode,
                 workflow.getWorkflowName(),
                 workflow.getDescription(),
@@ -990,11 +995,11 @@ public class WorkflowDeployService {
     }
 
     /**
-     * 在部署开始前定下本次要用的 Dolphin 环境：已绑定就用绑定值，未绑定则解析当前默认环境。
+     * 在部署开始前定下本次要用的 Dolphin 环境：已绑定就用绑定值，未绑定则解析空间环境。
      * 解析一次并贯穿整次部署，避免中途默认切换或任务定义回落到默认环境导致配置错配。
      */
     private DolphinConfig resolveDeployConfig(DataWorkflow workflow) {
-        DolphinConfig config = dolphinSchedulerService.getConfig(workflow.getDolphinConfigId());
+        DolphinConfig config = dolphinSchedulerService.target(workflow);
         if (config == null || config.getId() == null) {
             throw new BusinessException("未找到可用的 Dolphin 环境，无法发布");
         }

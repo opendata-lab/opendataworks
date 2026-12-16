@@ -30,6 +30,45 @@ public class McpToolHandlers {
     private final WorkflowService workflows;
     private final WorkflowPublishService publish;
     private final WorkflowScheduleService schedules;
+    private final SpaceAccessService spaces;
+
+    // The SDK converts handler exceptions to JSON-RPC tool errors. Check the same
+    // persisted parents here while the HTTP status is still under our control.
+    void checkSpace(byte[] body) {
+        try {
+            var rpc = mapper.readTree(body);
+            if (rpc == null || !"tools/call".equals(rpc.path("method").asText())) return;
+            var params = rpc.path("params");
+            var args = params.path("arguments");
+            Long space = args.hasNonNull("spaceId") ? args.path("spaceId").longValue() : null;
+            String name = params.path("name").asText();
+            switch (name) {
+                case "odw_list_tasks", "odw_list_workflows" -> spaces.readable(space);
+                case "odw_get_task" -> spaces.task(args.path("taskId").longValue());
+                case "odw_get_workflow", "odw_preview_publish" ->
+                        spaces.workflow(args.path("workflowId").longValue(), false);
+                case "odw_publish_workflow", "odw_upsert_schedule", "odw_workflow_schedule_online",
+                        "odw_workflow_schedule_offline" -> spaces.workflow(args.path("workflowId").longValue(), true);
+                case "odw_create_task", "odw_update_task" -> {
+                    Long owner = name.equals("odw_create_task") ? spaces.target(space, true)
+                            : spaces.task(args.path("taskId").longValue());
+                    spaces.require(owner, true);
+                    var parent = args.path("task").path("workflowId");
+                    if (parent.isNumber()) SpaceAccessService.match(owner, spaces.workflow(parent.longValue(), true));
+                }
+                case "odw_create_workflow", "odw_update_workflow" -> {
+                    Long owner = name.equals("odw_create_workflow") ? spaces.target(space, true)
+                            : spaces.workflow(args.path("workflowId").longValue(), true);
+                    List<Long> ids = new ArrayList<>();
+                    args.path("workflow").path("tasks").forEach(task -> ids.add(task.path("taskId").longValue()));
+                    spaces.checkTasks(owner, ids);
+                }
+                case "odw_create_table", "odw_update_table_metadata" -> spaces.requireTableWriter();
+            }
+        } catch (java.io.IOException | IllegalArgumentException invalid) {
+            // Malformed arguments and missing targets still get SDK/schema diagnostics.
+        }
+    }
 
     public McpSchema.CallToolResult call(String name, Map<String, Object> input) {
         try {
@@ -79,6 +118,8 @@ public class McpToolHandlers {
 
     private Object dispatch(String name, Map<String, Object> a, String operator) {
         Long workflowId = id(a, "workflowId");
+        Long spaceId = id(a, "spaceId");
+        a.remove("spaceId");
         return switch (name) {
             case "odw_search_tables" ->
                     tables.inspect(
@@ -118,9 +159,11 @@ public class McpToolHandlers {
             case "odw_update_table_metadata" ->
                     tableWrites.completeMetadata(
                             mapper.convertValue(a, MetadataCompleteRequest.class), operator);
-            case "odw_create_task" ->
-                    tasks.createFromDefinition(
-                            mapper.convertValue(a, TaskDefinitionRequest.class), operator);
+            case "odw_create_task" -> {
+                var request = mapper.convertValue(a, TaskDefinitionRequest.class);
+                request.setSpaceId(spaceId);
+                yield tasks.createFromDefinition(request, operator);
+            }
             case "odw_update_task" -> {
                 Map<String, Object> request = new LinkedHashMap<>(a);
                 request.remove("taskId");
@@ -131,10 +174,11 @@ public class McpToolHandlers {
             }
             case "odw_get_task" -> tasks.getTaskOrThrow(id(a, "taskId"));
             case "odw_list_tasks" ->
-                    tasks.listTasks(text(a, "keyword"), text(a, "status"), number(a, "limit", 50));
+                    tasks.listTasks(text(a, "keyword"), text(a, "status"), number(a, "limit", 50), spaceId);
             case "odw_create_workflow", "odw_update_workflow" -> {
                 var request =
                         mapper.convertValue(a.get("workflow"), WorkflowDefinitionRequest.class);
+                request.setSpaceId(spaceId);
                 request.setOperator(operator);
                 yield name.equals("odw_create_workflow")
                         ? workflows.createWorkflow(request)
@@ -143,6 +187,7 @@ public class McpToolHandlers {
             case "odw_get_workflow" -> workflows.getDetail(workflowId);
             case "odw_list_workflows" -> {
                 var request = new WorkflowQueryRequest();
+                request.setSpaceId(spaceId);
                 request.setPageNum(1);
                 request.setPageSize(number(a, "limit", 50));
                 request.setKeyword(text(a, "keyword"));

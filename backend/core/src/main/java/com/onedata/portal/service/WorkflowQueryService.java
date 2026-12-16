@@ -149,16 +149,16 @@ public class WorkflowQueryService {
             return Collections.emptyList();
         }
         if (workflow.getWorkflowCode() == null || workflow.getWorkflowCode() <= 0) {
-            return workflowInstanceCacheService.listRecent(workflow.getId(), limit);
+            return workflowInstanceCacheService.listRecent(workflow, limit);
         }
         try {
             List<WorkflowInstanceSummary> realtimeSummaries = dolphinSchedulerService
-                    .listWorkflowInstances(workflow.getDolphinConfigId(), workflow.getWorkflowCode(), limit);
+                    .listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), limit);
             workflowInstanceCacheService.replaceCache(workflow, realtimeSummaries);
             return mapSummariesToCaches(workflow, realtimeSummaries);
         } catch (Exception ex) {
             log.warn("Failed to fetch realtime instances for workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
-            return workflowInstanceCacheService.listRecent(workflow.getId(), limit);
+            return workflowInstanceCacheService.listRecent(workflow, limit);
         }
     }
 
@@ -191,7 +191,7 @@ public class WorkflowQueryService {
             if (workflow.getWorkflowCode() != null && workflow.getWorkflowCode() > 0) {
                 try {
                     List<WorkflowInstanceSummary> summaries = dolphinSchedulerService
-                            .listWorkflowInstances(workflow.getDolphinConfigId(), workflow.getWorkflowCode(), 1);
+                            .listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), 1);
                     realtimeLoaded = true;
                     if (!summaries.isEmpty()) {
                         latest = mapSummaryToCache(workflow, summaries.get(0));
@@ -202,7 +202,7 @@ public class WorkflowQueryService {
                 }
             }
             if (latest == null && !realtimeLoaded) {
-                latest = workflowInstanceCacheService.findLatest(workflow.getId());
+                latest = workflowInstanceCacheService.findLatest(workflow);
             }
             if (latest != null) {
                 applyInstance(

@@ -111,16 +111,18 @@ public class WorkflowRuntimeSyncService {
     private final WorkflowRuntimeSyncRecordMapper workflowRuntimeSyncRecordMapper;
     private final DataTaskService dataTaskService;
     private final WorkflowService workflowService;
+    private final RuntimeBindingLock runtimeBindingLock;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
 
     public PageResult<DolphinRuntimeWorkflowOption> listRuntimeWorkflows(
-            Long projectCode, Integer pageNum, Integer pageSize, String keyword) {
+            Long requestedSpace, Long projectCode, Integer pageNum, Integer pageSize, String keyword) {
         ensureRuntimeSyncEnabled();
-        Long spaceId = spaces.target(null, true);
+        Long spaceId = spaces.target(requestedSpace, true);
+        DolphinConfig target = dolphinSchedulerService.spaceTarget(spaceId, null, projectCode);
         DolphinRuntimeDefinitionService.DolphinRuntimeWorkflowPage runtimePage =
-                runtimeDefinitionService.listRuntimeWorkflows(
-                        projectCode, pageNum, pageSize, keyword);
+                runtimeDefinitionService.listRuntimeWorkflowsAtTarget(
+                        target, projectCode, pageNum, pageSize, keyword);
         List<DolphinRuntimeWorkflowOption> options = runtimePage.getRecords();
         if (CollectionUtils.isEmpty(options)) {
             return PageResult.of(runtimePage.getTotal(), Collections.emptyList());
@@ -150,6 +152,7 @@ public class WorkflowRuntimeSyncService {
                                         DataWorkflow::getProjectCode,
                                         resolvedProjectCode)
                                 .eq(DataWorkflow::getSpaceId, spaceId)
+                                .eq(DataWorkflow::getDolphinConfigId, target.getId())
                                 .in(DataWorkflow::getWorkflowCode, workflowCodes)
                                 .orderByDesc(DataWorkflow::getRuntimeSyncAt)
                                 .orderByDesc(DataWorkflow::getUpdatedAt)
@@ -398,9 +401,14 @@ public class WorkflowRuntimeSyncService {
             Long workflowCode,
             boolean strictDefinitionError) {
         PreviewContext context = new PreviewContext();
-        Long effectiveDolphinConfigId = resolveEffectiveDolphinConfigId(dolphinConfigId);
+        DolphinConfig initial = dolphinConfigId == null
+                ? dolphinSchedulerService.spaceTarget(spaceId, null, projectCode) : null;
+        Long effectiveDolphinConfigId = initial == null ? dolphinConfigId : initial.getId();
         DataWorkflow bound = findLocalWorkflow(effectiveDolphinConfigId, projectCode, workflowCode);
         if (bound != null) SpaceAccessService.match(spaceId, bound.getSpaceId());
+        DolphinConfig target = bound == null ? initial : dolphinSchedulerService.target(bound);
+        if (target == null) target = dolphinSchedulerService.spaceTarget(spaceId, dolphinConfigId, projectCode);
+        effectiveDolphinConfigId = target.getId();
         context.setSpaceId(spaceId);
         context.setProjectCode(projectCode);
         context.setWorkflowCode(workflowCode);
@@ -418,12 +426,8 @@ public class WorkflowRuntimeSyncService {
 
         RuntimeWorkflowDefinition definition;
         try {
-            definition =
-                    dolphinConfigId == null
-                            ? runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                                    projectCode, workflowCode)
-                            : runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                                    dolphinConfigId, projectCode, workflowCode);
+            definition = runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(
+                    target, projectCode, workflowCode);
         } catch (Exception ex) {
             context.getErrors()
                     .add(
@@ -475,9 +479,7 @@ public class WorkflowRuntimeSyncService {
                                                 task.getNodeType()));
         if (hasNonSeatunnelTask) {
             List<DolphinDatasourceOption> datasourceOptions =
-                    dolphinConfigId == null
-                            ? dolphinSchedulerService.listDatasources(null, null)
-                            : dolphinSchedulerService.listDatasources(null, null, dolphinConfigId);
+                    dolphinSchedulerService.listDatasourcesAtTarget(target, null, null);
             Map<Long, DolphinDatasourceOption> datasourceById =
                     (datasourceOptions == null ? Collections.<DolphinDatasourceOption>emptyList() : datasourceOptions)
                             .stream()
@@ -888,7 +890,8 @@ public class WorkflowRuntimeSyncService {
             DataWorkflow ownerWorkflow = workflowById.get(relation.getWorkflowId());
             if (ownerWorkflow == null
                     || ownerWorkflow.getDolphinConfigId() == null
-                    || Objects.equals(ownerWorkflow.getDolphinConfigId(), targetConfigId)) {
+                    || (Objects.equals(ownerWorkflow.getDolphinConfigId(), targetConfigId)
+                        && Objects.equals(ownerWorkflow.getProjectCode(), context.getProjectCode()))) {
                 filtered.add(task);
             }
         }
@@ -1264,7 +1267,12 @@ public class WorkflowRuntimeSyncService {
     }
 
     private SyncTransactionResult doSyncInTransaction(PreviewContext context, String operator) {
+        runtimeBindingLock.acquire();
         DataWorkflow existingWorkflow = context.getLocalWorkflow();
+        DataWorkflow current = findLocalWorkflow(context.getDolphinConfigId(), context.getProjectCode(), context.getWorkflowCode());
+        if (!Objects.equals(current == null ? null : current.getId(), existingWorkflow == null ? null : existingWorkflow.getId()))
+            throw new IllegalStateException("运行态归属已变化，请重新预览");
+        if (current != null) SpaceAccessService.match(context.getSpaceId(), current.getSpaceId());
         boolean preserveUnpublishedDraft =
                 existingWorkflow != null
                         && context.isHasUnpublishedPlatformDraft()
@@ -1611,23 +1619,6 @@ public class WorkflowRuntimeSyncService {
                         .orderByDesc(DataWorkflow::getUpdatedAt)
                         .orderByDesc(DataWorkflow::getId)
                         .last("LIMIT 1"));
-    }
-
-    private Long resolveEffectiveDolphinConfigId(Long dolphinConfigId) {
-        if (dolphinConfigId != null && dolphinConfigId > 0) {
-            return dolphinConfigId;
-        }
-        try {
-            DolphinConfig defaultConfig = dolphinSchedulerService.getConfig(null);
-            if (defaultConfig != null
-                    && defaultConfig.getId() != null
-                    && defaultConfig.getId() > 0) {
-                return defaultConfig.getId();
-            }
-        } catch (Exception ex) {
-            log.debug("Resolve default Dolphin config failed during runtime sync: {}", ex.getMessage());
-        }
-        return null;
     }
 
     private void loadPublishedBaseline(PreviewContext context) {

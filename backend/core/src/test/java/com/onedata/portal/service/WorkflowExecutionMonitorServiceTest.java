@@ -84,39 +84,39 @@ class WorkflowExecutionMonitorServiceTest {
     void firstLogPageCountsBodyLinesWithoutCountingDolphinHeader() {
         String content = "[LOG-PATH]: /task.log, [HOST]:  worker\r\nfirst\r\n\r\n";
         when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
-        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 0, 2)).thenReturn(content);
+        when(dolphinSchedulerService.getTaskInstanceLogAtTarget(null, 3001L, 9001L, 456L, 0, 2)).thenReturn(content);
 
-        assertEquals(new TaskInstanceLogChunk(content, 2, true), service.getTaskInstanceLog(10L, 456L, 0, 2));
+        assertEquals(new TaskInstanceLogChunk(content, 2, true), service.getTaskInstanceLog(10L, 9001L, 456L, 0, 2));
     }
 
     @Test
     void laterLogPageAdvancesByReturnedLinesAndClampsLimit() {
         String content = "last line\n";
         when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
-        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 1000, 5000)).thenReturn(content);
+        when(dolphinSchedulerService.getTaskInstanceLogAtTarget(null, 3001L, 9001L, 456L, 1000, 5000)).thenReturn(content);
 
         // Fewer lines than the limit can be a byte-capped chunk, so more may follow.
         assertEquals(new TaskInstanceLogChunk(content, 1001, true),
-                service.getTaskInstanceLog(10L, 456L, 1000, 6000));
+                service.getTaskInstanceLog(10L, 9001L, 456L, 1000, 6000));
     }
 
     @Test
     void emptyLogPageMarksTheEnd() {
         when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
-        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 1001, 1000)).thenReturn("");
+        when(dolphinSchedulerService.getTaskInstanceLogAtTarget(null, 3001L, 9001L, 456L, 1001, 1000)).thenReturn("");
 
         assertEquals(new TaskInstanceLogChunk("", 1001, false),
-                service.getTaskInstanceLog(10L, 456L, 1001, null));
+                service.getTaskInstanceLog(10L, 9001L, 456L, 1001, null));
     }
 
     @Test
     void headerOnlyLogUsesDefaultLimitAndKeepsOffsetAtZero() {
         String content = "[LOG-PATH]: /task.log, [HOST]:  worker\n";
         when(dataWorkflowMapper.selectById(10L)).thenReturn(workflow());
-        when(dolphinSchedulerService.getTaskInstanceLog(20L, 456L, 0, 1000)).thenReturn(content);
+        when(dolphinSchedulerService.getTaskInstanceLogAtTarget(null, 3001L, 9001L, 456L, 0, 1000)).thenReturn(content);
 
         assertEquals(new TaskInstanceLogChunk(content, 0, false),
-                service.getTaskInstanceLog(10L, 456L, 0, null));
+                service.getTaskInstanceLog(10L, 9001L, 456L, 0, null));
     }
 
     @Test
@@ -135,10 +135,10 @@ class WorkflowExecutionMonitorServiceTest {
 
         WorkflowInstanceSummary platformInstance = workflowInstance(9001L, "SUCCESS", "START_PROCESS");
         WorkflowInstanceSummary scheduledInstance = workflowInstance(9002L, "SUCCESS", "SCHEDULER");
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenReturn(Arrays.asList(platformInstance, scheduledInstance));
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, null, false, 1, 20);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20);
 
         assertEquals(3, page.getTotal());
         assertEquals(3L, page.getStatistics().get("totalExecutions"));
@@ -175,17 +175,17 @@ class WorkflowExecutionMonitorServiceTest {
         second.setWorkflowCode(3002L);
         when(dataWorkflowMapper.selectList(any())).thenReturn(Arrays.asList(first, second));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenReturn(Arrays.asList(
                         instanceOf(3001L, 9001L, "SUCCESS", "SCHEDULER"),
                         instanceOf(3002L, 9002L, "SUCCESS", "SCHEDULER")));
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, null, false, 1, 20);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20);
 
         assertEquals(2, page.getTotal());
         assertEquals("workflow-10", findByInstanceId(page.getRecords(), 9001L).getWorkflowName());
         assertEquals("workflow-11", findByInstanceId(page.getRecords(), 9002L).getWorkflowName());
-        verify(dolphinSchedulerService, times(1)).listRecentProjectInstances(20L, 50);
+        verify(dolphinSchedulerService, times(1)).listRecentProjectInstancesAtTarget(null, 50);
         verify(dolphinSchedulerService, never()).listWorkflowInstances(any(), any(), anyInt());
     }
 
@@ -194,12 +194,12 @@ class WorkflowExecutionMonitorServiceTest {
         DataWorkflow workflow = workflow();
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenReturn(Arrays.asList(
                         instanceOf(3001L, 9001L, "SUCCESS", "SCHEDULER"),
                         instanceOf(8888L, 9999L, "SUCCESS", "SCHEDULER")));
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, null, false, 1, 20);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 20);
 
         assertEquals(1, page.getTotal());
         assertEquals(9001L, page.getRecords().get(0).getInstanceId());
@@ -210,12 +210,12 @@ class WorkflowExecutionMonitorServiceTest {
         DataWorkflow workflow = workflow();
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenThrow(new RuntimeException("offline"));
-        when(workflowInstanceCacheService.listRecentAcrossWorkflows(50))
+        when(workflowInstanceCacheService.listRecentAcrossWorkflows(List.of(workflow), 50))
                 .thenReturn(Collections.singletonList(cachedInstance()));
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, "running", false, 1, 10);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, "running", false, 1, 10);
 
         assertEquals(1, page.getTotal());
         assertEquals("cache", page.getRecords().get(0).getExecutionSource());
@@ -227,12 +227,12 @@ class WorkflowExecutionMonitorServiceTest {
         DataWorkflow workflow = workflow();
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listWorkflowInstances(20L, 3001L, 100))
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(null, 3001L, 100))
                 .thenThrow(new RuntimeException("offline"));
-        when(workflowInstanceCacheService.listRecent(10L, 100))
+        when(workflowInstanceCacheService.listRecent(workflow, 100))
                 .thenReturn(Collections.singletonList(cachedInstance()));
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(10L, "running", true, 1, 10);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), 10L, "running", true, 1, 10);
 
         assertEquals(1, page.getTotal());
         assertEquals("cache", page.getRecords().get(0).getExecutionSource());
@@ -245,7 +245,7 @@ class WorkflowExecutionMonitorServiceTest {
         workflow.setProjectCode(777L);
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenReturn(Collections.singletonList(WorkflowInstanceSummary.builder()
                         .instanceId(9001L)
                         .workflowCode(3001L)
@@ -255,9 +255,9 @@ class WorkflowExecutionMonitorServiceTest {
                         .startTime("2026-07-31 10:00:00")
                         .endTime("2026-07-31 10:05:00")
                         .build()));
-        when(dolphinSchedulerService.getWebuiBaseUrl(20L)).thenReturn("http://ds.local/");
+        when(dolphinSchedulerService.getWebuiBaseUrlAtTarget(null)).thenReturn("http://ds.local/");
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, null, false, 1, 10);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 10);
 
         WorkflowInstanceExecution record = page.getRecords().get(0);
         assertEquals(LocalDateTime.of(2026, 7, 20, 0, 0), record.getScheduleTime());
@@ -272,12 +272,12 @@ class WorkflowExecutionMonitorServiceTest {
         workflow.setProjectCode(777L);
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(workflow));
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
-        when(dolphinSchedulerService.listRecentProjectInstances(20L, 50))
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(null, 50))
                 .thenReturn(Collections.singletonList(
                         instanceOf(3001L, 9001L, "SUCCESS", "SCHEDULER")));
-        when(dolphinSchedulerService.getWebuiBaseUrl(20L)).thenReturn(null);
+        when(dolphinSchedulerService.getWebuiBaseUrlAtTarget(null)).thenReturn(null);
 
-        WorkflowExecutionPage page = service.listWorkflowInstances(null, null, false, 1, 10);
+        WorkflowExecutionPage page = service.listWorkflowInstances(java.util.Set.of(1L), null, null, false, 1, 10);
 
         assertNull(page.getRecords().get(0).getDolphinInstanceUrl());
     }
@@ -306,7 +306,7 @@ class WorkflowExecutionMonitorServiceTest {
         instance.setRetryTimes(2);
         instance.setStartTime("2026-07-31 10:00:00");
         instance.setEndTime("2026-07-31 10:01:00");
-        when(dolphinSchedulerService.listTaskInstances(20L, 9001L))
+        when(dolphinSchedulerService.verifiedTasks(null, 3001L, 9001L))
                 .thenReturn(Collections.singletonList(instance));
 
         List<WorkflowTaskInstanceExecution> result = service.listTaskInstances(10L, 9001L);
@@ -318,6 +318,44 @@ class WorkflowExecutionMonitorServiceTest {
         assertEquals("failed", result.get(0).getStatus());
         assertEquals(60, result.get(0).getDurationSeconds());
         assertTrue(result.get(0).getRetryTimes() == 2);
+    }
+
+    @Test
+    void sameDefinitionCodeInTwoProjectsHasSeparateOwnersCacheAndSync() {
+        DataWorkflow a = workflow(), b = workflow();
+        a.setSpaceId(1L);
+        a.setProjectCode(11L);
+        b.setId(20L);
+        b.setSpaceId(2L);
+        b.setProjectCode(22L);
+        var first = new com.onedata.portal.entity.DolphinConfig();
+        first.setProjectCode("11");
+        var second = new com.onedata.portal.entity.DolphinConfig();
+        second.setProjectCode("22");
+        when(dataWorkflowMapper.selectList(any())).thenReturn(List.of(a, b));
+        when(dolphinSchedulerService.target(a)).thenReturn(first);
+        when(dolphinSchedulerService.target(b)).thenReturn(second);
+        var one = workflowInstance(1L, "SUCCESS", "SCHEDULER");
+        var two = workflowInstance(2L, "SUCCESS", "SCHEDULER");
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(first, 50))
+                .thenReturn(List.of(one)).thenThrow(new RuntimeException("offline"));
+        when(dolphinSchedulerService.listRecentProjectInstancesAtTarget(second, 50)).thenReturn(List.of(two));
+        var page = service.listWorkflowInstances(java.util.Set.of(1L, 2L), null, null, false, 1, 10);
+        assertEquals(a.getId(), findByInstanceId(page.getRecords(), 1L).getWorkflowId());
+        assertEquals(b.getId(), findByInstanceId(page.getRecords(), 2L).getWorkflowId());
+        var cached = cachedInstance();
+        cached.setSpaceId(1L);
+        when(workflowInstanceCacheService.listRecentAcrossWorkflows(List.of(a), 50)).thenReturn(List.of(cached));
+        page = service.listWorkflowInstances(java.util.Set.of(1L, 2L), null, null, false, 1, 10);
+        assertEquals(2, page.getTotal());
+        assertEquals(a.getId(), findByInstanceId(page.getRecords(), 9100L).getWorkflowId());
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(first, 3001L, 10)).thenReturn(List.of(one));
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(second, 3001L, 10)).thenReturn(List.of(two));
+        new com.onedata.portal.scheduled.WorkflowExecutionSyncJob(dataWorkflowMapper, workflowInstanceCacheService,
+                dolphinSchedulerService, org.mockito.Mockito.mock(com.onedata.portal.service.freshness.WorkflowFreshnessTrigger.class))
+                .syncRecentInstances();
+        verify(workflowInstanceCacheService).replaceCache(a, List.of(one));
+        verify(workflowInstanceCacheService).replaceCache(b, List.of(two));
     }
 
     private DataWorkflow workflow() {

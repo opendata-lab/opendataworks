@@ -1,4 +1,5 @@
 package com.onedata.portal.service;
+import static org.mockito.ArgumentMatchers.any;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -37,6 +38,7 @@ class DolphinExportDefinitionParserTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(dolphinSchedulerService.findProjectCodeAtTarget(any(), any())).thenReturn(1L);
         org.mockito.Mockito.lenient()
                 .when(
                         dolphinSchedulerService.getConfig(

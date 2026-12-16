@@ -32,42 +32,42 @@ public class DolphinMetaController {
     @GetMapping("/worker-groups")
     public Result<List<String>> listWorkerGroups(@RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
-        return Result.success(dolphinSchedulerService.listWorkerGroups(dolphinConfigId));
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        return Result.success(dolphinSchedulerService.listWorkerGroupsAtTarget(target));
     }
 
     @GetMapping("/tenants")
     public Result<List<String>> listTenants(@RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
-        return Result.success(dolphinSchedulerService.listTenants(dolphinConfigId));
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        return Result.success(dolphinSchedulerService.listTenantsAtTarget(target));
     }
 
     @GetMapping("/alert-groups")
     public Result<List<DolphinAlertGroupOption>> listAlertGroups(
             @RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
-        return Result.success(dolphinSchedulerService.listAlertGroups(dolphinConfigId));
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        return Result.success(dolphinSchedulerService.listAlertGroupsAtTarget(target));
     }
 
     @GetMapping("/environments")
     public Result<List<DolphinEnvironmentOption>> listEnvironments(
             @RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
-        return Result.success(dolphinSchedulerService.listEnvironments(dolphinConfigId));
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
+        return Result.success(dolphinSchedulerService.listEnvironmentsAtTarget(target));
     }
 
     @PostMapping("/schedules/preview")
     public Result<List<String>> previewSchedule(@RequestBody SchedulePreviewRequest request,
             @RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, false);
+        var target = dolphinSchedulerService.spaceTarget(spaces.target(spaceId, false), dolphinConfigId, null);
         if (request == null || !StringUtils.hasText(request.getSchedule())) {
             return Result.fail("schedule is required");
         }
-        return Result.success(dolphinSchedulerService.previewSchedule(request.getSchedule(), dolphinConfigId));
+        return Result.success(dolphinSchedulerService.previewScheduleAtTarget(target, request.getSchedule()));
     }
 
     @Data

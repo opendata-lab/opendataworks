@@ -120,9 +120,9 @@ public class WorkflowController {
             @RequestParam(defaultValue = "20") Integer pageSize,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, true);
+        spaceId = spaces.target(spaceId, true);
         return Result.success(workflowDefinitionLifecycleService.listDolphinWorkflows(
-                dolphinConfigId, projectCode, pageNum, pageSize, keyword));
+                spaceId, dolphinConfigId, projectCode, pageNum, pageSize, keyword));
     }
 
     @GetMapping("/import/dolphin/{workflowCode}")
@@ -130,8 +130,8 @@ public class WorkflowController {
             @PathVariable Long workflowCode,
             @RequestParam(required = false) Long dolphinConfigId,
             @RequestParam(required = false) Long spaceId) {
-        spaces.target(spaceId, true);
-        return Result.success(workflowDefinitionLifecycleService.findDolphinWorkflow(dolphinConfigId, workflowCode));
+        spaceId = spaces.target(spaceId, true);
+        return Result.success(workflowDefinitionLifecycleService.findDolphinWorkflow(spaceId, dolphinConfigId, workflowCode));
     }
 
     @PostMapping("/import/commit")

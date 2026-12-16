@@ -104,12 +104,13 @@ public class WorkflowScheduleService {
             processInstancePriority = "MEDIUM";
         }
 
+        var target = dolphinSchedulerService.target(workflow);
         String workerGroup = normalizeText(request.getScheduleWorkerGroup());
         if (!StringUtils.hasText(workerGroup)) {
             workerGroup = normalizeText(workflow.getScheduleWorkerGroup());
         }
         if (!StringUtils.hasText(workerGroup)) {
-            workerGroup = dolphinSchedulerService.getDefaultWorkerGroup();
+            workerGroup = dolphinSchedulerService.getDefaultWorkerGroupAtTarget(target);
         }
 
         String tenantCode = normalizeText(request.getScheduleTenantCode());
@@ -117,7 +118,7 @@ public class WorkflowScheduleService {
             tenantCode = normalizeText(workflow.getScheduleTenantCode());
         }
         if (!StringUtils.hasText(tenantCode)) {
-            tenantCode = dolphinSchedulerService.getDefaultTenantCode();
+            tenantCode = dolphinSchedulerService.getDefaultTenantCodeAtTarget(target);
         }
 
         Long environmentCode = request.getScheduleEnvironmentCode();
@@ -132,8 +133,7 @@ public class WorkflowScheduleService {
         Long scheduleId = workflow.getDolphinScheduleId();
         boolean newSchedule = scheduleId == null || scheduleId <= 0;
         if (newSchedule) {
-            scheduleId = dolphinSchedulerService.createWorkflowSchedule(
-                    workflow.getDolphinConfigId(),
+            scheduleId = dolphinSchedulerService.createWorkflowScheduleAtTarget(target,
                     workflow.getWorkflowCode(),
                     scheduleJson,
                     warningType,
@@ -151,8 +151,7 @@ public class WorkflowScheduleService {
                 workflow.setScheduleState("OFFLINE");
             }
         } else {
-            dolphinSchedulerService.updateWorkflowSchedule(
-                    workflow.getDolphinConfigId(),
+            dolphinSchedulerService.updateWorkflowScheduleAtTarget(target,
                     scheduleId,
                     workflow.getWorkflowCode(),
                     scheduleJson,
@@ -183,10 +182,10 @@ public class WorkflowScheduleService {
         // Apply enable/disable if provided
         if (request.getEnabled() != null) {
             if (Boolean.TRUE.equals(request.getEnabled())) {
-                dolphinSchedulerService.onlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
+                dolphinSchedulerService.onlineWorkflowScheduleAtTarget(target, scheduleId);
                 workflow.setScheduleState("ONLINE");
             } else {
-                dolphinSchedulerService.offlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
+                dolphinSchedulerService.offlineWorkflowScheduleAtTarget(target, scheduleId);
                 workflow.setScheduleState("OFFLINE");
             }
         }
@@ -205,7 +204,7 @@ public class WorkflowScheduleService {
         if (!"online".equalsIgnoreCase(workflow.getStatus())) {
             throw new IllegalStateException("工作流未上线，无法启用定时调度");
         }
-        dolphinSchedulerService.onlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
+        dolphinSchedulerService.onlineWorkflowScheduleAtTarget(dolphinSchedulerService.target(workflow), scheduleId);
         workflow.setScheduleState("ONLINE");
         dataWorkflowMapper.updateById(workflow);
         return workflow;
@@ -218,7 +217,7 @@ public class WorkflowScheduleService {
         if (scheduleId == null || scheduleId <= 0) {
             throw new IllegalStateException("尚未创建调度配置");
         }
-        dolphinSchedulerService.offlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
+        dolphinSchedulerService.offlineWorkflowScheduleAtTarget(dolphinSchedulerService.target(workflow), scheduleId);
         workflow.setScheduleState("OFFLINE");
         dataWorkflowMapper.updateById(workflow);
         return workflow;

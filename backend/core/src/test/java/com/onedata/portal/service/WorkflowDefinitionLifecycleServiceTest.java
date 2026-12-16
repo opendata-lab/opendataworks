@@ -109,8 +109,12 @@ class WorkflowDefinitionLifecycleServiceTest {
     private static final Long TARGET_DOLPHIN_CONFIG_ID = 7L;
     private static final Long TARGET_PROJECT_CODE = 5001L;
 
+    private final DolphinConfig target = new DolphinConfig();
+
     @BeforeEach
     void setUp() {
+        target.setId(TARGET_DOLPHIN_CONFIG_ID);
+        org.mockito.Mockito.lenient().when(dolphinSchedulerService.spaceTarget(any(), any(), any())).thenReturn(target);
         service = new WorkflowDefinitionLifecycleService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
                 runtimeDefinitionService,
                 sqlTableMatcherService,
@@ -130,7 +134,7 @@ class WorkflowDefinitionLifecycleServiceTest {
 
     /** 目标 Dolphin 环境可解析出项目编码，运行态归属判定才能继续。 */
     private void stubTargetProject() {
-        when(dolphinSchedulerService.findProjectCode(TARGET_DOLPHIN_CONFIG_ID)).thenReturn(TARGET_PROJECT_CODE);
+        when(dolphinSchedulerService.getProjectCodeAtTarget(target)).thenReturn(TARGET_PROJECT_CODE);
     }
 
     /** ADOPT 提交时会持锁复核目标 Dolphin 环境仍存在且启用。 */
@@ -157,7 +161,7 @@ class WorkflowDefinitionLifecycleServiceTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL"))).thenReturn(analyze(101L, 102L));
@@ -181,7 +185,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(task1));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(11L, null));
 
@@ -204,7 +208,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(syncTask));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 8801L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
 
         WorkflowImportPreviewRequest previewReq = new WorkflowImportPreviewRequest();
@@ -242,7 +246,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(syncTask));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 9902L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(TARGET_DOLPHIN_CONFIG_ID, 1L, 4001L))
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(target, 1L, 4001L))
                 .thenReturn(definition);
         stubTargetProject();
 
@@ -283,7 +287,7 @@ class WorkflowDefinitionLifecycleServiceTest {
                 new RuntimeTaskEdge(0L, 2L),
                 new RuntimeTaskEdge(2L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL"))).thenReturn(analyze(101L, 102L));
@@ -308,7 +312,7 @@ class WorkflowDefinitionLifecycleServiceTest {
                 new RuntimeTaskEdge(0L, 1L),
                 new RuntimeTaskEdge(1L, 2L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL"))).thenReturn(analyze(101L, 102L));
@@ -366,7 +370,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(task));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
@@ -419,7 +423,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(task));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 11L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());
@@ -476,7 +480,7 @@ class WorkflowDefinitionLifecycleServiceTest {
                 new RuntimeTaskEdge(0L, 1L),
                 new RuntimeTaskEdge(1L, 2L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(TARGET_DOLPHIN_CONFIG_ID, 1L, 2001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(target, 1L, 2001L)).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL"))).thenReturn(analyze(101L, 102L));
@@ -505,7 +509,7 @@ class WorkflowDefinitionLifecycleServiceTest {
                 new RuntimeTaskEdge(0L, 1L),
                 new RuntimeTaskEdge(1L, 2L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(TARGET_DOLPHIN_CONFIG_ID, 1L, 3001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(target, 1L, 3001L)).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(sqlTableMatcherService.analyze(eq("SQL_B"), eq("SQL"))).thenReturn(analyze(101L, 102L));
@@ -580,7 +584,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(task1));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.loadRuntimeDefinitionFromExport(null, 1L, 4001L)).thenReturn(definition);
+        when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(target, 1L, 4001L)).thenReturn(definition);
         DataWorkflow existing = new DataWorkflow();
         existing.setId(123L);
         existing.setWorkflowName("wf_conflict");
@@ -598,11 +602,12 @@ class WorkflowDefinitionLifecycleServiceTest {
 
     @Test
     void previewShouldFailWhenDolphinConfigMissing() {
+        target.setId(null);
         RuntimeWorkflowDefinition definition = baseDefinition();
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
 
         WorkflowImportPreviewRequest request = new WorkflowImportPreviewRequest();
         request.setDefinitionJson("{\"dummy\":true}");
@@ -619,8 +624,8 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
-        when(dolphinSchedulerService.findProjectCode(TARGET_DOLPHIN_CONFIG_ID)).thenReturn(null);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
+        when(dolphinSchedulerService.getProjectCodeAtTarget(target)).thenReturn(null);
 
         WorkflowImportPreviewRequest request = new WorkflowImportPreviewRequest();
         request.setDefinitionJson("{\"dummy\":true}");
@@ -637,7 +642,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
 
@@ -659,10 +664,10 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         WorkflowImportPreviewRequest request = new WorkflowImportPreviewRequest();
@@ -683,9 +688,9 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 9999L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 9999L))
                 .thenReturn(null);
 
         WorkflowImportPreviewRequest request = new WorkflowImportPreviewRequest();
@@ -705,9 +710,9 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(
@@ -730,10 +735,10 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
         // 同样的编码，但属于另一个 Dolphin 环境，不构成占用
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(
@@ -752,7 +757,7 @@ class WorkflowDefinitionLifecycleServiceTest {
     @Test
     void commitAdoptShouldSetLastPublishedVersionIdToImportedVersion() {
         stubTargetConfigUsable();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         DataWorkflow updated = commitSingleTaskImport(8888L, 97L);
@@ -767,9 +772,9 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
         // 存量行没有 dolphin_config_id，必须从宽判为占用，否则发布会覆盖它的运行态
         when(dataWorkflowMapper.selectList(any())).thenReturn(Collections.singletonList(
@@ -796,9 +801,9 @@ class WorkflowDefinitionLifecycleServiceTest {
         DolphinSchedule targetSchedule = new DolphinSchedule();
         targetSchedule.setId(90002L);
         targetSchedule.setReleaseState("OFFLINE");
-        when(dolphinSchedulerService.getWorkflowSchedule(TARGET_DOLPHIN_CONFIG_ID, 8888L))
+        when(dolphinSchedulerService.getWorkflowScheduleAtTarget(target, 8888L))
                 .thenReturn(targetSchedule);
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         DataWorkflow updated = commitSingleTaskImport(8888L, 91L, sourceSchedule);
@@ -816,8 +821,8 @@ class WorkflowDefinitionLifecycleServiceTest {
         sourceSchedule.setReleaseState("ONLINE");
 
         stubTargetConfigUsable();
-        when(dolphinSchedulerService.getWorkflowSchedule(TARGET_DOLPHIN_CONFIG_ID, 8888L)).thenReturn(null);
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(dolphinSchedulerService.getWorkflowScheduleAtTarget(target, 8888L)).thenReturn(null);
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         DataWorkflow updated = commitSingleTaskImport(8888L, 92L, sourceSchedule);
@@ -843,7 +848,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         DataWorkflow existing = new DataWorkflow();
         existing.setId(55L);
         existing.setWorkflowName("wf_json_conflict");
@@ -869,13 +874,13 @@ class WorkflowDefinitionLifecycleServiceTest {
         assertEquals(TARGET_PROJECT_CODE, updated.getProjectCode());
         assertEquals(TARGET_DOLPHIN_CONFIG_ID, updated.getDolphinConfigId());
         verify(workflowDefinitionAssembler)
-                .refreshRuntimeBindings(any(), eq(TARGET_DOLPHIN_CONFIG_ID), eq(TARGET_PROJECT_CODE));
+                .refreshRuntimeBindings(any(), eq(target), eq(TARGET_PROJECT_CODE));
     }
 
     @Test
     void commitShouldTakeGlobalLockBeforeResolvingRuntimeBinding() {
         stubTargetConfigUsable();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         commitSingleTaskImport(8888L, 93L);
@@ -884,7 +889,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         // 之后无论怎么复核读到的都可能是取锁前的旧数据。
         InOrder inOrder = inOrder(runtimeBindingLock, dolphinSchedulerService, dataWorkflowMapper);
         inOrder.verify(runtimeBindingLock).acquire();
-        inOrder.verify(dolphinSchedulerService).findProjectCode(TARGET_DOLPHIN_CONFIG_ID);
+        inOrder.verify(dolphinSchedulerService).getProjectCodeAtTarget(target);
         inOrder.verify(dataWorkflowMapper, atLeastOnce()).selectList(any());
     }
 
@@ -902,10 +907,10 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setTasks(Collections.singletonList(sqlTask(1L, "t_extract", "SQL_A")));
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
         // 预检通过后管理员删掉了该环境
         when(dolphinConfigMapper.selectById(TARGET_DOLPHIN_CONFIG_ID)).thenReturn(null);
@@ -923,7 +928,7 @@ class WorkflowDefinitionLifecycleServiceTest {
     @Test
     void commitShouldRewriteInitialVersionSnapshotWithFinalState() {
         stubTargetConfigUsable();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         commitSingleTaskImport(8888L, 96L);
@@ -936,7 +941,7 @@ class WorkflowDefinitionLifecycleServiceTest {
     @Test
     void commitShouldKeepRuntimeBindingWhenLinked() {
         stubTargetConfigUsable();
-        when(runtimeDefinitionService.findRuntimeWorkflow(TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
+        when(runtimeDefinitionService.findRuntimeWorkflowAtTarget(target, TARGET_DOLPHIN_CONFIG_ID, TARGET_PROJECT_CODE, 8888L))
                 .thenReturn(runtimeOption(8888L, "wf_runtime_target", "ONLINE"));
 
         DataWorkflow updated = commitSingleTaskImport(8888L, 89L);
@@ -961,7 +966,7 @@ class WorkflowDefinitionLifecycleServiceTest {
         definition.setExplicitEdges(Collections.singletonList(new RuntimeTaskEdge(0L, 1L)));
         definition.setSchedule(sourceSchedule);
 
-        when(runtimeDefinitionService.parseRuntimeDefinitionFromJson(any())).thenReturn(definition);
+        when(runtimeDefinitionService.parseRuntimeDefinitionFromJsonAtTarget(eq(target), any())).thenReturn(definition);
         stubTargetProject();
         when(sqlTableMatcherService.analyze(eq("SQL_A"), eq("SQL"))).thenReturn(analyze(null, 101L));
         when(dataTaskMapper.selectList(any())).thenReturn(Collections.emptyList());

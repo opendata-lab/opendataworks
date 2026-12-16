@@ -492,15 +492,8 @@ public class WorkflowPublishService {
     }
 
     private RuntimeWorkflowDefinition loadRuntimeDefinitionFromExport(DataWorkflow workflow) {
-        if (workflow.getDolphinConfigId() == null) {
-            return runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                    workflow.getProjectCode(),
-                    workflow.getWorkflowCode());
-        }
-        return runtimeDefinitionService.loadRuntimeDefinitionFromExport(
-                workflow.getDolphinConfigId(),
-                workflow.getProjectCode(),
-                workflow.getWorkflowCode());
+        return runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(
+                dolphinSchedulerService.target(workflow), workflow.getProjectCode(), workflow.getWorkflowCode());
     }
 
     private boolean isFirstDeploy(DataWorkflow workflow) {
@@ -1209,9 +1202,7 @@ public class WorkflowPublishService {
         Map<String, DolphinDatasourceOption> datasourceByName;
         Map<Long, DolphinDatasourceOption> datasourceById;
         try {
-            List<DolphinDatasourceOption> datasourceOptions = workflow.getDolphinConfigId() == null
-                    ? dolphinSchedulerService.listDatasources(null, null)
-                    : dolphinSchedulerService.listDatasources(null, null, workflow.getDolphinConfigId());
+            List<DolphinDatasourceOption> datasourceOptions = dolphinSchedulerService.listDatasourcesAtTarget(dolphinSchedulerService.target(workflow), null, null);
             datasourceByName = new LinkedHashMap<>();
             datasourceById = new LinkedHashMap<>();
             if (!CollectionUtils.isEmpty(datasourceOptions)) {
@@ -1235,9 +1226,7 @@ public class WorkflowPublishService {
 
         Map<String, DolphinTaskGroupOption> taskGroupByName;
         try {
-            List<DolphinTaskGroupOption> taskGroupOptions = workflow.getDolphinConfigId() == null
-                    ? dolphinSchedulerService.listTaskGroups(null)
-                    : dolphinSchedulerService.listTaskGroups(null, workflow.getDolphinConfigId());
+            List<DolphinTaskGroupOption> taskGroupOptions = dolphinSchedulerService.listTaskGroupsAtTarget(dolphinSchedulerService.target(workflow), null);
             taskGroupByName = taskGroupOptions
                     .stream()
                     .filter(Objects::nonNull)
@@ -1679,35 +1668,19 @@ public class WorkflowPublishService {
     }
 
     private void setWorkflowReleaseState(DataWorkflow workflow, String releaseState) {
-        if (workflow.getDolphinConfigId() == null) {
-            dolphinSchedulerService.setWorkflowReleaseState(workflow.getWorkflowCode(), releaseState);
-        } else {
-            dolphinSchedulerService.setWorkflowReleaseState(
-                    workflow.getDolphinConfigId(), workflow.getWorkflowCode(), releaseState);
-        }
+        dolphinSchedulerService.setWorkflowReleaseStateAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), releaseState);
     }
 
     private DolphinSchedule getWorkflowSchedule(DataWorkflow workflow) {
-        if (workflow.getDolphinConfigId() == null) {
-            return dolphinSchedulerService.getWorkflowSchedule(workflow.getWorkflowCode());
-        }
-        return dolphinSchedulerService.getWorkflowSchedule(workflow.getDolphinConfigId(), workflow.getWorkflowCode());
+        return dolphinSchedulerService.getWorkflowScheduleAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode());
     }
 
     private void onlineWorkflowSchedule(DataWorkflow workflow, Long scheduleId) {
-        if (workflow.getDolphinConfigId() == null) {
-            dolphinSchedulerService.onlineWorkflowSchedule(scheduleId);
-        } else {
-            dolphinSchedulerService.onlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
-        }
+        dolphinSchedulerService.onlineWorkflowScheduleAtTarget(dolphinSchedulerService.target(workflow), scheduleId);
     }
 
     private void offlineWorkflowSchedule(DataWorkflow workflow, Long scheduleId) {
-        if (workflow.getDolphinConfigId() == null) {
-            dolphinSchedulerService.offlineWorkflowSchedule(scheduleId);
-        } else {
-            dolphinSchedulerService.offlineWorkflowSchedule(workflow.getDolphinConfigId(), scheduleId);
-        }
+        dolphinSchedulerService.offlineWorkflowScheduleAtTarget(dolphinSchedulerService.target(workflow), scheduleId);
     }
 
     private void tryAutoOnlineSchedule(DataWorkflow workflow) {

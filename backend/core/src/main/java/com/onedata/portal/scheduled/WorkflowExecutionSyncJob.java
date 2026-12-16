@@ -46,10 +46,10 @@ public class WorkflowExecutionSyncJob {
         for (DataWorkflow workflow : workflows) {
             try {
                 // 同步前记录已成功的实例，用于识别本轮新变为成功的实例
-                Set<Long> priorSuccess = successInstanceIds(cacheService.listRecent(workflow.getId(), 10));
+                Set<Long> priorSuccess = successInstanceIds(cacheService.listRecent(workflow, 10));
 
                 List<WorkflowInstanceSummary> instances =
-                    dolphinSchedulerService.listWorkflowInstances(workflow.getWorkflowCode(), 10);
+                    dolphinSchedulerService.listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), 10);
                 cacheService.replaceCache(workflow, instances);
 
                 latestNewlySucceeded(instances, priorSuccess).ifPresent(instance ->
