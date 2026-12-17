@@ -141,7 +141,7 @@ public class SpaceDatasourceService {
         for (String role : ROLES) {
             var login = request.accounts().get(role);
             if (login == null || !StringUtils.hasText(login.username()))
-                throw new IllegalArgumentException("请填写 " + role + " 账号");
+                throw new IllegalArgumentException("请填写" + SpaceAccountGrants.roleLabel(role));
             String user = login.username().trim();
             var config = new ConnectionConfig(endpoint.getFeHost(), endpoint.getFePort(), user,
                     endpoint.getDatabaseName(), options);
@@ -166,7 +166,7 @@ public class SpaceDatasourceService {
                 identities.add(actual);
                 isolated &= SpaceAccountGrants.inspect(connection, type, role, user, warnings);
             } catch (SQLException | RuntimeException failure) {
-                throw new IllegalArgumentException(role + " 账号连接或身份核验失败，请核对地址和凭据");
+                throw new IllegalArgumentException(SpaceAccountGrants.roleLabel(role) + "连接或身份核验失败，请核对地址和凭据");
             }
             verified.add(account);
         }
