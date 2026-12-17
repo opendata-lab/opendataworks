@@ -35,6 +35,22 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 4. 管理员在「数据开发 → 切换」新建其他空间，每个空间创建一个 Dolphin 项目。环境凭据须能创建和读取项目。超时或核对失败先排查远端项目。按需给用户和服务账号分别授予空间角色和表权限。客户端新建工作流、任务和导入传 `spaceId`，读取任务日志另传 `instanceId`。
 5. 回退时停写，恢复备份库与对应的旧版组件。逐项核对已生效的调度操作和物理 DDL，保留远端项目供人工对账。
 
+<a id="space-db-accounts"></a>
+## 空间数据源账号升级（V72–V74）
+
+本版本用「空间 + 角色 → 数据源访问账号」取代按人建数据库账号。设计见[空间数据源账号设计](../docs/design/2026-12-16-space-db-accounts-design.md)，用户侧说明见[账号与数据权限](../docs/handbook/features/users-and-data-permissions.md)。
+
+1. **升级前**：暂停写入，备份门户库（以及已配置的 `ODW_CREDENTIAL_KEY`）。建议请 DBA 预先为各空间准备只读、开发、管理员三个数据库账号（不需要细分时可以先不建）。同步部署匹配的 backend、frontend 和 `odw-skills`；Dolphin 调度不用暂停，已上线流程无需重新发布。
+2. **Flyway V72–V74 自动执行**：默认空间原成员（含服务账号）全部降为只读并加入「所有用户 · 只读」，其他空间保留原角色；原 Doris 数据源原样成为**计算源**，原全局账号成为它的**平台账号**（启动时自动加密），只用于元数据采集、巡检、审计、表结构备份、到期表清理等后台作业；所有原数据源导入默认空间，原账号同时填入管理员、开发、只读三个访问账号并标「只读未隔离」。旧的按人授权表随 V73 删除，MySQL/PostgreSQL 源上的全局账号被清空。
+3. **启动后核对**：`SELECT COUNT(*) FROM space_datasource_import_pending;` 应为 0；「管理中心 → 平台设置 → 计算源」能看到原 Doris 源且「测试连接」成功；后台作业照常运行（采集历史、巡检记录有新记录）；后端日志有一次「旧个人账号清单」。
+4. **尽快替换只读账号**：在 DBA 换掉只读访问账号之前，默认空间的所有成员（含「所有用户」）都用原账号，能写数据。空间管理员在「管理中心 → 空间设置 → 数据源」编辑并替换为真正的只读、开发账号，列表上的「只读未隔离」标记随之消失。
+5. **智能问数**：MCP 工具全部要求 `spaceId`，新增 `odw_list_my_spaces`；带 `X-Agent-User-Id` 时按该用户执行。请同步更新 DataAgent 中的技能（`odw-skills`）。
+6. **回退**：停写，恢复升级前门户库和旧版镜像。Dolphin 定义未改动，无需处理；旧个人登录在 DBA 回收前仍可用。
+
+**旧个人账号清单**：升级到空间数据源账号版本后，首次启动时 backend 日志以 WARN 打印一次平台以前自动创建的个人数据库账号（不含密码，可能含建号失败的记录），交 DBA 核对后自行回收；之后可随时在门户库查询：`SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;`。
+
+空间数据源的访问账号密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。配置的值无效时拒绝保存，不保存明文。
+
 ## Deployment Topology
 
 本目录只部署 OpenDataWorks 门户：MySQL、backend 与 frontend（原 `log-collector` 已移除）。DataAgent（智能问数）由独立仓库
@@ -295,48 +311,15 @@ Python 节点由 Dolphin Worker 以 `${PYTHON_LAUNCHER} 脚本文件` 运行。�
 
 未配置时，Python 任务日志里会出现 `py_*.py: Permission denied`（退出码 126）。以上步骤已于 2026-12-13 在 Dolphin 3.2.2 standalone 上实测：`print(1+1)` 成功并输出 `2`，`echo hi; exit 3` 的 Shell 任务输出 `hi` 并以失败结束。
 
-## 用户与数据源权限（V55／V56）
-
-管理中心新增「账号管理」，数据源原「账号映射」由「权限配置」的成员／角色／授权记录替代。一个成员绑定一个独立数据库账号，持有多个源内角色；模板不等于共享登录账号。首次分配角色时平台自动创建成员登录账号并加密保存凭据，已有DBA映射保持不变；平台即时下发原生ROLE权限，不提供SQL权限改写网关。平台管理员也必须有自己的数据源账号才能查询。
-
-升级前备份平台库及远端授权，发布匹配的backend／frontend，由Flyway执行V55和V56。V55补用户会话版本和角色等表，已有账号映射保留；V56保存绑定时验证的原生身份，重新绑定已有成员后可在其密码过期时仍通过管理连接撤权。授权能力要求MySQL8／PostgreSQL16+；Doris须在部署环境完成真实权限回归。
-
-**旧个人账号清单**：升级到空间数据源账号版本后，首次启动时 backend 日志以 WARN 打印一次平台以前自动创建的个人数据库账号（不含密码，可能含建号失败的记录），交 DBA 核对后自行回收；之后可随时在门户库查询：`SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;`。
-
-空间数据源的访问账号密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。配置的值无效时拒绝保存，不保存明文。
-
-管理账号需要创建／删除成员登录账号、盘点资源、创建／删除ROLE、给ROLE授予并撤销选定对象权限、管理成员关系及回读权限的实际原生能力。MySQL回读涉及mysql.user／db／tables_priv／role_edges／default_roles等；PG涉及角色、成员和ACL目录。最简单的本机验证可用DBA账号，生产应由DBA限制可管理资源与网络范围。不要把管理连接绑定给普通用户或智能体；智能体账号应按用途分配最小权限且无管理／转授权能力；问数用途仅分配只读角色。
-
-原生库与平台记录无分布式事务。非SUCCESS必须查授权记录和远端实际状态，重新预览后明确恢复；回滚时先停止权限写入，再按操作步骤核对原生授权与平台备份，不能仅换旧镜像，也不能自动重授已撤权限。在门户停用或删除平台账号时，确认框默认勾选「同时回收以上数据源权限，并删除平台创建的数据库登录账号」：平台会先逐源移除成员（撤销托管角色并在核验所有权后删除平台托管登录，保留 DBA 既有账号；任一源失败则中止停用／删除）；管理员可取消勾选仅操作平台账号。若直接调用后端账号停用／删除接口，不会改动原生数据库成员或登录；DBA 既有账号及其直连访问仍需由 DBA 单独管理。
-
-完整操作、引擎差异和已知限制见[使用说明](../docs/handbook/features/users-and-data-permissions.md)与[验收报告](../docs/reports/2026-11-02-users-and-permissions-verification.md)。服务账号Token及生命周期管理见下方V57；可信签名用户身份仍延期，当前浏览器用户头不能作为生产可信委托，详见TODO。
-
-<a id="数据源主体账号映射v54--alembic-20261026_000029"></a>
-
-## 数据源主体账号接入（V54历史基础）
-
-升级前备份平台库和 DataAgent 会话库（DataAgent 侧为 Alembic `20261026_000029`），检查并人工清理 `sys_user.external_id` 的非空重复值（V54 加唯一约束），停服务后执行两库迁移并整套发布。旧三表及旧权限接口直接删除，不迁移旧授权；没有映射即拒绝，没有默认账号兜底。回滚必须停服务并同时恢复两库备份和旧程序，不能仅回滚镜像。
-
-1. DBA 为每个数据源配置一次授权管理连接；平台在首次分配角色时自动创建人的账号和服务账号登录。V55起可用角色中心管理托管授权并核验成员原生权限；账号已有直接授权仍由DBA核对。Doris 使用 `Select_priv`，不依赖驱动只读事务。
-2. 开启平台认证，DataAgent 始终启用统一账号认证。门户内嵌问数时，DataAgent 信任已登记站点 + Origin 白名单 + 纯用户名（无站点访问密钥）：前端直接上报 `/auth/me` 的 `username`（OAuth 用户名与 DataAgent 同规则，见 `docs/handbook/authentication.md`；不再拼 `local:` 前缀），DataAgent 将其对应到同名账号并关联会话，不再要求单独登录 DataAgent；通过 MCP 查数的范围只由智能体的服务账号决定；DataAgent 独立前端仍用它自己的登录。
-3. 管理员在数据源页「权限配置 → 成员」选择人（平台 `sys_user.id`）或服务账号（同为平台 `sys_user.id`，V57后不接受外部agent_id），分配角色，平台自动创建并核验数据库登录；既有手工映射保留。读接口不回传密码，编辑留空保留密码。数据源原账号只用于采集和运维，不用于主体查询；人的目录、查询、写入和结构编辑均由其受限账号执行。
-4. MCP 内置于 Java 后端 `/api/mcp/`（也支持 `/api/mcp`），外部仅使用 `Authorization: Bearer <服务账号Token>`。23 个工具按空间角色和表权限校验。目录、只读查询与物理 DDL 都使用 SERVICE 自身数据库映射；用户头只记审计。按部署填写 `ODW_HTTP_ALLOWED_ORIGINS` 与受信代理 IP，MCP 默认只允许私网访问。
-5. 服务令牌和数据库密码不能注入模型 Bash 环境。DataAgent通过普通HTTP MCP配置的Authorization Bearer服务账号Token访问；平台只按该服务账号自身权限查询；DataAgent后端填写的用户、智能体身份头只写入查询历史。删除旧数据范围配置及范围头。
-
-智能体查询以服务账号身份执行，DBA 不应给问数服务账号授予依赖当前用户/RLS/SECURITY DEFINER 的敏感对象，也不应授予写权限。
-
-同名 namespace 位于多个数据源时，现有按 database 定位的 agent API 会拒绝歧义；需使用不同 namespace 名称。详见[设计](../docs/design/2026-10-26-dataagent-datasource-identity-design.md)和[验证报告](../docs/reports/2026-10-26-dataagent-datasource-identity-verification.md)。
-
-
 ## 账号类型与服务Token（V57）
 
-V57增加USER／SERVICE及用途字段和Token摘要表。账号创建时选择类型，之后不可转换；普通用户可登录，服务账号无密码／网页会话或平台admin权限。服务账号可以生成多个Token（有效期1～365天，默认90），明文只返回一次，平台只存摘要；生命周期时间按UTC保存与比较，API返回带Z时间，页面按本地时区展示；停用／删除立即阻止后续Token请求。平台账号与数据库登录账号分开，后者在源内绑定。
+V57增加USER／SERVICE及用途字段和Token摘要表。账号创建时选择类型，之后不可转换；普通用户可登录，服务账号无密码／网页会话或平台admin权限。服务账号可以生成多个Token（有效期1～365天，默认90），明文只返回一次，平台只存摘要；生命周期时间按UTC保存与比较，API返回带Z时间，页面按本地时区展示；停用／删除立即阻止后续Token请求。平台账号与数据库账号分开：数据访问按空间成员角色使用该空间数据源的访问账号。
 
 升级前备份平台库及调用方MCP配置，发布匹配Java／MCP／Vue。既有AGENT绑定按旧ID去重迁移为平台服务账号，保留原生角色与数据库账号，不自动签发Token。管理员在账号管理找到迁移账号并生成Token，更新调用方Authorization头。旧共享前门Token及外部agent_id不能继续认证，无旧协议回退；原始ODW_MCP_SERVER_TOKEN及TOKEN_HEADER_NAME环境项停止使用。内部共享服务Token已移除，调用方 URL 切换到 `/api/mcp/` 并刷新工具 Schema 缓存；工具固定参数统一 camelCase、直接顶层 arguments，预览不签发凭据，发布 confirmDiff 缺省 false。
 
-Token明文只存外部应用的安全配置；平台记录名称、前缀、到期／撤销／最后使用时间。轮换时先创建新Token并更新调用方，验证后撤销旧Token，不需要改角色或数据库账号。已签发Token不允许再次查看。门户停用／删除服务账号默认先逐源回收数据源成员并删除核验过的平台托管登录（可取消勾选）；仅调用后端停用／删除接口时不改动原生数据库账号，DBA 既有账号生命周期仍独立。
+Token明文只存外部应用的安全配置；平台记录名称、前缀、到期／撤销／最后使用时间。轮换时先创建新Token并更新调用方，验证后撤销旧Token，不需要改角色或数据库账号。已签发Token不允许再次查看。停用／删除服务账号不改动任何数据库账号。
 
-服务Token只用于 MCP 入口，23 个工具按空间角色和表权限校验。开发写操作使用 SERVICE 自身数据库映射和领域预检，operator来自已认证主体，不能沿用可伪造operator头执行。回滚需同时恢复平台备份、旧版本和调用方旧凭据，不能只回退前端。操作见[账号手册](../docs/handbook/features/users-and-data-permissions.md)。
+服务Token只用于 MCP 入口，23 个工具按空间角色和表权限校验。数据访问使用当前空间对应角色的访问账号和领域预检，operator来自已认证主体，不能沿用可伪造operator头执行。回滚需同时恢复平台备份、旧版本和调用方旧凭据，不能只回退前端。操作见[账号手册](../docs/handbook/features/users-and-data-permissions.md)。
 
 ## Common Operations
 
@@ -398,12 +381,6 @@ DataAgent 镜像由 [opendataagent](https://github.com/opendata-lab/opendataagen
 6. DataAgent侧应使用普通可编辑的HTTP MCP记录（configured），管理员更新MCP地址、Authorization头和提示词中的工具名。本机旧portal种子仍标记为plugin，需由DataAgent运维备份并转为configured后再编辑；不要通过平台访问外部助手目录或修改DataAgent源码来鉴别服务账号。
 
 服务账号Token由平台管理，可到期或单独撤销，账号停用后所有Token失效；两边跨机器时后端 8080 端口的 MCP 入口需通过内网对 DataAgent 主机可达，门户不代理此入口。
-
-### V58 托管数据库登录升级
-
-给新成员首次分配角色会自动创建独立原生登录，管理连接须有 CREATE USER／CREATEROLE、角色管理和所选对象授权能力；即使沿用数据源自身连接作管理连接，也必须先配置 `ODW_CREDENTIAL_KEY`。生成密码与专用管理连接均由 `ODW_CREDENTIAL_KEY` 加密保存，原有 DBA 映射不改密、不认领为托管账号。备份和密钥轮换须同时覆盖这两类加密凭据；移除成员仅删除平台创建且已核验所有权的登录，PG对象依赖会明确阻止删除，不级联删业务数据。回退前先核对并处理新托管映射／登录，旧后端不能使用这些加密密码。
-
-门户 Nginx 默认拒绝 `/api/mcp` 及子路径，避免将公网客户端经 Docker 桥接地址误判为私网；外部 MCP 使用独立受限的后端入口。
 
 ## 配置 OAuth 单点登录
 
