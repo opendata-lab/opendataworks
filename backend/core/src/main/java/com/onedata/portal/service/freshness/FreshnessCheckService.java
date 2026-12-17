@@ -51,6 +51,13 @@ public class FreshnessCheckService {
     private final DataTableMapper dataTableMapper;
     private final FreshnessContractResolver contractResolver;
     private final FreshnessCheckProperties properties;
+    private final com.onedata.portal.mapper.DataWorkflowMapper workflowMapper;
+
+    private Long workflowSpaceId(Long workflowId) {
+        if (workflowId == null) return null;
+        var workflow = workflowMapper.selectById(workflowId);
+        return workflow == null ? null : workflow.getSpaceId();
+    }
 
     /**
      * 检查单表并落一行结果，回写 data_table 最新态。异常内部收敛为 runtime_error。
@@ -92,9 +99,9 @@ public class FreshnessCheckService {
         List<TableWithContract> pending = new ArrayList<>();
         for (DataTable table : tables) {
             contractResolver.resolve(table, configByTable.get(table.getId()))
-                // Workflow workers have no user principal. Only probe the recorded table's partitions.
-                .filter(c -> !"workflow".equals(triggerType)
-                        || (c.getMode() == FreshnessMode.PARTITION && table.getClusterId() != null))
+                // Workflow workers have no user principal: generated probes (partition, metadata time) use the
+                // platform account; user-authored ones (column, custom SQL) the workflow space's read-only account.
+                .filter(c -> !"workflow".equals(triggerType) || table.getClusterId() != null)
                 .ifPresent(c -> pending.add(new TableWithContract(table, c)));
         }
         if (pending.isEmpty()) {
@@ -123,8 +130,15 @@ public class FreshnessCheckService {
                 .map(t -> (Callable<FreshnessCheckResult>) () -> {
                     try {
                         if ("workflow".equals(triggerType) && t.table.getClusterId() != null) {
-                            return com.onedata.portal.service.DatasourceSubjectAccessService.platform(
-                                t.table.getClusterId(),
+                            FreshnessMode mode = t.contract.getMode();
+                            if (mode == FreshnessMode.PARTITION || mode == FreshnessMode.METADATA) {
+                                return com.onedata.portal.service.DatasourceSubjectAccessService.platform(
+                                    t.table.getClusterId(),
+                                    () -> check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId));
+                            }
+                            Long workflowSpace = workflowSpaceId(workflowId);
+                            return com.onedata.portal.service.DatasourceSubjectAccessService.inFreshnessSpace(
+                                workflowSpace,
                                 () -> check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId));
                         }
                         return check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId);

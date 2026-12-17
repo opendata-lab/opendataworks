@@ -41,8 +41,10 @@ class FreshnessCheckServiceTest {
     private final FreshnessContractResolver resolver = new FreshnessContractResolver();
     private final FreshnessCheckProperties properties = new FreshnessCheckProperties();
 
+    private final com.onedata.portal.mapper.DataWorkflowMapper workflowMapper =
+        mock(com.onedata.portal.mapper.DataWorkflowMapper.class);
     private final FreshnessCheckService service = new FreshnessCheckService(
-        doris, configMapper, resultMapper, dataTableMapper, resolver, properties);
+        doris, configMapper, resultMapper, dataTableMapper, resolver, properties, workflowMapper);
 
     private DataTable table() {
         DataTable t = new DataTable();
@@ -264,20 +266,30 @@ class FreshnessCheckServiceTest {
     }
 
     @Test
-    void workflowSkipsNonPartitionContractsWithoutRunningOrRecordingThem() {
+    void workflowRunsUserAuthoredContractsWithTheWorkflowSpaceReadOnlyAccount() {
+        var workflow = new com.onedata.portal.entity.DataWorkflow();
+        workflow.setId(5L);
+        workflow.setSpaceId(2L);
+        when(workflowMapper.selectById(5L)).thenReturn(workflow);
         var cfg = new TableFreshnessConfig();
         cfg.setTableId(1L);
         cfg.setWarnAfterCount(1);
         cfg.setWarnAfterPeriod("hour");
-        cfg.setLoadedAtQuery("select max(ts) from another_table");
+        cfg.setLoadedAtQuery("select max(ts) from dwd.dwd_order_di");
         cfg.setLoadedAtField("ts");
-        cfg.setFilterExpr("exists (select 1 from another_table)");
+        cfg.setEnabled(true);
         when(configMapper.selectList(any())).thenReturn(List.of(cfg));
-        for (String mode : List.of("custom_sql", "column", "metadata")) {
+        org.mockito.stubbing.Answer<Object> inSpace = call -> {
+            assertEquals(2L, com.onedata.portal.service.DatasourceSubjectAccessServiceTestAccess.freshnessSpace());
+            assertTrue(!com.onedata.portal.service.DatasourceSubjectAccessService.inPlatformScope());
+            return new DorisConnectionService.FreshnessProbe(LocalDateTime.now(), LocalDateTime.now());
+        };
+        when(doris.probeMaxLoadedAtByQuery(any(), any(), any(), any(Integer.class))).thenAnswer(inSpace);
+        when(doris.probeMaxLoadedAt(any(), any(), any(), any(), any(), any(Integer.class))).thenAnswer(inSpace);
+        for (String mode : List.of("custom_sql", "column")) {
             cfg.setMode(mode);
-            assertTrue(service.checkBatch(List.of(table()), "workflow", "system").isEmpty());
+            assertEquals(1, service.checkBatch(List.of(table()), "workflow", "system", 5L, 9L).size(), mode);
         }
-        org.mockito.Mockito.verifyNoInteractions(doris, resultMapper, dataTableMapper);
     }
 
     private TablePartitionInfo partition(String name) {

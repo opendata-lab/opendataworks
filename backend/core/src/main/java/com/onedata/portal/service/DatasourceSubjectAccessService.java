@@ -53,9 +53,37 @@ public class DatasourceSubjectAccessService {
         return open(source(clusterId), spaces.currentRole(), database, readOnly);
     }
 
+    private static final ThreadLocal<Long> FRESHNESS_SPACE = new ThreadLocal<>();
+
+    /**
+     * Background (workflow-triggered) freshness checks have no user principal: run user-authored
+     * expressions with the read-only account of the workflow's own space.
+     */
+    static Long freshnessSpace() {
+        return FRESHNESS_SPACE.get();
+    }
+
+    public static <T> T inFreshnessSpace(Long spaceId, java.util.function.Supplier<T> job) {
+        if (spaceId == null) throw new ForbiddenException("工作流未归属空间，无法执行新鲜度检查");
+        Long previous = FRESHNESS_SPACE.get();
+        FRESHNESS_SPACE.set(spaceId);
+        try {
+            return job.get();
+        } finally {
+            if (previous == null) FRESHNESS_SPACE.remove();
+            else FRESHNESS_SPACE.set(previous);
+        }
+    }
+
     // Saved freshness expressions must never inherit a platform scope or a writer account.
     Connection openFreshnessConnection(Long clusterId, String database) throws SQLException {
-        return open(source(clusterId), "VIEWER", database, true);
+        Long space = FRESHNESS_SPACE.get();
+        if (space == null) return open(source(clusterId), "VIEWER", database, true);
+        SpaceDatasource source = sources.selectOne(new LambdaQueryWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getSpaceId, space).eq(SpaceDatasource::getClusterId, clusterId)
+                .eq(SpaceDatasource::getStatus, "active"));
+        if (source == null) throw new ForbiddenException("工作流所在空间没有该表的数据源，无法执行新鲜度检查");
+        return open(source, "VIEWER", database, true);
     }
 
     // Only collection jobs may supply an explicit persisted source without a principal.
