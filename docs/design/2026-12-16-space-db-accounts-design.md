@@ -8,19 +8,19 @@
 
 |编号|使用者、频率与可观察结果|
 |---|---|
-|1|空间管理员每月几次添加源，填管理员、开发、只读三个账号位并绑定一个 Dolphin 数据源作调度位，可三位同号。可选生成 Doris 建号 SQL 交 DBA。任一账号连不上拒存。只读多 LOAD 或三位同号只警告，列表标「只读未隔离」。|
+|1|空间管理员每月几次添加源，填管理员、开发、只读三个账号位，可三位同号。可选生成 Doris 建号 SQL 交 DBA。任一账号连不上拒存。只读多 LOAD 或三位同号只警告，列表标「只读未隔离」。|
 |2|只读成员每天在 Studio 查数。SELECT 成功，INSERT、DROP 收到 Doris 拒绝，目录看不到未授权库。|
-|3|开发每天写入 sales.x，ALTER 被拒。发布 SQL 节点后 Dolphin 用本空间调度位绑定的数据源跑成功。|
+|3|开发每天写入 sales.x，ALTER 被拒。发布的 SQL 节点在 Dolphin 照常运行（调度账号本次不变）。|
 |4|成员每天在同一连接 JOIN sales、dim。引用未授权库时数据库拒绝。|
 |5|空间管理员每周 ALTER、改表说明、加开发。改不可见表 403，新增成员在别的空间得不到 sales 权限。|
 |6|同一人每天在 A 读写、B 只读，门户与 MCP 一致。代人查询记人、空间和账号，自动建号后仍须通过成员检查。|
 |7|管理员偶尔维护或删除源。空间管理员只管本空间，平台管理员可跨空间管理。删除 Doris 源时给出可选 DROP USER 参考 SQL。|
 |8|管理员按需加「所有用户」。新人登录即只读，不准提高内置成员角色，移除后非成员失去访问。|
-|9|平台管理员偶尔建空间即成为成员管理员。在未加入的空间能管源、不能查数。移除发布人不影响调度。停用者不能经 MCP 再建号（PR 4）。|
+|9|平台管理员偶尔建空间即成为成员管理员。在未加入的空间能管源、不能查数。移除发布人不影响已发布流程。停用者不能经 MCP 再建号（PR 3）。|
 
-不建库清单、个人例外、表列授权、跨集群查询、审批或新审计表。不隔离 Shell/Python 自带连接。不改独立 opendataagent，不引入签名委托或新令牌类型。不做 MySQL/PostgreSQL 建号模板，不由平台生成旧个人登录的回收 SQL，不做门户数据源同步到 Dolphin（#591，下一个 PR）。
+不建库清单、个人例外、表列授权、跨集群查询、审批或新审计表。不隔离 Shell/Python 自带连接。不改独立 opendataagent，不引入签名委托或新令牌类型。不做 MySQL/PostgreSQL 建号模板，不由平台生成旧个人登录的回收 SQL，不改 Dolphin 调度：调度位绑定、同步到 Dolphin、SQL 节点只选一次均属 #591，下一个 PR 做。
 
-**预计新增或改写约 4,000–5,400 行（含测试和文档），其中 PR 1–3 约 3,100–4,100 行，PR 4（MCP 按用户执行）约 900–1,300 行。** 首版估算 5,400–7,400 行，用户于 2026-12-16 确认砍掉三引擎模板与拦截校验、精确迁移识别，并把 MCP 按用户执行拆到最后。分项见[计划](../plans/2026-12-16-space-db-accounts-plan.md)。
+**预计新增或改写约 3,400–4,600 行（含测试和文档），其中 PR 1–2 约 2,500–3,300 行，PR 3（MCP 按用户执行）约 900–1,300 行。** 首版估算 5,400–7,400 行，用户于 2026-12-16 确认砍掉三引擎模板与拦截校验、精确迁移识别，把调度整块移到 #591，并把 MCP 按用户执行拆到最后。分项见[计划](../plans/2026-12-16-space-db-accounts-plan.md)。
 
 ## 空间和角色
 
@@ -33,7 +33,6 @@
 |VIEWER|查看目录、血缘、任务、流程、实例和日志，Studio 查询与导出|本源 `_ro`|
 |DEVELOPER|含只读功能，加新建、编辑、导入、发布、调度、运行、停止及重跑工作流和任务|本源 `_rw`|
 |ADMIN|含开发功能，加本空间成员、源管理、表说明、分层、手动刷新、建表与物理修改|本源 `_admin`|
-|（调度位，不对应角色）|Dolphin 执行的定时、手动运行、重跑|本源绑定的 Dolphin 数据源|
 |无角色|无空间业务访问。平台管理员可单独进入成员与源管理|无|
 
 - 保留成员唯一键。扩展类型 ALL，以 `(space_id, ALL, 0, VIEWER)` 表示「所有用户」。数据库 CHECK 与写接口均限定 ALL 的 ID 和角色，普通主体仍校验真实正 ID、类型和启用状态。无虚构 sys_user，无逐人展开。沿用成员增删接口，拒绝给 ALL 提权。新增空间可传 `allUsersReadOnly`，创建者和可选指定管理员去重，同事务写 ADMIN。
@@ -50,7 +49,7 @@
 |存储|调整|
 |---|---|
 |`doris_cluster`|保留内部物理端点及原 ID，按 V67 的引擎、主机、端口、PG 连接库复用。同一端点须使用同一地址写法。移除全局账号密码，全局名称、默认值、选项与同步配置退出选源。无空间源引用的端点不出现在列表或后台连接中。|
-|`space_datasource`（新）|id、space_id、cluster_id、名称、默认标志、状态、连接选项、同步设置、`dolphin_datasource_id`（调度位绑定的 Dolphin 已有数据源，按环境）、`ro_isolated` 标志（保存时检查结果，供列表标「只读未隔离」）。唯一 (space_id, cluster_id) 和 (space_id, name)，引用空间及端点。每条记录只属一个空间。PG 连接库是地址的一部分。|
+|`space_datasource`（新）|id、space_id、cluster_id、名称、默认标志、状态、连接选项、同步设置、`ro_isolated` 标志（保存时检查结果，供列表标「只读未隔离」）。唯一 (space_id, cluster_id) 和 (space_id, name)，引用空间及端点。每条记录只属一个空间。PG 连接库是地址的一部分。|
 |`space_datasource_account`（新）|以 (space_datasource_id, role) 为主键，role 为 ADMIN/DEVELOPER/VIEWER，存核验后的 username、host（PG 为空）和 password_cipher。每源恰好三行，同事务替换。三行可为同一登录；跨空间复用登录不拦，由 DBA 负责。|
 |`data_table`、字段和血缘|保留 cluster_id、表 ID 和原关系。共库同表共用一份说明、分层。各空间先独立验证可见性，编辑后其他可见空间读到同一份修改。|
 
@@ -60,10 +59,10 @@
 
 `DorisClusterController.java:55–134` 现为全局读、平台管理员写。管理改到 `/v1/spaces/{spaceId}/datasources`，每次按路径校验管理资格与源归属。跨空间 ID 返回 403。原 `/v1/doris-clusters` 保留成员用的选项和数据读入口，移除全局配置写入口。
 
-1. 填引擎、地址、端口、必要连接项，再填三个账号位（管理员、开发、只读）的账号和密码，可填同一账号；调度位从当前环境的 Dolphin 数据源列表（`DolphinOpenApiClient.listDatasources`）中选一个已有数据源，Dolphin 侧账号仍由 Dolphin 管理员配置。
+1. 填引擎、地址、端口、必要连接项，再填三个账号位（管理员、开发、只读）的账号和密码，可填同一账号。
 2. 可选辅助（仅 Doris）：POST `/account-sql` 生成三个带随机短标识的登录名（如 `odw_a17c921b_admin`、同前缀 `_rw`、`_ro`）和随机密码，返回 CREATE USER 与库级 GRANT 模板（库名为占位）并回填表单。仅在当前弹窗展示，禁止缓存、日志和持久化明文。其他引擎不生成。
-3. 「验证并保存」用 POST 根或 PUT `/{id}` 提交。编辑未改的账号位沿用已存密文。后端对每个账号位新建连接并核验实际身份，任一失败拒存、不改原记录；调度位只校验所选 Dolphin 数据源存在且引擎、地址、端口与本源一致。随后做权限提示（见下节），只警告不拦截，结果写入 `ro_isolated`。GET 不回传密码。沿用 `PermissionCredentialCipher.java:18–50` 的 AES-GCM 和独立 `ODW_CREDENTIAL_KEY`，缺密钥或解密失败即拒绝。
-4. DELETE `/{id}` 先检查引用，事务删除本空间源和密文，不调用原来的全端点级联软删，不动 Dolphin 数据源。Doris 源可返回可选的 DROP USER 参考 SQL（按保存的三个登录去重），交 DBA 自行判断。仅改成员不生成数据库 SQL。
+3. 「验证并保存」用 POST 根或 PUT `/{id}` 提交。编辑未改的账号位沿用已存密文。后端对每个账号位新建连接并核验实际身份，任一失败拒存、不改原记录。随后做权限提示（见下节），只警告不拦截，结果写入 `ro_isolated`。GET 不回传密码。沿用 `PermissionCredentialCipher.java:18–50` 的 AES-GCM 和独立 `ODW_CREDENTIAL_KEY`，缺密钥或解密失败即拒绝。
+4. DELETE `/{id}` 先检查引用，事务删除本空间源和密文，不调用原来的全端点级联软删。Doris 源可返回可选的 DROP USER 参考 SQL（按保存的三个登录去重），交 DBA 自行判断。仅改成员不生成数据库 SQL。
 
 ### 建号模板与权限提示
 
@@ -93,19 +92,15 @@
 - 新记录写 space_id、cluster_id、executed_by（有效主体 ID）、execution_account（从执行连接取得）。MCP 的 agent_id 仍记认证服务账号 ID，保留 reported_agent_id、reported_user_id，执行结果对象带回实际登录，删去事后查映射。沿用原记录时机和发布、实例记录。查询记录和草稿是**个人的、跨空间的一份列表**：历史按本人过滤（不按空间拆分），列表显示每条的空间；旧行 space_id 留空，显示为「—」。平台管理员越过人员过滤的旧行为取消。
 - 扩展 `stores/spaces.js:9–22,69–84`，顶部一个空间切换器，默认上次使用且仍有权的空间；唯一空间自动进入。按当前空间工作：Studio、工作流、数据集成、数据目录、表详情、血缘、数据质量、智能问数（MCP spaceId 取当前空间）。平台级不受影响：管理中心、元数据采集、控制台。切换空间时清空结果、选源、确认及目录缓存，丢弃旧响应；草稿仍按用户保存在原键，不按空间分键。打开旧记录或草稿重跑时按当前空间的源和角色执行，当前空间无权时由数据库或空间源校验报错。无源显示「请空间管理员添加数据源」。
 
-## Dolphin 执行身份
+## Dolphin 调度（本次不改）
 
-`DolphinDatasourceController.java:31–47`、`DolphinSchedulerService.java:1797–1818` 当前按环境列源。`WorkflowDefinitionAssembler.java:540–565` 依名称或 ID 回填，`WorkflowDeployService.java:297–311,368–369`、`DolphinSchedulerService.java:1730–1733` 将远端数据源 ID 交给 SQL 节点。`DataTaskService.java:560–585` 另有按名发布路径。改门户 JDBC 密码不会改变 Dolphin 定义。
+本次不动 Dolphin：SQL 节点照旧选 Dolphin 数据源（`DolphinDatasourceController.java:31–47`），批同步照旧用 Worker 密码文件（`BatchSyncConfigService.java:92–102`、`SeaTunnelConfigRenderer.java:319–324`），已上线流程无需重发。只把 SQL 节点与批同步里「门户数据源」的选项限定为当前空间的空间源。
 
-**本次只做「调度位绑定 Dolphin 已有数据源」**；门户数据源自动同步到 Dolphin、SQL 节点只选一次平台源、发布时自动转换，属于 #591，下一个 PR 做。
-
-1. 空间源的 `dolphin_datasource_id` 即调度位。Dolphin 数据源的账号密码仍由 Dolphin 管理员在 Dolphin 配置，门户不向任务 JSON 写凭据，也不调用 Dolphin 建源接口。
-2. `DolphinDatasourceController` 的选项只返回当前空间各源绑定的 Dolphin 数据源。新建、导入、版本回滚和两条发布路径（`WorkflowDeployService`、`DataTaskService`）共用一个检查：SQL 节点引用的 Dolphin 数据源必须属于流程所在空间的绑定集合，否则拒绝发布。定时、手动执行、补数和重跑都走 Dolphin 已发布的定义，发布人退出无需变更。
-3. 批同步（SeaTunnel）维持现有 Worker 密码文件机制（`BatchSyncConfigService.java:92–102,340–343`、`SeaTunnelConfigRenderer.java:319–324,672–680`），只把两端的源选择限定为本空间的空间源；账号沿用现有同步配置，不改成空间账号位。
+已知缺口（直到 #591）：调度任务的执行账号由所选 Dolphin 数据源决定，不受空间隔离，与现状相同。#591 一次完成调度位绑定、同步到 Dolphin、SQL 节点只选平台源和发布时转换。
 
 ## MCP 身份与空间参数
 
-**分两步交付。** PR 1–3：MCP 工具全部必填 spaceId（下文第 4 条），执行主体仍是服务账号，按它在该空间的显式成员角色取账号，非成员 403。PR 4：第 1–3 条的按用户执行与自动建号，以及「所有用户」对代人主体生效。
+**分两步交付。** PR 1–2：MCP 工具全部必填 spaceId（下文第 4 条），执行主体仍是服务账号，按它在该空间的显式成员角色取账号，非成员 403。PR 3：第 1–3 条的按用户执行与自动建号，以及「所有用户」对代人主体生效。
 
 `HttpAuthenticationFilter.java:69–87` 现在只创建 SERVICE，两个上报字段只记历史。`CurrentPrincipal.java:16–30,51–95` 已区分账号类型与认证方式。当前[手册](../handbook/features/users-and-data-permissions.md)的「智能问数」与此基线一致，实施时必须随新行为重写。
 
@@ -123,15 +118,13 @@
 2. V54:5–14 存个人映射，V58:1–3 以 managed 标记平台自动建的登录。**删旧表前先留一张无密清单**：V72 把 managed=1 的映射（含已软删源）复制到 `legacy_managed_login`，只存端点、引擎、用户名、host（V56 的 native_identity 有则带上）和映射状态，不存密码。
 3. 平台管理员在管理中心「旧个人账号清单」页（`GET /v1/legacy-logins`）查看和导出，交 DBA 核对后自行回收。平台不生成 REVOKE/DROP SQL，不做与外部账号的冲突识别；页面注明「仅供核对，可能含建号失败的记录」。
 4. 按外键顺序删除 datasource_access_member_role、datasource_access_grant、datasource_access_member、datasource_access_role、datasource_subject_account、datasource_permission_manager。原 datasource_permission_operation 仅作历史留存，停用相关 API。移除 `DatasourcePermissionService.java:558–616,1262–1268` 的管理连接、回退、原生执行和个人回收，删除旧 mapper、账号实体和角色管理逻辑。移除 `DatasourcePermissionController.java:12–25`、`MyAccessController.java:18–35` 的旧接口及权限中心。将 `permission/SubjectAccessService.java:48–73`、`views/settings/UserManagement.vue:100–135` 的按源数据权限改成所在空间和有效角色，移除停用、删除时的逐源撤权操作。
-5. **待重发清单**：升级后空间源为空，管理员给默认空间等加源时为调度位绑定 Dolphin 已有数据源。页面按空间列出「SQL 节点引用的 Dolphin 数据源不在本空间绑定集合内」的已发布流程，只有这些需要改选并重新发布；已指向绑定数据源的线上流程不动、不停调度。不加数据库标志，清单按当前绑定实时计算。
-
-恢复服务前平台管理员补配空间源及成员，按清单重发。失败恢复升级前备份，旧个人登录在 DBA 回收前仍可用。
+恢复服务前平台管理员补配空间源及成员。失败恢复升级前备份，旧个人登录在 DBA 回收前仍可用。
 
 ## 后续
 
 均记入[待办](../TODO.md)，本次不设计：
 
-- #591 门户数据源与 Dolphin 统一绑定：调度位可选「同步到 Dolphin」自动建源，SQL 节点只选平台源，发布时转换（下一个 PR）。
+- #591 门户数据源与 Dolphin 统一绑定（下一个 PR）：空间源加调度位（绑定 Dolphin 已有数据源或由平台同步建源），SQL 节点只选平台源、只能用本空间的，发布时转换为 Dolphin 数据源 ID；同时补上调度账号的空间隔离和待重发清单。
 - MySQL/PostgreSQL 建号模板。
 - 服务账号移除，改为管理员代用户签发令牌（类似 Dolphin）。
 - 独立的「数据目录」页，放在「数据治理 → 数据地图」下，给分析师找表。
