@@ -7,10 +7,21 @@
           <el-option v-for="space in managed" :key="space.id" :value="space.id" :label="space.name" />
         </el-select>
       </div>
-      <el-empty v-if="unavailable" description="没有该空间的管理权限" />
+      <el-alert
+        v-if="spacesLoadError"
+        type="error"
+        :closable="false"
+        show-icon
+        title="加载失败，请重试。"
+        class="spaces-load-error"
+        data-testid="spaces-load-error"
+      >
+        <el-button text type="primary" @click="loadManagedSpaces">重试</el-button>
+      </el-alert>
+      <el-empty v-else-if="unavailable" description="你没有该空间的管理权限。" />
       <el-empty v-else-if="!loadingSpaces && !managed.length" :description="isPlatformAdmin ? '暂无可管理的空间' : '没有管理中心访问权限'" />
       <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="loadManagedSpaces" />
-      <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" />
+      <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" :space-name="selectedSpace?.name || ''" />
     </template>
     <SpaceList v-else-if="activeTab === 'spaces'" />
     <DataSourceManagement v-else-if="activeTab === 'compute'" key="compute" :space-id="0" />
@@ -50,6 +61,7 @@ const spaces = authStore && useSpaceStore()
 const managed = ref([])
 const selected = ref(null)
 const unavailable = ref(false)
+const spacesLoadError = ref(false)
 const loadingSpaces = ref(false)
 const selectedSpace = computed(() => managed.value.find(row => String(row.id) === String(selected.value)) || null)
 
@@ -59,6 +71,7 @@ async function loadManagedSpaces() {
   const seq = ++loadSeq
   loadingSpaces.value = true
   unavailable.value = false
+  spacesLoadError.value = false
   try {
     const rows = authStore.isAdmin
       ? await spaces.manageable()
@@ -82,7 +95,7 @@ async function loadManagedSpaces() {
     if (seq === loadSeq) {
       managed.value = []
       selected.value = null
-      unavailable.value = true
+      spacesLoadError.value = true
     }
   } finally {
     if (seq === loadSeq) loadingSpaces.value = false
@@ -114,4 +127,5 @@ watch(() => route?.query?.tab, tab => {
 .settings-content :deep(.dolphin-config), .settings-content :deep(.minio-config) { max-width: none; margin: 0; }
 .space-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .space-picker-label { font-size: 13px; color: var(--el-text-color-regular); white-space: nowrap; }
+.spaces-load-error { margin-bottom: 16px; }
 </style>

@@ -45,6 +45,7 @@ describe('元数据采集 · 空间管理员', () => {
     expect(computeSourceApi.list).not.toHaveBeenCalled()
     expect(computeSourceApi.spaceDatasources).not.toHaveBeenCalled()
     expect(wrapper.find('.collection-source-table').exists()).toBe(false)
+    expect(wrapper.find('.space-source-section').classes()).toContain('space-source-section--solo')
     const table = wrapper.find('[data-testid="space-source-table"]')
     expect(table.text()).toContain('crm_mysql')
     expect(table.text()).toContain('销售分析')

@@ -403,6 +403,8 @@ const {
   activeSource,
   activeSchema,
   schemaStore,
+  dataSources,
+  spaces,
   tabStates,
   openTabs,
   activeTab,

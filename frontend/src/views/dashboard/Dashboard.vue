@@ -1,32 +1,27 @@
 <template>
   <div class="dashboard">
     <el-card class="header-card">
-      <template #header>
-        <div class="card-header">
-          <div class="header-actions" style="margin-left: auto">
-            <el-button type="primary" :icon="Refresh" @click="refreshData">刷新</el-button>
-          </div>
-        </div>
-      </template>
-
       <div class="section-header-row">
         <div class="section-title">资产统计</div>
-        <div class="asset-filter">
-          <span class="filter-label">数据源</span>
-          <el-select
-            v-model="assetClusterId"
-            size="small"
-            class="asset-source-select"
-            @change="handleAssetClusterChange"
-          >
-            <el-option value="all" label="全部数据源" />
-            <el-option
-              v-for="item in clusters"
-              :key="item.id"
-              :value="String(item.id)"
-              :label="item.clusterName || item.name || `数据源 ${item.id}`"
-            />
-          </el-select>
+        <div class="section-header-actions">
+          <div class="asset-filter">
+            <span class="filter-label">数据源</span>
+            <el-select
+              v-model="assetClusterId"
+              size="small"
+              class="asset-source-select"
+              @change="handleAssetClusterChange"
+            >
+              <el-option value="all" label="全部数据源" />
+              <el-option
+                v-for="item in clusters"
+                :key="item.id"
+                :value="String(item.id)"
+                :label="item.clusterName || item.name || `数据源 ${item.id}`"
+              />
+            </el-select>
+          </div>
+          <el-button type="primary" size="small" :icon="Refresh" :loading="loading" @click="refreshData">刷新</el-button>
         </div>
       </div>
       <el-row :gutter="20" class="stats-row">
@@ -87,16 +82,14 @@
         :closable="false"
         class="access-alert"
       />
-      <el-row :gutter="20" class="stats-row">
+      <el-row :gutter="24" class="stats-row ranking-row">
         <el-col :span="12">
-          <el-card class="list-card" shadow="never">
-            <template #header>
-              <div class="list-card-header">
-                <span>热点表 Top{{ (statistics.hotTables || []).length }}</span>
-                <span class="list-card-sub">近 {{ statistics.hotWindowDays || 30 }} 天</span>
-              </div>
-            </template>
-            <el-table :data="statistics.hotTables || []" size="small" border height="320">
+          <div class="ranking-block" data-testid="hot-tables-ranking">
+            <div class="ranking-header">
+              <span class="ranking-title">热点表<template v-if="hotTables.length"> Top{{ hotTables.length }}</template></span>
+              <span class="list-card-sub">近 {{ statistics.hotWindowDays || 30 }} 天</span>
+            </div>
+            <el-table v-if="hotTables.length" :data="hotTables" size="small" border height="320">
               <el-table-column label="表名" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
                   {{ formatTableName(row) }}
@@ -109,17 +102,18 @@
                 </template>
               </el-table-column>
             </el-table>
-          </el-card>
+            <div v-else class="ranking-empty" data-testid="hot-tables-empty">
+              近 {{ statistics.hotWindowDays || 30 }} 天暂无访问记录
+            </div>
+          </div>
         </el-col>
         <el-col :span="12">
-          <el-card class="list-card" shadow="never">
-            <template #header>
-              <div class="list-card-header">
-                <span>长期未用表 Top{{ visibleLongUnusedTables.length }}</span>
-                <span class="list-card-sub">超过 {{ statistics.coldWindowDays || 90 }} 天</span>
-              </div>
-            </template>
-            <el-table :data="visibleLongUnusedTables" size="small" border height="320">
+          <div class="ranking-block" data-testid="cold-tables-ranking">
+            <div class="ranking-header">
+              <span class="ranking-title">长期未用表<template v-if="visibleLongUnusedTables.length"> Top{{ visibleLongUnusedTables.length }}</template></span>
+              <span class="list-card-sub">超过 {{ statistics.coldWindowDays || 90 }} 天</span>
+            </div>
+            <el-table v-if="visibleLongUnusedTables.length" :data="visibleLongUnusedTables" size="small" border height="320">
               <el-table-column label="表名" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
                   {{ formatTableName(row) }}
@@ -136,7 +130,10 @@
                 </template>
               </el-table-column>
             </el-table>
-          </el-card>
+            <div v-else class="ranking-empty" data-testid="cold-tables-empty">
+              暂无超过 {{ statistics.coldWindowDays || 90 }} 天未使用的表
+            </div>
+          </div>
         </el-col>
       </el-row>
 
@@ -309,6 +306,8 @@ const accessSyncMeta = computed(() => {
   return mapping[status] || { label: '', type: 'info', alertType: 'warning' }
 })
 
+const hotTables = computed(() => statistics.value.hotTables || [])
+
 const visibleLongUnusedTables = computed(() => {
   const status = statistics.value.tableAccessSyncStatus
   const isLegacyResponse = !status
@@ -393,19 +392,6 @@ const formatTableName = (row) => {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.header-actions {
-  display: flex;
-  gap: 10px;
-}
-
 .section-title {
   font-size: 16px;
   font-weight: 600;
@@ -420,10 +406,18 @@ const formatTableName = (row) => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .section-header-row .section-title {
   margin-bottom: 0;
+}
+
+.section-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .asset-filter {
@@ -585,15 +579,37 @@ const formatTableName = (row) => {
   color: #909399;
 }
 
-.list-card {
-  border-radius: 10px;
+.ranking-row {
+  margin-top: 14px;
 }
 
-.list-card-header {
+.ranking-block {
+  min-width: 0;
+}
+
+.ranking-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.ranking-title {
+  font-size: 14px;
   font-weight: 600;
+  color: #303133;
+}
+
+.ranking-empty {
+  min-height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 6px;
+  color: #909399;
+  font-size: 13px;
+  background: #fafafa;
 }
 
 .list-card-sub {

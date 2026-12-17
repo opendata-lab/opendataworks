@@ -64,8 +64,8 @@
         <template #default="{ row }">
           <el-popconfirm
             v-if="row.via === 'MEMBER'"
-            :title="`确认移出「${row.spaceName}」？`"
-            :width="240"
+            :title="removeConfirmTitle(row)"
+            :width="keepsPublicReadOnly(row) ? 320 : 260"
             confirm-button-text="移出"
             cancel-button-text="取消"
             @confirm="removeMember(row)"
@@ -262,11 +262,21 @@ async function updateRole(row, role) {
   }, `已更新「${row.spaceName}」角色`)
 }
 
+const keepsPublicReadOnly = (row) => accountType.value === 'USER' && Boolean(row?.publicReadOnly)
+const removeConfirmTitle = (row) => (
+  keepsPublicReadOnly(row)
+    ? `确认将 ${accountName.value} 移出「${row.spaceName}」显式成员？该空间已开启「所有用户」公开只读访问，移出后仍保留只读权限；如需完全收回访问，请停用账号。`
+    : `确认将 ${accountName.value} 移出「${row.spaceName}」？`
+)
+
 async function removeMember(row) {
   if (!row || row.via !== 'MEMBER') return
+  const message = keepsPublicReadOnly(row)
+    ? `已移出「${row.spaceName}」显式成员；因空间已开启「所有用户」，当前生效角色仍为只读`
+    : `已将 ${accountName.value} 移出「${row.spaceName}」`
   await runWrite(async (targetId) => {
     await request.delete(`/v1/spaces/${row.spaceId}/members/${accountType.value}/${targetId}`)
-  }, `已从「${row.spaceName}」移出`)
+  }, message)
 }
 
 async function promoteToMember(row) {
@@ -289,7 +299,8 @@ defineExpose({
   addMember,
   updateRole,
   removeMember,
-  promoteToMember
+  promoteToMember,
+  removeConfirmTitle
 })
 </script>
 

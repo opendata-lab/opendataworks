@@ -1,6 +1,6 @@
 <template>
   <div class="metadata-sync">
-    <el-alert v-if="sourceLoadError" :title="sourceLoadError" type="error" :closable="false"><el-button text @click="initialize">重新加载数据源</el-button></el-alert>
+    <el-alert v-if="sourceLoadError" :title="sourceLoadError" type="error" :closable="false"><el-button text @click="initialize">重新加载计算源</el-button></el-alert>
     <template v-if="!showDetail">
       <el-empty v-if="!isAdmin && !manageableSpaceIds.length && !loading" description="没有元数据采集的访问权限" />
       <template v-if="isAdmin">
@@ -12,28 +12,28 @@
         <span class="list-count">共 {{ clusters.length }} 个计算源</span>
       </div>
       <div class="collection-toolbar">
-        <el-input v-model="searchKeyword" clearable placeholder="搜索数据源名称 / 采集账号" aria-label="搜索采集数据源" />
-        <el-select v-model="sourceTypeFilter" clearable placeholder="全部数据源类型" aria-label="数据源类型">
+        <el-input v-model="searchKeyword" clearable placeholder="搜索计算源名称 / 平台账号" aria-label="搜索计算源" />
+        <el-select v-if="sourceTypes.length > 1" v-model="sourceTypeFilter" clearable placeholder="全部计算源类型" aria-label="计算源类型">
           <el-option v-for="type in sourceTypes" :key="type" :label="type" :value="type" />
         </el-select>
         <el-button :loading="loading" @click="initialize">刷新列表</el-button>
       </div>
-      <el-table v-loading="loading" :data="filteredSources" :empty-text="clusters.length ? '没有匹配的数据源' : '尚无数据源，请先在管理中心创建'" class="collection-source-table">
-        <el-table-column label="数据源" min-width="210">
+      <el-table v-loading="loading" :data="filteredSources" :empty-text="clusters.length ? '没有匹配的计算源' : '尚无计算源，请先在管理中心创建'" class="collection-source-table">
+        <el-table-column label="计算源" min-width="210">
           <template #default="{ row }">
             <el-button link type="primary" @click="openCollection(row)">{{ row.clusterName }}</el-button>
             <div class="source-address">{{ row.feHost }}:{{ row.fePort }}</div>
           </template>
         </el-table-column>
         <el-table-column prop="sourceType" label="类型" min-width="100" />
-        <el-table-column prop="username" label="采集账号" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="username" label="平台账号" min-width="160" show-overflow-tooltip />
         <el-table-column label="采集计划" min-width="200">
           <template #default="{ row }">
             <span>{{ row.autoSync === 1 ? '周期采集' : '按需执行' }}</span>
             <div v-if="row.autoSync === 1" class="source-address">{{ row.syncCron }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="数据源状态" width="110">
+        <el-table-column label="计算源状态" width="110">
           <template #default="{ row }"><el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">{{ row.status === 'active' ? '已启用' : '已停用' }}</el-tag></template>
         </el-table-column>
         <el-table-column label="操作" width="190" fixed="right">
@@ -44,7 +44,7 @@
         </el-table-column>
       </el-table>
       </template>
-      <section v-if="isAdmin || manageableSpaceIds.length" class="space-source-section" aria-labelledby="space-source-title">
+      <section v-if="isAdmin || manageableSpaceIds.length" :class="['space-source-section', { 'space-source-section--solo': !isAdmin }]" aria-labelledby="space-source-title">
         <div class="collection-list-heading">
           <div>
             <h2 id="space-source-title">空间数据源</h2>
@@ -99,11 +99,11 @@
         <div v-if="source" class="collection-identity">
           <h2>{{ source.clusterName }}</h2>
           <el-tag size="small" type="info">{{ source.sourceType }}</el-tag>
-          <el-tag v-if="source.status !== 'active'" size="small" type="warning">数据源已停用</el-tag>
+          <el-tag v-if="source.status !== 'active'" size="small" type="warning">计算源已停用</el-tag>
         </div>
         <el-button v-if="source" class="pending-deletion-action" :disabled="busy" @click="openPendingDeletion(source)">待删除表</el-button>
       </div>
-      <el-alert v-if="!source && !loading && !sourceLoadError" title="未找到该数据源，请返回列表重新选择" type="warning" :closable="false" />
+      <el-alert v-if="!source && !loading && !sourceLoadError" title="未找到该计算源，请返回列表重新选择" type="warning" :closable="false" />
       <el-tabs v-if="source" v-model="activeTab" class="collection-tabs">
         <el-tab-pane label="基本信息" name="basic" :disabled="busy">
           <section aria-labelledby="source-title" class="collection-section">
@@ -112,12 +112,12 @@
               <router-link :to="{ path: '/settings', query: { tab: 'compute', sourceId: source.id } }">修改计算源</router-link>
             </div>
             <el-descriptions :column="2" class="source-summary">
-              <el-descriptions-item label="数据源名称">{{ source.clusterName }}</el-descriptions-item>
-              <el-descriptions-item label="数据源类型">{{ source.sourceType }}</el-descriptions-item>
+              <el-descriptions-item label="计算源名称">{{ source.clusterName }}</el-descriptions-item>
+              <el-descriptions-item label="计算源类型">{{ source.sourceType }}</el-descriptions-item>
               <el-descriptions-item label="连接地址">{{ source.feHost }}:{{ source.fePort }}</el-descriptions-item>
-              <el-descriptions-item label="采集账号">{{ source.username }}</el-descriptions-item>
+              <el-descriptions-item label="平台账号">{{ source.username }}</el-descriptions-item>
             </el-descriptions>
-            <p class="scope-note">预览、比对和采集均使用数据源配置账号。SQL 工作区使用你的个人映射账号，可见范围可能不同。</p>
+            <p class="scope-note">预览、比对和采集均使用计算源平台账号。SQL 工作区使用当前空间角色对应的访问账号，可见范围可能不同。</p>
           </section>
           <section class="collection-section" aria-labelledby="schedule-title">
             <h3 id="schedule-title">采集计划</h3>
@@ -130,7 +130,7 @@
         </el-tab-pane>
         <el-tab-pane label="数据范围" name="scope" :disabled="busy">
           <div class="scope-toolbar">
-            <span>采集账号 <strong>{{ source.username }}</strong></span>
+            <span>平台账号 <strong>{{ source.username }}</strong></span>
             <el-button :disabled="busy" @click="refreshScope">刷新可见范围</el-button>
           </div>
           <section class="collection-section" aria-labelledby="scope-title">
@@ -145,12 +145,12 @@
                 </el-radio-group>
               </el-form-item>
               <el-form-item v-if="scopeType !== 'all'" label="数据库">
-                <el-select :model-value="database" filterable placeholder="选择采集账号可见数据库" @change="changeDatabase">
+                <el-select :model-value="database" filterable placeholder="选择平台账号可见数据库" @change="changeDatabase">
                   <el-option v-for="name in databases" :key="name" :label="name" :value="name" />
                 </el-select>
               </el-form-item>
               <el-form-item v-if="scopeType === 'table'" label="表">
-                <el-select v-model="tableName" filterable placeholder="选择采集账号可见表" @change="auditResult = null">
+                <el-select v-model="tableName" filterable placeholder="选择平台账号可见表" @change="auditResult = null">
                   <el-option v-for="item in tables" :key="item.tableName" :label="item.tableName" :value="item.tableName" />
                 </el-select>
               </el-form-item>
@@ -778,14 +778,15 @@ async function initialize() {
   loadSpaceSources()
   if (!isAdmin.value) { loading.value = false; return }
   try { clusters.value = await computeSourceApi.list(); await applyRoute() }
-  catch (error) { sourceLoadError.value = `加载数据源失败：${error.message || '请稍后重试'}` }
+  catch (error) { sourceLoadError.value = `加载计算源失败：${error.message || '请稍后重试'}` }
   finally { loading.value = false }
 }
 initialize()
 </script>
 <style scoped>
 .space-source-section { margin-top: 28px; }
-.space-source-section:first-child { margin-top: 0; }
+.space-source-section:first-child,
+.space-source-section--solo { margin-top: 0; }
 .space-source-actions { display: flex; gap: 8px; align-items: center; }
 .sync-time { margin-left: 8px; }
 .metadata-sync { background: var(--odw-bg-card); padding: 20px 24px; overflow: auto; height: 100%; box-sizing: border-box; container-type: inline-size; }

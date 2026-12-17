@@ -400,4 +400,35 @@ describe('UserManagement 用户管理组件测试', () => {
     await wrapper.vm.handleDelete(service)
     expect(usersApiMock.remove).not.toHaveBeenCalled()
   })
+
+  it('账号筛选文案为「无显式空间成员关系」，操作列将低频操作收进「更多」且时间展示到分并在 tooltip 保留秒（UI 11 & Product 11）', async () => {
+    const wrapper = await mountView()
+    const spaceFilterOptions = wrapper.findAllComponents({ name: 'ElOption' }).map(o => o.props('label'))
+    expect(spaceFilterOptions).toContain('无显式空间成员关系')
+    expect(spaceFilterOptions).not.toContain('未加入任何空间')
+
+    // Direct buttons are 空间 / 编辑 + 更多 dropdown; compact timestamp YYYY-MM-DD HH:mm with full seconds in title
+    expect(wrapper.find('[data-testid="more-actions-1"]').exists()).toBe(true)
+    const timeCells = wrapper.findAll('.time-cell')
+    expect(timeCells[0].text()).toBe('2026-11-01 10:00')
+    expect(timeCells[0].attributes('title')).toBe('2026-11-01 10:00:00')
+
+    // Command routing through 更多 menu
+    await wrapper.vm.handleMoreCommand('resetPassword', sampleUsers[3])
+    expect(wrapper.vm.resetDialogVisible).toBe(true)
+
+    // UserSpacesDrawer explains retained public read-only access when removing explicit member from a public space
+    usersApiMock.spaces.mockResolvedValue([
+      { spaceId: 1, spaceName: '销售分析', role: 'DEVELOPER', via: 'MEMBER', publicReadOnly: true },
+      { spaceId: 2, spaceName: '研发空间', role: 'DEVELOPER', via: 'MEMBER', publicReadOnly: false }
+    ])
+    await wrapper.get('[data-testid="manage-spaces-2"]').trigger('click')
+    await flushPromises()
+    const drawerVm = wrapper.getComponent(UserSpacesDrawer).vm
+    expect(drawerVm.removeConfirmTitle({ spaceId: 1, spaceName: '销售分析', role: 'DEVELOPER', via: 'MEMBER', publicReadOnly: true })).toContain('保留只读权限')
+    expect(drawerVm.removeConfirmTitle({ spaceId: 2, spaceName: '研发空间', role: 'DEVELOPER', via: 'MEMBER', publicReadOnly: false })).not.toContain('保留只读权限')
+    await drawerVm.removeMember({ spaceId: 1, spaceName: '销售分析', role: 'DEVELOPER', via: 'MEMBER', publicReadOnly: true })
+    await flushPromises()
+    expect(messagesMock.success).toHaveBeenCalledWith(expect.stringContaining('当前生效角色仍为只读'))
+  })
 })

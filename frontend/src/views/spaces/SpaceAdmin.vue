@@ -1,22 +1,29 @@
 <template>
   <component :is="inline && space?.id ? 'div' : ElDialog" v-bind="containerProps">
-    <el-form v-if="!space?.id" label-width="100px" @submit.prevent="create">
-      <el-form-item label="空间名称"><el-input v-model.trim="name" maxlength="100" /></el-form-item>
-      <el-form-item label="调度环境">
-        <el-select v-model="configId" placeholder="选择启用的 Dolphin 环境">
+    <el-form v-if="!space?.id" label-width="120px" @submit.prevent="create">
+      <el-form-item label="空间名称" required>
+        <el-input v-model.trim="name" maxlength="100" placeholder="请输入空间名称" />
+      </el-form-item>
+      <el-form-item label="调度环境" required>
+        <el-select v-model="configId" placeholder="选择启用的 Dolphin 环境" style="width: 100%">
           <el-option v-for="c in configs" :key="c.id" :value="c.id" :label="c.configName" />
         </el-select>
+        <div v-if="configsLoaded && !configs.length" class="form-hint form-hint--warning" data-testid="no-dolphin-env-hint">
+          暂无启用的调度环境，请先在平台设置 → 调度引擎中配置
+        </div>
       </el-form-item>
-      <el-form-item label="空间管理员">
-        <el-select v-model="subject" value-key="id" filterable clearable placeholder="可选，创建后也可指定">
+      <el-form-item label="其他空间管理员">
+        <el-select v-model="subject" value-key="id" filterable clearable placeholder="可选，创建后也可指定" style="width: 100%">
           <el-option v-for="user in users" :key="user.id" :value="user" :label="label(user)" />
         </el-select>
+        <div class="form-hint">创建者自动成为空间管理员</div>
       </el-form-item>
-      <el-form-item>
-        <el-checkbox v-model="allUsersReadOnly">允许所有用户只读访问</el-checkbox>
-        <div>你将自动成为空间管理员。</div>
+      <el-form-item label="公开访问">
+        <div class="public-access-field">
+          <el-checkbox v-model="allUsersReadOnly">允许所有用户只读访问</el-checkbox>
+          <div class="form-hint">勾选后，所有用户均可只读访问此空间</div>
+        </div>
       </el-form-item>
-      <el-form-item><el-button type="primary" native-type="submit" :loading="busy" :disabled="!name || !configId">创建空间及 Dolphin 项目</el-button></el-form-item>
     </el-form>
     <template v-else>
       <div class="add">
@@ -31,7 +38,7 @@
       </div>
       <el-table :data="members" v-loading="busy" :max-height="inline ? undefined : 380">
         <el-table-column label="成员" min-width="160">
-          <template #default="{ row }">{{ label(users.find(u => u.id === row.subjectId)) || row.subjectType + ' #' + row.subjectId }}</template>
+          <template #default="{ row }">{{ memberName(row) }}</template>
         </el-table-column>
         <el-table-column label="角色" width="160">
           <template #default="{ row }">
@@ -43,18 +50,24 @@
         </el-table-column>
         <el-table-column width="80">
           <template #default="{ row }">
-            <el-popconfirm :title="removeTitle(row)" :width="280" confirm-button-text="移除" cancel-button-text="取消" @confirm="change(row)">
+            <el-popconfirm :title="removeTitle(row)" :width="keepsPublicReadOnly(row) ? 320 : 280" confirm-button-text="移除" cancel-button-text="取消" @confirm="change(row)">
               <template #reference><el-button link type="danger">移除</el-button></template>
             </el-popconfirm>
           </template>
         </el-table-column>
       </el-table>
     </template>
+    <template v-if="!space?.id" #footer>
+      <div class="dialog-footer">
+        <el-button :disabled="busy" @click="close">取消</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!name || !configId" @click="create">创建空间及 Dolphin 项目</el-button>
+      </div>
+    </template>
   </component>
 </template>
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { ElDialog } from 'element-plus'
+import { ElDialog, ElMessage } from 'element-plus'
 import { usersApi } from '@/api/users'
 import { settingsApi } from '@/api/settings'
 import { useAuthStore } from '@/stores/auth'
@@ -65,7 +78,7 @@ const props = defineProps({ space: Object, inline: Boolean })
 const emit = defineEmits(['close', 'revoked', 'created'])
 const spaces = useSpaceStore()
 const auth = useAuthStore()
-const name = ref(''), configId = ref(), configs = ref([])
+const name = ref(''), configId = ref(), configs = ref([]), configsLoaded = ref(false)
 const users = ref([]), members = ref([]), subject = ref(), role = ref('VIEWER')
 const busy = ref(false)
 const allUsersReadOnly = ref(false)
@@ -80,7 +93,10 @@ const containerProps = computed(() => props.inline && props.space?.id
     })
 const url = '/v1/spaces/' + props.space?.id + '/members'
 const label = u => u?.accountType === 'ALL' ? '所有用户' : u && (u.accountType === 'SERVICE' ? '服务账号 · ' : '用户 · ') + (u.nickname || u.username) + ' (' + u.username + ')'
+const memberName = row => label(users.value.find(u => u.id === row.subjectId)) || row.subjectType + ' #' + row.subjectId
 const available = computed(() => users.value.filter(u => !members.value.some(m => m.subjectId === u.id)))
+const hasPublicAccess = computed(() => members.value.some(m => m.subjectType === 'ALL'))
+const keepsPublicReadOnly = row => row.subjectType === 'USER' && hasPublicAccess.value
 
 async function run(action) {
   if (busy.value) return
@@ -107,8 +123,9 @@ onMounted(() => run(async () => {
     const [environments, accounts] = await Promise.all([
       settingsApi.listDolphinConfigs({ activeOnly: true }), usersApi.list({ enabled: true })
     ])
-    configs.value = environments
-    users.value = accounts
+    configs.value = Array.isArray(environments) ? environments : []
+    configsLoaded.value = true
+    users.value = Array.isArray(accounts) ? accounts : []
   }
 }))
 const create = () => run(async () => {
@@ -128,16 +145,38 @@ const add = () => run(async () => {
   subject.value = null
   role.value = 'VIEWER'
 })
-const removeTitle = row => row.subjectType === 'ALL'
-  ? `确认关闭「${props.space?.name}」的公开只读访问？通过「所有用户」访问的账号将失去这项授权。`
-  : `确认将 ${label(users.value.find(u => u.id === row.subjectId)) || row.subjectType + ' #' + row.subjectId} 移出「${props.space?.name}」？`
+const removeTitle = row => {
+  if (row.subjectType === 'ALL') {
+    return `确认关闭「${props.space?.name}」的公开只读访问？通过「所有用户」访问的账号将失去这项授权。`
+  }
+  if (keepsPublicReadOnly(row)) {
+    return `确认移除显式成员 ${memberName(row)}？「${props.space?.name}」已开启「所有用户」公开只读访问，移除后该用户仍保留只读权限；如需完全收回访问，请停用账号或关闭公开访问。`
+  }
+  return `确认将 ${memberName(row)} 移出「${props.space?.name}」？`
+}
 const change = (row, value) => run(async () => {
   const path = url + '/' + row.subjectType + '/' + row.subjectId
-  if (value) await request.put(path, { role: value })
-  else await request.delete(path)
+  if (value) {
+    await request.put(path, { role: value })
+  } else {
+    const retainedReadOnly = keepsPublicReadOnly(row)
+    const targetName = memberName(row)
+    await request.delete(path)
+    if (row.subjectType === 'ALL') {
+      ElMessage.success(`已关闭「${props.space?.name}」的公开只读访问`)
+    } else if (retainedReadOnly) {
+      ElMessage.success(`已移除显式成员 ${targetName}；由于「${props.space?.name}」已开启「所有用户」，当前生效角色仍为只读`)
+    } else {
+      ElMessage.success(`已将 ${targetName} 移出「${props.space?.name}」`)
+    }
+  }
   if (row.subjectType === 'ALL' || String(row.subjectId) === String(auth.currentUser?.userId)) await spaces.refresh()
 })
 </script>
 <style scoped>
 .add { display: grid; grid-template-columns: 1fr 150px auto; gap: 8px; margin-bottom: 14px; }
+.form-hint { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
+.form-hint--warning { color: var(--el-color-warning-dark-2, #b88230); }
+.public-access-field { display: flex; flex-direction: column; align-items: flex-start; }
+.dialog-footer { text-align: right; }
 </style>

@@ -169,8 +169,11 @@ class SpaceSqlTest {
                 var memberships = session.getMapper(SpaceMemberMapper.class);
                 assertEquals("ADMIN", memberships.memberships(6L, "USER").get(0).role());
                 assertEquals("MEMBER", memberships.memberships(6L, "USER").get(0).via());
+                assertTrue(memberships.memberships(6L, "USER").get(0).publicReadOnly());
                 assertEquals("ALL", memberships.memberships(8L, "USER").get(0).via());
+                assertTrue(memberships.memberships(8L, "USER").get(0).publicReadOnly());
                 assertEquals(1, memberships.memberships(5L, "SERVICE").size());
+                assertFalse(memberships.memberships(5L, "SERVICE").get(0).publicReadOnly());
                 PrincipalContextHolder.setContext(CurrentPrincipal.service(5L));
                 assertEquals(Set.of(1L), spaces.readable(null));
                 PrincipalContextHolder.setContext(new CurrentPrincipal("6", "explicit", "user", "local"));
