@@ -101,6 +101,16 @@ public class DatasourceSubjectAccessService {
         return stored;
     }
 
+    /** Whether a database login is one of the current space's access accounts on that cluster. */
+    public boolean ownsLogin(Long clusterId, String username) {
+        var source = clusterId == null || username == null ? null : active().get(clusterId);
+        if (source == null) return false;
+        String bare = username.contains("'") ? username.replaceAll("^'|'@.*$", "") : username;
+        return accounts.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers.<com.onedata.portal.entity.SpaceDatasourceAccount>lambdaQuery()
+                        .eq(com.onedata.portal.entity.SpaceDatasourceAccount::getSpaceDatasourceId, source.getId()))
+                .stream().anyMatch(a -> bare.equals(a.getUsername()));
+    }
+
     public boolean usesCluster(Long clusterId) {
         return clusterId != null && active().containsKey(clusterId);
     }
