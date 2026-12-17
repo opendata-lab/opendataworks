@@ -7,7 +7,7 @@ def fill_slots(d, slots):
     for label, (u, pw) in slots.items():
         i = ORDER[label]
         d.get_by_placeholder("用户名", exact=True).nth(i).fill(u)
-        d.get_by_placeholder("密码", exact=True).nth(i).fill(pw)
+        d.locator("input[placeholder='密码'], input[placeholder='留空沿用原密码']").nth(i).fill(pw)
 
 def open_dialog(page):
     page.goto(BASE + "/settings?tab=datasource"); page.wait_for_load_state("networkidle"); time.sleep(1.5)
