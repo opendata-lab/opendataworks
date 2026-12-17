@@ -49,22 +49,25 @@ class SpaceAccessServiceTest {
         assertEquals(1L, access.target(null, true));
         assertEquals("DEVELOPER", access.list().get(0).role());
         when(members.selectList(any())).thenReturn(List.of());
-        assertDoesNotThrow(access::requireTableWriter);
+        access.bind(1L);
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
         PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
         assertTrue(access.list().isEmpty());
         assertThrows(ForbiddenException.class, () -> access.target(null, false));
+        PrincipalContextHolder.bindSpace(1L);
         assertThrows(ForbiddenException.class, access::requireTableWriter);
     }
 
     @Test
-    void developmentAnywhereAllowsMetadataButNeverAnotherSpacesPublishOrImport() {
+    void developmentNeverAllowsTableWritesOrAnotherSpacesPublishOrImport() {
         when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
         when(members.selectList(any())).thenReturn(List.of(role(1, "DEVELOPER"), role(2, "VIEWER")));
         PrincipalContextHolder.setContext(alice);
         assertThrows(IllegalArgumentException.class, () -> access.target(null, true));
         assertEquals(1, access.target(1L, true));
         access.require(2L, false);
-        access.requireTableWriter();
+        access.bind(2L);
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
         var viewerWorkflow = new DataWorkflow();
         viewerWorkflow.setSpaceId(2L);
         when(workflows.selectById(8L)).thenReturn(viewerWorkflow);
@@ -85,6 +88,7 @@ class SpaceAccessServiceTest {
         verifyNoInteractions(dolphin);
         when(members.selectList(any())).thenReturn(List.of(role(2, "VIEWER")));
         PrincipalContextHolder.setContext(alice);
+        access.bind(2L);
         assertThrows(ForbiddenException.class, access::requireTableWriter);
     }
 
@@ -97,6 +101,7 @@ class SpaceAccessServiceTest {
         PrincipalContextHolder.setContext(alice);
         assertEquals(1L, access.target(1L, true));
         assertEquals(1L, access.workflow(8L, true));
+        access.bind(1L);
         access.requireTableWriter();
         assertThrows(ForbiddenException.class, () -> access.require(2L, true));
         assertThrows(ForbiddenException.class, () -> access.members(2L));
@@ -174,6 +179,7 @@ class SpaceAccessServiceTest {
         assertEquals(List.of("DEVELOPER"), access.list().stream().map(SpaceAccessService.Summary::role).toList());
         PrincipalContextHolder.setContext(admin);
         assertEquals("VIEWER", access.list().get(0).role());
+        access.bind(1L);
         assertThrows(ForbiddenException.class, access::requireTableWriter);
         PrincipalContextHolder.setContext(admin);
         assertTrue(access.list().isEmpty());

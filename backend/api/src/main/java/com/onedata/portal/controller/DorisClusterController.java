@@ -3,7 +3,6 @@ package com.onedata.portal.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.annotation.RequireRole;
-import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.SchemaObjectCount;
@@ -20,9 +19,7 @@ import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
 import com.onedata.portal.service.SchemaBackupService;
-import com.onedata.portal.service.permission.DatasourcePermissionService;
 
-import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
 
@@ -50,86 +47,16 @@ public class DorisClusterController {
     private final DataTableService dataTableService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
     private final SchemaBackupService schemaBackupService;
-    private final DatasourcePermissionService datasourcePermissionService;
+    private final com.onedata.portal.service.SpaceAccessService spaces;
 
     @GetMapping
     public Result<List<DorisCluster>> list() {
         return Result.success(dorisClusterService.listAll());
     }
 
-    @RequireRole("admin")
-    @GetMapping("/permission-summary")
-    public Result<List<Map<String, Object>>> permissionSummary() {
-        return Result.success(datasourcePermissionService.sourceSummaries());
-    }
-
     @GetMapping("/{id}")
     public Result<DorisCluster> getById(@PathVariable Long id) {
         return Result.success(dorisClusterService.getById(id));
-    }
-
-    @RequireRole("admin")
-    @PostMapping
-    public Result<DorisCluster> create(@RequestBody DorisCluster cluster) {
-        return Result.success(dorisClusterService.create(cluster));
-    }
-
-    @RequireRole("admin")
-    @PutMapping("/{id}")
-    public Result<DorisCluster> update(@PathVariable Long id, @RequestBody DorisCluster cluster) {
-        return Result.success(dorisClusterService.update(id, cluster));
-    }
-
-    @RequireRole("admin")
-    @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        dorisClusterService.delete(id);
-        return Result.success();
-    }
-
-    @RequireRole("admin")
-    @PostMapping("/{id}/default")
-    public Result<Void> setDefault(@PathVariable Long id) {
-        dorisClusterService.setDefault(id);
-        return Result.success();
-    }
-
-    @RequireRole("admin")
-    @PostMapping("/{id}/test")
-    public Result<Boolean> testConnection(@PathVariable Long id) {
-        return Result.success(dorisConnectionService.testConnection(id));
-    }
-
-    /** 采集预览与实际采集一样使用平台连接账号，不能复用用户目录接口。 */
-    @RequireRole("admin")
-    @GetMapping("/{id}/metadata-scope")
-    public Result<Map<String, Object>> metadataScope(
-            @PathVariable Long id, @RequestParam(required = false) String database) {
-        DorisCluster cluster = dorisClusterService.getById(id);
-        if (cluster == null) throw new IllegalArgumentException("数据源不存在");
-        if (!"active".equals(cluster.getStatus())) throw new IllegalArgumentException("数据源已停用");
-
-        Map<String, Object> scope = new LinkedHashMap<>();
-        scope.put("accountUsername", cluster.getUsername());
-        scope.put("database", database);
-        scope.put(
-                "databases",
-                StringUtils.hasText(database)
-                        ? Collections.emptyList()
-                        : dorisConnectionService.getAllDatabasesAsSystem(id));
-        scope.put(
-                "tables",
-                StringUtils.hasText(database)
-                        ? dorisConnectionService.getTablesInDatabaseAsSystem(id, database)
-                        : Collections.emptyList());
-        return Result.success(scope);
-    }
-
-    @RequireRole("admin")
-    @PutMapping("/{id}/metadata-sync-config")
-    public Result<DorisCluster> metadataSyncConfig(
-            @PathVariable Long id, @Valid @RequestBody MetadataSyncConfigRequest request) {
-        return Result.success(dorisClusterService.updateMetadataSyncConfig(id, request));
     }
 
     @RequireAuth
@@ -270,6 +197,21 @@ public class DorisClusterController {
     }
 
     @RequireRole("admin")
+    @GetMapping("/{id}/metadata-scope")
+    public Result<Map<String, Object>> metadataScope(
+            @PathVariable Long id, @RequestParam(required = false) String database) {
+        return dorisClusterService.previewCollection(id, username -> {
+            Map<String, Object> scope = new LinkedHashMap<>();
+            scope.put("accountUsername", username);
+            scope.put("database", database);
+            boolean detail = StringUtils.hasText(database);
+            scope.put("databases", detail ? List.of() : dorisConnectionService.getAllDatabasesAsSystem(id));
+            scope.put("tables", detail ? dorisConnectionService.getTablesInDatabaseAsSystem(id, database) : List.of());
+            return Result.success(scope);
+        });
+    }
+
+    @RequireRole("admin")
     @GetMapping("/{id}/sync-history")
     public Result<PageResult<MetadataSyncHistory>> listSyncHistory(
             @PathVariable Long id,
@@ -291,8 +233,10 @@ public class DorisClusterController {
     @GetMapping("/{id}/sync-history/{runId}")
     public Result<MetadataSyncHistory> getSyncHistoryDetail(
             @PathVariable Long id, @PathVariable Long runId) {
+        dorisClusterService.getById(id);
         MetadataSyncHistory history = metadataSyncHistoryService.getById(runId);
-        if (history == null || !Objects.equals(history.getClusterId(), id)) {
+        if (history == null || !Objects.equals(history.getClusterId(), id)
+                || !Objects.equals(history.getSpaceId(), com.onedata.auth.context.PrincipalContextHolder.spaceId())) {
             return Result.fail("同步记录不存在");
         }
         return Result.success(history);
@@ -320,6 +264,7 @@ public class DorisClusterController {
             @PathVariable Long id,
             @PathVariable String schema,
             @RequestBody SchemaBackupConfigRequest request) {
+        spaces.requireTableWriter();
         return Result.success(schemaBackupService.upsertConfig(id, schema, request));
     }
 
@@ -328,6 +273,7 @@ public class DorisClusterController {
     @PostMapping("/{id}/schema-backups/{schema}/backup")
     public Result<SchemaBackupTriggerResponse> triggerSchemaBackup(
             @PathVariable Long id, @PathVariable String schema) {
+        spaces.requireTableWriter();
         return Result.success(schemaBackupService.triggerBackup(id, schema, "manual"));
     }
 
@@ -346,6 +292,7 @@ public class DorisClusterController {
             @PathVariable Long id,
             @PathVariable String schema,
             @RequestBody SchemaBackupRestoreRequest request) {
+        spaces.requireTableWriter();
         return Result.success(schemaBackupService.restoreSnapshot(id, schema, request));
     }
 

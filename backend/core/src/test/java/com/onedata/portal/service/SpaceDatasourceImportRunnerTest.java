@@ -71,7 +71,7 @@ class SpaceDatasourceImportRunnerTest {
         var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx);
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
-        when(clusters.selectById(10L)).thenReturn(cluster(10L));
+        when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
         when(sources.insert(any(SpaceDatasource.class))).thenAnswer(call -> {
             call.getArgument(0, SpaceDatasource.class).setId(99L);
             return 1;
@@ -120,7 +120,7 @@ class SpaceDatasourceImportRunnerTest {
 
         verify(sources, never()).insert(any());
         verify(accounts, never()).insert(any());
-        verify(clusters, never()).selectById(any());
+        verify(clusters, never()).pendingImport(any());
         verify(sources).deletePendingImport(10L);
     }
 
@@ -130,13 +130,13 @@ class SpaceDatasourceImportRunnerTest {
         var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx);
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L, 11L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
-        when(clusters.selectById(10L)).thenReturn(cluster(10L));
+        when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
 
         assertDoesNotThrow(() -> runner.run(new DefaultApplicationArguments()));
 
         verify(sources, never()).insert(any());
         verify(accounts, never()).insert(any());
         verify(sources, never()).deletePendingImport(any());
-        verify(clusters, never()).selectById(11L);
+        verify(clusters, never()).pendingImport(11L);
     }
 }

@@ -90,6 +90,18 @@ class DataExportServiceTest {
     }
 
     @Test
+    void revokedSourceRejectsBothRowsAndRerunBeforeOpeningOutput() {
+        when(clusterService.getById(9L)).thenThrow(new com.onedata.auth.exception.ForbiddenException("已撤权"));
+        for (String mode : List.of("ROWS", "RERUN")) {
+            var request = rerunRequest(9L, "sales", "SELECT 1", "CSV");
+            request.setMode(mode);
+            assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                    () -> exportService.export(request, ignored -> { throw new AssertionError(); }));
+        }
+        org.mockito.Mockito.verifyNoInteractions(datasourceAccess);
+    }
+
+    @Test
     void rerunRejectsWriteAndMultiStatementWithoutOpeningConnection() throws Exception {
         for (String writeSql :
                 List.of(

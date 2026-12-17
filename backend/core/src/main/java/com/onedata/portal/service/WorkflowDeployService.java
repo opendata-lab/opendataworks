@@ -706,20 +706,15 @@ public class WorkflowDeployService {
                 existsCache.put(cacheKey, exists);
             }
             if (!exists) {
-                String metadataAccount = StringUtils.hasText(cluster.getUsername())
-                        ? cluster.getUsername().trim()
-                        : "未配置";
                 issues.add(batchSyncError(
                         workflow,
                         task,
                         String.format(
-                                "批同步任务[%s] 的%s[%s] 在数据源[%s]中不存在或对数据源元数据账号[%s]不可见，请核对表名、重新采集元数据或为账号[%s]授予元数据访问权限后再发布",
+                                "批同步任务[%s] 的%s[%s] 在数据源[%s]中不存在或对当前空间账号不可见，请核对表名和数据库权限后再发布",
                                 taskLabel(task),
                                 sideLabel,
                                 ref.qualifiedName(),
-                                cluster.getClusterName(),
-                                metadataAccount,
-                                metadataAccount)));
+                                cluster.getClusterName())));
             }
             return false;
         } catch (RuntimeException ex) {

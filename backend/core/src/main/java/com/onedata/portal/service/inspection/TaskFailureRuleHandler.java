@@ -45,6 +45,7 @@ public class TaskFailureRuleHandler implements InspectionRuleHandler {
         // 查询最近失败的任务执行
         List<TaskExecutionLog> failedLogs = executionLogMapper.selectList(
             new LambdaQueryWrapper<TaskExecutionLog>()
+                .eq(TaskExecutionLog::getSpaceId, com.onedata.auth.context.PrincipalContextHolder.spaceId())
                 .eq(TaskExecutionLog::getStatus, "failed")
                 .ge(TaskExecutionLog::getStartTime, since)
                 .orderByDesc(TaskExecutionLog::getStartTime)

@@ -40,7 +40,9 @@ public class McpToolHandlers {
             if (rpc == null || !"tools/call".equals(rpc.path("method").asText())) return;
             var params = rpc.path("params");
             var args = params.path("arguments");
-            Long space = args.hasNonNull("spaceId") ? args.path("spaceId").longValue() : null;
+            if (!args.path("spaceId").isIntegralNumber() || !args.path("spaceId").canConvertToLong()) return;
+            Long space = args.path("spaceId").longValue();
+            spaces.bind(space);
             String name = params.path("name").asText();
             switch (name) {
                 case "odw_list_tasks", "odw_list_workflows" -> spaces.readable(space);
@@ -76,7 +78,11 @@ public class McpToolHandlers {
             if (principal.getAccountType() != CurrentPrincipal.AccountType.SERVICE)
                 throw new IllegalArgumentException("需要服务账号身份");
             Map<String, Object> safeInput = input == null ? Map.of() : input;
-            schemas.validate(name, mapper.valueToTree(safeInput));
+            var tree = mapper.valueToTree(safeInput);
+            schemas.validate(name, tree);
+            if (!tree.path("spaceId").isIntegralNumber() || !tree.path("spaceId").canConvertToLong())
+                throw new IllegalArgumentException("请指定正整数 spaceId");
+            spaces.bind(tree.path("spaceId").longValue());
             Map<String, Object> args = new LinkedHashMap<>(safeInput);
             args.remove("description");
             Object result = dispatch(name, args, principal.getUserId());

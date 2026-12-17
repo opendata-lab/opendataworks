@@ -8,6 +8,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -32,7 +37,9 @@
           "description": "返回表数量上限"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false
     }
   },
@@ -45,6 +52,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -68,7 +80,9 @@
           "description": "血缘深度，可选"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false,
       "anyOf": [
         {
@@ -93,6 +107,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -112,6 +131,7 @@
         }
       },
       "required": [
+        "spaceId",
         "database"
       ],
       "additionalProperties": false
@@ -126,6 +146,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -145,6 +170,7 @@
         }
       },
       "required": [
+        "spaceId",
         "kind"
       ],
       "additionalProperties": false
@@ -159,6 +185,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -176,7 +207,9 @@
           "description": "表 ID，可选"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false,
       "anyOf": [
         {
@@ -202,6 +235,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "description": {
           "type": "string",
           "description": "本次工具调用的简短中文意图说明，仅用于前端展示，例如“搜索订单相关表”；不参与查询逻辑。"
@@ -240,6 +278,7 @@
         }
       },
       "required": [
+        "spaceId",
         "database",
         "sql"
       ],
@@ -255,6 +294,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "dbName": {
           "type": "string",
           "description": "目标数据库名"
@@ -388,6 +432,7 @@
         }
       },
       "required": [
+        "spaceId",
         "dbName",
         "columns"
       ],
@@ -403,6 +448,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "dbName": {
           "type": "string",
           "description": "目标数据库名"
@@ -536,6 +586,7 @@
         }
       },
       "required": [
+        "spaceId",
         "dbName",
         "columns",
         "dorisClusterId"
@@ -552,6 +603,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "tableId": {
           "type": "integer",
           "description": "表 ID(优先)"
@@ -679,7 +735,9 @@
           "description": "本次工具调用的简短中文意图，仅用于展示"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false,
       "anyOf": [
         {
@@ -708,7 +766,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "管理员提供的目标空间 ID，只有全站仅默认空间时可省略"
+          "description": "当前空间 ID，服务账号必须是该空间成员"
         },
         "task": {
           "type": "object",
@@ -893,6 +951,7 @@
         }
       },
       "required": [
+        "spaceId",
         "task"
       ],
       "if": {
@@ -941,6 +1000,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "taskId": {
           "type": "integer",
           "description": "任务 ID"
@@ -1128,6 +1192,7 @@
         }
       },
       "required": [
+        "spaceId",
         "taskId",
         "task"
       ],
@@ -1143,6 +1208,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "taskId": {
           "type": "integer",
           "description": "任务 ID"
@@ -1153,6 +1223,7 @@
         }
       },
       "required": [
+        "spaceId",
         "taskId"
       ],
       "additionalProperties": false
@@ -1170,7 +1241,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "指定可读空间 ID，省略返回可读空间并集"
+          "description": "当前空间 ID，服务账号必须是该空间成员"
         },
         "keyword": {
           "type": "string",
@@ -1192,7 +1263,9 @@
           "description": "本次工具调用的简短中文意图，仅用于展示"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1208,7 +1281,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "管理员提供的目标空间 ID，只有全站仅默认空间时可省略"
+          "description": "当前空间 ID，服务账号必须是该空间成员"
         },
         "workflow": {
           "type": "object",
@@ -1267,6 +1340,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflow"
       ],
       "additionalProperties": false
@@ -1281,6 +1355,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1342,6 +1421,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId",
         "workflow"
       ],
@@ -1357,6 +1437,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1367,6 +1452,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId"
       ],
       "additionalProperties": false
@@ -1384,7 +1470,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "指定可读空间 ID，省略返回可读空间并集"
+          "description": "当前空间 ID，服务账号必须是该空间成员"
         },
         "keyword": {
           "type": "string",
@@ -1406,7 +1492,9 @@
           "description": "本次工具调用的简短中文意图，仅用于展示"
         }
       },
-      "required": [],
+      "required": [
+        "spaceId"
+      ],
       "additionalProperties": false
     }
   },
@@ -1419,6 +1507,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1429,6 +1522,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId"
       ],
       "additionalProperties": false
@@ -1443,6 +1537,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1467,6 +1566,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId",
         "operation"
       ],
@@ -1482,6 +1582,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1534,6 +1639,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId",
         "schedule"
       ],
@@ -1549,6 +1655,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1559,6 +1670,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId"
       ],
       "additionalProperties": false
@@ -1573,6 +1685,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "workflowId": {
           "type": "integer",
           "description": "工作流 ID"
@@ -1583,6 +1700,7 @@
         }
       },
       "required": [
+        "spaceId",
         "workflowId"
       ],
       "additionalProperties": false
@@ -1597,6 +1715,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "spaceId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "当前空间 ID，服务账号必须是该空间成员"
+        },
         "sql": {
           "type": "string",
           "minLength": 1,
@@ -1616,6 +1739,7 @@
         }
       },
       "required": [
+        "spaceId",
         "sql"
       ],
       "additionalProperties": false

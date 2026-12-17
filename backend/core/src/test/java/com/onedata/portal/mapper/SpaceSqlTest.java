@@ -62,6 +62,16 @@ class SpaceSqlTest {
             config.addMapper(DataWorkflowMapper.class);
             config.addMapper(SpaceMapper.class);
             config.addMapper(SpaceMemberMapper.class);
+            config.addMapper(DataQueryHistoryMapper.class);
+            config.addMapper(SpaceDatasourceAccountMapper.class);
+            st.execute("CREATE TABLE space_datasource(id BIGINT, space_id BIGINT, cluster_id BIGINT, status VARCHAR)");
+            st.execute("CREATE TABLE space_datasource_account(space_datasource_id BIGINT, role VARCHAR, username VARCHAR)");
+            st.execute("INSERT INTO space_datasource VALUES (11,1,7,'active'),(12,2,7,'inactive')");
+            st.execute("INSERT INTO space_datasource_account VALUES (11,'VIEWER','ro'),(11,'ADMIN','admin'),(12,'VIEWER','other')");
+            st.execute("CREATE TABLE data_query_history(id BIGINT, space_id BIGINT, executed_by VARCHAR,"
+                    + " cluster_id BIGINT, database_name VARCHAR, executed_at TIMESTAMP)");
+            st.execute("INSERT INTO data_query_history VALUES (1,null,'5',7,'dw',NULL), (2,1,'5',7,'dw',NULL),"
+                    + " (3,2,'5',7,'dw',NULL), (4,2,'6',7,'dw',NULL)");
             config.addMapper(TaskExecutionLogMapper.class);
             config.addMapper(InspectionIssueMapper.class);
             st.execute("CREATE TABLE space(id BIGINT, name VARCHAR, is_default INTEGER, dolphin_config_id BIGINT,"
@@ -81,9 +91,30 @@ class SpaceSqlTest {
             st.execute("INSERT INTO task_execution_log VALUES (1,'success','2026-12-09'), (2,'failed','2026-12-09')");
             st.execute("CREATE TABLE data_task(id BIGINT, space_id BIGINT, deleted INTEGER)");
             st.execute("INSERT INTO data_task VALUES(1,1,0),(2,2,0)");
-            st.execute("CREATE TABLE inspection_issue(resource_id BIGINT, resource_type VARCHAR, severity VARCHAR, status VARCHAR)");
-            st.execute("INSERT INTO inspection_issue VALUES(1,'task','critical','open'), (2,'task','low','open')");
+            st.execute("CREATE TABLE inspection_issue(space_id BIGINT, resource_id BIGINT, resource_type VARCHAR, severity VARCHAR, status VARCHAR)");
+            st.execute("INSERT INTO inspection_issue VALUES(1,1,'task','critical','open'), (2,2,'task','low','open'), (NULL,3,'table','critical','open')");
             try (var session = new MybatisSqlSessionFactoryBuilder().build(config).openSession(db)) {
+                var slots = session.getMapper(SpaceDatasourceAccountMapper.class);
+                var source = new com.onedata.portal.entity.SpaceDatasource();
+                source.setId(11L);
+                source.setSpaceId(1L);
+                source.setClusterId(7L);
+                assertEquals("ro", slots.slot(source, "VIEWER").getUsername());
+                assertNull(slots.slot(source, "DEVELOPER"));
+                source.setSpaceId(2L);
+                assertNull(slots.slot(source, "VIEWER"));
+                source.setId(12L);
+                assertNull(slots.slot(source, "VIEWER"));
+                var history = session.getMapper(DataQueryHistoryMapper.class);
+                var personal = history.personal(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 2),
+                        "5", 7L, "dw");
+                assertEquals(3, personal.getTotal());
+                assertEquals("B", personal.getRecords().get(0).getSpaceName());
+                assertEquals(1L, personal.getRecords().get(1).getSpaceId());
+                var legacy = history.personal(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 3),
+                        "5", null, null).getRecords().get(2);
+                assertEquals(1L, legacy.getId());
+                assertNull(legacy.getSpaceName());
                 var workflows = session.getMapper(DataWorkflowMapper.class);
                 var spaces = new SpaceAccessService(session.getMapper(SpaceMapper.class),
                         session.getMapper(SpaceMemberMapper.class), null, workflows, null, null);
@@ -135,6 +166,11 @@ class SpaceSqlTest {
                 assertEquals(0L, logs.selectDashboardStatistics(start, start.plusDays(1), Set.of()).getTotalExecutions());
                 st.execute("INSERT INTO space_member_rel VALUES (3,2,'ALL',0,'VIEWER'), (4,2,'USER',6,'ADMIN')");
                 session.clearCache();
+                var memberships = session.getMapper(SpaceMemberMapper.class);
+                assertEquals("ADMIN", memberships.memberships(6L, "USER").get(0).role());
+                assertEquals("MEMBER", memberships.memberships(6L, "USER").get(0).via());
+                assertEquals("ALL", memberships.memberships(8L, "USER").get(0).via());
+                assertEquals(1, memberships.memberships(5L, "SERVICE").size());
                 PrincipalContextHolder.setContext(CurrentPrincipal.service(5L));
                 assertEquals(Set.of(1L), spaces.readable(null));
                 PrincipalContextHolder.setContext(new CurrentPrincipal("6", "explicit", "user", "local"));

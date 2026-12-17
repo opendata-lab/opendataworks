@@ -30,15 +30,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.*;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -288,7 +279,6 @@ public class DataTableQueryService {
     private static final int EXPORT_MAX_ROWS = 5000;
 
     private static final int INSPECT_FETCH_LIMIT = 800;
-    private static final int INSPECT_FIELD_FETCH_LIMIT = 2400;
     private static final int INSPECT_LINEAGE_LIMIT = 120;
     private static final int LINEAGE_FETCH_LIMIT = 400;
     private static final int DDL_TIMEOUT_SECONDS = 20;
@@ -343,7 +333,8 @@ public class DataTableQueryService {
         if (!StringUtils.hasText(keyword)) return List.of();
         List<TableSearchResult> results = new ArrayList<>();
         Set<Long> unavailable = new HashSet<>();
-        var byTable = dataTableMapper.searchCandidates(keyword.strip().toLowerCase(Locale.ROOT))
+        var byTable = dataTableMapper.searchCandidates(keyword.strip().toLowerCase(Locale.ROOT),
+                com.onedata.auth.context.PrincipalContextHolder.spaceId())
                 .stream().collect(Collectors.groupingBy(
                         TableSearchResult.Candidate::tableId, LinkedHashMap::new, Collectors.toList()));
         for (var hits : byTable.values()) {
@@ -541,8 +532,8 @@ public class DataTableQueryService {
                     cluster == null
                             ? null
                             : datasourceAccess.normalizeSourceType(cluster.getSourceType()));
-            row.put("cluster_name", cluster == null ? null : trimToEmpty(cluster.getClusterName()));
-            row.put("resolved_by", "subject_mapping");
+            row.put("cluster_name", cluster == null ? null : trimToEmpty(datasourceAccess.source(cluster.getId()).getName()));
+            row.put("resolved_by", "space_datasource");
             rows.add(row);
         }
         return capExportRows(rows, "datasource");
@@ -566,12 +557,12 @@ public class DataTableQueryService {
 
         Map<Long, SearchCandidate> candidates = new LinkedHashMap<>();
         if (StringUtils.hasText(table)) {
-            indexTableMatches(candidates, database, table, true, fetchLimit);
-            indexFieldMatches(candidates, database, table, true, fetchLimit);
+            indexTableMatches(candidates, database, table, true);
+            indexFieldMatches(candidates, database, table, true);
         }
         if (StringUtils.hasText(keyword)) {
-            indexTableMatches(candidates, database, keyword, false, fetchLimit);
-            indexFieldMatches(candidates, database, keyword, false, fetchLimit);
+            indexTableMatches(candidates, database, keyword, false);
+            indexFieldMatches(candidates, database, keyword, false);
         }
 
         return candidates.values().stream()
@@ -600,12 +591,11 @@ public class DataTableQueryService {
             Map<Long, SearchCandidate> candidates,
             String database,
             String term,
-            boolean tableQuery,
-            int fetchLimit) {
+            boolean tableQuery) {
         if (!StringUtils.hasText(term)) {
             return;
         }
-        List<DataTable> tables = queryTableMatches(database, term, fetchLimit);
+        List<DataTable> tables = queryTableMatches(database, term);
         for (DataTable item : tables) {
             if (item == null || item.getId() == null) {
                 continue;
@@ -627,12 +617,11 @@ public class DataTableQueryService {
             Map<Long, SearchCandidate> candidates,
             String database,
             String term,
-            boolean tableQuery,
-            int fetchLimit) {
+            boolean tableQuery) {
         if (!StringUtils.hasText(term)) {
             return;
         }
-        List<DataField> fields = queryFieldMatches(database, term, fetchLimit);
+        List<DataField> fields = queryFieldMatches(database, term);
         Map<Long, DataTable> tableMap = loadTableMapForFields(fields);
         for (DataField field : fields) {
             if (field == null || field.getTableId() == null) {
@@ -656,7 +645,7 @@ public class DataTableQueryService {
         }
     }
 
-    private List<DataTable> queryTableMatches(String database, String term, int fetchLimit) {
+    private List<DataTable> queryTableMatches(String database, String term) {
         LambdaQueryWrapper<DataTable> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(database)) {
             wrapper.eq(DataTable::getDbName, database);
@@ -669,12 +658,11 @@ public class DataTableQueryService {
                 .ne(DataTable::getStatus, "deprecated")
                 .orderByAsc(DataTable::getDbName)
                 .orderByAsc(DataTable::getTableName)
-                .orderByAsc(DataTable::getId)
-                .last("LIMIT " + Math.max(1, fetchLimit));
+                .orderByAsc(DataTable::getId);
         return dataTableMapper.selectList(wrapper);
     }
 
-    private List<DataField> queryFieldMatches(String database, String term, int fetchLimit) {
+    private List<DataField> queryFieldMatches(String database, String term) {
         List<DataField> fields =
                 dataFieldMapper.selectList(
                         new LambdaQueryWrapper<DataField>()
@@ -685,14 +673,7 @@ public class DataTableQueryService {
                                                         .like(DataField::getFieldComment, term))
                                 .orderByAsc(DataField::getTableId)
                                 .orderByAsc(DataField::getFieldOrder)
-                                .orderByAsc(DataField::getId)
-                                .last(
-                                        "LIMIT "
-                                                + Math.max(
-                                                        1,
-                                                        Math.min(
-                                                                fetchLimit * 3,
-                                                                INSPECT_FIELD_FETCH_LIMIT))));
+                                .orderByAsc(DataField::getId));
         if (fields.isEmpty()) {
             return Collections.emptyList();
         }

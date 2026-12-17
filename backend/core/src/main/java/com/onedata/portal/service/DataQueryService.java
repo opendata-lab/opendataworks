@@ -1,10 +1,8 @@
 package com.onedata.portal.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.DatasourceResolutionDto;
@@ -192,6 +190,7 @@ public class DataQueryService {
     @Data
     private static class ConfirmTokenPayload {
         private String userId;
+        private Long spaceId;
         private Long clusterId;
         private String database;
         private Integer statementIndex;
@@ -227,6 +226,9 @@ public class DataQueryService {
             throw new RuntimeException("SQL 不能为空");
         }
 
+        if (request.getClusterId() == null)
+            request.setClusterId(datasourceAccess.resolveDatasource(request.getDatabase(), null).getClusterId());
+        datasourceAccess.source(request.getClusterId());
         String userId = resolveUserId();
         AnalyzeBundle bundle =
                 analyzeStatements(
@@ -312,6 +314,9 @@ public class DataQueryService {
             throw new RuntimeException("SQL 不能为空");
         }
 
+        if (request.getClusterId() == null)
+            request.setClusterId(datasourceAccess.resolveDatasource(request.getDatabase(), null).getClusterId());
+        datasourceAccess.source(request.getClusterId());
         String userId = resolveUserId();
         AnalyzeBundle bundle =
                 analyzeStatements(
@@ -556,46 +561,12 @@ public class DataQueryService {
         return response;
     }
 
-    /** 查询历史记录 */
-    public Page<DataQueryHistory> listHistory(
-            Integer pageNum, Integer pageSize, Long clusterId, String database) {
-        Page<DataQueryHistory> page =
-                new Page<>(pageNum == null ? 1 : pageNum, pageSize == null ? 10 : pageSize);
-        LambdaQueryWrapper<DataQueryHistory> wrapper =
-                new LambdaQueryWrapper<DataQueryHistory>()
-                        .orderByDesc(DataQueryHistory::getExecutedAt);
-        if (clusterId != null) {
-            wrapper.eq(DataQueryHistory::getClusterId, clusterId);
-        }
-        if (StringUtils.hasText(database)) {
-            wrapper.eq(DataQueryHistory::getDatabaseName, database);
-        }
-        return historyMapper.selectPage(page, wrapper);
-    }
-
     /** 查询指定用户的历史记录 */
     public Page<DataQueryHistory> listHistoryByUser(
             String userId, Integer pageNum, Integer pageSize, Long clusterId, String database) {
         Page<DataQueryHistory> page =
                 new Page<>(pageNum == null ? 1 : pageNum, pageSize == null ? 10 : pageSize);
-        LambdaQueryWrapper<DataQueryHistory> wrapper =
-                new LambdaQueryWrapper<DataQueryHistory>()
-                        .eq(!isHistoryAdmin(), DataQueryHistory::getExecutedBy, userId)
-                        .orderByDesc(DataQueryHistory::getExecutedAt);
-        if (clusterId != null) {
-            wrapper.eq(DataQueryHistory::getClusterId, clusterId);
-        }
-        if (StringUtils.hasText(database)) {
-            wrapper.eq(DataQueryHistory::getDatabaseName, database);
-        }
-        return historyMapper.selectPage(page, wrapper);
-    }
-
-    private boolean isHistoryAdmin() {
-        CurrentPrincipal context = PrincipalContextHolder.getContext();
-        return context != null
-                && "admin".equals(context.getRole())
-                && !"anonymous".equals(context.getAuthSource());
+        return historyMapper.personal(page, userId, clusterId, trimToNull(database));
     }
 
     void validateSql(String sql) {
@@ -1148,6 +1119,9 @@ public class DataQueryService {
             if (!safeEquals(payload.getUserId(), userId)) {
                 return TokenValidation.fail("用户不匹配");
             }
+            if (!safeEquals(payload.getSpaceId(), PrincipalContextHolder.spaceId())) {
+                return TokenValidation.fail("空间不匹配");
+            }
             if (!safeEquals(payload.getClusterId(), clusterId)) {
                 return TokenValidation.fail("集群不匹配");
             }
@@ -1179,6 +1153,7 @@ public class DataQueryService {
             LocalDateTime expireAt) {
         ConfirmTokenPayload payload = new ConfirmTokenPayload();
         payload.setUserId(userId);
+        payload.setSpaceId(PrincipalContextHolder.spaceId());
         payload.setClusterId(clusterId);
         payload.setDatabase(database);
         payload.setStatementIndex(statementIndex);
@@ -1248,6 +1223,7 @@ public class DataQueryService {
             long duration,
             String executionAccount) {
         DataQueryHistory history = new DataQueryHistory();
+        history.setSpaceId(PrincipalContextHolder.spaceId());
         history.setClusterId(request.getClusterId());
         history.setClusterName(resolveClusterName(request.getClusterId()));
         history.setDatabaseName(request.getDatabase());
@@ -1294,7 +1270,7 @@ public class DataQueryService {
     }
 
     private String buildRunningKey(String userId, String clientQueryId) {
-        return userId + "::" + clientQueryId;
+        return PrincipalContextHolder.spaceId() + "::" + userId + "::" + clientQueryId;
     }
 
     private List<String> splitStatements(String sql) {
@@ -1480,6 +1456,7 @@ public class DataQueryService {
         response.setTruncatedBySize(execution.truncated());
         if (execution.truncated()) response.setNotice("结果超过128KiB完整行预算，请缩小字段或查询范围；操作已执行。");
         DataQueryHistory history = new DataQueryHistory();
+        history.setSpaceId(PrincipalContextHolder.spaceId());
         history.setClusterId(datasource.getClusterId());
         history.setClusterName(datasource.getClusterName());
         history.setDatabaseName(database);
@@ -1487,13 +1464,8 @@ public class DataQueryService {
         history.setAgentId(PrincipalContextHolder.getCurrentUserId());
         history.setReportedAgentId(PrincipalContextHolder.require().getReportedAgentId());
         history.setReportedUserId(PrincipalContextHolder.require().getReportedUserId());
-        history.setExecutionAccount(
-                datasourceAccess
-                        .require(
-                                datasource.getClusterId(),
-                                PrincipalContextHolder.require().getAccountType().name(),
-                                PrincipalContextHolder.getCurrentUserId())
-                        .getUsername());
+        history.setExecutedBy(PrincipalContextHolder.getCurrentUserId());
+        history.setExecutionAccount(execution.login());
         history.setPreviewRowCount(response.getRowCount());
         history.setDurationMs((long) response.getDurationMs());
         history.setHasMore(Boolean.TRUE.equals(response.getHasMore()) ? 1 : 0);
@@ -1717,7 +1689,7 @@ public class DataQueryService {
             List<Map<String, Object>> rows,
             boolean hasMore,
             boolean truncated,
-            int durationMs) {}
+            int durationMs, String login) {}
 
     private ReadExecutionResult executeReadOnlyRows(
             DatasourceResolutionDto ds, String sql, int limit, int timeout) {
@@ -1740,7 +1712,7 @@ public class DataQueryService {
                             read.rows(),
                             read.hasMore(),
                             read.truncated(),
-                            (int) (System.currentTimeMillis() - start));
+                            (int) (System.currentTimeMillis() - start), c.getMetaData().getUserName());
                 }
             }
         } catch (SQLException e) {

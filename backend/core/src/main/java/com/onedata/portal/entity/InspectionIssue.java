@@ -16,6 +16,8 @@ public class InspectionIssue {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     /**
      * 巡检记录ID
      */

@@ -6,7 +6,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 
@@ -24,7 +23,7 @@ public class SchemaBackupAutoTask {
     /**
      * 每分钟扫描一次，满足到点且当天未执行时触发备份。
      */
-    @Scheduled(fixedDelay = 60_000)
+    // Disabled until the job stores an explicit space datasource.
     public void scheduleSchemaBackup() {
         LocalDateTime now = LocalDateTime.now();
         List<SchemaBackupConfig> configs = schemaBackupService.listEnabledConfigs();

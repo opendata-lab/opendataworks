@@ -33,6 +33,7 @@ public class SpaceDatasourceService {
     private final DatasourceAdapterRegistry registry;
     private final DatasourceConnectionFactory connections;
     private final PermissionCredentialCipher cipher;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public record Login(String username, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password) {
         @Override public String toString() { return "[login]"; }
@@ -69,7 +70,7 @@ public class SpaceDatasourceService {
     }
 
     private View view(SpaceDatasource row) {
-        var endpoint = clusters.getById(row.getClusterId());
+        var endpoint = clusters.endpoint(row.getClusterId());
         Map<String, Identity> logins = new LinkedHashMap<>();
         stored(row.getId()).forEach((role, a) -> logins.put(role, new Identity(a.getUsername(), a.getHost())));
         return new View(row.getId(), row.getClusterId(), row.getName(), endpoint.getSourceType(), endpoint.getFeHost(),
@@ -99,7 +100,7 @@ public class SpaceDatasourceService {
         endpoint.setFePort(request.fePort());
         if ("POSTGRESQL".equals(type) && request.databaseName() != null)
             endpoint.setDatabaseName(request.databaseName().trim());
-        boolean moved = old != null && !clusters.sameEndpoint(clusters.getById(old.getClusterId()), endpoint);
+        boolean moved = old != null && !clusters.sameEndpoint(clusters.endpoint(old.getClusterId()), endpoint);
         if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName());
 
         var row = new SpaceDatasource();
@@ -171,6 +172,8 @@ public class SpaceDatasourceService {
             account.setSpaceDatasourceId(row.getId());
             accounts.insert(account);
         }
+        if ((old == null || moved) && "active".equals(row.getStatus()))
+            events.publishEvent(new MetadataRefresh(row.getClusterId(), null, null, false, spaceId));
         return new Saved(row.getId(), isolated, warnings);
     }
 
@@ -189,7 +192,7 @@ public class SpaceDatasourceService {
         var row = owned(spaceId, id);
         clusters.ensureNoTaskReferences(spaceId, row.getClusterId(), row.getName());
         String sql = "";
-        if ("DORIS".equals(clusters.getById(row.getClusterId()).getSourceType())) {
+        if ("DORIS".equals(clusters.endpoint(row.getClusterId()).getSourceType())) {
             var doris = new DorisPermissionAdapter();
             sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost() == null ? "%" : a.getHost())) + ";")
                     .distinct().sorted().collect(Collectors.joining("\n"));

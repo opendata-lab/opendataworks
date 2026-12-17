@@ -2,8 +2,10 @@ package com.onedata.portal.scheduled;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
+import com.onedata.portal.service.DatasourceSubjectAccessService;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.service.DorisMetadataSyncService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
 import com.onedata.portal.service.MetadataRefresh;
@@ -33,7 +35,8 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class DataSourceMetadataAutoSyncTask {
 
-    private final DorisClusterMapper dorisClusterMapper;
+    private final SpaceDatasourceMapper sources;
+    private final DorisClusterMapper endpoints;
     private final DorisMetadataSyncService dorisMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
 
@@ -43,30 +46,30 @@ public class DataSourceMetadataAutoSyncTask {
     @Scheduled(fixedDelay = 60_000)
     public void scheduleAutoSync() {
         LocalDateTime now = LocalDateTime.now();
-        List<DorisCluster> clusters = dorisClusterMapper.selectList(
-                new LambdaQueryWrapper<DorisCluster>()
-                        .eq(DorisCluster::getAutoSync, 1)
-                        .eq(DorisCluster::getStatus, "active")
-                        .orderByDesc(DorisCluster::getIsDefault)
-                        .orderByAsc(DorisCluster::getClusterName));
+        List<SpaceDatasource> clusters = sources.selectList(
+                new LambdaQueryWrapper<SpaceDatasource>()
+                        .eq(SpaceDatasource::getAutoSync, 1)
+                        .eq(SpaceDatasource::getStatus, "active")
+                        .orderByDesc(SpaceDatasource::getIsDefault)
+                        .orderByAsc(SpaceDatasource::getName));
 
-        for (DorisCluster cluster : clusters) {
+        for (SpaceDatasource cluster : clusters) {
             try {
-                handleCluster(cluster, now);
+                DatasourceSubjectAccessService.collect(cluster, () -> handleCluster(cluster, now));
             } catch (Exception e) {
                 log.error("Auto sync task failed for datasource id={}, name={}", cluster.getId(),
-                        cluster.getClusterName(), e);
+                        cluster.getName(), e);
             }
         }
     }
 
-    private void handleCluster(DorisCluster cluster, LocalDateTime now) {
+    private void handleCluster(SpaceDatasource cluster, LocalDateTime now) {
         if (cluster == null || cluster.getId() == null) {
             return;
         }
         if (!StringUtils.hasText(cluster.getSyncCron())) {
             log.warn("Datasource autoSync enabled but syncCron is empty, id={}, name={}", cluster.getId(),
-                    cluster.getClusterName());
+                    cluster.getName());
             return;
         }
 
@@ -75,7 +78,7 @@ public class DataSourceMetadataAutoSyncTask {
             cron = CronExpression.parse(cluster.getSyncCron().trim());
         } catch (Exception e) {
             log.error("Invalid syncCron for datasource id={}, name={}, cron={}", cluster.getId(),
-                    cluster.getClusterName(), cluster.getSyncCron(), e);
+                    cluster.getName(), cluster.getSyncCron(), e);
             return;
         }
 
@@ -84,7 +87,7 @@ public class DataSourceMetadataAutoSyncTask {
             // 兼容历史数据：未初始化 lastSyncTime 时，以当前时间作为调度基准，避免“补跑”导致立刻触发。
             updateLastSyncTime(cluster.getId(), now);
             log.info("Initialized lastSyncTime for datasource id={}, name={} to {}", cluster.getId(),
-                    cluster.getClusterName(), now);
+                    cluster.getName(), now);
             return;
         }
 
@@ -93,56 +96,61 @@ public class DataSourceMetadataAutoSyncTask {
             return;
         }
 
-        log.info("Auto metadata sync triggered, datasource id={}, name={}, type={}, cron={}, lastSyncTime={}, next={}",
-                cluster.getId(), cluster.getClusterName(), cluster.getSourceType(), cluster.getSyncCron(), lastSyncTime,
+        log.info("Auto metadata sync triggered, datasource id={}, name={}, space={}, cron={}, lastSyncTime={}, next={}",
+                cluster.getId(), cluster.getName(), cluster.getSpaceId(), cluster.getSyncCron(), lastSyncTime,
                 next);
 
         updateLastSyncTime(cluster.getId(), now);
-        collect(cluster, new MetadataRefresh(cluster.getId(), null, null, false));
+        collect(cluster, new MetadataRefresh(cluster.getClusterId(), null, null, false, cluster.getSpaceId()));
     }
 
     @Async
     @TransactionalEventListener(fallbackExecution = true)
     public void refresh(MetadataRefresh event) {
-        DorisCluster cluster = dorisClusterMapper.selectById(event.clusterId());
+        if (event.spaceId() == null) return;
+        SpaceDatasource cluster = sources.selectOne(new LambdaQueryWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getClusterId, event.clusterId())
+                .eq(SpaceDatasource::getSpaceId, event.spaceId()));
         if (cluster != null && "active".equals(cluster.getStatus())
                 && (event.table() != null || Integer.valueOf(1).equals(cluster.getAutoSync()))) {
-            collect(cluster, event);
+            DatasourceSubjectAccessService.collect(cluster, () -> collect(cluster, event));
         }
     }
 
-    private void collect(DorisCluster cluster, MetadataRefresh event) {
+    private void collect(SpaceDatasource cluster, MetadataRefresh event) {
         boolean full = event.table() == null;
         LocalDateTime syncStartedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult syncResult = null;
         try {
             if (full) {
-                syncResult = dorisMetadataSyncService.syncAllMetadata(cluster.getId());
+                syncResult = dorisMetadataSyncService.syncAllMetadata(cluster.getClusterId());
             } else if (event.dropped()) {
-                syncResult = dorisMetadataSyncService.refreshAfterDrop(cluster.getId(), event.database(), event.table());
+                syncResult = dorisMetadataSyncService.refreshAfterDrop(cluster.getClusterId(), event.database(), event.table());
             } else {
-                syncResult = dorisMetadataSyncService.syncTable(cluster.getId(), event.database(), event.table());
+                syncResult = dorisMetadataSyncService.syncTable(cluster.getClusterId(), event.database(), event.table());
             }
-            log.info("Auto metadata sync finished, datasource id={}, name={}", cluster.getId(), cluster.getClusterName());
+            log.info("Auto metadata sync finished, datasource id={}, name={}", cluster.getId(), cluster.getName());
         } catch (Exception e) {
             syncResult = new DorisMetadataSyncService.SyncResult();
             syncResult.addError("自动同步失败: " + e.getMessage());
-            log.error("Auto metadata sync failed, datasource id={}, name={}", cluster.getId(), cluster.getClusterName(),
+            log.error("Auto metadata sync failed, datasource id={}, name={}", cluster.getId(), cluster.getName(),
                     e);
         } finally {
             try {
-                metadataSyncHistoryService.record(cluster, "auto", full ? "all" : "table",
+                var endpoint = endpoints.selectById(cluster.getClusterId());
+                endpoint.setClusterName(cluster.getName());
+                metadataSyncHistoryService.record(endpoint, "auto", full ? "all" : "table",
                         full ? null : event.database() + "." + event.table(), syncStartedAt, syncResult);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata sync history, datasource id={}, name={}",
-                        cluster.getId(), cluster.getClusterName(), historyEx);
+                        cluster.getId(), cluster.getName(), historyEx);
             }
         }
     }
 
     private void updateLastSyncTime(Long id, LocalDateTime time) {
-        dorisClusterMapper.update(null, new LambdaUpdateWrapper<DorisCluster>()
-                .eq(DorisCluster::getId, id)
-                .set(DorisCluster::getLastSyncTime, time));
+        sources.update(null, new LambdaUpdateWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getId, id)
+                .set(SpaceDatasource::getLastSyncTime, time));
     }
 }

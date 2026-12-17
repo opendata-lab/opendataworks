@@ -33,11 +33,9 @@ def test_tool_schemas_register_all_tools_without_legacy_wrapper():
         assert re.fullmatch(r'[一-龯]{2,6}', tool['title']), tool['name']
         schema = tool['inputSchema']
         assert schema['additionalProperties'] is False
-        scoped = tool['name'] in {'odw_create_task', 'odw_create_workflow', 'odw_list_tasks', 'odw_list_workflows'}
-        assert ('spaceId' in schema['properties']) == scoped
-        if scoped:
-            assert schema['properties']['spaceId']['type'] == 'integer'
-            assert 'spaceId' not in schema.get('required', [])
+        assert schema['properties']['spaceId']['type'] == 'integer'
+        assert schema['properties']['spaceId']['minimum'] == 1
+        assert 'spaceId' in schema['required']
         assert 'params' not in schema['properties']
         assert 'preview_token' not in json.dumps(schema)
         assert not re.search(r'\b(?:table_id|field_id|field_name|input_tableIds|output_tableIds)\b', json.dumps(tool))
@@ -83,7 +81,7 @@ def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
         assert settings['properties']['batchSize']['minimum'] == 1
 
     create_schema = tools['odw_create_task']['inputSchema']
-    assert create_schema['required'] == ['task']
+    assert create_schema['required'] == ['spaceId', 'task']
     assert 'SEATUNNEL' in create_schema['if']['properties']['task']['properties']['dolphinNodeType']['pattern'].upper() or (
         re.match(create_schema['if']['properties']['task']['properties']['dolphinNodeType']['pattern'], 'SEATUNNEL')
     )
@@ -91,7 +89,7 @@ def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
     assert create_schema['else']['required'] == ['inputTableIds', 'outputTableIds']
 
     update_schema = tools['odw_update_task']['inputSchema']
-    assert update_schema['required'] == ['taskId', 'task']
+    assert update_schema['required'] == ['spaceId', 'taskId', 'task']
     assert 'if' not in update_schema
 
 

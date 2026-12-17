@@ -55,15 +55,7 @@ class PostgresqlDatasourceIntegrationTest {
                         properties,
                         userMapping,
                         DatasourceAdapterFixtures.registry(properties));
-        when(userMapping.currentUserId()).thenReturn("user");
-        org.mockito.Mockito.lenient()
-                .when(
-                        userMapping.open(
-                                org.mockito.ArgumentMatchers.eq(1L),
-                                org.mockito.ArgumentMatchers.eq("USER"),
-                                org.mockito.ArgumentMatchers.eq("user"),
-                                org.mockito.ArgumentMatchers.nullable(String.class),
-                                org.mockito.ArgumentMatchers.eq(false)))
+        when(userMapping.openPrincipalConnection(eq(1L), nullable(String.class), eq(false)))
                 .thenAnswer(
                         invocation ->
                                 new DatasourceConnectionFactory(
@@ -72,7 +64,7 @@ class PostgresqlDatasourceIntegrationTest {
                                                 "POSTGRESQL",
                                                 com.onedata.portal.service.datasource.model
                                                         .ConnectionConfig.from(cluster),
-                                                invocation.getArgument(3),
+                                                invocation.getArgument(1),
                                                 cluster.getUsername(),
                                                 cluster.getPassword(),
                                                 false));
@@ -127,7 +119,7 @@ class PostgresqlDatasourceIntegrationTest {
 
     @Test
     void connectionUsesConfiguredDatabaseAndSchema() throws Exception {
-        assertTrue(service.testConnection(1L));
+        try (Connection c = service.getConnection(1L)) { assertFalse(c.isClosed()); }
         try (Connection c = service.getConnection(1L, schema);
                 Statement s = c.createStatement()) {
             assertEquals("odw_smoke", c.getCatalog());
@@ -149,7 +141,7 @@ class PostgresqlDatasourceIntegrationTest {
             s.execute("GRANT SELECT ON " + schema + ".orders TO " + role);
         }
         try {
-            when(userMapping.open(1L, "USER", "user", schema, false))
+            when(userMapping.openPrincipalConnection(1L, schema, false))
                     .thenAnswer(
                             invocation ->
                                     new DatasourceConnectionFactory(
@@ -164,7 +156,7 @@ class PostgresqlDatasourceIntegrationTest {
                                                     "odw_smoke_password",
                                                     false));
             PrincipalContextHolder.setContext(
-                    new CurrentPrincipal("user", "user", "admin", "local"));
+                    new CurrentPrincipal("1", "user", "admin", "local"));
             try (Connection c = service.getConnection(1L, schema);
                     Statement s = c.createStatement();
                     java.sql.ResultSet rs = s.executeQuery("SELECT current_user")) {
@@ -318,7 +310,7 @@ class PostgresqlDatasourceIntegrationTest {
     void failedConnectionReturnsFalse() {
         cluster.setDatabaseName("odw_missing_database");
         try {
-            assertFalse(service.testConnection(1L));
+            assertThrows(java.sql.SQLException.class, () -> service.getConnection(1L));
         } finally {
             cluster.setDatabaseName("odw_smoke");
         }

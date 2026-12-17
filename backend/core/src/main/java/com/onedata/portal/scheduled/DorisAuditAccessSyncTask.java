@@ -21,7 +21,7 @@ public class DorisAuditAccessSyncTask {
     private final DorisAuditAccessSyncProperties properties;
     private final DorisAuditAccessSyncService syncService;
 
-    @Scheduled(fixedDelayString = "${doris.audit-access-sync.fixed-delay-ms:600000}")
+    // Disabled until the job stores an explicit space datasource.
     public void syncAuditAccess() {
         if (!properties.isEnabled()) {
             return;

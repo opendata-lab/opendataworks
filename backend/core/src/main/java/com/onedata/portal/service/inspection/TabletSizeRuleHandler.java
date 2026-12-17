@@ -63,7 +63,7 @@ public class TabletSizeRuleHandler implements InspectionRuleHandler {
         List<DataTable> tables = dataTableMapper.selectList(tableWrapper);
 
         for (DataTable table : tables) {
-            if (support.isViewTable(table)) {
+            if (support.isHidden(table) || support.isViewTable(table)) {
                 continue;
             }
             if (table == null || table.getClusterId() == null || !StringUtils.hasText(table.getDbName())

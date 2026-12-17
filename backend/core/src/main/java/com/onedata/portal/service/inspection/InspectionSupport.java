@@ -46,6 +46,7 @@ public class InspectionSupport {
     private final DataLineageMapper dataLineageMapper;
     private final DorisClusterService dorisClusterService;
     private final ObjectMapper objectMapper;
+    private final com.onedata.portal.service.DatasourceSubjectAccessService access;
 
     private static final Pattern CREATE_VIEW_DDL_PATTERN = Pattern.compile(
         "^CREATE\\s+(OR\\s+REPLACE\\s+)?VIEW\\b",
@@ -55,6 +56,9 @@ public class InspectionSupport {
      * 持久化问题记录（统一入库入口）。
      */
     public void insertIssue(InspectionIssue issue) {
+        issue.setSpaceId(com.onedata.auth.context.PrincipalContextHolder.spaceId());
+        if ("table".equals(issue.getResourceType()) && !access.isVisible(issue.getClusterId(),
+                issue.getDbName(), resolveActualTableName(issue.getResourceName()))) return;
         inspectionIssueMapper.insert(issue);
     }
 
@@ -92,7 +96,10 @@ public class InspectionSupport {
 
     @SuppressWarnings("unchecked")
     public void applyTableScope(LambdaQueryWrapper<DataTable> wrapper, Map<String, Object> ruleConfig) {
-        if (wrapper == null || ruleConfig == null || ruleConfig.isEmpty()) {
+        var ids = dorisClusterService.listAll().stream().map(DorisCluster::getId).toList();
+        if (ids.isEmpty()) wrapper.apply("1=0");
+        else wrapper.in(DataTable::getClusterId, ids);
+        if (ruleConfig == null || ruleConfig.isEmpty()) {
             return;
         }
 
@@ -256,6 +263,10 @@ public class InspectionSupport {
             }
         }
         return dorisClusterIds;
+    }
+
+    public boolean isHidden(DataTable table) {
+        return !com.onedata.portal.service.TableVisibility.allowed(access, table);
     }
 
     public boolean isViewTable(DataTable table) {

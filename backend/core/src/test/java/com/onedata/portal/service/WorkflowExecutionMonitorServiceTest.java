@@ -352,7 +352,7 @@ class WorkflowExecutionMonitorServiceTest {
         when(dolphinSchedulerService.listWorkflowInstancesAtTarget(first, 3001L, 10)).thenReturn(List.of(one));
         when(dolphinSchedulerService.listWorkflowInstancesAtTarget(second, 3001L, 10)).thenReturn(List.of(two));
         new com.onedata.portal.scheduled.WorkflowExecutionSyncJob(dataWorkflowMapper, workflowInstanceCacheService,
-                dolphinSchedulerService, org.mockito.Mockito.mock(com.onedata.portal.service.freshness.WorkflowFreshnessTrigger.class))
+                dolphinSchedulerService)
                 .syncRecentInstances();
         verify(workflowInstanceCacheService).replaceCache(a, List.of(one));
         verify(workflowInstanceCacheService).replaceCache(b, List.of(two));

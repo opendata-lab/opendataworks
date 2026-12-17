@@ -8,7 +8,6 @@ import com.onedata.auth.aspect.AuthorizationAspect;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
-import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.service.*;
 
@@ -16,8 +15,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 
-import java.util.Collections;
-import java.util.Map;
 
 class MetadataCollectionAuthorizationTest {
     private final DorisClusterService clusters = mock(DorisClusterService.class);
@@ -39,8 +36,7 @@ class MetadataCollectionAuthorizationTest {
                         connections,
                         tables,
                         history,
-                        mock(SchemaBackupService.class),
-                        null));
+                        mock(SchemaBackupService.class), mock(SpaceAccessService.class)));
     }
 
     @AfterEach
@@ -49,25 +45,10 @@ class MetadataCollectionAuthorizationTest {
     }
 
     @Test
-    void ordinaryUserCannotMutateSourceCoordinatesOrTestManagementConnection() {
-        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
-        DorisClusterController controller = controller();
-        assertThrows(ForbiddenException.class, () -> controller.create(new DorisCluster()));
-        assertThrows(ForbiddenException.class, () -> controller.update(1L, new DorisCluster()));
-        assertThrows(ForbiddenException.class, () -> controller.delete(1L));
-        assertThrows(ForbiddenException.class, () -> controller.setDefault(1L));
-        assertThrows(ForbiddenException.class, () -> controller.testConnection(1L));
-        verifyNoInteractions(clusters, connections);
-    }
-
-    @Test
     void ordinaryUserCannotPreviewConfigureOrReadCollectionHistory() {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
         DorisClusterController controller = controller();
         assertThrows(ForbiddenException.class, () -> controller.metadataScope(1L, null));
-        assertThrows(
-                ForbiddenException.class,
-                () -> controller.metadataSyncConfig(1L, new MetadataSyncConfigRequest()));
         assertThrows(
                 ForbiddenException.class, () -> controller.listSyncHistory(1L, 1, 20, null, null));
         assertThrows(ForbiddenException.class, () -> controller.getSyncHistoryDetail(1L, 7L));
@@ -100,47 +81,13 @@ class MetadataCollectionAuthorizationTest {
     }
 
     @Test
-    void ordinaryUserCannotTriggerSyncOrAudit() {
-        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "user", "local"));
-        DataTableController controller =
-                proxy(
-                        new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
-                                tables,
-                                mock(DataTableQueryService.class),
-                                sync,
-                                mock(
-                                        com.onedata.portal.service.freshness.TableFreshnessService
-                                                .class)));
-        assertThrows(
-                ForbiddenException.class,
-                () -> controller.syncTableMetadataByName("dw", "orders", 1L));
+    void viewerCannotTriggerSyncOrAuditEvenAsPlatformAdmin() {
+        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
+        var spaces = mock(SpaceAccessService.class);
+        doThrow(new ForbiddenException("需要空间管理员")).when(spaces).requireTableWriter();
+        var controller = new DataTableController(spaces, tables, null, sync, null);
+        assertThrows(ForbiddenException.class, () -> controller.syncTableMetadataByName("dw", "orders", 1L));
         assertThrows(ForbiddenException.class, () -> controller.auditAllMetadata(1L));
         verifyNoInteractions(sync);
-    }
-
-    @Test
-    void adminSyncDoesNotRequirePersonalTableVisibility() {
-        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
-        DataTableController controller = proxy(new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), tables, null, sync, null));
-        when(sync.syncTable(2L, 7L)).thenReturn(java.util.Map.of("status", "SUCCESS"));
-        assertEquals(200, controller.syncTableMetadata(2L, 7L).getCode());
-        verifyNoInteractions(tables);
-    }
-
-    @Test
-    void adminScopeUsesSystemAccountAndDoesNotCallUserDirectory() {
-        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
-        DorisCluster source = new DorisCluster();
-        source.setId(1L);
-        source.setUsername("collector");
-        source.setStatus("active");
-        when(clusters.getById(1L)).thenReturn(source);
-        when(connections.getAllDatabasesAsSystem(1L))
-                .thenReturn(Collections.singletonList("public"));
-        Map<String, Object> scope = controller().metadataScope(1L, null).getData();
-        assertEquals("collector", scope.get("accountUsername"));
-        assertEquals(Collections.singletonList("public"), scope.get("databases"));
-
-        verify(connections, never()).getSchemaObjects(anyLong(), any());
     }
 }

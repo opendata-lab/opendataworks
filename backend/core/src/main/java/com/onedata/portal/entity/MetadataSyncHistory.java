@@ -19,6 +19,7 @@ public class MetadataSyncHistory {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
     private Long clusterId;
 
     private String clusterName;

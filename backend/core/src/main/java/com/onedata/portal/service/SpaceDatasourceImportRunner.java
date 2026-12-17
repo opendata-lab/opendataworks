@@ -65,7 +65,7 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
             sources.deletePendingImport(clusterId);
             return;
         }
-        DorisCluster cluster = clusters.selectById(clusterId);
+        DorisCluster cluster = clusters.pendingImport(clusterId);
         if (cluster == null || !StringUtils.hasText(cluster.getUsername())) {
             sources.deletePendingImport(clusterId);
             return;

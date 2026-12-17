@@ -95,11 +95,6 @@ public class SchemaBackupService {
                             minioConfigMap));
         }
 
-        // 保留配置中存在但 Doris 当前未返回的 schema，避免配置“丢失”。
-        for (SchemaBackupConfig remaining : configMap.values()) {
-            result.add(toItem(clusterId, remaining.getSchemaName(), remaining, minioConfigMap));
-        }
-
         result.sort(Comparator.comparing(item -> item.getSchemaName().toLowerCase(Locale.ROOT)));
         return result;
     }
@@ -107,6 +102,7 @@ public class SchemaBackupService {
     public SchemaBackupItem getSchemaBackupItem(Long clusterId, String schemaName) {
         requireDorisCluster(clusterId);
         String normalizedSchema = normalizeSchemaName(schemaName);
+        requireSchemaExists(clusterId, normalizedSchema);
         SchemaBackupConfig config = findConfig(clusterId, normalizedSchema);
         Map<Long, MinioConfig> minioConfigMap =
                 minioConfigService.listAll(null).stream()
@@ -279,6 +275,7 @@ public class SchemaBackupService {
     public List<SchemaBackupSnapshot> listSnapshots(Long clusterId, String schemaName) {
         requireDorisCluster(clusterId);
         String normalizedSchema = normalizeSchemaName(schemaName);
+        requireSchemaExists(clusterId, normalizedSchema);
         SchemaBackupConfig config = requireConfig(clusterId, normalizedSchema);
 
         String sql = "SHOW SNAPSHOT ON `" + config.getRepositoryName() + "`";
@@ -346,7 +343,7 @@ public class SchemaBackupService {
                 .append(escapeDoubleQuotes(backupTimestamp))
                 .append("\")");
 
-        access.executeAsSystem(clusterId, null, sql.toString());
+        access.executeAsPrincipal(clusterId, null, "备份或恢复", sql.toString());
 
         SchemaBackupRestoreResponse response = new SchemaBackupRestoreResponse();
         response.setSchemaName(normalizedSchema);
@@ -433,7 +430,7 @@ public class SchemaBackupService {
                         + "` TO `"
                         + config.getRepositoryName()
                         + "`";
-        access.executeAsSystem(config.getClusterId(), null, sql);
+        access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", sql);
 
         LocalDateTime now = LocalDateTime.now();
         schemaBackupConfigMapper.update(
@@ -455,7 +452,7 @@ public class SchemaBackupService {
         String location = buildS3Location(config.getMinioBucket(), config.getMinioBasePath());
         String modernSql = buildRepositorySql(config, profile, location, false);
         try {
-            access.executeAsSystem(config.getClusterId(), null, modernSql);
+            access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", modernSql);
             return;
         } catch (RuntimeException modernError) {
             log.warn(
@@ -467,7 +464,7 @@ public class SchemaBackupService {
         }
 
         String legacySql = buildRepositorySql(config, profile, location, true);
-        access.executeAsSystem(config.getClusterId(), null, legacySql);
+        access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", legacySql);
     }
 
     private String buildRepositorySql(
@@ -521,7 +518,7 @@ public class SchemaBackupService {
     }
 
     private List<Map<String, Object>> query(Long clusterId, String database, String sql) {
-        try (Connection connection = access.openSystemConnection(clusterId, database);
+        try (Connection connection = access.openPrincipalConnection(clusterId, database, true);
                 Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery(sql)) {
 

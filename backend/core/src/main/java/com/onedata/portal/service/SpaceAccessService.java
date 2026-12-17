@@ -54,6 +54,7 @@ public class SpaceAccessService {
     }
 
     public Set<Long> readable(Long spaceId) {
+        if (spaceId == null) spaceId = PrincipalContextHolder.spaceId();
         if (spaceId == null) return access().roles.keySet();
         require(spaceId, false);
         return Set.of(spaceId);
@@ -64,14 +65,40 @@ public class SpaceAccessService {
     }
 
     public void require(Long spaceId, boolean write) {
+        match(spaceId, PrincipalContextHolder.spaceId());
         String role = access().roles.get(spaceId);
         if (role == null || (write && !canDevelop(role)))
             throw new ForbiddenException("无权访问或修改该空间");
     }
 
+    public void bind(Long id) {
+        if (id == null || id <= 0) throw new IllegalArgumentException("请指定正整数 spaceId");
+        match(id, PrincipalContextHolder.spaceId());
+        if (!access().roles.containsKey(id))
+            throw new ForbiddenException("你还不是空间 " + id + " 的成员，请联系空间管理员");
+        PrincipalContextHolder.bindSpace(id);
+    }
+
+    public <T> T inSpace(Long id, java.util.function.Supplier<T> action) {
+        return PrincipalContextHolder.runWith(PrincipalContextHolder.require(), () -> {
+            bind(id);
+            return action.get();
+        });
+    }
+
+    public Long current() {
+        Long id = PrincipalContextHolder.spaceId();
+        if (id == null) throw new IllegalArgumentException("请指定 spaceId");
+        require(id, false);
+        return id;
+    }
+
+    public String currentRole() {
+        return access().roles.get(current());
+    }
+
     public void requireTableWriter() {
-        if (access().roles.values().stream().noneMatch(SpaceAccessService::canDevelop))
-            throw new ForbiddenException("需要任一空间的开发权限");
+        if (!"ADMIN".equals(currentRole())) throw new ForbiddenException("需要当前空间的管理员权限");
     }
 
     public Long target(Long id, boolean write) {

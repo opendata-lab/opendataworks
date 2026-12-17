@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WorkflowExecutionSyncJobTest {
 
-    private final WorkflowExecutionSyncJob job = new WorkflowExecutionSyncJob(null, null, null, null);
+    private final WorkflowExecutionSyncJob job = new WorkflowExecutionSyncJob(null, null, null);
 
     private WorkflowInstanceSummary instance(long id, String state, String commandType) {
         return WorkflowInstanceSummary.builder()

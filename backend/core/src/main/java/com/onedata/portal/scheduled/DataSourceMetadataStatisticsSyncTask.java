@@ -1,8 +1,10 @@
 package com.onedata.portal.scheduled;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
+import com.onedata.portal.service.DatasourceSubjectAccessService;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.service.DorisMetadataSyncService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
 import java.time.LocalDateTime;
@@ -22,25 +24,26 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class DataSourceMetadataStatisticsSyncTask {
 
-    private final DorisClusterMapper dorisClusterMapper;
+    private final SpaceDatasourceMapper sources;
+    private final DorisClusterMapper endpoints;
     private final DorisMetadataSyncService dorisMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
 
     @Scheduled(fixedRateString = "${metadata.statistics-sync.fixed-delay-ms:600000}")
     public void scheduleStatisticsSync() {
-        List<DorisCluster> clusters = dorisClusterMapper.selectList(
-                new LambdaQueryWrapper<DorisCluster>()
-                        .eq(DorisCluster::getAutoSync, 1)
-                        .eq(DorisCluster::getStatus, "active")
-                        .orderByDesc(DorisCluster::getIsDefault)
-                        .orderByAsc(DorisCluster::getClusterName));
+        List<SpaceDatasource> clusters = sources.selectList(
+                new LambdaQueryWrapper<SpaceDatasource>()
+                        .eq(SpaceDatasource::getAutoSync, 1)
+                        .eq(SpaceDatasource::getStatus, "active")
+                        .orderByDesc(SpaceDatasource::getIsDefault)
+                        .orderByAsc(SpaceDatasource::getName));
 
-        for (DorisCluster cluster : clusters) {
-            syncClusterStatistics(cluster);
+        for (SpaceDatasource cluster : clusters) {
+            DatasourceSubjectAccessService.collect(cluster, () -> syncClusterStatistics(cluster));
         }
     }
 
-    private void syncClusterStatistics(DorisCluster cluster) {
+    private void syncClusterStatistics(SpaceDatasource cluster) {
         if (cluster == null || cluster.getId() == null) {
             return;
         }
@@ -49,21 +52,23 @@ public class DataSourceMetadataStatisticsSyncTask {
         DorisMetadataSyncService.SyncResult result = null;
         try {
             log.info("Auto metadata statistics sync triggered, datasource id={}, name={}",
-                    cluster.getId(), cluster.getClusterName());
-            result = dorisMetadataSyncService.syncInventory(cluster.getId());
+                    cluster.getId(), cluster.getName());
+            result = dorisMetadataSyncService.syncInventory(cluster.getClusterId());
             log.info("Auto metadata statistics sync finished, datasource id={}, name={}",
-                    cluster.getId(), cluster.getClusterName());
+                    cluster.getId(), cluster.getName());
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
             result.addError("自动清单同步失败: " + e.getMessage());
             log.error("Auto metadata statistics sync failed, datasource id={}, name={}",
-                    cluster.getId(), cluster.getClusterName(), e);
+                    cluster.getId(), cluster.getName(), e);
         } finally {
             try {
-                metadataSyncHistoryService.record(cluster, "auto", "all", "inventory", startedAt, result);
+                var endpoint = endpoints.selectById(cluster.getClusterId());
+                endpoint.setClusterName(cluster.getName());
+                metadataSyncHistoryService.record(endpoint, "auto", "all", "inventory", startedAt, result);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata statistics sync history, datasource id={}, name={}",
-                        cluster.getId(), cluster.getClusterName(), historyEx);
+                        cluster.getId(), cluster.getName(), historyEx);
             }
         }
     }

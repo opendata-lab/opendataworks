@@ -188,20 +188,7 @@ public class DataTableService {
 
     /** 获取所有数据库列表 */
     public List<String> listDatabases(Long clusterId) {
-        LambdaQueryWrapper<DataTable> wrapper =
-                new QueryWrapper<DataTable>().select("cluster_id", "db_name", "table_name")
-                        .lambda().ne(DataTable::getStatus, "deprecated");
-        if (clusterId != null) {
-            wrapper.eq(DataTable::getClusterId, clusterId);
-        }
-        List<DataTable> allTables = dataTableMapper.selectList(wrapper);
-        return allTables.stream()
-                .filter(this::isVisible)
-                .map(DataTable::getDbName)
-                .filter(dbName -> dbName != null && !dbName.isEmpty())
-                .distinct()
-                .sorted()
-                .collect(Collectors.toList());
+        return datasourceAccess.databases(clusterId);
     }
 
     /** 根据数据库获取表列表 */
@@ -929,7 +916,7 @@ public class DataTableService {
         option.setClusterId(table.getClusterId());
         DorisCluster cluster =
                 table.getClusterId() == null ? null : clusterMap.get(table.getClusterId());
-        option.setClusterName(cluster != null ? cluster.getClusterName() : null);
+        option.setClusterName(cluster != null ? datasourceAccess.source(cluster.getId()).getName() : null);
         option.setSourceType(cluster != null ? cluster.getSourceType() : null);
         option.setTableName(table.getTableName());
         option.setTableComment(table.getTableComment());

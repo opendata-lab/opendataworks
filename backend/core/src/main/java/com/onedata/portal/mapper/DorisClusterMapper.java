@@ -14,8 +14,22 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
 
-    @Select("SELECT COUNT(*) FROM space_datasource WHERE cluster_id = #{id}")
-    int countSpaceBindings(Long id);
+    @Select("""
+            SELECT c.id, c.cluster_name, c.status, p.username, p.password, p.connection_options,
+                   p.is_default, p.auto_sync, p.sync_cron, p.last_sync_time
+            FROM space_datasource_import_pending p JOIN doris_cluster c ON c.id = p.cluster_id
+            WHERE c.deleted=0 AND c.id=#{id}
+            """)
+    @org.apache.ibatis.annotations.Results(@org.apache.ibatis.annotations.Result(
+            column="connection_options", property="connectionOptions",
+            typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler.class))
+    DorisCluster pendingImport(Long id);
+
+    record LegacyLogin(String sourceType, String feHost, int fePort, String databaseName,
+                       String username, String host, String status) {}
+
+    @Select("SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login")
+    List<LegacyLogin> legacyLogins();
 
     record TaskReference(Long taskId, String taskName, String workflowName) {}
 

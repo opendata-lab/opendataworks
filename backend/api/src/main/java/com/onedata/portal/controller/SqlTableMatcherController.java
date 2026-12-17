@@ -18,10 +18,14 @@ public class SqlTableMatcherController {
 
     private final DataTableService tables;
     private final SqlTableMatcherService sqlTableMatcherService;
+    private final com.onedata.portal.service.DatasourceSubjectAccessService access;
 
     @PostMapping("/analyze")
     public Result<SqlTableAnalyzeResponse> analyze(@RequestBody SqlTableMatchRequest request) {
-        return Result.success(
-                sqlTableMatcherService.analyze(request.getSql(), request.getNodeType(), tables::isVisible));
+        var analysis = sqlTableMatcherService.analyze(request.getSql(), request.getNodeType(), tables::isVisible);
+        java.util.stream.Stream.concat(analysis.getInputRefs().stream(), analysis.getOutputRefs().stream())
+                .flatMap(ref -> ref.getCandidates().stream())
+                .forEach(candidate -> candidate.setClusterName(access.source(candidate.getClusterId()).getName()));
+        return Result.success(analysis);
     }
 }

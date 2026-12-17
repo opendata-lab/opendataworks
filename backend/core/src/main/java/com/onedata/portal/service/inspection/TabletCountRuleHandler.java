@@ -54,7 +54,7 @@ public class TabletCountRuleHandler implements InspectionRuleHandler {
         List<DataTable> tables = dataTableMapper.selectList(tableWrapper);
 
         for (DataTable table : tables) {
-            if (support.isViewTable(table)) {
+            if (support.isHidden(table) || support.isViewTable(table)) {
                 continue;
             }
             String actualTableName = support.resolveActualTableName(table.getTableName());

@@ -176,7 +176,7 @@ class SeaTunnelBatchSyncMigrationTest {
             try (Statement st = conn.createStatement()) {
                 st.execute("UPDATE dolphin_config SET is_active=0");
             }
-            configureFlyway(schemaUrl).target("71").load().migrate();
+            configureFlyway(schemaUrl).target("73").load().migrate();
             assertEquals(1, queryInt(conn, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id IS NULL"));
             executeReadmeDemoSql(conn, schema);
             assertDemoSqlSeeded(conn);
@@ -331,8 +331,8 @@ class SeaTunnelBatchSyncMigrationTest {
             }
         }
 
-        // 当前 ORM 和演示脚本需要 V71 的空间列。
-        configureFlyway(schemaUrl).target("71").load().migrate();
+        // 当前 ORM 和演示脚本需要 V73 的空间源。
+        configureFlyway(schemaUrl).target("73").load().migrate();
         // 注意：必须通过命令行参数传 spring.datasource.*，优先级高于外部 OS 环境变量 SPRING_DATASOURCE_*
         try (ConfigurableApplicationContext ctx =
                 new SpringApplicationBuilder(DataPortalApplication.class)
@@ -416,7 +416,7 @@ class SeaTunnelBatchSyncMigrationTest {
             mysqlSource.setUsername("meta_reader");
             mysqlSource.setPassword("meta_pwd");
             mysqlSource.setConnectionOptions(Collections.singletonMap("syncUsername", "odw_sync_mysql"));
-            mysqlSource = dorisClusterService.create(mysqlSource);
+
 
             DorisCluster dorisTarget = new DorisCluster();
             dorisTarget.setClusterName("doris_mig_tgt");
@@ -429,7 +429,17 @@ class SeaTunnelBatchSyncMigrationTest {
             dorisOpts.put("feHttpPort", 18030);
             dorisOpts.put("syncUsername", "odw_sync_doris");
             dorisTarget.setConnectionOptions(dorisOpts);
-            dorisTarget = dorisClusterService.create(dorisTarget);
+            for (var endpoint : List.of(mysqlSource, dorisTarget)) {
+                var source = new com.onedata.portal.entity.SpaceDatasource();
+                source.setSpaceId(1L);
+                source.setName(endpoint.getClusterName());
+                source.setConnectionOptions(endpoint.getConnectionOptions());
+                endpoint.setConnectionOptions(null);
+                endpoint.setId(dorisClusterService.reuseOrInsertEndpoint(endpoint));
+                source.setClusterId(endpoint.getId());
+                source.setRoIsolated(false);
+                ctx.getBean(com.onedata.portal.mapper.SpaceDatasourceMapper.class).insert(source);
+            }
 
             DataTable srcTable = new DataTable();
             srcTable.setClusterId(mysqlSource.getId());
@@ -643,6 +653,17 @@ class SeaTunnelBatchSyncMigrationTest {
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_datasource_import_pending"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_datasource_import_pending WHERE cluster_id=2"));
             assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM data_query_history WHERE space_id IS NOT NULL"));
+            var retired = configureFlyway(url).target("73").load();
+            assertEquals(1, retired.migrate().migrationsExecuted);
+            assertEquals(0, retired.migrate().migrationsExecuted);
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM doris_cluster WHERE username<>'' OR password<>''"
+                    + " OR connection_options IS NOT NULL OR auto_sync<>0 OR is_default<>0 OR sync_cron IS NOT NULL"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_datasource_import_pending"
+                    + " WHERE cluster_id=2 AND username='legacy_user' AND password='legacy_pwd' AND is_default=1"));
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()"
+                    + " AND table_name IN ('datasource_permission_manager','datasource_access_member','datasource_subject_account')"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()"
+                    + " AND table_name='datasource_permission_operation'"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login WHERE username='managed' AND host='%'"));
         }

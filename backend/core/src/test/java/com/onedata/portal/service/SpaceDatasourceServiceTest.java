@@ -25,7 +25,7 @@ class SpaceDatasourceServiceTest {
     private final DatasourceConnectionFactory connections = mock(DatasourceConnectionFactory.class);
     private final PermissionCredentialCipher cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
     private final SpaceDatasourceService service = new SpaceDatasourceService(access, sources, accounts, clusters,
-            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher);
+            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, event -> {});
 
     private Request request(String type, String password, boolean shared) {
         var logins = new LinkedHashMap<String, Login>();
@@ -83,7 +83,7 @@ class SpaceDatasourceServiceTest {
         var endpoint = new DorisCluster();
         endpoint.setSourceType("DORIS");
         endpoint.setPassword("global-secret");
-        when(clusters.getById(7L)).thenReturn(endpoint);
+        when(clusters.endpoint(7L)).thenReturn(endpoint);
         when(sources.selectById(42L)).thenReturn(row.getValue());
         when(accounts.selectList(any())).thenReturn(slots.getAllValues());
         String json = new ObjectMapper().writeValueAsString(service.get(1L, 42L));
@@ -130,10 +130,9 @@ class SpaceDatasourceServiceTest {
         when(sources.selectById(42L)).thenReturn(row);
         var endpoint = new DorisCluster();
         endpoint.setSourceType("DORIS");
-        when(clusters.getById(7L)).thenReturn(endpoint);
+        when(clusters.endpoint(7L)).thenReturn(endpoint);
         assertEquals("DROP USER 'one'@'%';", service.delete(1L, 42L));
         verify(sources).deleteById(42L);
-        verify(clusters, never()).delete(anyLong());
         sessions("POSTGRESQL", null);
         assertTrue(service.save(1L, null, request("POSTGRESQL", "pwd", false)).warnings().isEmpty());
     }

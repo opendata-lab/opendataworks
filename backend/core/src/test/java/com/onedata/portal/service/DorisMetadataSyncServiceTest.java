@@ -66,6 +66,7 @@ class DorisMetadataSyncServiceTest {
     @Mock private DorisConnectionService dorisConnectionService;
 
     @Mock private DorisClusterMapper dorisClusterMapper;
+    @Mock private com.onedata.portal.mapper.SpaceDatasourceMapper sources;
 
     @Mock private DataTableMapper dataTableMapper;
 
@@ -86,6 +87,14 @@ class DorisMetadataSyncServiceTest {
 
     @BeforeEach
     void setUp() {
+        var source = new com.onedata.portal.entity.SpaceDatasource();
+        source.setClusterId(1L);
+        source.setSpaceId(7L);
+        source.setId(9L);
+        source.setAutoSync(1);
+        source.setStatus("active");
+        lenient().when(sources.selectOne(any())).thenReturn(source);
+        lenient().when(sources.selectList(any())).thenReturn(List.of(source));
         DorisCluster cluster = new DorisCluster();
         cluster.setId(1L);
         cluster.setSourceType("DORIS");
@@ -432,12 +441,11 @@ class DorisMetadataSyncServiceTest {
     @Test
     void inventoryCollectsNewTableFields() {
         var cluster = dorisClusterMapper.selectById(1L);
-        when(dorisClusterMapper.selectList(any())).thenReturn(List.of(cluster));
         when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
         when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw")).thenReturn(List.of(dorisTable("t1", "")));
         when(dorisConnectionService.getColumnsInTableAsSystem(1L, "dw", "t1"))
                 .thenReturn(List.of(dorisColumn("amount", "INT", "", 1)));
-        new DataSourceMetadataStatisticsSyncTask(dorisClusterMapper, service, history).scheduleStatisticsSync();
+        new DataSourceMetadataStatisticsSyncTask(sources, dorisClusterMapper, service, history).scheduleStatisticsSync();
         var field = ArgumentCaptor.forClass(DataField.class);
         verify(dataFieldMapper).insert(field.capture());
         assertEquals("amount", field.getValue().getFieldName());
@@ -450,28 +458,27 @@ class DorisMetadataSyncServiceTest {
         when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw")).thenReturn(List.of(dorisTable("t1", "")));
         when(dorisConnectionService.getColumnsInTableAsSystem(1L, "dw", "t1"))
                 .thenReturn(List.of(dorisColumn("added", "INT", "", 1)));
-        new DataSourceMetadataAutoSyncTask(dorisClusterMapper, service, history)
-                .refresh(MetadataRefresh.table(1L, "dw", "t1"));
+        new DataSourceMetadataAutoSyncTask(sources, dorisClusterMapper, service, history)
+                .refresh(new MetadataRefresh(1L, "dw", "t1", false, 7L));
         var field = ArgumentCaptor.forClass(DataField.class);
         verify(dataFieldMapper).insert(field.capture());
         assertEquals("added", field.getValue().getFieldName());
     }
 
     @Test
-    void inventoryBlocksMajorityLossAcrossDatabasesAndRecordsError() {
+    void partialInventoryNeverDeletesTablesFromAnotherSlot() {
         var cluster = dorisClusterMapper.selectById(1L);
-        when(dorisClusterMapper.selectList(any())).thenReturn(List.of(cluster));
         when(dataTableMapper.selectList(any())).thenReturn(List.of(
                 existingTable("dw", "a", ""), existingTable("hidden", "b", ""), existingTable("hidden", "c", "")));
         when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
-        new DataSourceMetadataStatisticsSyncTask(dorisClusterMapper, service, history).scheduleStatisticsSync();
+        new DataSourceMetadataStatisticsSyncTask(sources, dorisClusterMapper, service, history).scheduleStatisticsSync();
         verify(dataTableMapper, never()).deleteById(anyLong());
         verifyNoInteractions(dataFieldMapper);
         var result = ArgumentCaptor.forClass(DorisMetadataSyncService.SyncResult.class);
         verify(history).record(eq(cluster), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
-        assertEquals("FAILED", result.getValue().getStatus());
-        assertEquals(3, result.getValue().getBlockedDeletedTables());
-        assertEquals(1, result.getValue().getErrors().size());
+        assertEquals("SUCCESS", result.getValue().getStatus());
+        assertEquals(0, result.getValue().getDeletedTables());
+        assertTrue(result.getValue().getErrors().isEmpty());
     }
 
     @Test
@@ -548,14 +555,14 @@ class DorisMetadataSyncServiceTest {
         when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "public"))
                 .thenReturn(List.of(dorisTable("orders_a", "")));
 
-        var autoTask = new DataSourceMetadataAutoSyncTask(dorisClusterMapper, lockedService, history);
+        var autoTask = new DataSourceMetadataAutoSyncTask(sources, dorisClusterMapper, lockedService, history);
         var manualService = new DataTableMetadataSyncService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), lockedService, history, clusterService,
                 mock(DataTableService.class), mock(DatasourceSubjectAccessService.class));
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<?> autoFuture = pool.submit(
-                    () -> autoTask.refresh(new MetadataRefresh(1L, null, null, false)));
+                    () -> autoTask.refresh(new MetadataRefresh(1L, null, null, false, 7L)));
             assertTrue(autoEntered.await(5, TimeUnit.SECONDS));
             Future<Map<String, Object>> manualFuture = pool.submit(() -> manualService.syncAll(1L));
             Thread.sleep(50);

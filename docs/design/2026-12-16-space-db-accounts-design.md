@@ -112,7 +112,7 @@
 
 ## 一次升级与旧授权清退
 
-基线最后为 V71，新增 `V72__space_db_accounts.sql`，合入前复核空号。迁移仅改门户 MySQL。停写、下线旧调度和备份顺序见[计划](../plans/2026-12-16-space-db-accounts-plan.md)。
+基线最后为 V71，PR 1 使用 V72，PR 2 使用 [V73](../../backend/app/src/main/resources/db/migration/V73__retire_personal_datasource_access.sql) 清退旧表并为采集历史、巡检记录和问题增加 space_id（历史无空间的数据不作为本空间巡检结果）。Flyway 先于启动导入器运行，因此 V73 先将尚未导入的连接配置暂存于 space_datasource_import_pending，再清空全局配置。导入器在写入三个密文账号位的同一事务中删除暂存行。迁移仅改门户 MySQL。停写、下线旧调度和备份顺序见[计划](../plans/2026-12-16-space-db-accounts-plan.md)。
 
 1. 改成员约束。仅默认空间原成员（含 SERVICE、原 ADMIN）全部降为 VIEWER，加一条 ALL 只读。其他空间保留成员。建空间源和凭据表，**将所有已有活跃数据源导入默认空间**，不按旧个人权限推导：复制原名称、默认标志、连接选项与同步设置，原全局账号加密填入管理员、开发、只读三个账号位并标「只读未隔离」（在 DBA 替换只读位前，默认空间内所有成员仍使用原账号、具备写权限）。保留物理键和共享元数据，清掉旧源密码、含凭据的连接选项与旧默认连接。加可空历史空间列和空间、执行人、时间索引。
 2. V54:5–14 存个人映射，V58:1–3 以 managed 标记平台自动建的登录。**删旧表前先留一张无密清单**：V72 把 managed=1 的映射（含已软删源）复制到 `legacy_managed_login`，只存端点、引擎、用户名、host（V56 的 native_identity 有则带上）和映射状态，不存密码。

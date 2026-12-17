@@ -53,7 +53,7 @@ class McpContractTest {
     @Test
     void invisibleMetadataUsesToolErrorWithoutTableDetails() {
         when(tables.ddl(null, null, 8L)).thenThrow(new com.onedata.auth.exception.ForbiddenException("无权查看"));
-        var result = handlers.call("odw_get_table_ddl", Map.of("tableId", 8));
+        var result = handlers.call("odw_get_table_ddl", Map.of("spaceId", 19, "tableId", 8));
         assertTrue(result.isError());
         assertEquals("403 无权查看", ((io.modelcontextprotocol.spec.McpSchema.TextContent) result.content().get(0)).text());
     }
@@ -66,6 +66,10 @@ class McpContractTest {
             String name = tool.path("name").asText();
             String title = tool.path("title").asText();
             assertTrue(names.add(name));
+            var schema = tool.path("inputSchema");
+            assertTrue(schema.path("required").toString().contains("spaceId"));
+            assertEquals("integer", schema.at("/properties/spaceId/type").asText());
+            assertEquals(1, schema.at("/properties/spaceId/minimum").asInt());
             assertTrue(title.matches("\\p{IsHan}{2,6}"), name);
             assertTrue(titles.add(title), name);
             assertFalse(tool.path("description").asText().isBlank());
@@ -86,7 +90,8 @@ class McpContractTest {
     void rejectsOldWrappingNamesUnknownNestedFieldsAndScheduleState() {
         for (Map<String, Object> input :
                 List.<Map<String, Object>>of(
-                        Map.of("params", Map.of()), Map.of("workflow_id", 1), Map.of("unknown", 1)))
+                        Map.of("spaceId", 19, "params", Map.of()), Map.of("spaceId", 19, "workflow_id", 1),
+                        Map.of("spaceId", 19, "unknown", 1), Map.of(), Map.of("spaceId", 0), Map.of("spaceId", -1)))
             assertThrows(
                     IllegalArgumentException.class,
                     () -> schemas.validate("odw_list_workflows", mapper.valueToTree(input)));
@@ -96,7 +101,7 @@ class McpContractTest {
                         schemas.validate(
                                 "odw_upsert_schedule",
                                 mapper.valueToTree(
-                                        Map.of(
+                                        Map.of("spaceId", 19,
                                                 "workflowId",
                                                 1,
                                                 "schedule",
@@ -107,7 +112,7 @@ class McpContractTest {
                         schemas.validate(
                                 "odw_create_task",
                                 mapper.valueToTree(
-                                        Map.of(
+                                        Map.of("spaceId", 19,
                                                 "task",
                                                 Map.of("unexpected", true),
                                                 "inputTableIds",
@@ -119,25 +124,25 @@ class McpContractTest {
     @Test
     void lineageOmissionEmptyAndNullAreDistinct() {
         schemas.validate(
-                "odw_update_task", mapper.valueToTree(Map.of("taskId", 1, "task", Map.of())));
+                "odw_update_task", mapper.valueToTree(Map.of("spaceId", 19, "taskId", 1, "task", Map.of())));
         schemas.validate(
                 "odw_update_task",
                 mapper.valueToTree(
-                        Map.of("taskId", 1, "task", Map.of(), "inputTableIds", List.of())));
+                        Map.of("spaceId", 19, "taskId", 1, "task", Map.of(), "inputTableIds", List.of())));
         assertThrows(
                 IllegalArgumentException.class,
                 () ->
                         schemas.validate(
                                 "odw_update_task",
                                 mapper.valueToTree(
-                                        Map.of(
+                                        Map.of("spaceId", 19,
                                                 "taskId",
                                                 1,
                                                 "task",
                                                 Map.of(),
                                                 "outputTableIds",
                                                 List.of()))));
-        Map<String, Object> args = new HashMap<>(Map.of("taskId", 1, "task", Map.of()));
+        Map<String, Object> args = new HashMap<>(Map.of("spaceId", 19, "taskId", 1, "task", Map.of()));
         args.put("inputTableIds", null);
         assertThrows(
                 IllegalArgumentException.class,
@@ -148,7 +153,7 @@ class McpContractTest {
     void publishNeverImplicitlyConfirmsDiffOrRequiresPreviewToken() {
         when(publish.publish(eq(1L), any()))
                 .thenReturn(new com.onedata.portal.entity.WorkflowPublishRecord());
-        handlers.call("odw_publish_workflow", Map.of("workflowId", 1, "operation", "deploy"));
+        handlers.call("odw_publish_workflow", Map.of("spaceId", 19, "workflowId", 1, "operation", "deploy"));
         var captured = ArgumentCaptor.forClass(WorkflowPublishRequest.class);
         verify(publish).publish(eq(1L), captured.capture());
         assertEquals(false, captured.getValue().getConfirmDiff());
@@ -156,7 +161,7 @@ class McpContractTest {
         assertTrue(
                 handlers.call(
                                 "odw_publish_workflow",
-                                Map.of(
+                                Map.of("spaceId", 19,
                                         "workflowId",
                                         1,
                                         "operation",
@@ -175,7 +180,7 @@ class McpContractTest {
         var response =
                 handlers.call(
                         "odw_query_readonly",
-                        Map.of("database", "sample", "sql", "SELECT id FROM orders"));
+                        Map.of("spaceId", 19, "database", "sample", "sql", "SELECT id FROM orders"));
         assertFalse(response.isError());
         var content = mapper.valueToTree(response.structuredContent());
         assertTrue(content.has("rows"));
@@ -192,7 +197,7 @@ class McpContractTest {
         var response =
                 handlers.call(
                         "odw_query_readonly",
-                        Map.of("database", "sample", "sql", "SELECT bad_col FROM orders"));
+                        Map.of("spaceId", 19, "database", "sample", "sql", "SELECT bad_col FROM orders"));
         assertTrue(response.isError());
         var text = ((io.modelcontextprotocol.spec.McpSchema.TextContent) response.content().get(0)).text();
         assertEquals("工具调用失败：主体数据库查询失败：Unknown column 'bad_col' in 'field list'", text);
@@ -208,7 +213,7 @@ class McpContractTest {
         workflow.setWorkflowName("x".repeat(600000));
         result.setRecords(List.of(workflow));
         when(workflows.list(any())).thenReturn(result);
-        var response = handlers.call("odw_list_workflows", Map.of());
+        var response = handlers.call("odw_list_workflows", Map.of("spaceId", 19));
         assertTrue(response.isError());
         verify(workflows, times(1)).list(any());
     }
@@ -221,7 +226,7 @@ class McpContractTest {
         when(workflows.list(any()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
         for (String tool : List.of("odw_search_tables", "odw_list_tasks", "odw_list_workflows"))
-            assertFalse(handlers.call(tool, null).isError(), tool);
+            assertTrue(handlers.call(tool, null).isError(), tool);
         assertTrue(handlers.call("odw_get_task", null).isError());
         verify(tasks, never()).getTaskOrThrow(any());
     }
@@ -234,12 +239,12 @@ class McpContractTest {
         assertFalse(
                 handlers.call(
                                 "odw_preview_create_table",
-                                Map.of("dbName", "demo", "columns", columns, "owner", "data-team"))
+                                Map.of("spaceId", 19, "dbName", "demo", "columns", columns, "owner", "data-team"))
                         .isError());
         assertFalse(
                 handlers.call(
                                 "odw_preview_create_table",
-                                Map.of("dbName", "demo", "columns", columns))
+                                Map.of("spaceId", 19, "dbName", "demo", "columns", columns))
                         .isError());
         var captured = ArgumentCaptor.forClass(com.onedata.portal.dto.TableCreateRequest.class);
         verify(createTable, times(2)).preview(captured.capture());
@@ -257,7 +262,7 @@ class McpContractTest {
         for (String nodeType : List.of("SEATUNNEL", "seatunnel", "SeaTunnel")) {
             assertDoesNotThrow(() -> schemas.validate(
                     "odw_create_task",
-                    mapper.valueToTree(Map.of(
+                    mapper.valueToTree(Map.of("spaceId", 19,
                             "task", Map.of(
                                     "taskName", "sync_orders",
                                     "dolphinNodeType", nodeType,
@@ -266,7 +271,7 @@ class McpContractTest {
             // SEATUNNEL without syncConfig fails
             assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                     "odw_create_task",
-                    mapper.valueToTree(Map.of(
+                    mapper.valueToTree(Map.of("spaceId", 19,
                             "task", Map.of(
                                     "taskName", "sync_orders",
                                     "dolphinNodeType", nodeType)))),
@@ -277,14 +282,14 @@ class McpContractTest {
         for (String dataxField : List.of("targetDatasourceName", "sourceTable", "targetTable", "columnMapping")) {
             assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                     "odw_create_task",
-                    mapper.valueToTree(Map.of(
+                    mapper.valueToTree(Map.of("spaceId", 19,
                             "task", Map.of("taskName", "old", dataxField, "x"),
                             "inputTableIds", List.of(),
                             "outputTableIds", List.of(1)))),
                     "create should reject " + dataxField);
             assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                     "odw_update_task",
-                    mapper.valueToTree(Map.of(
+                    mapper.valueToTree(Map.of("spaceId", 19,
                             "taskId", 1,
                             "task", Map.of(dataxField, "x")))),
                     "update should reject " + dataxField);
@@ -293,7 +298,7 @@ class McpContractTest {
         // SQL without lineage still fails
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "sql_task",
                                 "dolphinNodeType", "SQL",
@@ -302,18 +307,18 @@ class McpContractTest {
         // Omitted dolphinNodeType without lineage still fails
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of("taskName", "plain_task")))));
 
         // Update with syncConfig passes, unknown nested syncConfig field fails
         assertDoesNotThrow(() -> schemas.validate(
                 "odw_update_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "taskId", 1,
                         "task", Map.of("syncConfig", syncConfig)))));
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_update_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "taskId", 1,
                         "task", Map.of("syncConfig", Map.of(
                                 "source", Map.of("datasource", "mysql_order", "table", "shop.orders", "tableId", 1),
@@ -322,7 +327,7 @@ class McpContractTest {
         // Nested syncConfig constraints (writeMode enum, settings minimum, columns required fields, syncConfigJson rejected)
         assertDoesNotThrow(() -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "sync_padded",
                                 "dolphinNodeType", " SEATUNNEL ",
@@ -338,7 +343,7 @@ class McpContractTest {
 
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "bad_mode",
                                 "dolphinNodeType", "SEATUNNEL",
@@ -348,7 +353,7 @@ class McpContractTest {
 
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "bad_parallelism",
                                 "dolphinNodeType", "SEATUNNEL",
@@ -359,7 +364,7 @@ class McpContractTest {
 
         assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "bad_column",
                                 "dolphinNodeType", "SEATUNNEL",
@@ -370,7 +375,7 @@ class McpContractTest {
 
         IllegalArgumentException syncConfigJsonEx = assertThrows(IllegalArgumentException.class, () -> schemas.validate(
                 "odw_create_task",
-                mapper.valueToTree(Map.of(
+                mapper.valueToTree(Map.of("spaceId", 19,
                         "task", Map.of(
                                 "taskName", "raw_json_rejected",
                                 "dolphinNodeType", "SEATUNNEL",
@@ -435,7 +440,7 @@ class McpContractTest {
         when(tasks.updateFromDefinition(eq(42L), any(), eq("7"))).thenReturn(persisted);
         var updateRes = handlers.call(
                 "odw_update_task",
-                Map.of(
+                Map.of("spaceId", 19,
                         "taskId", 42,
                         "task", Map.of("syncConfig", syncConfigArg)));
         assertFalse(updateRes.isError());
@@ -447,7 +452,7 @@ class McpContractTest {
         assertFalse(updateBody.has("syncConfigJson"));
 
         when(tasks.getTaskOrThrow(42L)).thenReturn(persisted);
-        var detailRes = handlers.call("odw_get_task", Map.of("taskId", 42));
+        var detailRes = handlers.call("odw_get_task", Map.of("spaceId", 19, "taskId", 42));
         assertFalse(detailRes.isError());
         var detailBody = mapper.valueToTree(detailRes.structuredContent());
         assertEquals("shop.orders", detailBody.path("syncConfig").path("source").path("table").asText());
@@ -456,8 +461,8 @@ class McpContractTest {
 
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.onedata.portal.entity.DataTask>();
         page.setRecords(List.of(persisted));
-        when(tasks.listTasks("ods", null, 50, null)).thenReturn(page);
-        var listRes = handlers.call("odw_list_tasks", Map.of("keyword", "ods"));
+        when(tasks.listTasks("ods", null, 50, 19L)).thenReturn(page);
+        var listRes = handlers.call("odw_list_tasks", Map.of("spaceId", 19, "keyword", "ods"));
         assertFalse(listRes.isError());
         var listBody = mapper.valueToTree(listRes.structuredContent());
         var firstRecord = listBody.path("records").get(0);

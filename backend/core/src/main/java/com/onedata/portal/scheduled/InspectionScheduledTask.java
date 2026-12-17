@@ -22,7 +22,7 @@ public class InspectionScheduledTask {
      * cron 表达式: 秒 分 时 日 月 周
      * 0 0 2 * * ? 表示每天凌晨 2 点
      */
-    @Scheduled(cron = "0 0 2 * * ?")
+    // Disabled until the job stores an explicit space datasource.
     public void scheduledFullInspection() {
         log.info("=== Scheduled inspection task started ===");
         try {

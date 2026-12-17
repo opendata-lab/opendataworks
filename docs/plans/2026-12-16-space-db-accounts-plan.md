@@ -9,14 +9,14 @@
 1. core 的 SpaceAccessService、SpaceProjectService、SpaceMember、SpaceMemberMapper 及 api 的 SpaceController 拆开成员资格和管理资格：实现「所有用户」（ALL，仅 VIEWER）、平台管理员建空间自动成为 ADMIN、平台权限不合成成员、`GET /v1/spaces/manageable`。同步 `frontend/src/stores/spaces.js`、`views/spaces/SpaceAdmin.vue`、`SpaceList.vue` 和成员弹窗（可添加「所有用户」，只能只读）。
 2. 新增 SpaceDatasource、SpaceDatasourceAccount 实体与 mapper。DorisClusterService 拆出端点复用与空间源管理，保留 V67、V69 键。api 增加 `/v1/spaces/{spaceId}/datasources` 管理入口：三个账号位。按空间检查引用、默认源和重名。
 3. 保存校验：三个账号位逐个连通并核验身份，任一失败拒存。权限提示：Doris/MySQL SHOW GRANTS 只警告，写 `ro_isolated`；PG 只核验连通。可选 Doris 建号 SQL（`/account-sql`）与删除时的 Doris DROP USER 参考 SQL。沿用 PermissionCredentialCipher。更新 `views/settings/DataSourceManagement.vue`、`api/doris.js`：本空间 ADMIN 可管，列表标「只读未隔离」。
-4. 在 [Flyway 目录](../../backend/app/src/main/resources/db/migration) 一次写完 V72：成员约束与 ALL、空间源与账号位表、历史空间列、`legacy_managed_login` 清单与旧表清退顺序。若版本已占用，整体改用下一空号。
+4. 在 [Flyway 目录](../../backend/app/src/main/resources/db/migration) 执行 V72：成员约束与 ALL、空间源与账号位表、历史空间列、`legacy_managed_login` 清单与导入队列。
 
 **验证 1、7、8、9。** 扩展 SpaceAccessServiceTest、SpaceProjectServiceTest、SpaceAuthorizationTest、DorisClusterServiceTest、DorisClusterControllerTest。用 Doris/MySQL SHOW GRANTS 固定样本测：只读多 LOAD 警告、三位同号警告、读不到授权提示「无法判断」、任一账号连不上拒存、密文不回显。组件测试覆盖建空间无需 SQL、三位同号可保存并显示「只读未隔离」、跨空间管理 403。
 
 ## PR 2　连接、目录、Studio、空间切换与旧权限清退（约 1,300–1,700 行）
 
 1. 数据请求入口绑定 spaceId。改 DatasourceSubjectAccessService、DorisConnectionService、DorisClusterController、DataQueryController、DataQueryService、DataQueryHistory、DataExportService：按「空间 + 有效角色」取账号位，历史记录写 space_id 与实际登录；查询记录和草稿保持个人跨空间。表过滤沿用 TableVisibility，在 DataTableService、DataTableQueryService、DataTableController、TableCreateService、DataTableMetadataSyncService 和血缘读取处约束本空间。DorisMetadataSyncService 按空间源用只读位采集，受限扫描不据缺失删除共享表。SQL 节点与批同步中「门户数据源」选项限定为当前空间的空间源（Dolphin 数据源选择不变）。
-2. 移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；新增「旧个人账号清单」只读页（`GET /v1/legacy-logins`）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
+2. V73 暂存未导入配置，清空全局连接，按外键顺序删旧表，采集与巡检记录、巡检问题增加空间列。移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；新增「旧个人账号清单」只读页（`GET /v1/legacy-logins`）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
 3. Vue：`views/Layout.vue` 顶部空间切换器；`views/datastudio/DataStudioNew.vue`、`views/TableDetail.vue`、`views/lineage/`、数据质量与智能问数页、`api/query.js`、`api/table.js` 和路由按当前空间请求与重置；历史列表显示空间列。更新 `views/settings/UserManagement.vue`（按[原型](https://claude.ai/artifact/773vczHjbrUzdbgRVihi44)：所在空间列、来源列、空间抽屉、按空间筛选）、`views/MyAccessView.vue` 和 `api/users.js`；去掉 `api/permissions.js`、DatasourcePermissionCenter、授权弹窗、逐源回收及其测试。
 
 **验证 2、3、4、5、6、7、8、9 和迁移。** DataQueryServiceTest、DataQueryControllerTest、DataExportServiceTest、DataTableServiceTest、DorisMetadataSyncServiceTest 覆盖目录、详情、血缘、历史（跨空间一份）、重查和撤权。按 SpaceSqlTest 的做法对生产 mapper SQL 用 DuckDB 验证先过滤再分页。组件测试覆盖切换空间清空结果与目录、过期响应丢弃、草稿不随空间变化、空态和账号列表。用升级样本核对凭据已清、表 ID 不变、清单只含 managed=1。
@@ -51,7 +51,7 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 1. 在 V71 隔离库准备默认空间（含 ADMIN、开发、只读、停用者、SERVICE）和另一空间，含 managed=1/0 的个人映射、管理连接、旧历史、共享元数据和线上流程。另测空库全量迁移。
 2. 停写，备份门户库与密钥。跑 Flyway，再跑一次应无变更。核对默认空间成员全只读且有「所有用户」，其他空间角色不变，原数据源已导入默认空间、三位为原账号并标「只读未隔离」，旧历史无空间，表 ID 不变，`legacy_managed_login` 只含 managed=1。Dolphin 调度不用暂停，线上流程不受影响。
-3. 部署后端、前端和技能。管理员按锚点 1 为各空间建源，按需授开发或管理员。导出旧个人账号清单交 DBA 核对回收。完成九项验收。
+3. 部署后端、前端和技能。确认已配置 ODW_CREDENTIAL_KEY，启动导入后 space_datasource_import_pending 为空。按[手册](../handbook/features/users-and-data-permissions.md)核对停用的后台作业。管理员按锚点 1 为各空间建源，按需授开发或管理员。导出旧个人账号清单交 DBA 核对回收。完成九项验收。
 4. 回退：停写，恢复升级前门户库与旧版。Dolphin 定义未被修改，无需处理。旧个人登录在 DBA 回收前仍可用。
 
 实施时先跑上述相关 JUnit 与组件测试，最后运行 `backend/mvnw -B -ntp -f backend/pom.xml test -DexcludedGroups=integration -Djava.awt.headless=true`；PR 3 另在已核对依赖的 Python ≥3.10 虚拟环境运行 `python -m pytest odw-skills/tests/test_mcp_contract.py`。前端先在仓库根目录执行 `export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use`，成功后运行 `npm --prefix frontend run test -- --cache=false` 和 `npm --prefix frontend run build`。

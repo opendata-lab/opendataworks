@@ -32,11 +32,13 @@ public class DataTaskController {
     @ModelAttribute
     void checkRequestedSpace(@PathVariable(required = false) Long id,
                              @RequestParam(required = false) Long spaceId) {
+        if (spaceId != null) spaces.bind(spaceId);
         if (id != null && spaceId != null) SpaceAccessService.match(spaces.task(id), spaceId);
     }
 
     private final DataTaskService dataTaskService;
     private final DolphinSchedulerService dolphinSchedulerService;
+    private final com.onedata.portal.service.DataTableService tables;
 
     /** 分页查询任务列表 */
     @RequireAuth
@@ -131,7 +133,11 @@ public class DataTaskController {
     /** 获取任务的血缘关系（输入表和输出表） */
     @GetMapping("/{id}/lineage")
     public Result<TaskLineageResponse> getTaskLineage(@PathVariable Long id) {
+        spaces.current();
         TaskLineageResponse lineage = dataTaskService.getTaskLineage(id);
+        // Do not silently truncate the full lists an editor would write back.
+        java.util.stream.Stream.concat(lineage.getInputTableIds().stream(), lineage.getOutputTableIds().stream())
+                .distinct().forEach(tableId -> tables.requireVisible(tableId, null));
         return Result.success(lineage);
     }
 

@@ -16,6 +16,8 @@ public class InspectionRecord {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+
     /**
      * 巡检类型: table_naming, replica_count, tablet_count, task_failure, best_practice
      */
