@@ -303,7 +303,7 @@ Python 节点由 Dolphin Worker 以 `${PYTHON_LAUNCHER} 脚本文件` 运行。�
 
 **旧个人账号清单**：升级到空间数据源账号版本后，首次启动时 backend 日志以 WARN 打印一次平台以前自动创建的个人数据库账号（不含密码，可能含建号失败的记录），交 DBA 核对后自行回收；之后可随时在门户库查询：`SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;`。
 
-空间数据源的账号位密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。配置的值无效时拒绝保存，不保存明文。
+空间数据源的访问账号密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。配置的值无效时拒绝保存，不保存明文。
 
 管理账号需要创建／删除成员登录账号、盘点资源、创建／删除ROLE、给ROLE授予并撤销选定对象权限、管理成员关系及回读权限的实际原生能力。MySQL回读涉及mysql.user／db／tables_priv／role_edges／default_roles等；PG涉及角色、成员和ACL目录。最简单的本机验证可用DBA账号，生产应由DBA限制可管理资源与网络范围。不要把管理连接绑定给普通用户或智能体；智能体账号应按用途分配最小权限且无管理／转授权能力；问数用途仅分配只读角色。
 

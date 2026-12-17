@@ -171,7 +171,7 @@ public class SpaceDatasourceService {
             verified.add(account);
         }
         if (identities.size() == 1) {
-            warnings.add("三个账号位均使用 " + verified.get(0).getUsername() + "，只读未隔离");
+            warnings.add("三个访问账号均为 " + verified.get(0).getUsername() + "，只读未隔离");
             isolated = false;
         }
         row.setRoIsolated(isolated);

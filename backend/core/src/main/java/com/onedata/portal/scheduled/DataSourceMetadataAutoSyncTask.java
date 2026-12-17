@@ -25,7 +25,7 @@ import org.springframework.util.StringUtils;
 /**
  * 元数据自动同步定时任务（基于数据源/计算源配置的 cron）。
  * - Doris：按计算源使用平台账号运行一次，保持全量扫描与删除标记。
- * - MySQL/PostgreSQL：按空间数据源使用只读账号位运行，局部扫描不删表。
+ * - MySQL/PostgreSQL：按空间数据源使用只读访问账号运行，局部扫描不删表。
  */
 @Slf4j
 @Component
@@ -62,7 +62,7 @@ public class DataSourceMetadataAutoSyncTask {
             }
         }
 
-        // 2. MySQL/PostgreSQL 空间数据源：按空间源只读位运行
+        // 2. MySQL/PostgreSQL 空间数据源：按空间源只读账号运行
         List<SpaceDatasource> spaceSources = sources.selectList(
                 new LambdaQueryWrapper<SpaceDatasource>()
                         .eq(SpaceDatasource::getAutoSync, 1)

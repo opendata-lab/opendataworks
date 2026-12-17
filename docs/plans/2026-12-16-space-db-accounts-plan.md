@@ -4,19 +4,19 @@
 
 **规模：约 3,400–4,600 行**（新增或实质改写，含测试和文档，纯删除另计）。PR 1–2 约 2,500–3,300 行，PR 3 约 900–1,300 行。每个 PR 合并前复核累计行数，超过上界 1.5 倍先停下汇报。
 
-## PR 1　成员、空间源和账号位（约 1,200–1,600 行）
+## PR 1　成员、空间源和访问账号（约 1,200–1,600 行）
 
 1. core 的 SpaceAccessService、SpaceProjectService、SpaceMember、SpaceMemberMapper 及 api 的 SpaceController 拆开成员资格和管理资格：实现「所有用户」（ALL，仅 VIEWER）、平台管理员建空间自动成为 ADMIN、平台权限不合成成员、`GET /v1/spaces/manageable`。同步 `frontend/src/stores/spaces.js`、`views/spaces/SpaceAdmin.vue`、`SpaceList.vue` 和成员弹窗（可添加「所有用户」，只能只读）。
-2. 新增 SpaceDatasource、SpaceDatasourceAccount 实体与 mapper。DorisClusterService 拆出端点复用与空间源管理，保留 V67、V69 键。api 增加 `/v1/spaces/{spaceId}/datasources` 管理入口：三个账号位。按空间检查引用、默认源和重名。
-3. 保存校验：三个账号位逐个连通并核验身份，任一失败拒存。权限提示：Doris/MySQL SHOW GRANTS 只警告，写 `ro_isolated`；PG 只核验连通。可选 Doris 建号 SQL（`/account-sql`）与删除时的 Doris DROP USER 参考 SQL。沿用 PermissionCredentialCipher。更新 `views/settings/DataSourceManagement.vue`、`api/doris.js`：本空间 ADMIN 可管，列表标「只读未隔离」。
-4. 在 [Flyway 目录](../../backend/app/src/main/resources/db/migration) 执行 V72：成员约束与 ALL、空间源与账号位表、历史空间列、`legacy_managed_login` 清单与导入队列。
+2. 新增 SpaceDatasource、SpaceDatasourceAccount 实体与 mapper。DorisClusterService 拆出端点复用与空间源管理，保留 V67、V69 键。api 增加 `/v1/spaces/{spaceId}/datasources` 管理入口：三个访问账号。按空间检查引用、默认源和重名。
+3. 保存校验：三个访问账号逐个连通并核验身份，任一失败拒存。权限提示：Doris/MySQL SHOW GRANTS 只警告，写 `ro_isolated`；PG 只核验连通。可选 Doris 建号 SQL（`/account-sql`）与删除时的 Doris DROP USER 参考 SQL。沿用 PermissionCredentialCipher。更新 `views/settings/DataSourceManagement.vue`、`api/doris.js`：本空间 ADMIN 可管，列表标「只读未隔离」。
+4. 在 [Flyway 目录](../../backend/app/src/main/resources/db/migration) 执行 V72：成员约束与 ALL、空间源与访问账号表、历史空间列、`legacy_managed_login` 清单与导入队列。
 
 **验证 1、7、8、9。** 扩展 SpaceAccessServiceTest、SpaceProjectServiceTest、SpaceAuthorizationTest、DorisClusterServiceTest、DorisClusterControllerTest。用 Doris/MySQL SHOW GRANTS 固定样本测：只读多 LOAD 警告、三位同号警告、读不到授权提示「无法判断」、任一账号连不上拒存、密文不回显。组件测试覆盖建空间无需 SQL、三位同号可保存并显示「只读未隔离」、跨空间管理 403。
 
 ## PR 2　连接、目录、Studio、空间切换与旧权限清退（约 1,300–1,700 行）
 
-1. 数据请求入口绑定 spaceId。改 DatasourceSubjectAccessService、DorisConnectionService、DorisClusterController、DataQueryController、DataQueryService、DataQueryHistory、DataExportService：按「空间 + 有效角色」取账号位，历史记录写 space_id 与实际登录；查询记录和草稿保持个人跨空间。表过滤沿用 TableVisibility，在 DataTableService、DataTableQueryService、DataTableController、TableCreateService、DataTableMetadataSyncService 和血缘读取处约束本空间。DorisMetadataSyncService 按空间源用只读位采集，受限扫描不据缺失删除共享表。SQL 节点与批同步中「门户数据源」选项限定为当前空间的空间源（Dolphin 数据源选择不变）。
-2. 计算源（设计「定位」一节）：`doris_cluster` 的 Doris 行即计算源，`/v1/compute-sources` 由平台管理员管理（空间管理员只取 id、名称），平台账号密码改存密文并在启动时加密旧明文，被空间源引用时不能删；平台后台作业（元数据采集、健康探测、巡检、审计采集、表结构备份、到期表清理、新鲜度探测）恢复为按计算源用平台账号运行，与现状一致；带用户主体的请求不得取到平台账号。空间源：Doris 必须选已登记计算源，MySQL/PG 填地址并复用内部端点；MySQL/PG 按空间源只读位采集。管理中心菜单分「计算源」（平台管理员）和「数据源」（按空间切换）。V73 暂存未导入配置，清空 MySQL/PG 全局账号（Doris 保留为平台账号），按外键顺序删旧表；采集与巡检记录不加空间列，按可见性过滤。移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；旧个人账号清单只在首次启动日志打印一次（不做页面和接口）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
+1. 数据请求入口绑定 spaceId。改 DatasourceSubjectAccessService、DorisConnectionService、DorisClusterController、DataQueryController、DataQueryService、DataQueryHistory、DataExportService：按「空间 + 有效角色」取访问账号，历史记录写 space_id 与实际登录；查询记录和草稿保持个人跨空间。表过滤沿用 TableVisibility，在 DataTableService、DataTableQueryService、DataTableController、TableCreateService、DataTableMetadataSyncService 和血缘读取处约束本空间。DorisMetadataSyncService 按空间源用只读账号采集，受限扫描不据缺失删除共享表。SQL 节点与批同步中「门户数据源」选项限定为当前空间的空间源（Dolphin 数据源选择不变）。
+2. 计算源（设计「定位」一节）：`doris_cluster` 的 Doris 行即计算源，`/v1/compute-sources` 由平台管理员管理（空间管理员只取 id、名称），平台账号密码改存密文并在启动时加密旧明文，被空间源引用时不能删；平台后台作业（元数据采集、健康探测、巡检、审计采集、表结构备份、到期表清理、新鲜度探测）恢复为按计算源用平台账号运行，与现状一致；带用户主体的请求不得取到平台账号。空间源：Doris 必须选已登记计算源，MySQL/PG 填地址并复用内部端点；MySQL/PG 按空间源只读账号采集。管理中心菜单分「计算源」（平台管理员）和「数据源」（按空间切换）。V73 暂存未导入配置，清空 MySQL/PG 全局账号（Doris 保留为平台账号），按外键顺序删旧表；采集与巡检记录不加空间列，按可见性过滤。移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；旧个人账号清单只在首次启动日志打印一次（不做页面和接口）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
 3. Vue（按设计「页面与入口」）：管理中心分「空间设置 / 平台设置」，成员从项目空间页搬入，项目空间列表搬到平台设置，「数据开发」入口进 Studio，普通成员不显示管理中心；元数据采集页对平台管理员列计算源和全部空间源、对空间管理员只列其空间的 MySQL/PG 源（最近采集、立即采集）；空间源保存后自动采集并每日采集；智能问数不显示空间下拉。`views/Layout.vue` 顶部空间切换器；`views/datastudio/DataStudioNew.vue`、`views/TableDetail.vue`、`views/lineage/`、数据质量页、`api/query.js`、`api/table.js` 和路由按当前空间请求与重置；历史列表显示空间列。更新 `views/settings/UserManagement.vue`（按[原型](https://claude.ai/artifact/773vczHjbrUzdbgRVihi44)：所在空间列、来源列、空间抽屉、按空间筛选）、`views/MyAccessView.vue` 和 `api/users.js`；去掉 `api/permissions.js`、DatasourcePermissionCenter、授权弹窗、逐源回收及其测试。
 
 **验证 2、3、4、5、6、7、8、9 和迁移。** DataQueryServiceTest、DataQueryControllerTest、DataExportServiceTest、DataTableServiceTest、DorisMetadataSyncServiceTest 覆盖目录、详情、血缘、历史（跨空间一份）、重查和撤权。按 SpaceSqlTest 的做法对生产 mapper SQL 用 DuckDB 验证先过滤再分页。组件测试覆盖切换空间清空结果与目录、过期响应丢弃、草稿不随空间变化、空态和账号列表。用升级样本核对凭据已清、表 ID 不变、清单只含 managed=1。
@@ -38,7 +38,7 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 |编号|入口、输入及预期|
 |---|---|
-|1|A 管理员选 Doris，生成建号 SQL，DBA 填两库执行；三个账号位填入，验证保存成功。给只读多授 LOAD → 警告并可保存，列表标「只读未隔离」；三位填同一账号 → 同样警告可保存；任一密码错误 → 拒存。|
+|1|A 管理员选 Doris，生成建号 SQL，DBA 填两库执行；三个访问账号填入，验证保存成功。给只读多授 LOAD → 警告并可保存，列表标「只读未隔离」；三位填同一账号 → 同样警告可保存；任一密码错误 → 拒存。|
 |2|A 只读在 Studio SELECT sales.x 成功，INSERT、DROP 由 Doris 拒绝；目录、表详情、导出不含 private_db；切到 B 后源列表和目录随之变化，sales 消失。|
 |3|A 开发 INSERT INTO sales.x 成功，ALTER 被拒。SQL 节点的门户数据源只能选 A 的空间源；发布后在 Dolphin 照常运行（调度账号隔离归 #591）。|
 |4|同一 Studio 连接 JOIN sales.x 和 dim.d 成功，JOIN private_db.t 被数据库拒绝。|
