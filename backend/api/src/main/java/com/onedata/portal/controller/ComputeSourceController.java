@@ -35,6 +35,14 @@ public class ComputeSourceController {
     private final DataTableMetadataSyncService dataTableMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
     private final SchemaBackupService schemaBackupService;
+    private final com.onedata.portal.service.SpaceSourceCollectionService spaceSourceCollection;
+
+    /** 元数据采集页：所有空间接入的 MySQL/PostgreSQL 数据源及最近一次采集。 */
+    @RequireRole("admin")
+    @GetMapping("/space-datasources")
+    public Result<List<com.onedata.portal.service.SpaceSourceCollectionService.Status>> spaceDatasources() {
+        return Result.success(spaceSourceCollection.all());
+    }
 
     @RequireAuth
     @GetMapping("/options")

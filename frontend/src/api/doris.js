@@ -9,11 +9,14 @@ export function spaceDatasourceApi(spaceId) {
     update: (id, data) => request.put(`${base}/${id}`, data),
     remove: id => request.delete(`${base}/${id}`),
     setDefault: id => request.post(`${base}/${id}/default`),
-    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } })
+    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } }),
+    collection: () => request.get(`${base}/collection`),
+    collect: id => request.post(`${base}/${id}/collect`)
   }
 }
 
 export const computeSourceApi = {
+  spaceDatasources: () => request.get('/v1/compute-sources/space-datasources'),
   options: () => request.get('/v1/compute-sources/options'),
   list: () => request.get('/v1/compute-sources'),
   getById: id => request.get(`/v1/compute-sources/${id}`),

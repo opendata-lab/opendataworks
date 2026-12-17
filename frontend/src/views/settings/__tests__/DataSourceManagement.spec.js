@@ -66,6 +66,7 @@ describe('DataSourceManagement', () => {
     expect(api.options).toHaveBeenCalled()
     expect(wrapper.text()).toContain('新增数据源')
     expect(wrapper.text()).not.toContain('权限配置')
+    expect(wrapper.text()).not.toContain('元数据采集')
     vm.openCreate()
     await flushPromises()
     // Doris dialog shows compute-source select and NO host/port fields

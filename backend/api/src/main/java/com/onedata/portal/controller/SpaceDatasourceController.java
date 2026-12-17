@@ -14,6 +14,18 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class SpaceDatasourceController {
     private final SpaceDatasourceService service;
+    private final com.onedata.portal.service.SpaceSourceCollectionService collection;
+
+    @GetMapping("/collection")
+    public Result<List<com.onedata.portal.service.SpaceSourceCollectionService.Status>> collection(@PathVariable Long spaceId) {
+        return Result.success(collection.forSpace(spaceId));
+    }
+
+    @PostMapping("/{id}/collect")
+    public Result<Void> collect(@PathVariable Long spaceId, @PathVariable Long id) {
+        collection.trigger(spaceId, id);
+        return Result.success(null);
+    }
 
     @GetMapping
     public Result<List<View>> list(@PathVariable Long spaceId) {

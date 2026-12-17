@@ -30,7 +30,7 @@
         </el-menu>
         <div v-if="!isDemoMode && authStore.currentUser" class="user-area">
           <el-select
-            v-if="spaces.items.length"
+            v-if="showSpaceSwitcher"
             :model-value="currentSpaceId"
             size="small"
             class="space-switcher"
@@ -45,9 +45,9 @@
               :value="String(item.id)"
               :label="formatSpaceOption(item)"
             />
-            <template #footer>
-              <el-button link type="primary" size="small" class="space-switcher-manage" @click="goSpacesPage">
-                空间列表
+            <template v-if="authStore.isAdmin" #footer>
+              <el-button link type="primary" size="small" class="space-switcher-manage" data-testid="manage-spaces-btn" @click="goManageSpaces">
+                管理空间
               </el-button>
             </template>
           </el-select>
@@ -78,7 +78,10 @@
         </el-button>
         <el-menu :key="activeMenu" class="module-menu" :default-active="activeLeaf" :default-openeds="['map']" :collapse="sidebarCollapsed" @select="navigateLeaf">
           <template v-for="item in sidebarItems" :key="item.key">
-            <el-sub-menu v-if="item.children" :index="item.key">
+            <el-menu-item-group v-if="item.group" :title="sidebarCollapsed ? '' : item.label" :data-group="item.key">
+              <el-menu-item v-for="child in item.children" :key="child.key" :index="child.key"><el-icon><component :is="navigationIcons[child.icon]" /></el-icon><span>{{ child.label }}</span></el-menu-item>
+            </el-menu-item-group>
+            <el-sub-menu v-else-if="item.children" :index="item.key">
               <template #title><el-icon><component :is="navigationIcons[item.icon]" /></el-icon><span>{{ item.label }}</span></template>
               <el-menu-item v-for="child in item.children" :key="child.key" :index="child.key"><el-icon><component :is="navigationIcons[child.icon]" /></el-icon><span>{{ child.label }}</span></el-menu-item>
             </el-sub-menu>
@@ -95,7 +98,9 @@
         <DevelopmentScope v-if="space" :key="scopeKey" :space="space"><router-view /></DevelopmentScope>
         <router-view v-else-if="!route.meta?.space || isDemoMode" :key="authStore.currentUser?.userId" />
         <el-empty v-else :description="spaces.items.length ? '当前空间不可用' : '你还没有加入任何空间，请联系空间管理员'">
-          <router-link v-if="spaces.items.length" to="/spaces">返回空间列表</router-link>
+          <el-button v-if="spaces.items.length" type="primary" @click="handleSpaceSwitch(spaces.items[0].id)">
+            切换到「{{ spaces.items[0].name }}」
+          </el-button>
         </el-empty>
       </div>
     </el-main>
@@ -131,7 +136,7 @@
 import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold } from '@element-plus/icons-vue'
+import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
 import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
@@ -143,7 +148,7 @@ import DevelopmentScope from './spaces/DevelopmentScope.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
 import { notifyError } from '@/utils/errorNotification'
-import { navigationModules, getModuleMenus, resolveNavigation } from '@/router/navigation'
+import { navigationModules, getNavigationModules, getModuleMenus, resolveNavigation } from '@/router/navigation'
 
 const workflowPrompts = {
   workflows: ['帮我查看工作流发布趋势', '帮我分析工作流调度依赖', '帮我解释工作流发布流程'],
@@ -157,6 +162,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const spaces = useSpaceStore()
 const space = computed(() => route.meta?.space && !isDemoMode && spaces.find(route.query?.spaceId))
+const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
 const currentSpaceId = computed(() => (space.value ? String(space.value.id) : spaces.currentSpaceId))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
   space.value.dolphinConfigId, space.value.projectCode].join('/'))
@@ -178,11 +184,8 @@ const handleSpaceSwitch = (nextId) => {
   }
   router.push({ path: route.path, query: nextQuery })
 }
-const goSpacesPage = () => {
-  router.push({
-    path: '/spaces',
-    query: { switch: '1', ...(route.name === 'Integration' ? { integration: '1' } : {}) }
-  })
+const goManageSpaces = () => {
+  router.push({ path: '/settings', query: { tab: 'spaces' } })
 }
 watch(() => authStore.currentUser?.userId, (userId) => {
   if (!isDemoMode && userId && !spaces.loaded) {
@@ -262,15 +265,21 @@ const submitChangePassword = async () => {
     passwordSubmitting.value = false
   }
 }
-const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, Download, Coin, Cpu, FolderOpened, MagicStick }
+const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick }
 const navigation = computed(() => resolveNavigation(route))
-const menuItems = computed(() => navigationModules
-  .filter(item => !isDemoMode || item.key !== 'management')
-  .map(item => isDemoMode && item.key === 'development' ? { ...item, target: '/datastudio' } : item))
+const menuItems = computed(() => getNavigationModules({
+  isAdmin: authStore.isAdmin,
+  isSpaceAdmin: spaces.canAdmin,
+  demo: isDemoMode
+}))
 const activeMenu = computed(() => navigation.value.moduleKey)
 const activeLeaf = computed(() => navigation.value.key)
 const activeModuleLabel = computed(() => navigationModules.find(item => item.key === activeMenu.value)?.label || '')
-const sidebarItems = computed(() => getModuleMenus(activeMenu.value, { isAdmin: authStore.isAdmin, demo: isDemoMode }))
+const sidebarItems = computed(() => getModuleMenus(activeMenu.value, {
+  isAdmin: authStore.isAdmin,
+  isSpaceAdmin: spaces.canAdmin,
+  demo: isDemoMode
+}))
 const sidebarCollapsed = ref(false)
 const navigateModule = key => {
   const item = menuItems.value.find(item => item.key === key)
@@ -390,6 +399,7 @@ onBeforeUnmount(() => {
 .module-menu { border-right: none; background: transparent; }
 .module-menu:not(.el-menu--collapse) { width: 188px; }
 .module-menu :deep(.el-menu-item), .module-menu :deep(.el-sub-menu__title) { height: 42px; line-height: 42px; font-size: 13px; }
+.module-menu :deep(.el-menu-item-group__title) { padding: 12px 16px 6px; font-size: 12px; font-weight: 600; color: var(--odw-text-secondary); }
 
 .layout-container {
   height: 100vh;

@@ -43,9 +43,14 @@ const routes = [
       },
       {
         path: '/spaces',
-        name: 'Spaces',
-        component: lazyView(() => import('@/views/spaces/SpaceList.vue')),
-        meta: { title: '项目空间' }
+        redirect: (to) => {
+          if (to.query?.createTask) return { path: '/workflows', query: { tab: 'tasks', createTask: '1' } }
+          if (to.query?.integration) return { path: '/integration' }
+          if (typeof to.query?.redirect === 'string' && to.query.redirect.startsWith('/') && !to.query.redirect.startsWith('//')) {
+            return to.query.redirect
+          }
+          return { path: '/datastudio' }
+        }
       },
       {
         path: '/workflows',
@@ -68,7 +73,7 @@ const routes = [
         path: '/metadata-sync',
         name: 'MetadataSync',
         component: lazyView(() => import('@/views/settings/MetadataSync.vue')),
-        meta: { title: '元数据采集', admin: true }
+        meta: { title: '元数据采集', refreshAuth: true }
       },
       {
         path: '/tables/:id(\\d+)',
@@ -108,7 +113,7 @@ const routes = [
         path: '/intelligent-query',
         name: 'IntelligentQuery',
         component: lazyView(() => import('@/views/IntelligentQueryRemoteEmbed.vue')),
-        meta: { title: '智能问数', space: true }
+        meta: { title: '智能问数' }
       },
       {
         path: '/intelligent-query/skills/:folder',

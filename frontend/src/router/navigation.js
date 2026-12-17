@@ -1,9 +1,9 @@
 // 模块仅组织现有路由；不存在的资产功能不生成入口。
 export const navigationModules = [
-  { key: 'development', label: '数据开发', icon: 'DataLine', target: '/spaces' },
+  { key: 'development', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
   { key: 'governance', label: '数据治理', icon: 'Connection', target: '/lineage' },
   { key: 'query', label: '智能问数', icon: 'ChatDotRound', target: '/intelligent-query' },
-  { key: 'management', label: '管理中心', icon: 'Setting', target: '/settings?tab=datasource' }
+  { key: 'management', label: '管理中心', icon: 'Setting', target: '/settings?tab=members' }
 ]
 
 export const moduleMenus = {
@@ -15,26 +15,40 @@ export const moduleMenus = {
   ],
   governance: [
     { key: 'map', label: '数据地图', icon: 'Connection', children: [
-      { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', admin: true, demo: false },
+      { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false },
       { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' }
     ] },
     { key: 'quality', label: '数据质量', icon: 'Warning', target: '/inspection', demo: false }
   ],
   management: [
-    { key: 'compute', label: '计算源', icon: 'Monitor', target: '/settings?tab=compute', admin: true },
-    { key: 'datasource', label: '数据源', icon: 'Coin', target: '/settings?tab=datasource' },
-    { key: 'users', label: '账号管理', icon: 'User', target: '/settings?tab=users', admin: true },
-    { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin', admin: true },
-    { key: 'minio', label: 'MinIO 管理', icon: 'FolderOpened', target: '/settings?tab=minio', admin: true },
-    { key: 'agent', label: '智能助手', icon: 'MagicStick', target: '/settings?tab=agent' }
+    { key: 'space-settings', label: '空间设置', group: true, spaceAdmin: true, children: [
+      { key: 'members', label: '成员', icon: 'UserFilled', target: '/settings?tab=members' },
+      { key: 'datasource', label: '数据源', icon: 'Coin', target: '/settings?tab=datasource' }
+    ] },
+    { key: 'platform-settings', label: '平台设置', group: true, admin: true, children: [
+      { key: 'spaces', label: '空间', icon: 'Grid', target: '/settings?tab=spaces', admin: true },
+      { key: 'compute', label: '计算源', icon: 'Monitor', target: '/settings?tab=compute', admin: true },
+      { key: 'users', label: '账号管理', icon: 'User', target: '/settings?tab=users', admin: true },
+      { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin', admin: true },
+      { key: 'minio', label: 'MinIO', icon: 'FolderOpened', target: '/settings?tab=minio', admin: true },
+      { key: 'agent', label: '智能助手', icon: 'MagicStick', target: '/settings?tab=agent', admin: true }
+    ] }
   ]
 }
 
-export function getModuleMenus(moduleKey, { isAdmin = false, demo = false } = {}) {
+export const managementTabs = ['members', 'datasource', 'spaces', 'compute', 'users', 'dolphin', 'minio', 'agent']
+export const platformManagementTabs = ['spaces', 'compute', 'users', 'dolphin', 'minio', 'agent']
+
+export function getNavigationModules({ isAdmin = false, isSpaceAdmin = false, demo = false } = {}) {
+  return navigationModules.filter(item => item.key !== 'management' || (!demo && (isAdmin || isSpaceAdmin)))
+}
+
+export function getModuleMenus(moduleKey, { isAdmin = false, isSpaceAdmin = false, demo = false } = {}) {
+  const canAccess = item => (!item.admin || isAdmin) && (!item.spaceAdmin || isAdmin || isSpaceAdmin)
   return (moduleMenus[moduleKey] || []).flatMap(item => {
-    if ((item.admin && !isAdmin) || (demo && (item.demo === false || moduleKey === 'management'))) return []
+    if (!canAccess(item) || (demo && (item.demo === false || moduleKey === 'management'))) return []
     if (!item.children) return [item]
-    const children = item.children.filter(child => (!child.admin || isAdmin) && (!demo || child.demo !== false))
+    const children = item.children.filter(child => canAccess(child) && (!demo || child.demo !== false))
     return children.length ? [{ ...item, children }] : []
   })
 }
@@ -43,7 +57,6 @@ export function resolveNavigation(route) {
   const path = route.path || ''
   let moduleKey = '', key = ''
   if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
-  else if (path === '/spaces') { moduleKey = 'development' }
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
   else if (/^\/(workflows|tasks|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'scheduling' }
@@ -53,7 +66,7 @@ export function resolveNavigation(route) {
   else if (/^\/(intelligent-query|nl2sql)(\/|$)/.test(path)) { moduleKey = 'query'; key = 'query' }
   else if (path === '/settings') {
     moduleKey = 'management'
-    key = ['compute', 'datasource', 'users', 'dolphin', 'minio', 'agent'].includes(route.query?.tab) ? route.query.tab : 'datasource'
+    key = managementTabs.includes(route.query?.tab) ? route.query.tab : 'members'
   }
   const leaves = Object.values(moduleMenus).flatMap(items => items.flatMap(item => item.children || [item]))
   const title = key === 'query' ? '智能问数' : leaves.find(item => item.key === key)?.label

@@ -1,17 +1,23 @@
 <template>
   <section class="settings-content">
-    <DataSourceManagement v-if="activeTab === 'compute'" key="compute" :space-id="0" />
-    <template v-else-if="activeTab === 'datasource'">
-      <el-select v-if="managed.length" v-model="selected" @change="unavailable = false" aria-label="管理空间" style="width: 280px; margin-bottom: 16px">
-        <el-option v-for="space in managed" :key="space.id" :value="space.id" :label="space.name" />
-      </el-select>
-      <el-empty v-if="unavailable" description="没有该空间的数据源管理权限" />
-      <DataSourceManagement v-else-if="selected != null" :key="selected" :space-id="selected" />
+    <template v-if="isSpaceTab">
+      <div v-if="managed.length" class="space-picker">
+        <span class="space-picker-label">当前管理空间</span>
+        <el-select v-model="selected" @change="handleSpaceChange" aria-label="管理空间" data-testid="settings-space-select" style="width: 280px">
+          <el-option v-for="space in managed" :key="space.id" :value="space.id" :label="space.name" />
+        </el-select>
+      </div>
+      <el-empty v-if="unavailable" description="没有该空间的管理权限" />
+      <el-empty v-else-if="!loadingSpaces && !managed.length" :description="isPlatformAdmin ? '暂无可管理的空间' : '没有管理中心访问权限'" />
+      <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="loadManagedSpaces" />
+      <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" />
     </template>
+    <SpaceList v-else-if="activeTab === 'spaces'" />
+    <DataSourceManagement v-else-if="activeTab === 'compute'" key="compute" :space-id="0" />
     <UserManagement v-else-if="activeTab === 'users'" />
     <DolphinConfig v-else-if="activeTab === 'dolphin'" />
     <MinioConfigManagement v-else-if="activeTab === 'minio'" />
-    <AgentSettings v-else-if="activeTab === 'agent'" :readonly="!canManage" />
+    <AgentSettings v-else-if="activeTab === 'agent'" :readonly="!isPlatformAdmin" />
   </section>
 </template>
 <script setup>
@@ -20,47 +26,92 @@ import { useSpaceStore } from '@/stores/spaces'
 import { getActivePinia } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { platformManagementTabs } from '@/router/navigation'
 import DataSourceManagement from './DataSourceManagement.vue'
 import UserManagement from './UserManagement.vue'
 import DolphinConfig from './DolphinConfig.vue'
 import MinioConfigManagement from './MinioConfigManagement.vue'
 import AgentSettings from './AgentSettings.vue'
+import SpaceList from '@/views/spaces/SpaceList.vue'
+import SpaceAdmin from '@/views/spaces/SpaceAdmin.vue'
+
 const route = useRoute()
 const router = useRouter()
 const authStore = getActivePinia() ? useAuthStore() : null
-const canManage = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
+const isPlatformAdmin = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
 const activeTab = computed(() => {
   const tab = route?.query?.tab
-  if (['compute', 'users', 'minio', 'dolphin'].includes(tab)) return canManage.value ? tab : 'datasource'
-  return tab === 'agent' ? tab : 'datasource'
+  if (platformManagementTabs.includes(tab)) return isPlatformAdmin.value ? tab : 'members'
+  if (tab === 'datasource' || tab === 'members') return tab
+  return 'members'
 })
+const isSpaceTab = computed(() => activeTab.value === 'members' || activeTab.value === 'datasource')
 const spaces = authStore && useSpaceStore()
 const managed = ref([])
-const selected = ref(authStore?.currentUser?.userId ? null : 0)
+const selected = ref(null)
 const unavailable = ref(false)
-watch([activeTab, () => route?.query?.spaceId], async ([tab, id], _, onCleanup) => {
-  if (tab !== 'datasource' || !authStore?.currentUser?.userId) return
-  let stale = false
-  onCleanup(() => { stale = true })
-  selected.value = null
-  managed.value = []
+const loadingSpaces = ref(false)
+const selectedSpace = computed(() => managed.value.find(row => String(row.id) === String(selected.value)) || null)
+
+let loadSeq = 0
+async function loadManagedSpaces() {
+  if (!isSpaceTab.value || !authStore?.currentUser?.userId || !spaces) return
+  const seq = ++loadSeq
+  loadingSpaces.value = true
   unavailable.value = false
   try {
-    const rows = await spaces.manageable()
-    if (stale) return
+    const rows = authStore.isAdmin
+      ? await spaces.manageable()
+      : (spaces.loaded
+          ? spaces.items.filter(s => s.role === 'ADMIN').map(({ id, name }) => ({ id, name }))
+          : await spaces.manageable())
+    if (seq !== loadSeq) return
     managed.value = rows
-    const target = id ? rows.find(row => String(row.id) === String(id)) : rows[0]
-    unavailable.value = !target
-    if (target) selected.value = target.id
+    const querySpaceId = route?.query?.spaceId
+    if (querySpaceId) {
+      const target = rows.find(row => String(row.id) === String(querySpaceId))
+      unavailable.value = !target
+      selected.value = target ? target.id : null
+    } else {
+      const preferred = (selected.value != null && rows.find(row => String(row.id) === String(selected.value)))
+        || (spaces.currentSpaceId && rows.find(row => String(row.id) === String(spaces.currentSpaceId)))
+        || rows[0]
+      selected.value = preferred ? preferred.id : null
+    }
   } catch {
-    if (!stale) unavailable.value = true
+    if (seq === loadSeq) {
+      managed.value = []
+      selected.value = null
+      unavailable.value = true
+    }
+  } finally {
+    if (seq === loadSeq) loadingSpaces.value = false
   }
+}
+
+function handleSpaceChange(nextId) {
+  unavailable.value = false
+  if (route?.query?.spaceId) {
+    router?.replace({ path: '/settings', query: { ...route.query, spaceId: String(nextId) } })
+  }
+}
+
+watch(() => authStore?.currentUser?.userId, () => {
+  selected.value = null
+  managed.value = []
+})
+
+watch([isSpaceTab, () => route?.query?.spaceId, () => authStore?.currentUser?.userId, () => authStore?.isAdmin], () => {
+  if (isSpaceTab.value) void loadManagedSpaces()
 }, { immediate: true })
+
 watch(() => route?.query?.tab, tab => {
-  if (['dataagent', 'skills'].includes(tab)) router.replace('/intelligent-query')
+  if (['dataagent', 'skills'].includes(tab)) router?.replace('/intelligent-query')
 }, { immediate: true })
 </script>
 <style scoped>
 .settings-content { padding: 16px 20px; min-width: 0; height: 100%; overflow: auto; box-sizing: border-box; }
 .settings-content :deep(.dolphin-config), .settings-content :deep(.minio-config) { max-width: none; margin: 0; }
+.space-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.space-picker-label { font-size: 13px; color: var(--el-text-color-regular); white-space: nowrap; }
 </style>
