@@ -135,7 +135,9 @@ it('switches via top-bar switcher, aborts old monitoring and hides writes in a v
   expect(wrapper.text()).not.toContain('新建工作流')
   expect(wrapper.text()).not.toContain('新建任务')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
-  expect(spaces.canWriteTables).toBe(true)
+  // In 财务 (VIEWER) nothing is writable even though the user develops in 研发.
+  expect(spaces.canWriteTables).toBe(false)
+  expect(spaces.canDevelop).toBe(false)
   for (const url of ['/v1/tasks', '/v1/workflows', '/v1/executions/workflow-instances'])
     expect(requests.filter(c => c.url === url).at(-1).params.spaceId).toBe(2)
   rows = [B]
@@ -303,4 +305,16 @@ it('limits member management to my admin space in 空间设置 → 成员 and re
   expect(wrapper.findComponent(SpaceAdmin).exists()).toBe(false)
   expect(wrapper.text()).toContain('没有管理中心访问权限')
   expect(requests.at(-1).url).toBe('/v1/spaces')
+})
+
+it('derives business actions from the current space role only', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const store = useSpaceStore()
+  store.items = [{ id: 1, name: '研发', role: 'DEVELOPER' }, { id: 2, name: '财务', role: 'VIEWER' }, { id: 3, name: '运营', role: 'ADMIN' }]
+  const expectations = { 1: [true, false], 2: [false, false], 3: [true, true] }
+  for (const [id, [develop, tables]] of Object.entries(expectations)) {
+    store.lastId = id
+    expect([store.canDevelop, store.canWriteTables], `space ${id}`).toEqual([develop, tables])
+  }
+  expect(store.canAdmin).toBe(true)
 })

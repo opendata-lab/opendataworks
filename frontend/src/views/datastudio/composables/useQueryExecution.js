@@ -1,5 +1,5 @@
 import { markRaw, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { dataQueryApi } from '@/api/query'
 import { buildResultGridRows } from '../components/resultGridModel'
@@ -442,7 +442,9 @@ export function useQueryExecution({
       } catch (error) {
         if (state.queryRunId !== runId || tabStates[tabId] !== state) return
         if (error === 'cancel' || error === 'close') {
-          break
+          // Cancelling a high-risk confirmation stops the whole run: nothing is executed.
+          ElMessage.info('已取消执行')
+          return
         }
         const message = error?.response?.data?.message || error?.message || '强确认失败'
         state.queryResult = {

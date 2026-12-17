@@ -1,6 +1,6 @@
 # 工具配方（调用顺序与参数）
 
-示例中的 `spaceId: 7` 请替换为管理员提供的数字空间 ID。列表可用 `odw_list_workflows { spaceId: 7 }` 或 `odw_list_tasks { spaceId: 7 }` 限定空间。全部工具均须传入正整数 `spaceId`。
+示例中的 `spaceId: 7` 请替换为 `odw_list_my_spaces` 返回的空间 ID。列表可用 `odw_list_workflows { spaceId: 7 }` 或 `odw_list_tasks { spaceId: 7 }` 限定空间。全部工具均须传入正整数 `spaceId`。
 
 全部为 ODW MCP 工具。`default` 权限模式下所有写工具都会触发对话内确认；`acceptEdits` 下草稿写操作自动执行，高危工具（`odw_create_table`、`odw_publish_workflow`、`odw_workflow_schedule_online`）仍触发确认；`bypassPermissions` 下写工具自动执行；deploy/online/schedule-online 执行时重新预检，无后端预览令牌。
 
