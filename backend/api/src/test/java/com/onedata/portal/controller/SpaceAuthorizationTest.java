@@ -115,7 +115,9 @@ class SpaceAuthorizationTest {
         mvc.perform(post(BASE).contentType("application/json").content(CREATE))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(1));
         var assigned = ArgumentCaptor.forClass(SpaceMember.class);
-        verify(members).insert(assigned.capture());
+        verify(members, times(2)).insert(assigned.capture());
+        assertEquals(1L, assigned.getAllValues().get(0).getSubjectId());
+        assertEquals("ADMIN", assigned.getAllValues().get(0).getRole());
         SpaceMember admin = assigned.getValue();
         assertEquals(1L, admin.getSpaceId());
         assertEquals(9L, admin.getSubjectId());
@@ -128,6 +130,30 @@ class SpaceAuthorizationTest {
         when(members.selectList(any())).thenReturn(List.of(admin));
         PrincipalContextHolder.setContext(user);
         mvc.perform(get(BASE)).andExpect(jsonPath("$.data[0].role").value("ADMIN"));
+    }
+
+    @Test void nonMemberPlatformAdminManagesWithoutBusinessAccessAndCannotPromoteAll() throws Exception {
+        var mvc = spaceApi();
+        var space = new Space();
+        space.setId(1L);
+        space.setName("A");
+        when(catalog.selectList(any())).thenReturn(List.of(space));
+        PrincipalContextHolder.setContext(platform);
+        mvc.perform(get(BASE)).andExpect(jsonPath("$.data").isEmpty());
+        mvc.perform(get(BASE + "/manageable")).andExpect(jsonPath("$.data[0].id").value(1))
+                .andExpect(jsonPath("$.data[0].workflowCount").doesNotExist());
+        String path = BASE + "/1/members";
+        mvc.perform(post(path).contentType("application/json").content("""
+                {"subjectType":"ALL","subjectId":0,"role":"VIEWER"}
+                """)).andExpect(status().isOk());
+        for (String role : List.of("ADMIN", "DEVELOPER"))
+            mvc.perform(put(path + "/ALL/0").contentType("application/json").content("{\"role\":\"" + role + "\"}"))
+                    .andExpect(status().isBadRequest());
+        mvc.perform(post(path).contentType("application/json").content("""
+                {"subjectType":"ALL","subjectId":1,"role":"VIEWER"}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(delete(path + "/ALL/0")).andExpect(status().isOk());
+        verifyNoInteractions(users, workflows);
     }
 
     @Test

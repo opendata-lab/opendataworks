@@ -14,6 +14,9 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
 
+    @Select("SELECT COUNT(*) FROM space_datasource WHERE cluster_id = #{id}")
+    int countSpaceBindings(Long id);
+
     record TaskReference(Long taskId, String taskName, String workflowName) {}
 
     record BatchSyncTaskReference(
@@ -28,12 +31,13 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
             JOIN data_table dt ON dt.id = r.table_id
             JOIN data_task t ON t.id = r.task_id AND t.deleted = 0
             LEFT JOIN workflow_task_relation wtr ON wtr.task_id = t.id AND wtr.deleted = 0
-            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0 AND w.space_id = t.space_id
             WHERE dt.cluster_id = #{clusterId}
-              AND r.deleted = 0
+              AND r.deleted = 0 AND (#{spaceId} IS NULL OR t.space_id = #{spaceId})
             ORDER BY t.id ASC
             """)
-    List<TaskReference> selectReferencingTasksByTableRelation(@Param("clusterId") Long clusterId);
+    List<TaskReference> selectReferencingTasksByTableRelation(
+            @Param("clusterId") Long clusterId, @Param("spaceId") Long spaceId);
 
     /**
      * 查询带批同步配置（sync_config_json）的活跃任务及所属工作流名称。
@@ -43,13 +47,13 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
                    w.workflow_name AS workflow_name, t.sync_config_json AS sync_config_json
             FROM data_task t
             LEFT JOIN workflow_task_relation wtr ON wtr.task_id = t.id AND wtr.deleted = 0
-            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
-            WHERE t.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0 AND w.space_id = t.space_id
+            WHERE t.deleted = 0 AND (#{spaceId} IS NULL OR t.space_id = #{spaceId})
               AND t.sync_config_json IS NOT NULL
               AND TRIM(t.sync_config_json) <> ''
             ORDER BY t.id ASC
             """)
-    List<BatchSyncTaskReference> selectActiveBatchSyncTasks();
+    List<BatchSyncTaskReference> selectActiveBatchSyncTasks(@Param("spaceId") Long spaceId);
 
     /**
      * 查找与目标连接坐标冲突的未删除数据源。

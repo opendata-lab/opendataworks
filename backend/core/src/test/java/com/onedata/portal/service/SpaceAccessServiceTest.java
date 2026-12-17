@@ -106,6 +106,7 @@ class SpaceAccessServiceTest {
     void optionsFollowStoredWorkflowOnlyWithinSelectedSpace() {
         PrincipalContextHolder.setContext(admin);
         when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN"), role(2, "ADMIN")));
         when(workflows.selectCount(any())).thenReturn(3L);
         assertEquals(3L, access.list().get(0).workflowCount());
         var row = new DataWorkflow();
@@ -125,6 +126,7 @@ class SpaceAccessServiceTest {
     void forgedWorkflowTaskAndCascadeFailBeforeMutationEvenForAdmin() {
         PrincipalContextHolder.setContext(admin);
         when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN"), role(2, "ADMIN")));
         DataWorkflow workflow = new DataWorkflow();
         workflow.setSpaceId(1L);
         workflow.setWorkflowCode(22L);
@@ -158,6 +160,23 @@ class SpaceAccessServiceTest {
         assertThrows(com.onedata.portal.exception.BusinessException.class,
                 () -> archive.releaseDeletedTaskCode(1L, "shared"));
         verify(tasks, never()).archiveUniqueIdentity(any(), any(), any(), any());
+    }
+
+    @Test void platformManagementIsIndependentOfExplicitAndPublicMembership() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        var all = role(1, "VIEWER");
+        all.setSubjectType("ALL");
+        when(members.selectList(any())).thenReturn(List.of(role(1, "DEVELOPER"), all), List.of(all), List.of());
+        PrincipalContextHolder.setContext(admin);
+        assertEquals(2, access.manageable().size());
+        access.requireManager(2L);
+        assertThrows(ForbiddenException.class, () -> access.require(2L, false));
+        assertEquals(List.of("DEVELOPER"), access.list().stream().map(SpaceAccessService.Summary::role).toList());
+        PrincipalContextHolder.setContext(admin);
+        assertEquals("VIEWER", access.list().get(0).role());
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
+        PrincipalContextHolder.setContext(admin);
+        assertTrue(access.list().isEmpty());
     }
 
     @Test

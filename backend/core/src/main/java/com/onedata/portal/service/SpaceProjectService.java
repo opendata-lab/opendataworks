@@ -1,9 +1,12 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.Space;
+import com.onedata.portal.entity.SpaceMember;
 import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import java.util.Objects;
@@ -24,7 +27,10 @@ public class SpaceProjectService {
     private final SpaceAccessService access;
 
     @Transactional
-    public Space create(String name, Long configId, String adminSubjectType, Long adminSubjectId) {
+    public Space create(String name, Long configId, String adminSubjectType, Long adminSubjectId,
+                        boolean allUsersReadOnly) {
+        var creator = PrincipalContextHolder.getContext();
+        if (creator == null || !creator.isAdmin()) throw new ForbiddenException("仅平台管理员可创建空间");
         lock.acquire();
         if (!StringUtils.hasText(name) || name.trim().length() > 100 || configId == null)
             throw new IllegalArgumentException("请提供空间名称和启用的环境");
@@ -40,7 +46,10 @@ public class SpaceProjectService {
         space.setProjectName("odw_" + UUID.randomUUID().toString().replace("-", ""));
         space.setProjectCode(createVerified(config, space.getProjectName()));
         spaces.insert(space);
-        if (assignAdmin) access.insertMember(space.getId(), adminSubjectType, adminSubjectId, "ADMIN");
+        access.insertMember(space.getId(), "USER", creator.getSubjectId(), "ADMIN");
+        if (assignAdmin && !("USER".equals(adminSubjectType) && creator.getSubjectId().equals(adminSubjectId)))
+            access.insertMember(space.getId(), adminSubjectType, adminSubjectId, "ADMIN");
+        if (allUsersReadOnly) access.insertMember(space.getId(), SpaceMember.ALL, 0L, "VIEWER");
         return space;
     }
 

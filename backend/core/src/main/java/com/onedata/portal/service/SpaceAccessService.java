@@ -31,13 +31,9 @@ public class SpaceAccessService {
         return PrincipalContextHolder.cached(SpaceAccessService.class, () -> {
             List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().orderByAsc(Space::getId));
             Map<Long, String> roles = new LinkedHashMap<>();
-            if (principal.isAdmin()) {
-                all.forEach(s -> roles.put(s.getId(), "ADMIN"));
-            } else {
-                members.selectList(Wrappers.<SpaceMember>lambdaQuery()
-                        .eq(SpaceMember::getSubjectType, principal.getAccountType().name())
-                        .eq(SpaceMember::getSubjectId, principal.getSubjectId()))
-                        .forEach(m -> roles.put(m.getSpaceId(), m.getRole()));
+            for (var m : members.selectList(SpaceMemberMapper.effectiveFor(principal))) {
+                if (SpaceMember.ALL.equals(m.getSubjectType())) roles.putIfAbsent(m.getSpaceId(), "VIEWER");
+                else roles.put(m.getSpaceId(), m.getRole());
             }
             return new Access(all, roles);
         });
@@ -74,9 +70,7 @@ public class SpaceAccessService {
     }
 
     public void requireTableWriter() {
-        var principal = PrincipalContextHolder.getContext();
-        if (principal == null || (!principal.isAdmin()
-                && access().roles.values().stream().noneMatch(SpaceAccessService::canDevelop)))
+        if (access().roles.values().stream().noneMatch(SpaceAccessService::canDevelop))
             throw new ForbiddenException("需要任一空间的开发权限");
     }
 
@@ -143,15 +137,26 @@ public class SpaceAccessService {
         return row != null && readable(null).contains(row.getSpaceId());
     }
 
-    private void requireAdmin(Long spaceId) {
-        if (!"ADMIN".equals(access().roles.get(spaceId)))
-            throw new ForbiddenException("需要该空间的管理员权限");
+    public record Manageable(Long id, String name) {}
+
+    public List<Manageable> manageable() {
+        Access scope = access();
+        boolean platform = PrincipalContextHolder.require().isAdmin();
+        return scope.all.stream().filter(s -> platform || "ADMIN".equals(scope.roles.get(s.getId())))
+                .map(s -> new Manageable(s.getId(), s.getName())).toList();
+    }
+
+    public void requireManager(Long spaceId) {
+        Access scope = access();
+        if ("ADMIN".equals(scope.roles.get(spaceId))) return;
+        if (PrincipalContextHolder.require().isAdmin() && scope.all.stream().anyMatch(s -> s.getId().equals(spaceId))) return;
+        throw new ForbiddenException("需要该空间的管理员权限");
     }
 
     public record MemberOption(Long id, String accountType, String username, String nickname) {}
 
     public List<MemberOption> memberOptions(Long spaceId) {
-        requireAdmin(spaceId);
+        requireManager(spaceId);
         return users.selectList(Wrappers.<SysUser>lambdaQuery()
                         .select(SysUser::getId, SysUser::getAccountType, SysUser::getUsername, SysUser::getNickname)
                         .eq(SysUser::getEnabled, true).orderByAsc(SysUser::getId))
@@ -160,12 +165,12 @@ public class SpaceAccessService {
     }
 
     public List<SpaceMember> members(Long spaceId) {
-        requireAdmin(spaceId);
+        requireManager(spaceId);
         return members.selectList(Wrappers.<SpaceMember>lambdaQuery().eq(SpaceMember::getSpaceId, spaceId));
     }
 
     void validateSubject(String type, Long id) {
-        var user = id == null ? null : users.selectById(id);
+        var user = id == null || id <= 0 ? null : users.selectById(id);
         if (user == null || !Boolean.TRUE.equals(user.getEnabled()) || !Objects.equals(type, user.getAccountType())
                 || !("USER".equals(type) || "SERVICE".equals(type)))
             throw new IllegalArgumentException("账号不存在、已停用或类型不匹配");
@@ -181,8 +186,11 @@ public class SpaceAccessService {
     }
 
     public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
-        requireAdmin(spaceId);
-        validateSubject(type, id);
+        requireManager(spaceId);
+        if (SpaceMember.ALL.equals(type)) {
+            if (!Long.valueOf(0).equals(id) || !"VIEWER".equals(role))
+                throw new IllegalArgumentException("所有用户仅允许 ID 0 和只读角色");
+        } else validateSubject(type, id);
         if (!canDevelop(role) && !"VIEWER".equals(role))
             throw new IllegalArgumentException("无效的空间角色");
         if (create) {
@@ -197,7 +205,7 @@ public class SpaceAccessService {
     }
 
     public void removeMember(Long spaceId, String type, Long id) {
-        requireAdmin(spaceId);
+        requireManager(spaceId);
         members.delete(memberKey(spaceId, type, id));
     }
 

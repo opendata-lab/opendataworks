@@ -56,6 +56,32 @@ class DorisClusterServiceTest {
         return cluster;
     }
 
+    @Test void spaceSourcesReuseThePhysicalKeyWithoutEditingItsCredentialsOrMetadata() {
+        var existing = datasource();
+        existing.setId(4L);
+        existing.setSourceType("POSTGRESQL");
+        existing.setDatabaseName("business");
+        existing.setPassword("original");
+        when(mapper.findActiveEndpointConflict("POSTGRESQL", "127.0.0.1", 5432, "business", null)).thenReturn(existing);
+        when(mapper.selectById(4L)).thenReturn(existing);
+        var requested = datasource();
+        requested.setSourceType("POSTGRESQL");
+        requested.setDatabaseName("business");
+        assertEquals(4L, service.reuseOrInsertEndpoint(requested));
+        verify(mapper, never()).updateById(any(DorisCluster.class));
+        assertEquals("original", existing.getPassword());
+        requested.setDatabaseName("other");
+        assertFalse(service.sameEndpoint(existing, requested));
+        service.reuseOrInsertEndpoint(requested);
+        verify(mapper).insert(requested);
+        assertEquals("", requested.getUsername());
+        assertEquals("", requested.getPassword());
+        assertEquals(0, requested.getAutoSync());
+        when(mapper.countSpaceBindings(4L)).thenReturn(1);
+        assertThrows(BusinessException.class, () -> service.delete(4L));
+        verifyNoInteractions(tableMapper, fieldMapper);
+    }
+
     @Test
     void createNormalizesPostgresqlAndDatabase() {
         var events = mock(org.springframework.context.ApplicationEventPublisher.class);
@@ -583,9 +609,9 @@ class DorisClusterServiceTest {
             tableRefs.add(new DorisClusterMapper.TaskReference(
                     (long) i, "task_" + i, i == 1 ? "wf_daily" : null));
         }
-        when(mapper.selectReferencingTasksByTableRelation(5L)).thenReturn(tableRefs);
+        when(mapper.selectReferencingTasksByTableRelation(5L, null)).thenReturn(tableRefs);
         when(tableMapper.selectAllIdsByClusterId(5L)).thenReturn(java.util.List.of(501L));
-        when(mapper.selectActiveBatchSyncTasks()).thenReturn(java.util.List.of(
+        when(mapper.selectActiveBatchSyncTasks(null)).thenReturn(java.util.List.of(
                 new DorisClusterMapper.BatchSyncTaskReference(
                         11L, "sync_orders", "wf_sync", "{\"source\":{\"tableId\":501},\"target\":{\"tableId\":999}}"),
                 new DorisClusterMapper.BatchSyncTaskReference(
@@ -610,8 +636,8 @@ class DorisClusterServiceTest {
         DorisCluster cluster = clusterFor("MYSQL");
         cluster.setId(8L);
         when(mapper.selectById(8L)).thenReturn(cluster);
-        when(mapper.selectReferencingTasksByTableRelation(8L)).thenReturn(Collections.emptyList());
-        when(mapper.selectActiveBatchSyncTasks()).thenReturn(Collections.emptyList());
+        when(mapper.selectReferencingTasksByTableRelation(8L, null)).thenReturn(Collections.emptyList());
+        when(mapper.selectActiveBatchSyncTasks(null)).thenReturn(Collections.emptyList());
 
         service.delete(8L);
 

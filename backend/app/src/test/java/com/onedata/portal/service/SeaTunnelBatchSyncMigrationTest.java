@@ -94,7 +94,7 @@ import org.springframework.util.StringUtils;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("SeaTunnel 批同步 Flyway V62–V64 迁移与 ORM 验证")
-class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
+class SeaTunnelBatchSyncMigrationTest {
 
     private static final Logger log = LoggerFactory.getLogger(SeaTunnelBatchSyncMigrationTest.class);
 
@@ -345,6 +345,7 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
                                 "--workflow.runtime-sync.enabled=false",
                                 "--doris.audit-access-sync.enabled=false",
                                 "--freshness.check.enabled=false")) {
+            SpaceTestPrincipal.login(ctx.getBean(org.springframework.jdbc.core.JdbcTemplate.class));
             DataTaskService dataTaskService = ctx.getBean(DataTaskService.class);
             DataTaskMapper dataTaskMapper = ctx.getBean(DataTaskMapper.class);
             DolphinConfigMapper dolphinConfigMapper = ctx.getBean(DolphinConfigMapper.class);
@@ -555,6 +556,8 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
             assertEquals("append", reloadedAfterUpdate.getSyncConfig().getTarget().getWriteMode());
             assertNull(reloadedAfterUpdate.getSyncConfig().getTarget().getPartitionColumn());
             assertEquals(Integer.valueOf(2000), reloadedAfterUpdate.getSyncConfig().getSettings().getBatchSize());
+        } finally {
+            com.onedata.auth.context.PrincipalContextHolder.clear();
         }
 
         // 5. 在升级后的库上验证更新后的 setup-readme-demo.sql 同样可以执行成功
@@ -617,6 +620,24 @@ class SeaTunnelBatchSyncMigrationTest implements SpaceTestPrincipal {
             st.execute("INSERT INTO data_task(space_id,task_code,task_name,task_sql) VALUES(LAST_INSERT_ID(),'other','sql','select 1')");
             org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () -> st.execute(
                     "INSERT INTO data_task(space_id,task_code,task_name,task_sql) VALUES(2,'old','duplicate','select 1')"));
+
+            st.execute("INSERT INTO space_member_rel(space_id,subject_type,subject_id,role) VALUES(2,'USER',701,'ADMIN')");
+            st.execute("INSERT INTO datasource_access_member(source_id,subject_type,subject_id,native_identity,status)"
+                    + " VALUES(1,'SERVICE','703',JSON_OBJECT('user','managed','host','%'),'ACTIVE')");
+            st.execute("UPDATE doris_cluster SET deleted=1 WHERE id=1");
+            st.execute("INSERT INTO data_query_history(sql_text) VALUES('select 1')");
+            var accounts = configureFlyway(url).target("72").load();
+            assertEquals(1, accounts.migrate().migrationsExecuted);
+            assertEquals(0, accounts.migrate().migrationsExecuted);
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM space_member_rel WHERE space_id=1 AND role<>'VIEWER'"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_member_rel WHERE space_id=1 AND subject_type='ALL' AND subject_id=0"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_member_rel WHERE space_id=2 AND role='ADMIN'"));
+            org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () ->
+                    st.execute("UPDATE space_member_rel SET role='ADMIN' WHERE subject_type='ALL'"));
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM space_datasource"));
+            assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM data_query_history WHERE space_id IS NOT NULL"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login WHERE username='managed' AND host='%'"));
         }
     }
 

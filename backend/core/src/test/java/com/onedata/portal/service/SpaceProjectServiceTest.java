@@ -6,6 +6,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.entity.*;
@@ -25,11 +27,15 @@ class SpaceProjectServiceTest {
     private final DolphinConfigService configs = new DolphinConfigService(rows, lock);
     private final SpaceMapper spaces = mock(SpaceMapper.class);
     private final DolphinOpenApiClient api = mock(DolphinOpenApiClient.class);
-    private final SpaceProjectService projects = new SpaceProjectService(lock, configs, spaces, api, mock(SpaceAccessService.class));
+    private final SpaceAccessService access = mock(SpaceAccessService.class);
+    private final SpaceProjectService projects = new SpaceProjectService(lock, configs, spaces, api, access);
     private final DolphinConfig env = new DolphinConfig();
     private final long code = 9007199254740993L;
 
+    @AfterEach void clear() { PrincipalContextHolder.clear(); }
+
     @BeforeEach void setup() {
+        PrincipalContextHolder.setContext(new CurrentPrincipal("1", "creator", "admin", "local"));
         env.setId(7L);
         env.setIsActive(true);
         env.setUrl("http://dolphin.test");
@@ -68,7 +74,13 @@ class SpaceProjectServiceTest {
             if (timeout) throw new ResourceAccessException("timeout");
             return code;
         });
-        Space created = projects.create("second", 7L, null, null);
+        when(spaces.insert(any(Space.class))).thenAnswer(call -> {
+            call.getArgument(0, Space.class).setId(2L);
+            return 1;
+        });
+        Space created = projects.create("second", 7L, "USER", 1L, true);
+        verify(access).insertMember(2L, "USER", 1L, "ADMIN");
+        verify(access).insertMember(2L, "ALL", 0L, "VIEWER");
         assertEquals(code, created.getProjectCode());
         assertEquals(remote.get().getName(), created.getProjectName());
         var order = inOrder(lock, rows, api, spaces);
@@ -99,10 +111,10 @@ class SpaceProjectServiceTest {
         var other = new DolphinProject();
         other.setCode(code);
         when(api.getProject(any(), any())).thenReturn(other, null, other);
-        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null));
+        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null, false));
         verify(api, never()).createProject(any(), any(), any());
         when(api.createProject(any(), any(), any())).thenThrow(new ResourceAccessException("timeout"));
-        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null));
+        assertThrows(IllegalStateException.class, () -> projects.create("second", 7L, null, null, false));
         verify(spaces, never()).insert(any(Space.class));
     }
 

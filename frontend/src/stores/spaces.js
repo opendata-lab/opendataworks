@@ -14,7 +14,7 @@ export const useSpaceStore = defineStore('spaces', () => {
   const failed = ref(false)
   const draft = ref(null)
   const canDevelop = computed(() => items.value.some(canWriteSpace))
-  const canWriteTables = computed(() => auth.isAdmin || canDevelop.value)
+  const canWriteTables = computed(() => canDevelop.value)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const key = () => 'odw.space.' + user.value
   let generation = 0
@@ -31,6 +31,13 @@ export const useSpaceStore = defineStore('spaces', () => {
     lastId.value = id ? String(id) : ''
     if (id) localStorage.setItem(key(), lastId.value)
     else localStorage.removeItem(key())
+  }
+
+  async function manageable() {
+    const owner = user.value
+    if (!owner) return []
+    const rows = await request.get('/v1/spaces/manageable', { skipAuthRefresh: true })
+    return owner === user.value ? rows : []
   }
 
   async function refresh() {
@@ -56,7 +63,7 @@ export const useSpaceStore = defineStore('spaces', () => {
     router.push({ path: '/spaces', query: { createTask: '1' } })
   }
 
-  return { items, lastId, failed, draft, canDevelop, canWriteTables, find, remember, refresh, createTask }
+  return { items, lastId, failed, draft, canDevelop, canWriteTables, find, remember, refresh, manageable, createTask }
 })
 
 export function destination(space, query) {
@@ -74,7 +81,7 @@ export async function checkSpaces(to, from) {
   if (!await spaces.refresh()) return false
   if (to.name === 'Spaces') {
     const [only] = spaces.items
-    if (!to.query.switch && spaces.items.length === 1 && (!to.query.createTask || spaces.canDevelop))
+    if (!to.query.switch && !useAuthStore().isAdmin && spaces.items.length === 1 && (!to.query.createTask || spaces.canDevelop))
       return destination(only, to.query)
   }
   if (!to.meta.space) return

@@ -13,14 +13,19 @@
           <el-option v-for="user in users" :key="user.id" :value="user" :label="label(user)" />
         </el-select>
       </el-form-item>
+      <el-form-item>
+        <el-checkbox v-model="allUsersReadOnly">允许所有用户只读访问</el-checkbox>
+        <div>你将自动成为空间管理员。</div>
+      </el-form-item>
       <el-form-item><el-button type="primary" native-type="submit" :loading="busy" :disabled="!name || !configId">创建空间及 Dolphin 项目</el-button></el-form-item>
     </el-form>
     <template v-else>
       <div class="add">
-        <el-select v-model="subject" value-key="id" filterable placeholder="用户或服务账号">
+        <el-select v-model="subject" value-key="id" filterable placeholder="选择成员或所有用户">
           <el-option v-for="user in available" :key="user.id" :value="user" :label="label(user)" />
         </el-select>
-        <el-select v-model="role" aria-label="新增成员角色">
+        <span v-if="subject?.accountType === 'ALL'">只读</span>
+        <el-select v-else v-model="role" aria-label="新增成员角色">
           <el-option v-for="(text, key) in roles" :key="key" :value="key" :label="text" />
         </el-select>
         <el-button type="primary" :disabled="busy || !subject" @click="add">添加</el-button>
@@ -31,7 +36,8 @@
         </el-table-column>
         <el-table-column label="角色" width="160">
           <template #default="{ row }">
-            <el-select :model-value="row.role" @change="value => change(row, value)">
+            <span v-if="row.subjectType === 'ALL'">只读</span>
+            <el-select v-else :model-value="row.role" @change="value => change(row, value)">
               <el-option v-for="(text, key) in roles" :key="key" :value="key" :label="text" />
             </el-select>
           </template>
@@ -62,9 +68,10 @@ const auth = useAuthStore()
 const name = ref(''), configId = ref(), configs = ref([])
 const users = ref([]), members = ref([]), subject = ref(), role = ref('VIEWER')
 const busy = ref(false)
+const allUsersReadOnly = ref(false)
 const close = () => { if (!busy.value) emit('close') }
 const url = '/v1/spaces/' + props.space.id + '/members'
-const label = u => u && (u.accountType === 'SERVICE' ? '服务账号 · ' : '用户 · ') + (u.nickname || u.username) + ' (' + u.username + ')'
+const label = u => u?.accountType === 'ALL' ? '所有用户' : u && (u.accountType === 'SERVICE' ? '服务账号 · ' : '用户 · ') + (u.nickname || u.username) + ' (' + u.username + ')'
 const available = computed(() => users.value.filter(u => !members.value.some(m => m.subjectId === u.id)))
 
 async function run(action) {
@@ -82,7 +89,8 @@ async function run(action) {
 
 onMounted(() => run(async () => {
   if (props.space.id) {
-    users.value = await request.get('/v1/spaces/' + props.space.id + '/member-options')
+    const options = await request.get('/v1/spaces/' + props.space.id + '/member-options')
+    users.value = [...options, { id: 0, accountType: 'ALL' }]
   } else {
     const [environments, accounts] = await Promise.all([
       settingsApi.listDolphinConfigs({ activeOnly: true }), usersApi.list({ enabled: true })
@@ -94,21 +102,23 @@ onMounted(() => run(async () => {
 const create = () => run(async () => {
   if (!name.value || !configId.value) return
   await request.post('/v1/spaces', {
-    name: name.value, dolphinConfigId: configId.value,
+    name: name.value, dolphinConfigId: configId.value, allUsersReadOnly: allUsersReadOnly.value,
     adminSubjectType: subject.value?.accountType, adminSubjectId: subject.value?.id
   })
   await spaces.refresh()
   emit('close')
 })
 const add = () => run(async () => {
-  await request.post(url, { subjectType: subject.value.accountType, subjectId: subject.value.id, role: role.value })
+  const { accountType, id } = subject.value
+  await request.post(url, { subjectType: accountType, subjectId: id, role: accountType === 'ALL' ? 'VIEWER' : role.value })
+  if (accountType === 'ALL' || String(id) === String(auth.currentUser?.userId)) await spaces.refresh()
   subject.value = null
 })
 const change = (row, value) => run(async () => {
   const path = url + '/' + row.subjectType + '/' + row.subjectId
   if (value) await request.put(path, { role: value })
   else await request.delete(path)
-  if (String(row.subjectId) === String(auth.currentUser?.userId)) await spaces.refresh()
+  if (row.subjectType === 'ALL' || String(row.subjectId) === String(auth.currentUser?.userId)) await spaces.refresh()
 })
 </script>
 <style scoped>

@@ -1,0 +1,232 @@
+package com.onedata.portal.service;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import com.onedata.portal.service.datasource.adapters.doris.DorisPermissionAdapter;
+import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
+import com.onedata.portal.service.datasource.model.ConnectionConfig;
+import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import com.onedata.portal.service.permission.PermissionModels.Identity;
+import com.onedata.portal.util.JdbcUrlParts;
+import java.security.SecureRandom;
+import java.sql.SQLException;
+import java.util.*;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+@Service
+@RequiredArgsConstructor
+public class SpaceDatasourceService {
+    private static final List<String> ROLES = List.of("ADMIN", "DEVELOPER", "VIEWER");
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private final SpaceAccessService access;
+    private final SpaceDatasourceMapper sources;
+    private final SpaceDatasourceAccountMapper accounts;
+    private final DorisClusterService clusters;
+    private final DatasourceAdapterRegistry registry;
+    private final DatasourceConnectionFactory connections;
+    private final PermissionCredentialCipher cipher;
+
+    public record Login(String username, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password) {
+        @Override public String toString() { return "[login]"; }
+    }
+    public record Request(String clusterName, String sourceType, String feHost, Integer fePort, String databaseName,
+                          Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts) {}
+    public record View(Long id, Long clusterId, String clusterName, String sourceType, String feHost, Integer fePort,
+                       String databaseName, Map<String, Object> connectionOptions, Integer isDefault, String status,
+                       boolean roIsolated, Map<String, Identity> accounts) {}
+    public record Saved(Long id, boolean roIsolated, List<String> warnings) {}
+
+    public List<View> list(Long spaceId) {
+        access.requireManager(spaceId);
+        return sources.selectList(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
+                        .orderByDesc(SpaceDatasource::getIsDefault).orderByAsc(SpaceDatasource::getName))
+                .stream().map(this::view).toList();
+    }
+
+    public View get(Long spaceId, Long id) {
+        access.requireManager(spaceId);
+        return view(owned(spaceId, id));
+    }
+
+    private SpaceDatasource owned(Long spaceId, Long id) {
+        var row = sources.selectById(id);
+        if (row == null || !spaceId.equals(row.getSpaceId())) throw new ForbiddenException("数据源不属于该空间");
+        return row;
+    }
+
+    private Map<String, SpaceDatasourceAccount> stored(Long id) {
+        return accounts.selectList(Wrappers.<SpaceDatasourceAccount>lambdaQuery()
+                        .eq(SpaceDatasourceAccount::getSpaceDatasourceId, id))
+                .stream().collect(Collectors.toMap(SpaceDatasourceAccount::getRole, a -> a));
+    }
+
+    private View view(SpaceDatasource row) {
+        var endpoint = clusters.getById(row.getClusterId());
+        Map<String, Identity> logins = new LinkedHashMap<>();
+        stored(row.getId()).forEach((role, a) -> logins.put(role, new Identity(a.getUsername(), a.getHost())));
+        return new View(row.getId(), row.getClusterId(), row.getName(), endpoint.getSourceType(), endpoint.getFeHost(),
+                endpoint.getFePort(), endpoint.getDatabaseName(), row.getConnectionOptions(), row.getIsDefault(),
+                row.getStatus(), row.getRoIsolated(), logins);
+    }
+
+    @Transactional
+    public Saved save(Long spaceId, Long id, Request request) {
+        access.requireManager(spaceId);
+        var old = id == null ? null : owned(spaceId, id);
+        if (!StringUtils.hasText(request.clusterName()) || request.clusterName().trim().length() > 100)
+            throw new IllegalArgumentException("请填写数据源名称（最多 100 字）");
+        if (request.accounts() == null || !request.accounts().keySet().equals(Set.copyOf(ROLES)))
+            throw new IllegalArgumentException("请填写管理员、开发、只读三个账号");
+        String type = DatasourceAdapterRegistry.normalize(request.sourceType());
+        var adapter = registry.require(type);
+        var permissions = adapter.permissions();
+        Map<String, Object> options = request.connectionOptions() == null ? Map.of() : request.connectionOptions();
+        for (var field : adapter.descriptor().getConnectionFields())
+            if ("password".equals(field.getControl()) && options.containsKey(field.getKey()))
+                throw new IllegalArgumentException("连接选项不能保存密码");
+
+        var endpoint = new DorisCluster();
+        endpoint.setSourceType(type);
+        endpoint.setFeHost(JdbcUrlParts.requireHost(request.feHost()));
+        endpoint.setFePort(request.fePort());
+        if ("POSTGRESQL".equals(type) && request.databaseName() != null)
+            endpoint.setDatabaseName(request.databaseName().trim());
+        boolean moved = old != null && !clusters.sameEndpoint(clusters.getById(old.getClusterId()), endpoint);
+        if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName());
+
+        var row = new SpaceDatasource();
+        row.setId(id);
+        row.setSpaceId(spaceId);
+        row.setName(request.clusterName().trim());
+        row.setConnectionOptions(options);
+        row.setIsDefault(Objects.requireNonNullElse(request.isDefault(), 0));
+        row.setStatus(Objects.requireNonNullElse(request.status(), "active"));
+        if (!Set.of(0, 1).contains(row.getIsDefault()) || !Set.of("active", "inactive").contains(row.getStatus()))
+            throw new IllegalArgumentException("无效的默认标志或状态");
+        if (sources.exists(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
+                .eq(SpaceDatasource::getName, row.getName()).ne(id != null, SpaceDatasource::getId, id)))
+            throw new IllegalArgumentException("本空间已有同名数据源");
+
+        Map<String, SpaceDatasourceAccount> previous = old == null || moved ? Map.of() : stored(id);
+        var verified = new ArrayList<SpaceDatasourceAccount>();
+        var identities = new HashSet<Identity>();
+        var warnings = new ArrayList<String>();
+        boolean isolated = true;
+        for (String role : ROLES) {
+            var login = request.accounts().get(role);
+            if (login == null || !StringUtils.hasText(login.username()))
+                throw new IllegalArgumentException("请填写 " + role + " 账号");
+            String user = login.username().trim();
+            var config = new ConnectionConfig(endpoint.getFeHost(), endpoint.getFePort(), user,
+                    endpoint.getDatabaseName(), options);
+            registry.validate(type, config);
+            var prior = previous.get(role);
+            String password = login.password();
+            boolean reuse = password == null || password.isEmpty();
+            if (reuse) {
+                if (prior == null || !user.equals(prior.getUsername()))
+                    throw new IllegalArgumentException("新增或更换地址、账号后请填写密码：" + role);
+                password = cipher.decrypt(prior.getPasswordCipher());
+            }
+            var account = new SpaceDatasourceAccount();
+            account.setRole(role);
+            account.setPasswordCipher(reuse ? prior.getPasswordCipher() : cipher.encrypt(password));
+            try (var connection = connections.open(type, config, null, user, password, false)) {
+                Identity actual = permissions.identity(connection, user);
+                if (!user.equals(actual.getUser()) || (!permissions.postgres() && !StringUtils.hasText(actual.getHost())))
+                    throw new IllegalArgumentException("无法核验实际身份");
+                account.setUsername(actual.getUser());
+                account.setHost(actual.getHost());
+                identities.add(actual);
+                isolated &= SpaceAccountGrants.inspect(connection, type, role, user, warnings);
+            } catch (SQLException | RuntimeException failure) {
+                throw new IllegalArgumentException(role + " 账号连接或身份核验失败，请核对地址和凭据");
+            }
+            verified.add(account);
+        }
+        if (identities.size() == 1) {
+            warnings.add("三个账号位均使用 " + verified.get(0).getUsername() + "，只读未隔离");
+            isolated = false;
+        }
+        row.setRoIsolated(isolated);
+        row.setClusterId(clusters.reuseOrInsertEndpoint(endpoint));
+        if (sources.exists(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
+                .eq(SpaceDatasource::getClusterId, row.getClusterId()).ne(id != null, SpaceDatasource::getId, id)))
+            throw new IllegalArgumentException("本空间已有相同地址的数据源");
+        if (row.getIsDefault() == 1) sources.clearDefault(spaceId);
+        if (old == null) sources.insert(row);
+        else {
+            sources.updateById(row);
+            accounts.delete(Wrappers.<SpaceDatasourceAccount>lambdaQuery().eq(SpaceDatasourceAccount::getSpaceDatasourceId, id));
+        }
+        for (var account : verified) {
+            account.setSpaceDatasourceId(row.getId());
+            accounts.insert(account);
+        }
+        return new Saved(row.getId(), isolated, warnings);
+    }
+
+    @Transactional
+    public void setDefault(Long spaceId, Long id) {
+        access.requireManager(spaceId);
+        owned(spaceId, id);
+        sources.clearDefault(spaceId);
+        sources.update(Wrappers.<SpaceDatasource>lambdaUpdate().eq(SpaceDatasource::getId, id)
+                .set(SpaceDatasource::getIsDefault, 1));
+    }
+
+    @Transactional
+    public String delete(Long spaceId, Long id) {
+        access.requireManager(spaceId);
+        var row = owned(spaceId, id);
+        clusters.ensureNoTaskReferences(spaceId, row.getClusterId(), row.getName());
+        String sql = "";
+        if ("DORIS".equals(clusters.getById(row.getClusterId()).getSourceType())) {
+            var doris = new DorisPermissionAdapter();
+            sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost())) + ";")
+                    .distinct().sorted().collect(Collectors.joining("\n"));
+        }
+        sources.deleteById(id); // FK removes this source's three accounts only.
+        return sql;
+    }
+
+    public record GeneratedLogin(String username, String password) {
+        @Override public String toString() { return "[generated login]"; }
+    }
+    public record Template(Map<String, GeneratedLogin> accounts, String sql) {
+        @Override public String toString() { return "[account SQL]"; }
+    }
+
+    public Template accountSql(Long spaceId, String type) {
+        access.requireManager(spaceId);
+        if (!"DORIS".equals(type)) throw new IllegalArgumentException("仅 Doris 支持建号模板");
+        var doris = new DorisPermissionAdapter();
+        String prefix = "odw_" + HexFormat.of().toHexDigits(RANDOM.nextInt());
+        var slots = new LinkedHashMap<String, GeneratedLogin>();
+        var sql = new StringBuilder("-- 请 DBA 替换 <库> 并逐库核对范围。库级 DROP_PRIV 可能允许删除整个库。\n");
+        for (String role : ROLES) {
+            String username = prefix + switch (role) {
+                case "ADMIN" -> "_admin";
+                case "DEVELOPER" -> "_rw";
+                default -> "_ro";
+            };
+            byte[] bytes = new byte[18];
+            RANDOM.nextBytes(bytes);
+            String password = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) + "aA1!";
+            slots.put(role, new GeneratedLogin(username, password));
+            var identity = new Identity(username, "%");
+            sql.append(doris.createLogin(identity, password)).append(";\nGRANT ")
+                    .append(String.join(", ", SpaceAccountGrants.expected(true, role)))
+                    .append(" ON `internal`.`<库>`.* TO ").append(doris.account(identity)).append(";\n");
+        }
+        return new Template(slots, sql.toString());
+    }
+}

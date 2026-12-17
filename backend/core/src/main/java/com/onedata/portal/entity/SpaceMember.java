@@ -8,6 +8,7 @@ import lombok.Data;
 @Data
 @TableName("space_member_rel")
 public class SpaceMember {
+    public static final String ALL = "ALL";
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long spaceId;
