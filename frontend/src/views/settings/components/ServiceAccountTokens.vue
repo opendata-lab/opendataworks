@@ -41,7 +41,7 @@
       <el-table-column label="操作" width="76" fixed="right"><template #default="{ row }"><el-button text type="danger" size="small" :disabled="!!row.revokedAt || revoking !== null" :loading="revoking === row.id" @click="revokeToken(row)">撤销</el-button></template></el-table-column>
     </el-table>
     <template #footer>
-      <el-button v-if="showAccessLink" type="primary" plain :disabled="issuing" data-testid="configure-access-btn" @click="emit('configure-access', account)">配置数据权限</el-button>
+      <el-button v-if="showAccessLink" type="primary" plain :disabled="issuing" data-testid="configure-access-btn" @click="emit('configure-access', account)">配置空间</el-button>
       <el-button :disabled="issuing" @click="visible = false">关闭</el-button>
     </template>
   </el-dialog>

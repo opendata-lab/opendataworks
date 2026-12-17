@@ -29,7 +29,29 @@
           </el-menu-item>
         </el-menu>
         <div v-if="!isDemoMode && authStore.currentUser" class="user-area">
-          <GlobalTableSearch :key="authStore.currentUser.userId" />
+          <el-select
+            v-if="spaces.items.length"
+            :model-value="currentSpaceId"
+            size="small"
+            class="space-switcher"
+            data-testid="space-switcher"
+            aria-label="切换空间"
+            placeholder="选择空间"
+            @change="handleSpaceSwitch"
+          >
+            <el-option
+              v-for="item in spaces.items"
+              :key="String(item.id)"
+              :value="String(item.id)"
+              :label="formatSpaceOption(item)"
+            />
+            <template #footer>
+              <el-button link type="primary" size="small" class="space-switcher-manage" @click="goSpacesPage">
+                空间列表
+              </el-button>
+            </template>
+          </el-select>
+          <GlobalTableSearch :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
           <el-dropdown trigger="click" @command="handleUserCommand">
             <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
@@ -67,16 +89,14 @@
     <el-main>
       <header class="portal-page-header">
         <h1>{{ pageTitle }}</h1>
-        <template v-if="space">
-          <span>当前空间：{{ space.name }}</span>
-          <el-button link type="primary" @click="router.push({ path: '/spaces', query: { switch: '1', integration: route.name === 'Integration' ? '1' : undefined } })">切换</el-button>
-        </template>
         <AiAssistantTrigger v-if="!isDemoMode" :prompts="assistantPrompts" />
       </header>
       <div class="portal-page-content">
         <DevelopmentScope v-if="space" :key="scopeKey" :space="space"><router-view /></DevelopmentScope>
         <router-view v-else-if="!route.meta?.space || isDemoMode" :key="authStore.currentUser?.userId" />
-        <el-empty v-else description="当前空间不可用"><router-link to="/spaces">返回空间列表</router-link></el-empty>
+        <el-empty v-else :description="spaces.items.length ? '当前空间不可用' : '你还没有加入任何空间，请联系空间管理员'">
+          <router-link v-if="spaces.items.length" to="/spaces">返回空间列表</router-link>
+        </el-empty>
       </div>
     </el-main>
     </div>
@@ -108,7 +128,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold } from '@element-plus/icons-vue'
@@ -118,7 +138,7 @@ import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity
 import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
 import GlobalTableSearch from '@/components/GlobalTableSearch.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
-import { useSpaceStore } from '@/stores/spaces'
+import { spaceRoles, useSpaceStore } from '@/stores/spaces'
 import DevelopmentScope from './spaces/DevelopmentScope.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
@@ -136,9 +156,39 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const spaces = useSpaceStore()
-const space = computed(() => route.meta?.space && !isDemoMode && spaces.find(route.query.spaceId))
+const space = computed(() => route.meta?.space && !isDemoMode && spaces.find(route.query?.spaceId))
+const currentSpaceId = computed(() => (space.value ? String(space.value.id) : spaces.currentSpaceId))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
   space.value.dolphinConfigId, space.value.projectCode].join('/'))
+const formatSpaceOption = item => `${item.name} · ${spaceRoles[item.role] || item.role}`
+const handleSpaceSwitch = (nextId) => {
+  if (!nextId) return
+  const id = String(nextId)
+  if (!spaces.find(id)) return
+  spaces.remember(id)
+  if (!route.meta?.space) return
+  if (String(route.query?.spaceId || '') === id) return
+  const nextQuery = { ...(route.query || {}), spaceId: id }
+  if (route.path === '/datastudio') {
+    delete nextQuery.clusterId
+    delete nextQuery.database
+    delete nextQuery.tableId
+    delete nextQuery.tableName
+    delete nextQuery.tab
+  }
+  router.push({ path: route.path, query: nextQuery })
+}
+const goSpacesPage = () => {
+  router.push({
+    path: '/spaces',
+    query: { switch: '1', ...(route.name === 'Integration' ? { integration: '1' } : {}) }
+  })
+}
+watch(() => authStore.currentUser?.userId, (userId) => {
+  if (!isDemoMode && userId && !spaces.loaded) {
+    void spaces.refresh()
+  }
+}, { immediate: true })
 const isLocalAuth = computed(() => authStore.currentUser?.authSource === 'local')
 
 const passwordDialogVisible = ref(false)
@@ -438,6 +488,27 @@ onBeforeUnmount(() => {
   justify-self: end;
   flex: 0 0 auto;
   padding: 0 16px;
+}
+
+.space-switcher {
+  width: 176px;
+}
+
+.space-switcher :deep(.el-select__wrapper) {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+  color: var(--odw-text-on-dark);
+}
+
+.space-switcher :deep(.el-select__selected-item),
+.space-switcher :deep(.el-select__placeholder),
+.space-switcher :deep(.el-select__caret) {
+  color: var(--odw-text-on-dark);
+}
+
+.space-switcher-manage {
+  width: 100%;
+  justify-content: flex-start;
 }
 
 .user-trigger {

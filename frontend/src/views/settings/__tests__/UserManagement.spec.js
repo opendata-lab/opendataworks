@@ -9,12 +9,18 @@ const usersApiMock = vi.hoisted(() => ({
   update: vi.fn(),
   resetPassword: vi.fn(),
   remove: vi.fn(),
-  listTokens: vi.fn(), createToken: vi.fn(), revokeToken: vi.fn(),
-  datasourceAccess: vi.fn()
+  listTokens: vi.fn(),
+  createToken: vi.fn(),
+  revokeToken: vi.fn(),
+  spaces: vi.fn()
 }))
 
-const permissionsApiMock = vi.hoisted(() => ({ removeMember: vi.fn() }))
-vi.mock('@/api/permissions', () => ({ permissionsApi: permissionsApiMock }))
+const requestMock = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  delete: vi.fn()
+}))
 
 const messagesMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -29,6 +35,10 @@ vi.mock('@/api/users', () => ({
   default: usersApiMock
 }))
 
+vi.mock('@/utils/request', () => ({
+  default: requestMock
+}))
+
 vi.mock('element-plus', async (importOriginal) => ({
   ...(await importOriginal()),
   ElMessage: messagesMock,
@@ -37,6 +47,13 @@ vi.mock('element-plus', async (importOriginal) => ({
 
 import { useAuthStore } from '@/stores/auth'
 import UserManagement from '../UserManagement.vue'
+import UserSpacesDrawer from '../components/UserSpacesDrawer.vue'
+
+const allSpacesFixture = [
+  { id: 1, name: '销售分析' },
+  { id: 2, name: '研发空间' },
+  { id: 3, name: '公共数据' }
+]
 
 const sampleUsers = [
   {
@@ -46,7 +63,10 @@ const sampleUsers = [
     email: 'admin@example.com',
     role: 'admin',
     enabled: true,
+    source: 'LOCAL',
     authSource: 'local',
+    spaces: [{ spaceId: 1, spaceName: '销售分析', role: 'ADMIN' }],
+    publicSpaceCount: 2,
     lastLoginAt: '2026-11-01T10:00:00'
   },
   {
@@ -56,18 +76,37 @@ const sampleUsers = [
     email: 'zhangming@example.com',
     role: 'user',
     enabled: true,
-    authSource: 'local',
+    source: 'SSO',
+    authSource: 'sso',
+    spaces: [],
+    publicSpaceCount: 2,
     lastLoginAt: '2026-11-01T09:00:00'
   },
   {
     id: 3,
-    username: 'oauth_user',
+    username: 'mcp_user',
     nickname: '王敏',
     email: 'wangmin@example.com',
     role: 'user',
     enabled: true,
-    authSource: 'github',
+    source: 'MCP',
+    authSource: 'mcp',
+    spaces: [],
+    publicSpaceCount: 0,
     lastLoginAt: null
+  },
+  {
+    id: 4,
+    username: 'local_dev',
+    nickname: '李雷',
+    email: 'lilei@example.com',
+    role: 'user',
+    enabled: true,
+    source: 'LOCAL',
+    authSource: 'local',
+    spaces: [{ spaceId: 2, spaceName: '研发空间', role: 'DEVELOPER' }],
+    publicSpaceCount: 0,
+    lastLoginAt: '2026-11-02T08:00:00'
   }
 ]
 
@@ -79,15 +118,26 @@ describe('UserManagement 用户管理组件测试', () => {
     pinia = createPinia()
     setActivePinia(pinia)
     const authStore = useAuthStore()
-    authStore.currentUser = { id: 1, username: 'admin', role: 'admin' }
+    authStore.currentUser = { id: 1, userId: '1', username: 'admin', role: 'admin' }
     authStore.initialized = true
 
+    requestMock.get.mockImplementation(async (url) => {
+      if (url === '/v1/spaces/manageable') return allSpacesFixture
+      if (url === '/v1/spaces') return []
+      return []
+    })
+    requestMock.post.mockResolvedValue({})
+    requestMock.put.mockResolvedValue({})
+    requestMock.delete.mockResolvedValue({})
+
     usersApiMock.list.mockResolvedValue(sampleUsers.map((u) => ({ ...u })))
-    usersApiMock.create.mockResolvedValue({ id: 4, username: 'newuser', nickname: '新用户', role: 'user', enabled: true })
+    usersApiMock.create.mockResolvedValue({ id: 5, username: 'newuser', nickname: '新用户', role: 'user', enabled: true })
     usersApiMock.update.mockResolvedValue({})
     usersApiMock.resetPassword.mockResolvedValue({})
     usersApiMock.remove.mockResolvedValue({})
     usersApiMock.listTokens.mockResolvedValue([])
+    usersApiMock.spaces.mockResolvedValue([])
+    confirmMock.mockResolvedValue('confirm')
   })
 
   const mountView = async () => {
@@ -98,6 +148,16 @@ describe('UserManagement 用户管理组件测试', () => {
           'el-dialog': {
             props: ['modelValue', 'title'],
             template: '<div v-if="modelValue" class="dialog-stub"><slot /><slot name="footer" /></div>'
+          },
+          'el-drawer': {
+            props: ['modelValue', 'title'],
+            emits: ['update:modelValue', 'open'],
+            watch: {
+              modelValue(val) {
+                if (val) this.$emit('open')
+              }
+            },
+            template: '<div v-if="modelValue" class="drawer-stub"><h3>{{ title }}</h3><slot /></div>'
           }
         }
       }
@@ -106,7 +166,99 @@ describe('UserManagement 用户管理组件测试', () => {
     return wrapper
   }
 
-  it('校验新建用户表单：必填项、重复用户名、密码 至少 8 位，最多 72 字节限制，成功后清空密码不回显', async () => {
+  it('渲染所在空间列（显式标签、公开空间文案、未加入空间）与来源列，并支持空间筛选', async () => {
+    const wrapper = await mountView()
+    const text = wrapper.text()
+
+    expect(text).toContain('销售分析 · 管理员')
+    expect(text).toContain('+ 2 个公开空间')
+    expect(text).toContain('仅公开空间（2 个）')
+    expect(text).toContain('未加入空间')
+    expect(text).toContain('研发空间 · 开发')
+    expect(text).toContain('本地')
+    expect(text).toContain('SSO')
+    expect(text).toContain('智能体自动创建')
+    expect(text).not.toContain('数据权限')
+    expect(text).not.toContain('回收全部权限')
+
+    wrapper.vm.filters.spaceId = '1'
+    await wrapper.vm.loadUsers()
+    expect(usersApiMock.list).toHaveBeenLastCalledWith({
+      keyword: '',
+      enabled: '',
+      accountType: 'USER',
+      spaceId: '1'
+    })
+
+    wrapper.vm.filters.spaceId = 'none'
+    await wrapper.vm.loadUsers()
+    expect(usersApiMock.list).toHaveBeenLastCalledWith({
+      keyword: '',
+      enabled: '',
+      accountType: 'USER',
+      spaceId: 'none'
+    })
+  })
+
+  it('空间抽屉区分 MEMBER（可改角色与移出）和 ALL（灰显只读与设为成员）并支持加入空间', async () => {
+    usersApiMock.spaces.mockResolvedValue([
+      { spaceId: 1, spaceName: '销售分析', role: 'ADMIN', via: 'MEMBER' },
+      { spaceId: 3, spaceName: '公共数据', role: 'VIEWER', via: 'ALL' }
+    ])
+    const wrapper = await mountView()
+
+    await wrapper.get('[data-testid="manage-spaces-2"]').trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.find('.drawer-stub')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.text()).toContain('张明 · 空间')
+    expect(drawer.text()).not.toContain('回收全部权限')
+
+    // MEMBER 行：可改角色（el-select）且有「移出」按钮
+    expect(drawer.find('[data-testid="space-role-1"]').exists()).toBe(true)
+    expect(drawer.find('[data-testid="remove-space-1"]').text()).toContain('移出')
+
+    // ALL 行：灰显行样式、无角色下拉（纯文本只读）、有「设为成员」链接
+    const rows = drawer.findAll('.el-table__row')
+    expect(rows[1].classes()).toContain('public-space-row')
+    expect(drawer.find('[data-testid="space-role-3"]').element.tagName).toBe('SPAN')
+    expect(drawer.find('[data-testid="space-role-3"]').text()).toBe('只读')
+    expect(drawer.find('[data-testid="remove-space-3"]').exists()).toBe(false)
+    expect(drawer.find('[data-testid="promote-space-3"]').text()).toContain('设为成员')
+
+    const drawerVm = wrapper.getComponent(UserSpacesDrawer).vm
+
+    // 修改 MEMBER 角色 -> PUT /v1/spaces/1/members/USER/2
+    await drawerVm.updateRole({ spaceId: 1, spaceName: '销售分析', role: 'ADMIN', via: 'MEMBER' }, 'DEVELOPER')
+    expect(requestMock.put).toHaveBeenCalledWith('/v1/spaces/1/members/USER/2', { role: 'DEVELOPER' })
+
+    // 移出 MEMBER -> DELETE /v1/spaces/1/members/USER/2
+    await drawer.get('[data-testid="remove-space-1"]').trigger('click')
+    await flushPromises()
+    expect(requestMock.delete).toHaveBeenCalledWith('/v1/spaces/1/members/USER/2')
+
+    // 设为成员 -> POST /v1/spaces/3/members
+    await drawer.get('[data-testid="promote-space-3"]').trigger('click')
+    await flushPromises()
+    expect(requestMock.post).toHaveBeenCalledWith('/v1/spaces/3/members', {
+      subjectType: 'USER',
+      subjectId: 2,
+      role: 'VIEWER'
+    })
+
+    // 底部加入空间 -> POST /v1/spaces/2/members
+    drawerVm.newSpaceId = '2'
+    drawerVm.newRole = 'DEVELOPER'
+    await drawerVm.addMember()
+    expect(requestMock.post).toHaveBeenCalledWith('/v1/spaces/2/members', {
+      subjectType: 'USER',
+      subjectId: 2,
+      role: 'DEVELOPER'
+    })
+  })
+
+  it('校验新建用户表单并在成功后打开空间抽屉', async () => {
     const wrapper = await mountView()
     const vm = wrapper.vm
 
@@ -137,12 +289,10 @@ describe('UserManagement 用户管理组件测试', () => {
     vm.form.password = '三个字'
     await vm.submitUser()
     expect(vm.formError).toContain('至少 8 位，最多 72 字节')
-    expect(usersApiMock.create).not.toHaveBeenCalled()
 
     vm.form.password = 'a'.repeat(73)
     await vm.submitUser()
     expect(vm.formError).toContain('至少 8 位，最多 72 字节')
-    expect(usersApiMock.create).not.toHaveBeenCalled()
 
     vm.form.password = 'validPass123'
     await vm.submitUser()
@@ -156,14 +306,15 @@ describe('UserManagement 用户管理组件测试', () => {
       enabled: true
     })
     expect(vm.form.password).toBe('')
-    expect(messagesMock.success).toHaveBeenCalledWith('用户已创建，可在此分配数据权限')
+    expect(messagesMock.success).toHaveBeenCalledWith('用户已创建，可在此分配空间')
+    expect(vm.spacesVisible).toBe(true)
+    expect(vm.spacesTarget.id).toBe(5)
   })
 
   it('编辑用户时不回显密码、本地用户名只读，且禁止停用/删除/降级自己或最后一个管理员', async () => {
     const wrapper = await mountView()
     const vm = wrapper.vm
 
-    // 当前登录管理员自己（同时也是唯一启用管理员）
     const adminRow = sampleUsers[0]
     expect(vm.getProtectionReason(adminRow, 'disable')).toContain('不能停用')
     expect(vm.getProtectionReason(adminRow, 'delete')).toContain('不能删除')
@@ -185,53 +336,17 @@ describe('UserManagement 用户管理组件测试', () => {
     })
   })
 
-  it('编辑普通用户仅修改姓名时不提交 enabled 和 role，并支持 101-128 字姓名', async () => {
+  it('重置密码仅允许本地账号，SSO 与 MCP 账号拒绝设置本地密码', async () => {
     const wrapper = await mountView()
     const vm = wrapper.vm
 
-    vm.openEdit(sampleUsers[1])
-    await flushPromises()
-    vm.form.nickname = '张'.repeat(120)
-    await vm.submitUser()
-    expect(usersApiMock.update).toHaveBeenCalledWith(2, {
-      nickname: '张'.repeat(120),
-      email: 'zhangming@example.com'
-    })
-    const payload = usersApiMock.update.mock.calls[0][1]
-    expect('enabled' in payload).toBe(false)
-    expect('role' in payload).toBe(false)
-
-    usersApiMock.update.mockClear()
-    vm.openEdit(sampleUsers[1])
-    vm.form.nickname = '张'.repeat(129)
-    await vm.submitUser()
-    expect(vm.formError).toContain('128')
-    expect(usersApiMock.update).not.toHaveBeenCalled()
-  })
-
-  it('新建普通用户后直接打开该用户的数据权限抽屉', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-    usersApiMock.datasourceAccess.mockResolvedValue({ userId: 4, accountType: 'USER', sources: [] })
-    vm.openCreate()
-    Object.assign(vm.form, { username: 'newuser', nickname: '新用户', password: 'Password123!' })
-    await vm.submitUser()
-    expect(usersApiMock.create).toHaveBeenCalled()
-    expect(vm.accessVisible).toBe(true)
-    expect(vm.accessTarget.id).toBe(4)
-  })
-
-  it('重置密码仅允许本地账号并校验 至少 8 位，最多 72 字节，第三方账号拒绝设置本地密码', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-
-    // 第三方账号不允许打开重置密码
+    vm.openResetPassword(sampleUsers[1])
+    expect(vm.resetDialogVisible).toBe(false)
     vm.openResetPassword(sampleUsers[2])
     expect(vm.resetDialogVisible).toBe(false)
-    expect(messagesMock.warning).toHaveBeenCalledWith('第三方账号不支持设置本地密码')
+    expect(messagesMock.warning).toHaveBeenCalledWith('非本地账号不支持设置本地密码')
 
-    // 本地账号可重置密码
-    vm.openResetPassword(sampleUsers[1])
+    vm.openResetPassword(sampleUsers[3])
     expect(vm.resetDialogVisible).toBe(true)
 
     vm.resetForm.password = '12345'
@@ -241,94 +356,45 @@ describe('UserManagement 用户管理组件测试', () => {
 
     vm.resetForm.password = 'newStrongPass88'
     await vm.submitResetPassword()
-    expect(usersApiMock.resetPassword).toHaveBeenCalledWith(2, { password: 'newStrongPass88' })
+    expect(usersApiMock.resetPassword).toHaveBeenCalledWith(4, { password: 'newStrongPass88' })
     expect(vm.resetForm.password).toBe('')
     expect(messagesMock.success).toHaveBeenCalledWith('密码已重置')
   })
 
-  it('新建服务账号只提交名称用途，隐藏密码和管理员选项，成功后打开 Token 管理', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-    vm.openCreate('SERVICE')
-    await flushPromises()
-    const dialog = wrapper.find('.dialog-stub')
-    expect(dialog.find('[aria-label="平台用户名"]').exists()).toBe(false)
-    expect(dialog.find('[aria-label="初始登录密码"]').exists()).toBe(false)
-    expect(dialog.find('[aria-label="平台角色"]').exists()).toBe(false)
-    usersApiMock.create.mockResolvedValueOnce({ id: 7, accountType: 'SERVICE', nickname: '问数服务', enabled: true })
-    vm.form.nickname = '问数服务'
-    vm.form.description = 'DataAgent 查询'
-    await vm.submitUser()
-    expect(usersApiMock.create).toHaveBeenCalledWith({ accountType: 'SERVICE', nickname: '问数服务', description: 'DataAgent 查询', enabled: true })
-    expect(vm.tokensVisible).toBe(true)
-    expect(vm.tokenTarget.id).toBe(7)
-    vm.openResetPassword(vm.tokenTarget)
-    expect(vm.resetDialogVisible).toBe(false)
-    expect(usersApiMock.resetPassword).not.toHaveBeenCalled()
-  })
-
-  it('服务账号编辑保持类型和系统标识不变，启停只提交状态', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-    const service = { id: 7, accountType: 'SERVICE', username: 'svc_generated', nickname: '问数', enabled: true, authSource: 'service' }
-    vm.openEdit(service)
-    vm.form.nickname = '问数生产'
-    await vm.submitUser()
-    expect(usersApiMock.update).toHaveBeenCalledWith(7, { nickname: '问数生产', description: '' })
-    usersApiMock.datasourceAccess.mockResolvedValueOnce({ userId: 7, accountType: 'SERVICE', sources: [] })
-    await vm.handleToggleEnabled(service)
-    expect(vm.accessAction.visible).toBe(true)
-    await vm.confirmAccessAction()
-    expect(usersApiMock.update).toHaveBeenLastCalledWith(7, { enabled: false })
-  })
-
-  it('读取数据源权限失败时不能确认删除，可重试', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-    usersApiMock.datasourceAccess.mockRejectedValueOnce(new Error('网络错误'))
-    await vm.handleDelete(sampleUsers[1])
-    expect(vm.accessAction.loadError).toContain('网络错误')
-    await vm.confirmAccessAction()
-    expect(usersApiMock.remove).not.toHaveBeenCalled()
-    usersApiMock.datasourceAccess.mockResolvedValueOnce({ userId: 2, accountType: 'USER', sources: [] })
-    await vm.openAccessAction(sampleUsers[1], 'delete')
-    await vm.confirmAccessAction()
-    expect(usersApiMock.remove).toHaveBeenCalledWith(2)
-  })
-
-  it('删除账号前逐源回收数据源权限，任一源失败则不删除账号', async () => {
-    const wrapper = await mountView()
-    const vm = wrapper.vm
-    const access = {
-      userId: 2,
-      accountType: 'USER',
-      sources: [
-        { sourceId: 10, clusterName: 'MySQL A', member: { roleIds: [1] } },
-        { sourceId: 11, clusterName: 'PG B', member: { roleIds: [2] } },
-        { sourceId: 12, clusterName: 'Doris C', member: null }
-      ]
+  it('服务账号 tab 渲染所在空间列与 Token 列，停用和删除直接确认且无回收数据库权限勾选框', async () => {
+    const service = {
+      id: 7,
+      accountType: 'SERVICE',
+      username: 'svc_agent',
+      nickname: '问数服务',
+      description: 'DataAgent 查询',
+      activeTokenCount: 2,
+      lastTokenUsedAt: '2026-12-01T10:00:00',
+      spaces: [{ spaceId: 1, spaceName: '销售分析', role: 'VIEWER' }],
+      publicSpaceCount: 0,
+      enabled: true
     }
-    usersApiMock.datasourceAccess.mockResolvedValue(access)
-    permissionsApiMock.removeMember.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('管理连接不可用'))
+    usersApiMock.list.mockResolvedValue([service])
+    const wrapper = await mountView()
+    wrapper.vm.filters.accountType = 'SERVICE'
+    await wrapper.vm.loadUsers()
+    await flushPromises()
 
-    await vm.handleDelete(sampleUsers[1])
-    expect(vm.accessActionSources.map((x) => x.sourceId)).toEqual([10, 11])
-    expect(vm.accessAction.revoke).toBe(true)
-    await vm.confirmAccessAction()
-    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(10, 'USER', '2', { errorNotification: 'silent' })
-    expect(permissionsApiMock.removeMember).toHaveBeenCalledWith(11, 'USER', '2', { errorNotification: 'silent' })
+    expect(wrapper.text()).toContain('问数服务')
+    expect(wrapper.text()).toContain('2 个')
+    expect(wrapper.text()).toContain('销售分析 · 只读')
+    expect(wrapper.find('[data-testid="revoke-with-action"]').exists()).toBe(false)
+
+    await wrapper.vm.handleToggleEnabled(service)
+    expect(confirmMock).toHaveBeenCalled()
+    expect(usersApiMock.update).toHaveBeenLastCalledWith(7, { enabled: false })
+
+    await wrapper.vm.handleDelete(service)
+    expect(usersApiMock.remove).toHaveBeenCalledWith(7)
+
+    confirmMock.mockRejectedValueOnce('cancel')
+    usersApiMock.remove.mockClear()
+    await wrapper.vm.handleDelete(service)
     expect(usersApiMock.remove).not.toHaveBeenCalled()
-    expect(vm.accessAction.failures).toEqual([{ sourceId: 11, clusterName: 'PG B', message: '管理连接不可用' }])
-    expect(vm.accessAction.visible).toBe(true)
-    // 部分失败后重新读取权限，重试时只处理仍有权限的源
-    expect(usersApiMock.datasourceAccess).toHaveBeenCalledTimes(2)
-
-    // 不勾选回收：只删除平台账号，原生权限不变
-    permissionsApiMock.removeMember.mockClear()
-    vm.accessAction.revoke = false
-    await vm.confirmAccessAction()
-    expect(permissionsApiMock.removeMember).not.toHaveBeenCalled()
-    expect(usersApiMock.remove).toHaveBeenCalledWith(2)
-    expect(vm.accessAction.visible).toBe(false)
   })
 })

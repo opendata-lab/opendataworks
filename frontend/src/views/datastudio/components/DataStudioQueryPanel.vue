@@ -16,7 +16,7 @@
       </div>
       <div class="query-topbar__context">
         <div class="query-context">
-          <el-select :model-value="tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId" size="small" filterable class="query-select query-select--source" placeholder="选择连接" aria-label="查询连接" :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping" @change="value => handleQuerySourceSelect(tab.id, value)">
+          <el-select :model-value="tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId" size="small" filterable class="query-select query-select--source" placeholder="选择连接" no-data-text="请空间管理员添加数据源" aria-label="查询连接" :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping" @change="value => handleQuerySourceSelect(tab.id, value)">
             <template #prefix><el-icon><Link /></el-icon></template>
             <el-option v-for="source in dataSources" :key="String(source.id)" :label="source.clusterName || source.name || `DataSource ${source.id}`" :value="String(source.id)" />
           </el-select>
