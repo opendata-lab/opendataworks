@@ -56,6 +56,9 @@ public class InspectionIssue {
      */
     private String resourceName;
 
+    /** Audit login, independent of the query ID in resourceName. */
+    private String executionUser;
+
     /**
      * 问题描述
      */

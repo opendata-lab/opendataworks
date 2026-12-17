@@ -772,7 +772,8 @@ public class DorisConnectionService {
             Long clusterId, String database, String tableName, boolean asSystem) {
         DorisCluster cluster = resolveCluster(clusterId);
         adapterRegistry.requireCapability(cluster.getSourceType(), "partitions");
-        String sql = "SHOW PARTITIONS FROM `" + database + "`.`" + tableName + "`";
+        String sql = "SHOW PARTITIONS FROM " + quoteIdentifier(cluster, database)
+                + "." + quoteIdentifier(cluster, tableName);
         List<TablePartitionInfo> partitions = new ArrayList<>();
 
         try (Connection connection = asSystem ? getSystemConnection(cluster, null) : getConnection(cluster, null);
@@ -876,7 +877,7 @@ public class DorisConnectionService {
         String sql =
                 "SELECT UPDATE_TIME AS max_loaded_at, NOW() AS snapshotted_at FROM"
                     + " information_schema.tables WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
-        try (Connection connection = getSystemConnection(cluster, null);
+        try (Connection connection = getConnection(cluster, null);
                 PreparedStatement stmt = connection.prepareStatement(sql)) {
             if (timeoutSeconds > 0) {
                 stmt.setQueryTimeout(timeoutSeconds);
@@ -896,7 +897,7 @@ public class DorisConnectionService {
 
     private FreshnessProbe runProbe(
             DorisCluster cluster, String database, String sql, int timeoutSeconds) {
-        try (Connection connection = getSystemConnection(cluster, database);
+        try (Connection connection = subjectAccounts.openFreshnessConnection(cluster.getId(), database);
                 Statement stmt = connection.createStatement()) {
             if (timeoutSeconds > 0) {
                 stmt.setQueryTimeout(timeoutSeconds);

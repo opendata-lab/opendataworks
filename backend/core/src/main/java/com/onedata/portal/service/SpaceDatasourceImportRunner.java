@@ -45,18 +45,10 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
         }
         Space defaultSpace = spaces.selectOne(Wrappers.<Space>lambdaQuery().eq(Space::getIsDefault, true));
         if (defaultSpace == null) {
-            log.warn("No default space found; leaving {} pending datasource import(s)", pending.size());
-            return;
+            throw new IllegalStateException("缺少默认空间，无法完成数据源凭据导入");
         }
         for (Long clusterId : pending) {
-            try {
-                transactionTemplate.executeWithoutResult(status -> importOne(defaultSpace.getId(), clusterId));
-            } catch (IllegalStateException e) {
-                log.error(
-                        "ODW_CREDENTIAL_KEY is invalid; existing datasources will be imported into the default space once a valid key is set ({})",
-                        e.getMessage());
-                return;
-            }
+            transactionTemplate.executeWithoutResult(status -> importOne(defaultSpace.getId(), clusterId));
         }
     }
 

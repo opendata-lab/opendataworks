@@ -32,6 +32,10 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 **验证 6、8、9（MCP 部分）。** HttpAuthenticationFilterTest、OAuthUserProvisionerTest、McpSpaceHttpTest、McpContractTest：无效令牌不建号、带头不依赖服务账号成员、缺头按服务账号、显示名不参与身份、停用与同名被拒、并发首调只建一人、SSO 同名绑定、非成员 403 带提示、`odw_list_my_spaces` 只返回本人空间。
 
+## 发布前复核（2026-12-17）
+
+按设计补充工作流分区探测、表编辑与清理、慢查询归属、成员选源和执行接口的回归测试，验证跨标签页刷新和一次查询的空间一致性。升级时执行 V75，核对已删除端点只清除凭据与连接选项、巡检新增可空登录名列。验证无效密钥拒绝启动、空值仍可导入。沿用下述备份和回退流程。
+
 ## 联调验收
 
 协调者用隔离门户 MySQL 8、Doris、Dolphin 3.2.2 和浏览器，准备空间 A、B、公开空间 C。A 授 sales、dim，B 只授 dim，另备未授权库 private_db。用真实 HTTP MCP 客户端模拟服务令牌与用户头，无需模型。每个 PR 按相关编号记录通过、失败或未跑。

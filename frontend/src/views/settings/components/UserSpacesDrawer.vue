@@ -62,17 +62,26 @@
       </el-table-column>
       <el-table-column label="操作" width="100" fixed="right">
         <template #default="{ row }">
-          <el-button
+          <el-popconfirm
             v-if="row.via === 'MEMBER'"
-            type="danger"
-            link
-            size="small"
-            :disabled="busy"
-            :data-testid="`remove-space-${row.spaceId}`"
-            @click="removeMember(row)"
+            :title="`确认移出「${row.spaceName}」？`"
+            :width="240"
+            confirm-button-text="移出"
+            cancel-button-text="取消"
+            @confirm="removeMember(row)"
           >
-            移出
-          </el-button>
+            <template #reference>
+              <el-button
+                type="danger"
+                link
+                size="small"
+                :disabled="busy"
+                :data-testid="`remove-space-${row.spaceId}`"
+              >
+                移出
+              </el-button>
+            </template>
+          </el-popconfirm>
           <el-button
             v-else
             type="primary"

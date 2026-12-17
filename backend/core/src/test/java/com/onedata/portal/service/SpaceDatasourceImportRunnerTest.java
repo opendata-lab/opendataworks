@@ -125,14 +125,15 @@ class SpaceDatasourceImportRunnerTest {
     }
 
     @Test
-    void missingCredentialKeyLeavesPendingRowsAndDoesNotThrow() {
-        var missingKeyCipher = new PermissionCredentialCipher("not-a-key");
+    void encryptionFailureStopsStartupAndLeavesPendingRows() {
+        var missingKeyCipher = mock(PermissionCredentialCipher.class);
+        when(missingKeyCipher.encrypt(any())).thenThrow(new IllegalStateException("encryption failed"));
         var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx);
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L, 11L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
 
-        assertDoesNotThrow(() -> runner.run(new DefaultApplicationArguments()));
+        assertThrows(IllegalStateException.class, () -> runner.run(new DefaultApplicationArguments()));
 
         verify(sources, never()).insert(any());
         verify(accounts, never()).insert(any());

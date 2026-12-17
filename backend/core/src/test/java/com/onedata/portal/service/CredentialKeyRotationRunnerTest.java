@@ -35,6 +35,41 @@ class CredentialKeyRotationRunnerTest {
     }
 
     @Test
+    void migrationAndRunnerClearDeletedCredentialsWithoutChangingEndpointIdentity() throws Exception {
+        var clusters = mock(DorisClusterMapper.class);
+        new CredentialKeyRotationRunner(mock(SpaceDatasourceAccountMapper.class), clusters,
+                new PermissionCredentialCipher("")).run(null);
+        verify(clusters).clearDeletedCredentials();
+        var migration = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "../app/src/main/resources/db/migration/V75__space_credential_cleanup_and_query_identity.sql"));
+        var cleanup = String.join(" ", DorisClusterMapper.class.getMethod("clearDeletedCredentials")
+                .getAnnotation(org.apache.ibatis.annotations.Update.class).value());
+        try (var db = java.sql.DriverManager.getConnection("jdbc:duckdb:"); var st = db.createStatement()) {
+            st.execute("CREATE TABLE inspection_issue(id BIGINT)");
+            st.execute("CREATE TABLE doris_cluster(fe_host VARCHAR, fe_port INTEGER, source_type VARCHAR, "
+                    + "deleted INTEGER, password VARCHAR, connection_options VARCHAR)");
+            st.execute("INSERT INTO doris_cluster VALUES ('live',9030,'DORIS',0,'keep','keep')");
+            for (String sql : List.of(migration, cleanup)) {
+                st.execute("INSERT INTO doris_cluster VALUES ('old',9031,'DORIS',1,'plain','secret')");
+                st.execute(sql);
+                var rows = st.executeQuery("SELECT * FROM doris_cluster ORDER BY deleted");
+                assertTrue(rows.next());
+                assertEquals("keep", rows.getString("password"));
+                assertEquals("keep", rows.getString("connection_options"));
+                assertTrue(rows.next());
+                do {
+                    assertEquals("old", rows.getString("fe_host"));
+                    assertEquals(9031, rows.getInt("fe_port"));
+                    assertEquals("DORIS", rows.getString("source_type"));
+                    assertEquals("", rows.getString("password"));
+                    assertNull(rows.getString("connection_options"));
+                } while (rows.next());
+            }
+            st.execute("SELECT execution_user FROM inspection_issue");
+        }
+    }
+
+    @Test
     void movingFromDefaultToOwnKeyReencryptsWithoutSettingPrevious() {
         String oldCipher = new PermissionCredentialCipher("").encrypt("pw");
         PermissionCredentialCipher own = new PermissionCredentialCipher(OWN);

@@ -1,5 +1,6 @@
 import { dorisClusterApi } from '@/api/doris'
-import { reactive } from 'vue'
+import { reactive, onScopeDispose } from 'vue'
+import { dataQueryApi } from '@/api/query'
 import { tableApi } from '@/api/table'
 import { lineageApi } from '@/api/lineage'
 
@@ -371,9 +372,14 @@ export function useStudioTabs({
     void Promise.allSettled(tableTabIds.map((tabId) => loadTabData(tabId)))
   }
 
+  onScopeDispose(() => {
+    Object.keys(tabStates).forEach(id => dataQueryApi.releaseTab(id))
+  }, true)
+
   const disposeTabResources = (tabId) => {
     const id = String(tabId || '')
     if (!id) return
+    dataQueryApi.releaseTab(id)
     clearQueryTimer(id)
     disposeChart(id)
     if (leftPaneRefs.value?.[id]) {

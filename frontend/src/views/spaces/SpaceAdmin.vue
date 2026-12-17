@@ -43,7 +43,7 @@
         </el-table-column>
         <el-table-column width="80">
           <template #default="{ row }">
-            <el-popconfirm title="确认移除此成员？" @confirm="change(row)">
+            <el-popconfirm :title="removeTitle(row)" :width="280" confirm-button-text="移除" cancel-button-text="取消" @confirm="change(row)">
               <template #reference><el-button link type="danger">移除</el-button></template>
             </el-popconfirm>
           </template>
@@ -126,7 +126,11 @@ const add = () => run(async () => {
   await request.post(url, { subjectType: accountType, subjectId: id, role: accountType === 'ALL' ? 'VIEWER' : role.value })
   if (accountType === 'ALL' || String(id) === String(auth.currentUser?.userId)) await spaces.refresh()
   subject.value = null
+  role.value = 'VIEWER'
 })
+const removeTitle = row => row.subjectType === 'ALL'
+  ? `确认关闭「${props.space?.name}」的公开只读访问？通过「所有用户」访问的账号将失去这项授权。`
+  : `确认将 ${label(users.value.find(u => u.id === row.subjectId)) || row.subjectType + ' #' + row.subjectId} 移出「${props.space?.name}」？`
 const change = (row, value) => run(async () => {
   const path = url + '/' + row.subjectType + '/' + row.subjectId
   if (value) await request.put(path, { role: value })

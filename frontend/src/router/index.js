@@ -104,6 +104,12 @@ const routes = [
         meta: { title: '数据质量', space: true }
       },
       {
+        path: '/recycle-bin',
+        name: 'RecycleBin',
+        component: lazyView(() => import('@/views/recycle/RecycleBin.vue')),
+        meta: { title: '回收站', space: true }
+      },
+      {
         path: '/integration',
         name: 'Integration',
         component: lazyView(() => import('@/views/integration/DataIntegration.vue')),

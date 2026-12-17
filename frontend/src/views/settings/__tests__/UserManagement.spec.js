@@ -233,8 +233,11 @@ describe('UserManagement 用户管理组件测试', () => {
     await drawerVm.updateRole({ spaceId: 1, spaceName: '销售分析', role: 'ADMIN', via: 'MEMBER' }, 'DEVELOPER')
     expect(requestMock.put).toHaveBeenCalledWith('/v1/spaces/1/members/USER/2', { role: 'DEVELOPER' })
 
-    // 移出 MEMBER -> DELETE /v1/spaces/1/members/USER/2
+    // 移出 MEMBER 先确认，确认后 DELETE /v1/spaces/1/members/USER/2
     await drawer.get('[data-testid="remove-space-1"]').trigger('click')
+    await flushPromises()
+    expect(requestMock.delete).not.toHaveBeenCalled()
+    await drawerVm.removeMember({ spaceId: 1, spaceName: '销售分析', role: 'ADMIN', via: 'MEMBER' })
     await flushPromises()
     expect(requestMock.delete).toHaveBeenCalledWith('/v1/spaces/1/members/USER/2')
 

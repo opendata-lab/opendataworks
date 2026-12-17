@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
 public class PermissionCredentialCipher {
     /** Built-in fallback (32 bytes, Base64). Changing it would make existing ciphertexts unreadable. */
     static final String DEFAULT_KEY = "b2R3LWRlZmF1bHQtY3JlZGVudGlhbC1rZXktdjEhISE=";
-    private final String configuredKey;
+    private final SecretKeySpec currentKey;
     private final List<String> previousKeys = new ArrayList<>();
 
     public PermissionCredentialCipher(String configuredKey) {
@@ -33,7 +33,7 @@ public class PermissionCredentialCipher {
     }
 
     /**
-     * @param configuredKey current key; blank means the built-in default key
+     * @param configuredKey current key; empty means the built-in default key
      * @param previous comma-separated older keys still accepted for decryption; the built-in default key is
      *     always accepted too, so moving from the default to an own key needs no extra setting
      */
@@ -41,16 +41,17 @@ public class PermissionCredentialCipher {
     public PermissionCredentialCipher(
             @Value("${odw.credentials.key:${ODW_CREDENTIAL_KEY:}}") String configuredKey,
             @Value("${odw.credentials.previous-keys:${ODW_CREDENTIAL_KEY_PREVIOUS:}}") String previous) {
-        if (configuredKey == null || configuredKey.isBlank()) {
+        if (configuredKey == null || configuredKey.isEmpty()) {
             log.warn("ODW_CREDENTIAL_KEY 未配置，数据库凭据使用内置默认密钥加密；建议配置自有密钥，配置后重启会自动改用新密钥重新加密");
-            this.configuredKey = DEFAULT_KEY;
+            configuredKey = DEFAULT_KEY;
         } else {
-            this.configuredKey = configuredKey.trim();
+            configuredKey = configuredKey.trim();
         }
+        this.currentKey = key(configuredKey);
         if (previous != null)
             for (String k : previous.split(","))
-                if (!k.isBlank() && !k.trim().equals(this.configuredKey)) previousKeys.add(k.trim());
-        if (!DEFAULT_KEY.equals(this.configuredKey) && !previousKeys.contains(DEFAULT_KEY)) previousKeys.add(DEFAULT_KEY);
+                if (!k.isBlank() && !k.trim().equals(configuredKey)) previousKeys.add(k.trim());
+        if (!DEFAULT_KEY.equals(configuredKey) && !previousKeys.contains(DEFAULT_KEY)) previousKeys.add(DEFAULT_KEY);
     }
 
     private static SecretKeySpec key(String encoded) {
@@ -64,11 +65,10 @@ public class PermissionCredentialCipher {
     }
 
     public String encrypt(String value) {
-        SecretKeySpec key = key(configuredKey);
         try {
             byte[] iv = new byte[12]; new SecureRandom().nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, currentKey, new GCMParameterSpec(128, iv));
             byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
             return "v1:" + Base64.getEncoder().encodeToString(ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array());
         } catch (Exception e) { throw new IllegalStateException("数据库凭据加密失败"); }
@@ -76,8 +76,7 @@ public class PermissionCredentialCipher {
 
     /** Decrypt with the current key, then each previous key. GCM authentication rejects a wrong key. */
     public String decrypt(String value) {
-        SecretKeySpec current = key(configuredKey);
-        String plain = tryDecrypt(current, value);
+        String plain = tryDecrypt(currentKey, value);
         if (plain != null) return plain;
         for (String k : previousKeys) {
             plain = tryDecrypt(key(k), value);
@@ -88,7 +87,7 @@ public class PermissionCredentialCipher {
 
     /** True when the ciphertext is already encrypted with the current key. */
     public boolean isCurrent(String value) {
-        return tryDecrypt(key(configuredKey), value) != null;
+        return tryDecrypt(currentKey, value) != null;
     }
 
     private static String tryDecrypt(SecretKeySpec key, String value) {

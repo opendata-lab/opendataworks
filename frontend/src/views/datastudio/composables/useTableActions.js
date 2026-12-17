@@ -154,7 +154,7 @@ export function useTableActions({
       const rawName = String(table.tableName || '').trim()
       const expectedName = engineProperties ? (rawName.includes('.') ? rawName.split('.').pop() : rawName) : rawName
       const message = engineProperties
-        ? `确定要删除表 “${table.tableName}” 吗？删除后将重命名为 deprecated_时间戳，数据不会丢失。`
+        ? `确定要删除表 “${table.tableName}” 吗？表会在「数据开发 → 回收站」保留 30 天，期间空间管理员可恢复结构和数据，到期后自动物理删除。`
         : `确定要删除表 “${table.tableName}” 吗？将仅删除平台元数据记录。`
       const { value } = await ElMessageBox.prompt(
         `${message}\n请输入表名以确认：${expectedName}`,
