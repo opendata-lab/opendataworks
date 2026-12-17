@@ -61,7 +61,7 @@
 
 1. 填引擎、地址、端口、必要连接项，再填三个账号位（管理员、开发、只读）的账号和密码，可填同一账号。
 2. 可选辅助（仅 Doris）：POST `/account-sql` 生成三个带随机短标识的登录名（如 `odw_a17c921b_admin`、同前缀 `_rw`、`_ro`）和随机密码，返回 CREATE USER 与库级 GRANT 模板（库名为占位）并回填表单。仅在当前弹窗展示，禁止缓存、日志和持久化明文。其他引擎不生成。
-3. 「验证并保存」用 POST 根或 PUT `/{id}` 提交。编辑未改的账号位沿用已存密文。后端对每个账号位新建连接并核验实际身份，任一失败拒存、不改原记录。随后做权限提示（见下节），只警告不拦截，结果写入 `ro_isolated`。GET 不回传密码。沿用 `PermissionCredentialCipher.java:18–50` 的 AES-GCM 和独立 `ODW_CREDENTIAL_KEY`，缺密钥或解密失败即拒绝。
+3. 「验证并保存」用 POST 根或 PUT `/{id}` 提交。编辑未改的账号位沿用已存密文。后端对每个账号位新建连接并核验实际身份，任一失败拒存、不改原记录。随后做权限提示（见下节），只警告不拦截，结果写入 `ro_isolated`。GET 不回传密码。沿用 `PermissionCredentialCipher.java:18–50` 的 AES-GCM 和独立 `ODW_CREDENTIAL_KEY`；未配置时用内置默认密钥（用户 2026-12-16 决定）。解密依次尝试当前密钥、`ODW_CREDENTIAL_KEY_PREVIOUS` 与默认密钥，启动时把旧密文改用当前密钥重新加密，换密钥无需重填；都解不开才拒绝。
 4. DELETE `/{id}` 先检查引用，事务删除本空间源和密文，不调用原来的全端点级联软删。Doris 源可返回可选的 DROP USER 参考 SQL（按保存的三个登录去重），交 DBA 自行判断。仅改成员不生成数据库 SQL。
 
 ### 建号模板与权限提示
@@ -114,7 +114,7 @@
 
 基线最后为 V71，新增 `V72__space_db_accounts.sql`，合入前复核空号。迁移仅改门户 MySQL。停写、下线旧调度和备份顺序见[计划](../plans/2026-12-16-space-db-accounts-plan.md)。
 
-1. 改成员约束。仅默认空间原成员（含 SERVICE、原 ADMIN）全部降为 VIEWER，加一条 ALL 只读。其他空间保留成员。建空间源和凭据表，**所有空间初始零源**，不按旧个人权限推导。保留物理键和共享元数据，清掉旧源密码、含凭据的连接选项与旧默认连接。加可空历史空间列和空间、执行人、时间索引。
+1. 改成员约束。仅默认空间原成员（含 SERVICE、原 ADMIN）全部降为 VIEWER，加一条 ALL 只读。其他空间保留成员。建空间源和凭据表，**将所有已有活跃数据源导入默认空间**，不按旧个人权限推导：复制原名称、默认标志、连接选项与同步设置，原全局账号加密填入管理员、开发、只读三个账号位并标「只读未隔离」（在 DBA 替换只读位前，默认空间内所有成员仍使用原账号、具备写权限）。保留物理键和共享元数据，清掉旧源密码、含凭据的连接选项与旧默认连接。加可空历史空间列和空间、执行人、时间索引。
 2. V54:5–14 存个人映射，V58:1–3 以 managed 标记平台自动建的登录。**删旧表前先留一张无密清单**：V72 把 managed=1 的映射（含已软删源）复制到 `legacy_managed_login`，只存端点、引擎、用户名、host（V56 的 native_identity 有则带上）和映射状态，不存密码。
 3. 平台管理员在管理中心「旧个人账号清单」页（`GET /v1/legacy-logins`）查看和导出，交 DBA 核对后自行回收。平台不生成 REVOKE/DROP SQL，不做与外部账号的冲突识别；页面注明「仅供核对，可能含建号失败的记录」。
 4. 按外键顺序删除 datasource_access_member_role、datasource_access_grant、datasource_access_member、datasource_access_role、datasource_subject_account、datasource_permission_manager。原 datasource_permission_operation 仅作历史留存，停用相关 API。移除 `DatasourcePermissionService.java:558–616,1262–1268` 的管理连接、回退、原生执行和个人回收，删除旧 mapper、账号实体和角色管理逻辑。移除 `DatasourcePermissionController.java:12–25`、`MyAccessController.java:18–35` 的旧接口及权限中心。将 `permission/SubjectAccessService.java:48–73`、`views/settings/UserManagement.vue:100–135` 的按源数据权限改成所在空间和有效角色，移除停用、删除时的逐源撤权操作。

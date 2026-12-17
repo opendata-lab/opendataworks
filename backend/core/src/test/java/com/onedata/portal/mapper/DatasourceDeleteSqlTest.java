@@ -28,19 +28,19 @@ class DatasourceDeleteSqlTest {
             st.execute("CREATE TABLE doris_cluster (id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
             st.execute("CREATE TABLE data_table (id BIGINT, cluster_id BIGINT, db_name VARCHAR, table_name VARCHAR, table_comment VARCHAR, layer VARCHAR, owner VARCHAR, status VARCHAR, deleted INTEGER)");
             st.execute("CREATE TABLE data_field (id BIGINT, table_id BIGINT, field_name VARCHAR, field_comment VARCHAR, deleted INTEGER)");
-            st.execute("CREATE TABLE data_task (id BIGINT, task_name VARCHAR, sync_config_json VARCHAR, deleted INTEGER)");
+            st.execute("CREATE TABLE data_task (id BIGINT, task_name VARCHAR, sync_config_json VARCHAR, deleted INTEGER, space_id BIGINT)");
             st.execute("CREATE TABLE table_task_relation (id BIGINT, table_id BIGINT, task_id BIGINT, deleted INTEGER)");
-            st.execute("CREATE TABLE data_workflow (id BIGINT, workflow_name VARCHAR, deleted INTEGER)");
+            st.execute("CREATE TABLE data_workflow (id BIGINT, workflow_name VARCHAR, deleted INTEGER, space_id BIGINT)");
             st.execute("CREATE TABLE workflow_task_relation (id BIGINT, workflow_id BIGINT, task_id BIGINT, deleted INTEGER)");
             st.execute("INSERT INTO doris_cluster VALUES (1, 'old-pg', 1), (2, 'active-pg', 0), (3, 'other-mysql', 0)");
             st.execute("INSERT INTO data_table VALUES (10, 1, 'sales', 'orders', 'old', 'ODS', 'u', 'active', 0),"
                     + "(20, 2, 'sales', 'orders', 'active orders', 'ODS', 'u', 'active', 0),"
                     + "(30, 3, 'crm', 'users', 'crm users', 'ODS', 'u', 'active', 0)");
             st.execute("INSERT INTO data_field VALUES (100, 20, 'order_id', 'id', 0), (101, 30, 'user_id', 'id', 0)");
-            st.execute("INSERT INTO data_workflow VALUES (1, 'wf_sales', 0), (2, 'wf_deleted', 1)");
-            st.execute("INSERT INTO data_task VALUES (101, 't_read', NULL, 0), (102, 't_deleted', NULL, 1), (103, 't_sync', '{\"source\":{\"tableId\":20}}', 0)");
+            st.execute("INSERT INTO data_workflow VALUES (1, 'wf_sales', 0, 7), (2, 'wf_deleted', 1, 7)");
+            st.execute("INSERT INTO data_task VALUES (101, 't_read', NULL, 0, 7), (102, 't_deleted', NULL, 1, 7), (103, 't_sync', '{\"source\":{\"tableId\":20}}', 0, 8)");
             st.execute("INSERT INTO workflow_task_relation VALUES (1, 1, 101, 0), (2, 2, 103, 0)");
-            st.execute("INSERT INTO table_task_relation VALUES (1, 20, 101, 0), (2, 20, 102, 0), (3, 30, 103, 1)");
+            st.execute("INSERT INTO table_task_relation VALUES (1, 20, 101, 0), (2, 20, 102, 0), (3, 30, 103, 1), (4, 20, 103, 0)");
         }
     }
 
@@ -49,15 +49,28 @@ class DatasourceDeleteSqlTest {
 
     @Test
     void referencingTasksAndActiveClusterLookupSqlContract() throws Exception {
-        String refSql = sql(DorisClusterMapper.class, "selectReferencingTasksByTableRelation", Long.class).replace("#{clusterId}", "?");
+        String refSql = sql(DorisClusterMapper.class, "selectReferencingTasksByTableRelation", Long.class, Long.class)
+                .replace("#{clusterId}", "?").replace("#{spaceId}", "?");
         List<String> refs = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(refSql)) {
             ps.setLong(1, 2L);
+            ps.setLong(2, 7L);
+            ps.setLong(3, 7L);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) refs.add(rs.getLong("task_id") + ":" + rs.getString("task_name") + ":" + rs.getString("workflow_name"));
             }
         }
         assertEquals(List.of("101:t_read:wf_sales"), refs);
+
+        String batch = sql(DorisClusterMapper.class, "selectActiveBatchSyncTasks", Long.class)
+                .replace("#{spaceId}", "?");
+        try (PreparedStatement ps = conn.prepareStatement(batch)) {
+            for (long spaceId : List.of(7L, 8L)) {
+                ps.setLong(1, spaceId);
+                ps.setLong(2, spaceId);
+                try (ResultSet rs = ps.executeQuery()) { assertEquals(spaceId == 8, rs.next()); }
+            }
+        }
 
         String dbSql = sql(DataTableMapper.class, "selectActiveClusterIdsByDbName", String.class).replace("#{dbName}", "?");
         List<Long> clusterIds = new ArrayList<>();

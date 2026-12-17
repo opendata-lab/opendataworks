@@ -4,6 +4,11 @@ import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.exception.GlobalExceptionHandler;
 import com.onedata.portal.service.DataTableService;
+import com.onedata.portal.service.SpaceAccessService;
+import com.onedata.portal.service.SpaceDatasourceService;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
+import com.onedata.portal.entity.SpaceDatasource;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
@@ -27,6 +32,10 @@ import java.util.Map;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -66,6 +75,27 @@ class DorisClusterControllerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @Test void spaceManagementChecksBothPathAndOwnershipAndNeverCachesAccountSql() throws Exception {
+        var access = mock(SpaceAccessService.class);
+        var sources = mock(SpaceDatasourceMapper.class);
+        var foreign = new SpaceDatasource();
+        foreign.setSpaceId(2L);
+        when(sources.selectById(8L)).thenReturn(foreign);
+        doThrow(new ForbiddenException("无权管理")).when(access).requireManager(2L);
+        var service = new SpaceDatasourceService(access, sources, null, null, null, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(new SpaceDatasourceController(service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String base = "/v1/spaces/1/datasources";
+        for (var call : List.of(get("/v1/spaces/2/datasources"), get(base + "/8"), delete(base + "/8"),
+                post(base + "/8/default"), put(base + "/8").contentType(MediaType.APPLICATION_JSON).content("{}")))
+            mvc.perform(call).andExpect(status().isForbidden());
+        mvc.perform(post(base + "/account-sql?sourceType=MYSQL")).andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/account-sql?sourceType=DORIS")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.accounts.VIEWER.password").isNotEmpty())
+                .andExpect(jsonPath("$.data.sql").value(org.hamcrest.Matchers.containsString("CREATE USER")));
     }
 
     @Test

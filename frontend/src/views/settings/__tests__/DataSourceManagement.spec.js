@@ -6,13 +6,15 @@ import { useAuthStore } from '@/stores/auth'
 
 const api = vi.hoisted(() => ({
   types: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(), testConnection: vi.fn(),
-  permissionSummary: vi.fn(), setDefault: vi.fn()
+  permissionSummary: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
 }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-vi.mock('@/api/doris', () => ({ dorisClusterApi: api }))
+const scoped = vi.hoisted(() => vi.fn(() => api))
+const alert = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('@/api/doris', () => ({ dorisClusterApi: api, spaceDatasourceApi: scoped }))
 vi.mock('@/api/table', () => ({ tableApi: {} }))
 vi.mock('element-plus', async importOriginal => ({
-  ...(await importOriginal()), ElMessage: messages, ElMessageBox: { confirm: vi.fn() }
+  ...(await importOriginal()), ElMessage: messages, ElMessageBox: { confirm: vi.fn(), alert }
 }))
 
 import DataSourceManagement from '../DataSourceManagement.vue'
@@ -37,6 +39,66 @@ describe('DataSourceManagement PostgreSQL', () => {
     api.list.mockResolvedValue([])
     api.create.mockResolvedValue({})
     api.update.mockResolvedValue({})
+  })
+
+  it('空间管理员可生成 Doris SQL、同号保存并显示只读未隔离，关闭后清空密码', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
+    const roles = ['ADMIN', 'DEVELOPER', 'VIEWER']
+    const same = Object.fromEntries(roles.map(key => [key, { username: 'shared', password: 'secret' }]))
+    api.accountSql.mockResolvedValue({ accounts: same, sql: 'CREATE USER ...' })
+    api.create.mockResolvedValue({ warnings: ['三个账号位均使用 shared，只读未隔离'] })
+    api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      id: 9, clusterName: '生产', sourceType: 'DORIS', roIsolated: false, accounts: { VIEWER: { user: 'shared' } }
+    }])
+    const wrapper = mount(DataSourceManagement, {
+      props: { spaceId: 4 },
+      global: { plugins: [pinia], stubs: {
+        ElDialog: { template: '<div><slot /><slot name="footer" /></div>' }
+      } }
+    })
+    await flushPromises()
+    const vm = wrapper.vm
+    expect(scoped).toHaveBeenCalledWith(4)
+    expect(wrapper.text()).toContain('新增数据源')
+    expect(wrapper.text()).not.toContain('权限配置')
+    vm.openCreate()
+    Object.assign(vm.form, { clusterName: '生产', feHost: 'db' })
+    await vm.generate()
+    expect(vm.sql).toContain('CREATE USER')
+    expect(wrapper.findAll('input[type=password]')).toHaveLength(3)
+    await vm.handleSubmit()
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ accounts: same }))
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('password')
+    expect(alert).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('只读未隔离')
+    expect(vm.sql).toBe('')
+    expect(vm.slots.VIEWER.password).toBe('')
+    wrapper.unmount()
+    setActivePinia(undefined)
+  })
+
+  it('编辑时不回填密码，跨空间 403 后不关闭或误报成功', async () => {
+    api.getById.mockResolvedValue({
+      id: 9, sourceType: 'MYSQL', accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' } }
+    })
+    api.update.mockRejectedValueOnce({ response: { status: 403 } })
+    const wrapper = shallowMount(DataSourceManagement, {
+      props: { spaceId: 3 },
+      global: { stubs: {
+        ElDialog: { template: '<div><slot /></div>' },
+        ElForm: { template: '<form />', methods: { validate: () => Promise.resolve() } }
+      } }
+    })
+    await flushPromises()
+    await wrapper.vm.openEdit(9)
+    await flushPromises()
+    await wrapper.vm.handleSubmit()
+    expect(api.update.mock.calls[0][1].accounts.VIEWER).toEqual({ username: 'c', password: '' })
+    expect(wrapper.vm.dialogVisible).toBe(true)
+    expect(messages.success).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('普通用户不显示配置写入口，管理员可配置权限', async () => {

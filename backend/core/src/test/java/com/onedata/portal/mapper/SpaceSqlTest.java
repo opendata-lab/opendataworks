@@ -133,6 +133,15 @@ class SpaceSqlTest {
                 request.setSpaceId(null);
                 assertEquals(0, query.list(request).getTotal());
                 assertEquals(0L, logs.selectDashboardStatistics(start, start.plusDays(1), Set.of()).getTotalExecutions());
+                st.execute("INSERT INTO space_member_rel VALUES (3,2,'ALL',0,'VIEWER'), (4,2,'USER',6,'ADMIN')");
+                session.clearCache();
+                PrincipalContextHolder.setContext(CurrentPrincipal.service(5L));
+                assertEquals(Set.of(1L), spaces.readable(null));
+                PrincipalContextHolder.setContext(new CurrentPrincipal("6", "explicit", "user", "local"));
+                spaces.require(2L, true);
+                PrincipalContextHolder.setContext(new CurrentPrincipal("8", "new", "user", "local"));
+                spaces.require(2L, false);
+                assertThrows(ForbiddenException.class, () -> spaces.require(2L, true));
             } finally {
                 PrincipalContextHolder.clear();
             }

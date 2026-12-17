@@ -1,0 +1,172 @@
+package com.onedata.portal.service;
+
+import static com.onedata.portal.service.permission.PermissionInspectionJdbc.result;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.config.DatasourceJdbcProperties;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import com.onedata.portal.service.SpaceDatasourceService.*;
+import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
+import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import com.onedata.portal.service.permission.PermissionInspectionJdbc;
+import java.sql.*;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class SpaceDatasourceServiceTest {
+    private final SpaceAccessService access = mock(SpaceAccessService.class);
+    private final SpaceDatasourceMapper sources = mock(SpaceDatasourceMapper.class);
+    private final SpaceDatasourceAccountMapper accounts = mock(SpaceDatasourceAccountMapper.class);
+    private final DorisClusterService clusters = mock(DorisClusterService.class);
+    private final DatasourceConnectionFactory connections = mock(DatasourceConnectionFactory.class);
+    private final PermissionCredentialCipher cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
+    private final SpaceDatasourceService service = new SpaceDatasourceService(access, sources, accounts, clusters,
+            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher);
+
+    private Request request(String type, String password, boolean shared) {
+        var logins = new LinkedHashMap<String, Login>();
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER"))
+            logins.put(role, new Login(shared ? "one" : role, password));
+        return new Request("sales", type, "db", 9030, "warehouse", Map.of(), 1, "active", logins);
+    }
+
+    private void sessions(String engine, String viewerGrants) throws SQLException {
+        when(connections.open(eq(engine), any(), isNull(), anyString(), anyString(), eq(false))).thenAnswer(call -> {
+            String user = call.getArgument(3);
+            return new PermissionInspectionJdbc(sql -> {
+                if ("POSTGRESQL".equals(engine)) {
+                    assertEquals("SELECT current_user AS identity", sql);
+                    return result(new String[]{"identity"}, new Object[]{user});
+                }
+                if (sql.startsWith("SELECT CURRENT_USER()"))
+                    return result(new String[]{"identity"}, new Object[]{"'" + user + "'@'%'"});
+                boolean doris = "DORIS".equals(engine);
+                assertEquals(doris ? "SHOW GRANTS" : "SHOW GRANTS FOR CURRENT_USER", sql);
+                if (viewerGrants == null) throw new IllegalStateException("denied");
+                if (doris) return result(new String[]{"Password", "DatabasePrivs", "TablePrivs"},
+                        new Object[]{"LOAD_PRIV", "VIEWER".equals(user) ? viewerGrants : "internal.sales: Select_priv",
+                                "internal.sales.load_priv: Select_priv"});
+                return result(new String[]{"Grants for reader"},
+                        new Object[]{"VIEWER".equals(user) ? viewerGrants : "GRANT ALL PRIVILEGES ON *.* TO 'a'@'%'"});
+            }).connection;
+        });
+    }
+
+    @Test void savesVerifiedCiphertextsWithStructuredWarningsAndReusesOnlyUnchangedSlots() throws Exception {
+        sessions("DORIS", "internal.default_cluster:sales.*: Select_priv Load_priv ; internal.dim: Select_priv");
+        when(clusters.reuseOrInsertEndpoint(any())).thenReturn(7L);
+        when(sources.insert(any(SpaceDatasource.class))).thenAnswer(call -> {
+            call.getArgument(0, SpaceDatasource.class).setId(42L);
+            return 1;
+        });
+        var saved = service.save(1L, null, request("DORIS", "secret", false));
+        assertFalse(saved.roIsolated());
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("sales") && s.contains("LOAD_PRIV")));
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("开发") && s.contains("未见")));
+        var row = ArgumentCaptor.forClass(SpaceDatasource.class);
+        verify(sources).insert(row.capture());
+        verify(sources).clearDefault(1L);
+        assertEquals(1L, row.getValue().getSpaceId());
+        assertEquals(7L, row.getValue().getClusterId());
+        var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
+        verify(accounts, times(3)).insert(slots.capture());
+        for (var slot : slots.getAllValues()) {
+            assertEquals(slot.getRole(), slot.getUsername());
+            assertEquals(42L, slot.getSpaceDatasourceId());
+            assertEquals("%", slot.getHost());
+            assertEquals("secret", cipher.decrypt(slot.getPasswordCipher()));
+        }
+        var endpoint = new DorisCluster();
+        endpoint.setSourceType("DORIS");
+        endpoint.setPassword("global-secret");
+        when(clusters.getById(7L)).thenReturn(endpoint);
+        when(sources.selectById(42L)).thenReturn(row.getValue());
+        when(accounts.selectList(any())).thenReturn(slots.getAllValues());
+        String json = new ObjectMapper().writeValueAsString(service.get(1L, 42L));
+        assertTrue(json.contains("VIEWER"));
+        assertFalse(json.contains("secret") || json.contains("password") || json.contains("v1:"));
+
+        clearInvocations(connections);
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, 42L, request("DORIS", "", false)));
+        verifyNoInteractions(connections);
+        verify(clusters).ensureNoTaskReferences(1L, 7L, "sales");
+        when(clusters.sameEndpoint(eq(endpoint), any())).thenReturn(true);
+        service.save(1L, 42L, request("DORIS", "", false));
+        verify(connections, times(3)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
+        verify(sources).updateById(any(SpaceDatasource.class));
+    }
+
+    @Test void mysqlParsesPrivilegeListsNotTableNamesAndUnreadableGrantsAreOnlyWarnings() throws Exception {
+        sessions("MYSQL", "GRANT SELECT ON `drop`.`insert` TO 'delete'@'%'");
+        var read = service.save(1L, null, request("MYSQL", "pwd", false));
+        assertTrue(read.roIsolated());
+        assertTrue(read.warnings().isEmpty());
+        sessions("MYSQL", "GRANT SELECT, INSERT (`x`, `y`), UPDATE ON `sales`.`orders` TO 'v'@'%'");
+        var write = service.save(1L, null, request("MYSQL", "pwd", false));
+        assertFalse(write.roIsolated());
+        assertTrue(write.warnings().get(0).contains("INSERT"));
+        sessions("MYSQL", null);
+        var unknown = service.save(1L, null, request("MYSQL", "pwd", false));
+        assertTrue(unknown.warnings().stream().allMatch(s -> s.contains("无法判断")));
+        assertEquals(3, unknown.warnings().size());
+    }
+
+    @Test void threeIdenticalLoginsWarnEvenWithoutWriteGrantsAndDropOnlyOnce() throws Exception {
+        sessions("DORIS", "internal.sales: Select_priv");
+        var saved = service.save(1L, null, request("DORIS", "pwd", true));
+        assertFalse(saved.roIsolated());
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均使用")));
+        var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
+        verify(accounts, times(3)).insert(slots.capture());
+        when(accounts.selectList(any())).thenReturn(slots.getAllValues());
+        var row = new SpaceDatasource();
+        row.setSpaceId(1L);
+        row.setClusterId(7L);
+        row.setName("sales");
+        when(sources.selectById(42L)).thenReturn(row);
+        var endpoint = new DorisCluster();
+        endpoint.setSourceType("DORIS");
+        when(clusters.getById(7L)).thenReturn(endpoint);
+        assertEquals("DROP USER 'one'@'%';", service.delete(1L, 42L));
+        verify(sources).deleteById(42L);
+        verify(clusters, never()).delete(anyLong());
+        sessions("POSTGRESQL", null);
+        assertTrue(service.save(1L, null, request("POSTGRESQL", "pwd", false)).warnings().isEmpty());
+    }
+
+    @Test void lastPasswordFailureAndUnexpectedIdentityRejectBeforeAnyWrites() throws Exception {
+        sessions("DORIS", "internal.sales: Select_priv");
+        var prior = new SpaceDatasource();
+        prior.setSpaceId(1L);
+        prior.setClusterId(7L);
+        when(sources.selectById(42L)).thenReturn(prior);
+        doThrow(new SQLException("secret")).when(connections)
+                .open(anyString(), any(), isNull(), eq("VIEWER"), anyString(), eq(false));
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> service.save(1L, 42L, request("DORIS", "secret", false)));
+        assertTrue(error.getMessage().contains("VIEWER"));
+        assertFalse(error.getMessage().contains("secret"));
+        var wrong = new PermissionInspectionJdbc(sql -> result(new String[]{"identity"}, new Object[]{"other@%"}));
+        doReturn(wrong.connection).when(connections).open(anyString(), any(), isNull(), anyString(), anyString(), eq(false));
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, null, request("DORIS", "pwd", false)));
+        verifyNoInteractions(accounts);
+        verify(sources, never()).updateById(any(SpaceDatasource.class));
+        verify(sources, never()).clearDefault(anyLong());
+        verify(clusters, never()).reuseOrInsertEndpoint(any());
+    }
+
+    @Test void templatesAreEphemeralAndGrantOnlyTheDocumentedPrivileges() {
+        var template = service.accountSql(1L, "DORIS");
+        assertNotEquals(template.accounts(), service.accountSql(1L, "DORIS").accounts());
+        assertEquals(3, template.accounts().size());
+        assertFalse(template.sql().contains("GRANT_PRIV"));
+        assertTrue(template.sql().contains("GRANT SELECT_PRIV, LOAD_PRIV, CREATE_PRIV, ALTER_PRIV, DROP_PRIV ON"));
+        assertTrue(template.sql().contains("GRANT SELECT_PRIV ON `internal`.`<库>`.*"));
+        assertFalse(template.toString().contains(template.accounts().get("ADMIN").password()));
+        verifyNoInteractions(sources, accounts, connections);
+    }
+}

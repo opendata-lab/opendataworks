@@ -1,4 +1,4 @@
-import { shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,6 +17,7 @@ vi.mock('vue-router', async (importOriginal) => ({
 }))
 
 import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import ConfigurationManagement from '../ConfigurationManagement.vue'
 
 const stubs = {
@@ -62,6 +63,20 @@ describe('ConfigurationManagement', () => {
 
     authStore.currentUser = { id: 2, username: 'viewer', role: 'user' }
     expect(mountView({ tab: 'users' }, pinia).text()).toContain('数据源管理内容')
+  })
+
+  it('binds the editor only to an authorized management space, including for a non-platform admin', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).currentUser = { userId: '7', role: 'user' }
+    vi.spyOn(useSpaceStore(pinia), 'manageable').mockResolvedValue([{ id: 2, name: '研发' }])
+    const own = mountView({ tab: 'datasource', spaceId: '2' }, pinia)
+    await flushPromises()
+    expect(own.get('[space-id]').attributes('space-id')).toBe('2')
+    own.unmount()
+    const other = mountView({ tab: 'datasource', spaceId: '3' }, pinia)
+    await flushPromises()
+    expect(other.text()).not.toContain('数据源管理内容')
+    other.unmount()
   })
 
   it('redirects legacy Skill and model query tabs to intelligent query', () => {

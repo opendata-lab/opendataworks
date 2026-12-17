@@ -35,6 +35,7 @@ beforeEach(() => {
   rows = [A, B]
   requests = []
   respond = config => {
+    if (config.url === '/v1/spaces/manageable') return [...rows.map(({ id, name }) => ({ id, name })), { id: 3, name: '运营' }]
     if (config.url === '/v1/spaces') return rows
     if (config.url === '/v1/tasks/23') return { id: 23, taskName: '汇总', taskSql: 'select 1' }
     if (config.url === '/v1/dolphin/datasources') return []
@@ -147,7 +148,7 @@ it('revalidates each login independently and drops a previous identity’s late 
   finish([A, B])
   await late
   await flushPromises()
-  expect(wrapper.text()).toContain('尚未加入空间')
+  expect(wrapper.text()).toContain('你还没有加入任何空间，请联系空间管理员')
   expect(spaces.lastId).toBe('')
   await router.push('/datastudio')
   expect(wrapper.text()).toContain('SQL')
@@ -208,22 +209,27 @@ it('creates a project in an enabled environment and manages user and service mem
     return normal(c)
   }
   await start('/spaces')
+  expect(wrapper.text()).toContain('运营未加入')
+  expect(spaces.find(3)).toBeUndefined()
   await click('新建空间')
   const form = wrapper.getComponent(SpaceAdmin).vm
+  form.allUsersReadOnly = true
   form.name = '新空间'
   form.configId = form.configs[0].id
   form.subject = form.users[0]
   await form.create()
+  await flushPromises()
   expect(JSON.parse(requests.find(c => c.method === 'post').data)).toEqual({
-    name: '新空间', dolphinConfigId: 7, adminSubjectType: 'USER', adminSubjectId: 5
+    name: '新空间', dolphinConfigId: 7, allUsersReadOnly: true, adminSubjectType: 'USER', adminSubjectId: 5
   })
   await click('成员管理')
   const members = wrapper.getComponent(SpaceAdmin).vm
-  expect(members.available.map(u => u.accountType)).toEqual(['USER', 'SERVICE'])
+  expect(members.available.map(u => u.accountType)).toEqual(['USER', 'SERVICE', 'ALL'])
   for (const user of members.available) {
     members.subject = user
+    if (user.accountType === 'ALL') members.role = 'ADMIN'
     await members.add()
-    expect(JSON.parse(requests.at(-2).data)).toEqual({ subjectType: user.accountType, subjectId: user.id, role: 'VIEWER' })
+    expect(JSON.parse(requests.filter(c => c.method === 'post').at(-1).data)).toEqual({ subjectType: user.accountType, subjectId: user.id, role: 'VIEWER' })
   }
   const service = { subjectType: 'SERVICE', subjectId: 9 }
   await members.change(service, 'DEVELOPER')

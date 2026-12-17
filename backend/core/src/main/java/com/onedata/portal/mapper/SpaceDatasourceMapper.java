@@ -1,0 +1,21 @@
+package com.onedata.portal.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.onedata.portal.entity.SpaceDatasource;
+import java.util.List;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface SpaceDatasourceMapper extends BaseMapper<SpaceDatasource> {
+    @Update("UPDATE space_datasource SET is_default = 0 WHERE space_id = #{spaceId} AND is_default = 1")
+    void clearDefault(Long spaceId);
+
+    @Select("SELECT cluster_id FROM space_datasource_import_pending ORDER BY cluster_id ASC")
+    List<Long> selectPendingImportClusterIds();
+
+    @Delete("DELETE FROM space_datasource_import_pending WHERE cluster_id = #{clusterId}")
+    int deletePendingImport(Long clusterId);
+}

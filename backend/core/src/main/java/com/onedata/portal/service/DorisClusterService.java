@@ -162,6 +162,8 @@ public class DorisClusterService {
         cluster.setSyncCron(exists.getSyncCron());
         cluster.setLastSyncTime(exists.getLastSyncTime());
         validate(cluster);
+        if (dorisClusterMapper.countSpaceBindings(id) > 0 && !sameEndpoint(exists, cluster))
+            throw new BusinessException("已有空间引用该端点，不能修改地址");
         ensureUniqueActiveEndpoint(cluster, id);
         cluster.setId(id);
         handleDefaultFlag(cluster, id);
@@ -210,16 +212,19 @@ public class DorisClusterService {
     @Transactional
     public void delete(Long id) {
         DorisCluster cluster = dorisClusterMapper.selectById(id);
-        ensureNoTaskReferences(id, cluster);
+        if (dorisClusterMapper.countSpaceBindings(id) > 0)
+            throw new BusinessException("已有空间引用该端点，不能删除");
+        ensureNoTaskReferences(null, id, cluster == null ? null : cluster.getClusterName());
         int deletedFields = dataFieldMapper.softDeleteByClusterId(id);
         int deletedTables = dataTableMapper.softDeleteByClusterId(id);
         dorisClusterMapper.deleteById(id);
         log.info("Deleted Doris cluster: {}, soft-deleted tables={}, fields={}", id, deletedTables, deletedFields);
     }
 
-    private void ensureNoTaskReferences(Long clusterId, DorisCluster cluster) {
+    void ensureNoTaskReferences(Long spaceId, Long clusterId, String clusterName) {
+        if (clusterName != null) clusterName = clusterName.trim();
         Map<Long, String> refs = new LinkedHashMap<>();
-        var tableRefs = dorisClusterMapper.selectReferencingTasksByTableRelation(clusterId);
+        var tableRefs = dorisClusterMapper.selectReferencingTasksByTableRelation(clusterId, spaceId);
         if (tableRefs != null) {
             for (var ref : tableRefs) {
                 if (ref != null && ref.taskId() != null) {
@@ -227,12 +232,10 @@ public class DorisClusterService {
                 }
             }
         }
-        var batchSyncTasks = dorisClusterMapper.selectActiveBatchSyncTasks();
+        var batchSyncTasks = dorisClusterMapper.selectActiveBatchSyncTasks(spaceId);
         if (batchSyncTasks != null && !batchSyncTasks.isEmpty()) {
             List<Long> rawTableIds = dataTableMapper.selectAllIdsByClusterId(clusterId);
             Set<Long> clusterTableIds = rawTableIds == null ? Set.of() : new HashSet<>(rawTableIds);
-            String clusterName = cluster != null && StringUtils.hasText(cluster.getClusterName())
-                    ? cluster.getClusterName().trim() : null;
             for (var task : batchSyncTasks) {
                 if (task != null && task.taskId() != null && !refs.containsKey(task.taskId())
                         && batchSyncReferencesCluster(task.syncConfigJson(), clusterId, clusterName, clusterTableIds)) {
@@ -243,8 +246,7 @@ public class DorisClusterService {
         if (refs.isEmpty()) return;
         List<String> all = new ArrayList<>(refs.values());
         List<String> shown = all.subList(0, Math.min(all.size(), MAX_REFERENCING_ITEMS));
-        String dsLabel = cluster != null && StringUtils.hasText(cluster.getClusterName())
-                ? "「" + cluster.getClusterName().trim() + "」" : "";
+        String dsLabel = StringUtils.hasText(clusterName) ? "「" + clusterName.trim() + "」" : "";
         String suffix = all.size() > MAX_REFERENCING_ITEMS ? " 等共 " + all.size() + " 个" : "";
         throw new BusinessException("无法删除数据源" + dsLabel + "：仍有任务/工作流引用该数据源或其下的表（"
                 + String.join("、", shown) + suffix + "），请先解除引用后再删除");
@@ -364,6 +366,31 @@ public class DorisClusterService {
             updateWrapper.ne(DorisCluster::getId, excludeId);
         }
         dorisClusterMapper.update(null, updateWrapper);
+    }
+
+    boolean sameEndpoint(DorisCluster stored, DorisCluster requested) {
+        return stored.getSourceType().trim().equalsIgnoreCase(requested.getSourceType())
+                && stored.getFeHost().trim().equalsIgnoreCase(requested.getFeHost())
+                && stored.getFePort().equals(requested.getFePort())
+                && effectiveEndpointDatabaseName(stored).equals(effectiveEndpointDatabaseName(requested));
+    }
+
+    Long reuseOrInsertEndpoint(DorisCluster endpoint) {
+        DorisCluster match = findActiveEndpointConflict(endpoint, null);
+        if (match != null) {
+            // MySQL collation can equate different PostgreSQL database names.
+            if (!sameEndpoint(dorisClusterMapper.selectById(match.getId()), endpoint))
+                throw new BusinessException("连接地址与已有端点不一致，请核对连接库名");
+            return match.getId();
+        }
+        endpoint.setClusterName("endpoint_" + java.util.UUID.randomUUID());
+        endpoint.setUsername("");
+        endpoint.setPassword("");
+        endpoint.setStatus("inactive");
+        endpoint.setAutoSync(0);
+        endpoint.setIsDefault(0);
+        dorisClusterMapper.insert(endpoint);
+        return endpoint.getId();
     }
 
     private void ensureUniqueActiveEndpoint(DorisCluster cluster, Long excludeId) {

@@ -16,14 +16,14 @@ public class SpaceController {
 
     private final com.onedata.portal.service.SpaceProjectService projects;
 
-    public record Create(String name, Long dolphinConfigId, String adminSubjectType, Long adminSubjectId) {}
+    public record Create(String name, Long dolphinConfigId, String adminSubjectType, Long adminSubjectId, boolean allUsersReadOnly) {}
     public record Binding(Long dolphinConfigId, boolean createProject) {}
 
     @RequireRole("admin")
     @PostMapping
     public Result<com.onedata.portal.entity.Space> create(@RequestBody Create request) {
         return Result.success(projects.create(request.name(), request.dolphinConfigId(),
-                request.adminSubjectType(), request.adminSubjectId()));
+                request.adminSubjectType(), request.adminSubjectId(), request.allUsersReadOnly()));
     }
 
     @RequireRole("admin")
@@ -35,6 +35,11 @@ public class SpaceController {
     @GetMapping
     public Result<List<SpaceAccessService.Summary>> list() {
         return Result.success(spaces.list());
+    }
+
+    @GetMapping("/manageable")
+    public Result<List<SpaceAccessService.Manageable>> manageable() {
+        return Result.success(spaces.manageable());
     }
 
     @GetMapping("/{id}/member-options")

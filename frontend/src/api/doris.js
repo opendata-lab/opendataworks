@@ -1,9 +1,19 @@
 import request from '@/utils/request'
 
+export function spaceDatasourceApi(spaceId) {
+  const base = `/v1/spaces/${spaceId}/datasources`
+  return {
+    list: () => request.get(base),
+    getById: id => request.get(`${base}/${id}`),
+    create: data => request.post(base, data),
+    update: (id, data) => request.put(`${base}/${id}`, data),
+    remove: id => request.delete(`${base}/${id}`),
+    setDefault: id => request.post(`${base}/${id}/default`),
+    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } })
+  }
+}
+
 export const dorisClusterApi = {
-
-
-
 
   types() { return request.get('/v1/datasource-types') },
   defaultQuery(id, database, tableName) {

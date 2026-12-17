@@ -8,11 +8,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 /** Fail on every unexpected query, especially privileged mysql.* metadata reads. */
-final class PermissionInspectionJdbc {
-    final Connection connection = mock(Connection.class);
+public final class PermissionInspectionJdbc {
+    public final Connection connection = mock(Connection.class);
     final List<String> queries = new ArrayList<>();
 
-    PermissionInspectionJdbc(Function<String, ResultSet> results) throws SQLException {
+    public PermissionInspectionJdbc(Function<String, ResultSet> results) throws SQLException {
         when(connection.prepareStatement(anyString())).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             queries.add(sql);
@@ -22,7 +22,7 @@ final class PermissionInspectionJdbc {
         });
     }
 
-    static ResultSet result(String[] columns, Object[]... values) {
+    public static ResultSet result(String[] columns, Object[]... values) {
         try {
             ResultSet result = mock(ResultSet.class);
             ResultSetMetaData metadata = mock(ResultSetMetaData.class);
