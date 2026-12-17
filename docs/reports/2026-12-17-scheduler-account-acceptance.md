@@ -65,3 +65,37 @@
 4. **未覆盖项**：
    - 未实测「空间 `dolphin_config_id IS NULL`（尚未绑定调度环境 → `UNBOUND`）」路径（2.0 验收库中默认空间的 `dolphin_config_id=1` 指向不可达的 `http://localhost:12345/dolphinscheduler`，表现为 `FAILED`）。
    - 未实测 MCP `odw_create_task` / `odw_update_task` 传本空间数据源名称路径。
+
+---
+
+## 复验（2026-12-17，修复提交 `eedd4f78` 后）
+
+**复验结论：核心链路全通（Bug #1、Bug #3 已修复，锚点 1–5、7 及新增未绑定空间/MCP 检查均在未改库数据、未改产品代码条件下 PASS）；锚点 6 发现 Bug #2 的重试条件未生效（次要代码缺陷，见下文）。**
+
+- **被测提交**：`feat/591-scheduler-account` @ `eedd4f78`（`fix(scheduling): sync Dolphin datasources with a non-empty database and retry once after a restart`），镜像 `odw-backend:591-reverify` / `odw-frontend:591-reverify`
+- **数据前提**：完整备份 2.0 库至 `/Users/miliguo/project/odw-acc-space/backup-v2.0-pre591-reverify.sql`；**未改动 `doris_cluster.database_name`**（Doris `id=2` 与 MySQL `id=3` 均为 `NULL`）。
+- **环境前置（非产品缺陷）**：官方 `apache/dolphinscheduler-standalone-server:3.2.2` 不含 GPL MySQL JDBC 驱动；重建 `odw-acc-sp-dolphin` 时通过官方支持路径只读挂载宿主 Maven 仓库驱动至容器 classpath 目录 `/opt/dolphinscheduler/libs/standalone-server/mysql-connector-j-8.0.33.jar`（容器 JVM `-cp` 包含 `/opt/dolphinscheduler/libs/standalone-server/*`；`/opt/dolphinscheduler/libs/` 根目录下仅有子目录而不在 `-cp` 中）。
+- **复验证据**：[复验脚本](2026-12-17-scheduler-account-acceptance/scripts/)（`acc591_reverify_*.py`）、[复验截图](2026-12-17-scheduler-account-acceptance/screenshots/reverify/)。
+
+### 复验逐项结论（未修改产品代码与库数据）
+
+| 检查项 | 复验结论 | 关键证据与说明 |
+|---|---|---|
+| **1. 升级与初始同步（验证 Bug #1）** | **PASS** | Flyway V76 成功（`75 -> 76`，0.116s）；`doris_cluster.database_name` 全程为 `NULL`。升级启动时 `sales_doris`（`odw_s2_ds2`，`id=1`，`DORIS`）与 `crm_mysql`（`odw_s2_ds3`，`id=2`，`MYSQL`）均自动同步成功（`dolphin_sync_status=SYNCED`），Dolphin 连接串均自动使用 `database=information_schema`；页面列表无任何「调度未同步」标签（`r01-a1-upgrade-synced.png`）。存量 SQL 迁移绑定 `acc591_legacy_bound` → `space_datasource_id=2`（`odw_s2_ds2`），未匹配的 `acc591_legacy_unbound` 保持 `NULL` 并输出 WARN。（`默认空间` 的 `主 Doris` 因 `Dolphin-1` 指向不可达 `http://localhost:12345/dolphinscheduler` 同步失败，属预期环境状态。） |
+| **2. `alice` 编辑 `sales_doris`** | **PASS** | 预填调度账号 `odw_acc_sp_sales_rw`；清空调度用户名被拒（`参数错误: 请填写调度账号`，弹窗保持打开，`r02-a2-empty-rejected.png`）；改为 `odw_acc_sp_sales_sched` / `SalesSched_2026` 保存成功（HTTP 200，`dolphinSyncStatus=SYNCED`，toast `更新成功`，`r03-a2-sales-doris-synced.png`）；Dolphin `odw_s2_ds2`（`id=1`）更新为 `user=odw_acc_sp_sales_sched`、`database=information_schema`。空间 3 新建 `fin_doris`（`id=4`）亦直接同步为 `odw_s3_ds4`（`id=3`，`SYNCED`）。 |
+| **3. `bob` 创建 SQL 任务、发布并运行** | **PASS** | 单一「数据源」下拉仅列 `crm_mysql` 与 `sales_doris`（`r04-a3-a4-bob-dropdown.png`），显示「使用调度账号运行」；UI 保存 `acc591_sales_write`（`id=5`，`spaceDatasourceId=2`，`datasourceName=odw_s2_ds2`，`datasourceType=DORIS`，`r05-a3-bob-task-saved.png`）；API 缺 `spaceDatasourceId` 仍返回 `400: 参数错误: SQL 任务必须选择本空间数据源`。发布上线 `acc591_sales_wf` 并执行 → Dolphin `inst id=1` `SUCCESS`，`odw_acc_sp_sales.orders` 写入行 `99591` 记录 `SUBSTR(CURRENT_USER(),18,20) || SUBSTR(CURRENT_USER(),38,20) = "odw_acc_sp_sales_sched'@'%'"`。 |
+| **4. 空间隔离与 `fin` 写拒绝** | **PASS** | UI 下拉不含 `fin_doris`；API：`GET /v1/spaces/3/datasources/options` 返回 `403 无权访问或修改该空间`，`POST/PUT /v1/tasks?spaceId=2` 强传 `spaceDatasourceId=4` 均返回 `403 数据源不属于当前空间`。任务 `acc591_fin_write_denied` 用 `sales_doris` 写 `odw_acc_sp_fin.ledger` → Dolphin `inst id=2` `FAILURE`，日志明确报 `SQLSyntaxErrorException: LOAD command denied to user 'default_cluster:odw_acc_sp_sales_sched'@'172.30.80.1' for table 'internal: default_cluster:odw_acc_sp_fin: ledger'`，`ledger` 写入 0 行。 |
+| **5. 密码轮换且不重发运行** | **PASS** | 在 Doris 将 `odw_acc_sp_sales_sched` 改密并在门户 UI 保存（`r06-a5-password-rotated.png`）→ Dolphin `odw_s2_ds2` 原地更新（`id` 保持 `1`，`same_id=True`，`updateTime` 刷新）；不重新发布工作流直接再次执行 `acc591_sales_wf` → Dolphin `inst id=3` `SUCCESS`，`odw_acc_sp_sales.orders` 新增第 2 行 `99591`。 |
+| **6. Dolphin 停机与重启恢复（验证 Bug #2）** | **PARTIAL / NOT PASSED（Bug #2 修复未生效）** | 停机阶段通过：停止 `odw-acc-sp-dolphin` 后保存 `sales_doris` 仍 HTTP 200、提示「调度未同步」并标红（`r07-a6-dolphin-stopped-unsynced.png`），API 发布被精准拦截并返回 `数据源未同步到 Dolphin，请在数据源页重新保存`（已部署过的工作流经 UI 点发布时 `previewPublish` 先读取远端定义报连接 EOF，`r08-a6-publish-blocked.png`）。<br>重启阶段发现 **Bug #2 重试分支在运行期不可达**：`DolphinOpenApiClient.executeRequest`（`DolphinOpenApiClient.java:1179`）将所有异常包装为 `new RuntimeException(e.getMessage(), e)`，而 `DolphinDatasourceSyncService.java:172` 判断的是 `ex instanceof ResourceAccessException`（未沿 `cause` 链展开）。实测后端日志在 `主 Doris` 报 `I/O error on GET` 以及 `sales_doris` 报 `I/O error on PUT ... HTTP/1.1 header parser received no bytes` 时均**未触发** `Retrying Dolphin datasource sync` 日志。此外：在模拟 Dolphin 持久化元数据（重启后 `id=1` 仍存在）并用 `docker restart` 优雅停机时，首次重保存成功（`SYNCED`），这是 TCP FIN 驱逐空闲连接所致而非重试生效；而在 standalone 内存 H2 重启丢失 `id=1` 的场景下，`PUT /datasources/1` 返回 `API Error 20004: resource not exist`（`r11-a6-first-resave-synced.png`）。 |
+| **7. 开发者未同步提示排版（验证 Bug #3）** | **PASS（Bug #3 已修复）** | `bob` 选择未同步的 `sales_doris` 时显示 `数据源 sales_doris 未同步到 Dolphin，请联系空间管理员` 且无管理员按钮；DOM 坐标测量与截图均确认警告已独立换行（`hint: y=417..449`，`warn: y=453..485`，`r09-a7-bob-warning-layout-fixed.png`）。`alice` 显示管理员提示与「前往数据源页」按钮（`r10-a7-alice-admin-warning.png`）。 |
+| **新增 A：未绑定调度环境空间（`UNBOUND`）** | **PASS** | UI「新建空间」强制要求选择调度环境（`SpaceAdmin.vue:115`），故先新建测试空间 `未绑定测试空间`（`id=4`），再将库中 `space.dolphin_config_id = NULL, project_code = NULL`。新建/保存 `unbound_doris` 返回 `dolphinSyncStatus=UNBOUND`、`dolphinSyncError=尚未绑定调度环境`，toast 为 `数据源已保存，但当前空间尚未绑定调度环境`，数据源列表显示「尚未绑定调度环境」（`r12-unbound-space-datasource.png`），任务抽屉下拉显示 `unbound_doris · DORIS · 尚未绑定调度环境`（`r13-unbound-space-task-drawer.png`）。 |
+| **新增 B：MCP `odw_create_task` 解析空间数据源** | **PASS** | 通过 `/api/mcp/`（`X-Agent-User-Id: bob`，`spaceId: 2`）调用 `odw_create_task` 传入 `datasourceName: "sales_doris"`，返回 HTTP 200、`isError=false`，落库 `data_task`（`id=7`，`acc591_mcp_sql_task`）自动解析为 `space_datasource_id=2`、`datasource_name=odw_s2_ds2`、`datasource_type=DORIS`。同空间传入跨空间源 `datasourceName: "fin_doris"` 被拒（`isError=true`，`工具调用失败：当前空间数据源不存在: fin_doris`）。 |
+
+### 复验遗留问题
+
+1. **Bug #2 重试修复未生效（P2）**：`DolphinDatasourceSyncService.java:172` 使用 `ex instanceof org.springframework.web.client.ResourceAccessException`，但 `DolphinOpenApiClient.executeRequest`（`DolphinOpenApiClient.java:1179`）将 `ResourceAccessException` 包装在了 `new RuntimeException(e.getMessage(), e)` 中，导致运行期重试分支永远不会触发（单元测试因 mock 直接抛出 `ResourceAccessException` 未暴露此问题）。修复只需沿 `Throwable.getCause()` 链检查是否存在 `ResourceAccessException`（或 `IOException`），并补充基于 `RuntimeException(new ResourceAccessException(...))` 的单测。
+2. **远端数据源 ID 丢失后的 `20004` 报错（观察项）**：若 Dolphin 侧手动删除了 `odw_s<spaceId>_ds<id>` 或 standalone H2 重启清空了数据源表，门户表 `space_datasource.dolphin_datasource_id` 仍保留旧 ID，重保存调用 `PUT /datasources/{id}` 会持续返回 `API Error 20004: resource not exist`（生产持久化 Dolphin 正常重启不会丢失元数据；是否需要把 `20004` 当作缺失自动重建可由协调者按用例裁定）。
+
+### 复验后环境恢复
+
+复验结束后已清理 Doris 临时账号（`odw_acc_sp_sales_sched`、`odw_acc_sp_fin_acc`）及测试行（`id=99591`），从 `/Users/miliguo/project/odw-acc-space/backup-v2.0-pre591-reverify.sql` 完整恢复 2.0 门户库（Flyway V75、0 任务、原 3 个数据源），恢复 `deploy/.env` 为 `odw-backend:space-cand3` / `odw-frontend:space-cand2`，并重建 `odw-acc-sp-dolphin`（保留 MySQL JDBC 挂载与原 token）。
