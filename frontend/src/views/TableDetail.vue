@@ -23,13 +23,13 @@
     <section>
       <div class="section-heading">
         <h3>表血缘</h3>
-        <router-link :to="{ path: '/lineage', query: { tableId: route.params.id } }">查看完整血缘图 →</router-link>
+        <router-link :to="{ path: '/lineage', query: { tableId: route.params.id, ...(route.query.spaceId ? { spaceId: route.query.spaceId } : {}) } }">查看完整血缘图 →</router-link>
       </div>
       <div v-for="(label, key) in directions" :key="key" class="neighbors">
         <span>{{ label }}</span>
         <span v-if="!detail.lineage[key].length">暂无可见表</span>
         <router-link v-for="table in detail.lineage[key]" :key="table.id"
-                     :to="`/tables/${table.id}`" :title="table.tableComment">
+                     :to="route.query.spaceId ? { path: `/tables/${table.id}`, query: { spaceId: route.query.spaceId } } : `/tables/${table.id}`" :title="table.tableComment">
           {{ table.tableName }}
         </router-link>
       </div>
@@ -77,7 +77,12 @@ const taskTypes = { writeTasks: '写入任务', readTasks: '读取任务' }
 async function openStudio() {
   const tableId = route.params.id
   const { clusterId, dbName } = await tableApi.getById(tableId)
-  if (route.params.id === tableId) router.push({ path: '/datastudio', query: { clusterId, database: dbName, tableId } })
+  if (route.params.id === tableId) {
+    router.push({
+      path: '/datastudio',
+      query: { clusterId, database: dbName, tableId, ...(route.query.spaceId ? { spaceId: route.query.spaceId } : {}) }
+    })
+  }
 }
 const detail = ref(null)
 const error = ref('')
@@ -87,7 +92,7 @@ const qualifiedName = computed(() => {
   return dbName && !tableName.startsWith(`${dbName}.`) ? `${dbName}.${tableName}` : tableName
 })
 
-watch(() => route.params.id, async (id, _, onCleanup) => {
+watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   tasks.value = null
@@ -100,7 +105,7 @@ watch(() => route.params.id, async (id, _, onCleanup) => {
     const related = await tableApi.getTasks(id).catch(() => null)
     if (active) tasks.value = related
   } catch (err) {
-    if (active) error.value = err.response?.data?.code === 403 ? '无权查看' : '表详情加载失败'
+    if (active) error.value = err.response?.data?.code === 403 || err.response?.status === 403 ? '无权查看' : '表详情加载失败'
   }
 }, { immediate: true })
 </script>

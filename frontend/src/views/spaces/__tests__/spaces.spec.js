@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import request from '@/utils/request'
+import appRouter from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore, checkSpaces } from '@/stores/spaces'
 import Layout from '../../Layout.vue'
@@ -74,13 +75,15 @@ async function click(text) {
   await flushPromises()
 }
 
-it('lists roles and counts, resets paging, aborts old monitoring and hides writes in a viewer space', async () => {
+it('lists roles and counts, switches via top-bar switcher, aborts old monitoring and hides writes in a viewer space', async () => {
   await start('/spaces')
   expect(wrapper.text()).toContain('研发开发10')
   expect(wrapper.text()).toContain('财务只读8')
   expect(wrapper.text()).not.toContain('新建空间')
   await click('研发')
-  expect(wrapper.text()).toContain('当前空间：研发')
+  expect(router.currentRoute.value.query.spaceId).toBe('1')
+  expect(wrapper.find('[data-testid="space-switcher"]').exists()).toBe(true)
+  expect(wrapper.vm.currentSpaceId).toBe('1')
   expect(wrapper.text()).toContain('新建工作流')
   const monitor = wrapper.getComponent(ExecutionMonitor).vm
   monitor.queryParams.pageNum = 3
@@ -92,14 +95,16 @@ it('lists roles and counts, resets paging, aborts old monitoring and hides write
   await flushPromises()
   const old = requests.find(c => c.params?.pageNum === 3)
   expect(old.params.spaceId).toBe(1)
-  await click('切换')
+  wrapper.vm.handleSpaceSwitch('2')
+  await flushPromises()
   expect(old.signal.aborted).toBe(true)
-  await click('财务')
+  expect(router.currentRoute.value.query.spaceId).toBe('2')
+  expect(spaces.lastId).toBe('2')
   finish({ records: [{ workflowName: '过期任务' }], total: 15 })
   await flushPromises()
   expect(wrapper.getComponent(ExecutionMonitor).vm.queryParams.pageNum).toBe(1)
   expect(wrapper.getComponent(ExecutionMonitor).vm.total).toBe(0)
-  expect(wrapper.text()).toContain('当前空间：财务')
+  expect(wrapper.vm.currentSpaceId).toBe('2')
   expect(wrapper.text()).not.toContain('新建工作流')
   expect(wrapper.text()).not.toContain('新建任务')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
@@ -112,7 +117,17 @@ it('lists roles and counts, resets paging, aborts old monitoring and hides write
   rows = []
   await spaces.refresh()
   expect(wrapper.findComponent(WorkflowManagement).exists()).toBe(false)
-  expect(wrapper.text()).not.toContain('财务')
+  expect(wrapper.text()).toContain('你还没有加入任何空间，请联系空间管理员')
+})
+
+it('marks data routes space-scoped and leaves platform routes unscoped', () => {
+  const byName = Object.fromEntries(appRouter.getRoutes().filter(r => r.name).map(r => [r.name, r]))
+  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Inspection', 'IntelligentQuery', 'Workflows', 'WorkflowDetail', 'Integration']) {
+    expect(byName[name]?.meta?.space, name).toBe(true)
+  }
+  for (const name of ['Settings', 'MetadataSync', 'Dashboard', 'Spaces']) {
+    expect(byName[name]?.meta?.space, name).toBeFalsy()
+  }
 })
 
 it('opens the only space, scopes task and workflow bodies, and never puts the Studio draft in the URL', async () => {
@@ -126,7 +141,8 @@ it('opens the only space, scopes task and workflow bodies, and never puts the St
   for (const req of requests.filter(c => c.method === 'post')) expect(JSON.parse(req.data).spaceId).toBe(1)
   expect(requests.at(-1).params).toMatchObject({ spaceId: 1, taskName: 'load' })
   await router.push('/datastudio')
-  expect(wrapper.text()).not.toContain('当前空间')
+  await flushPromises()
+  expect(wrapper.vm.currentSpaceId).toBe('1')
   spaces.createTask(router, { taskSql: 'select 42' })
   await flushPromises()
   expect(wrapper.getComponent({ name: 'TaskEditDrawer' }).vm.form.task.taskSql).toBe('select 42')
@@ -254,7 +270,8 @@ it('limits member management to my admin space and closes it after self-demotion
   expect(spaces.canWriteTables).toBe(true)
   await click('研发')
   expect(wrapper.text()).toContain('新建工作流')
-  await click('切换')
+  await router.push('/spaces?switch=1')
+  await flushPromises()
   await click('成员管理')
   const dialog = wrapper.getComponent(SpaceAdmin).vm
   expect(requests.some(c => c.url === '/v1/users')).toBe(false)

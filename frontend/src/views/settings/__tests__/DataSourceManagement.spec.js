@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 
 const api = vi.hoisted(() => ({
   types: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(), testConnection: vi.fn(),
-  permissionSummary: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
+  setDefault: vi.fn(), accountSql: vi.fn()
 }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const scoped = vi.hoisted(() => vi.fn(() => api))
@@ -101,7 +101,7 @@ describe('DataSourceManagement PostgreSQL', () => {
     wrapper.unmount()
   })
 
-  it('普通用户不显示配置写入口，管理员可配置权限', async () => {
+  it('普通用户不显示配置写入口，管理员可见操作列', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     try {
@@ -109,11 +109,9 @@ describe('DataSourceManagement PostgreSQL', () => {
       auth.currentUser = { id: 2, username: 'reader', role: 'user' }
       const wrapper = mountView()
       await flushPromises()
-      expect(wrapper.findComponent({ name: 'DatasourcePermissionCenter' }).exists()).toBe(false)
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(false)
       auth.currentUser = { id: 1, username: 'admin', role: 'admin' }
       await flushPromises()
-      expect(wrapper.findComponent({ name: 'DatasourcePermissionCenter' }).exists()).toBe(true)
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(true)
       wrapper.unmount()
     } finally {
@@ -227,25 +225,13 @@ describe('DataSourceManagement PostgreSQL', () => {
     expect(messages.success).not.toHaveBeenCalled()
   })
 
-  it('opens permission configuration drawer with the selected datasource context', async () => {
-    const row = { id: 15, clusterName: '生产 Doris', sourceType: 'DORIS' }
-    const wrapper = mountView()
-    await flushPromises()
-    wrapper.vm.openPermissions(row)
-    expect(wrapper.vm.permissionVisible).toBe(true)
-    expect(wrapper.vm.permissionCluster).toEqual(row)
-  })
-
-  it('shows per-source permission counts for admins and routes 更多 commands', async () => {
+  it('routes 更多 commands for admins', async () => {
     setActivePinia(createPinia())
     try {
       useAuthStore().currentUser = { id: 1, username: 'admin', role: 'admin' }
-      api.permissionSummary.mockResolvedValue([{ sourceId: 3, memberCount: 4, roleCount: 2, errorCount: 1 }])
       api.setDefault.mockResolvedValue({})
       const wrapper = mountView()
       await flushPromises()
-      expect(wrapper.vm.permissionSummaryText(3)).toBe('4 位成员 · 2 个角色')
-      expect(wrapper.vm.permissionSummaryText(99)).toBe('-')
       wrapper.vm.handleMoreCommand('setDefault', { id: 3 })
       await flushPromises()
       expect(api.setDefault).toHaveBeenCalledWith(3)
@@ -415,7 +401,6 @@ describe('DataSourceManagement PostgreSQL', () => {
         stubs: {
           ElDialog: { template: '<div class="dialog-stub"><slot /><slot name="footer" /></div>' },
           ElTable: { template: '<div />' },
-          DatasourcePermissionCenter: true,
           SchemaBackupManager: true
         },
         config: { warnHandler: () => {} }

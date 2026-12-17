@@ -3,6 +3,7 @@ import { demoAdapter } from '@/demo/mockServer'
 import { isDemoMode } from '@/demo/runtime'
 import { handleForbidden, handleUnauthorized } from '@/utils/authRedirect'
 import { notifyError, suppressErrorNotification } from '@/utils/errorNotification'
+import { attachSpaceIdParam } from '@/utils/spaceScope'
 
 const request = axios.create({
   baseURL: isDemoMode ? '' : '/api',
@@ -38,7 +39,7 @@ const handleFailureNotification = (error, config, fallback) => {
 // 请求拦截器
 request.interceptors.request.use(
   config => {
-    return config
+    return attachSpaceIdParam(config)
   },
   error => {
     return Promise.reject(error)

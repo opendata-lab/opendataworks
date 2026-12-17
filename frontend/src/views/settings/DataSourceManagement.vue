@@ -4,7 +4,7 @@
         <div class="card-header">
           <div>
             <span v-if="spaceId" class="sub-title">按空间角色配置三个账号。保存时逐个连接并核验身份。</span>
-            <span v-else class="sub-title">统一配置数据源，维护平台连接、数据权限配置与结构备份</span>
+            <span v-else class="sub-title">统一配置数据源，维护平台连接与结构备份</span>
           </div>
           <div v-if="canManage" class="actions">
             <el-button type="primary" :disabled="!typeDefinitions.length" @click="openCreate">
@@ -28,16 +28,6 @@
           <template #default="{ row }">
             <el-tag size="small" :type="getSourceTypeTag(row.sourceType)">
               {{ getSourceTypeLabel(row.sourceType) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="platformAdmin" label="数据权限" min-width="180">
-          <template #default="{ row }">
-            <el-button text size="small" type="primary" data-testid="permission-summary" @click="openPermissions(row)">
-              {{ permissionSummaryText(row.id) }}
-            </el-button>
-            <el-tag v-if="permissionSummaries[row.id]?.errorCount" size="small" type="danger">
-              {{ permissionSummaries[row.id].errorCount }} 异常
             </el-tag>
           </template>
         </el-table-column>
@@ -75,11 +65,10 @@
             <span>{{ formatDateTime(row.updatedAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManage" label="操作" fixed="right" :width="spaceId ? 200 : 290">
+        <el-table-column v-if="canManage" label="操作" fixed="right" :width="spaceId ? 200 : 230">
           <template #default="{ row }">
             <el-button type="primary" text size="small" @click="openEdit(row.id)">编辑</el-button>
             <el-button v-if="!spaceId" type="success" text size="small" :disabled="row.typeDefinition?.driverStatus !== 'AVAILABLE'" :title="row.typeDefinition?.driverStatus !== 'AVAILABLE' ? '所需 JDBC 驱动不可用' : ''" @click="handleTestConnection(row.id)">测试连接</el-button>
-            <el-button v-if="!spaceId" type="primary" text size="small" data-testid="open-permissions-btn" @click="openPermissions(row)">权限配置</el-button>
             <el-dropdown trigger="click" @command="command => handleMoreCommand(command, row)">
               <el-button text size="small" data-testid="more-actions-btn">更多</el-button>
               <template #dropdown>
@@ -94,14 +83,6 @@
         </el-table-column>
       </el-table>
 
-
-    <DatasourcePermissionCenter
-      v-if="platformAdmin"
-      v-model="permissionVisible"
-      :cluster="permissionCluster"
-      :clusters="clusters"
-      @source-change="handlePermissionSourceChange"
-    />
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(660px, 94vw)" destroy-on-close>
       <!-- 规则随类型描述变化，切换类型时不应把尚未填写的字段立即标红 -->
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-width="120px">
@@ -161,7 +142,7 @@
           </el-form-item>
           <p class="account-tip">允许使用同一登录。更换地址须重填全部密码，变更用户名须重填对应密码。</p>
         </template>
-        <p v-else class="account-tip">连接账号用于平台元数据采集与后台检查；个人访问在权限配置中分配角色并绑定账号。</p>
+        <p v-else class="account-tip">连接账号用于平台元数据采集与后台检查。</p>
         <el-alert v-if="selectedDefinition && selectedDefinition.driverStatus !== 'AVAILABLE'" title="所需 JDBC 驱动不可用，请联系管理员" type="error" :closable="false" />
         <el-form-item label="默认数据源" prop="isDefault">
           <el-switch v-model="form.isDefault" :active-value="1" :inactive-value="0" />
@@ -196,7 +177,6 @@ import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { dorisClusterApi, spaceDatasourceApi } from '@/api/doris'
 import { notifyError } from '@/utils/errorNotification'
-import DatasourcePermissionCenter from './components/DatasourcePermissionCenter.vue'
 import SchemaBackupManager from '@/views/settings/components/SchemaBackupManager.vue'
 
 const route = useRoute()
@@ -233,40 +213,12 @@ async function generate() {
   }
 }
 
-const permissionVisible = ref(false)
-const permissionCluster = ref(null)
-
-function openPermissions(row) {
-  permissionCluster.value = row
-  permissionVisible.value = true
-}
-
-const permissionSummaries = ref({})
-
-function permissionSummaryText(id) {
-  const summary = permissionSummaries.value[id]
-  return summary ? `${summary.memberCount} 位成员 · ${summary.roleCount} 个角色` : '-'
-}
-
-async function loadPermissionSummaries() {
-  if (!platformAdmin.value) return
-  const rows = await dorisClusterApi.permissionSummary()
-  permissionSummaries.value = Object.fromEntries(rows.map(row => [row.sourceId, row]))
-}
-
-// Counts change inside the permission drawer; refresh them when it closes.
-watch(permissionVisible, visible => { if (!visible) loadPermissionSummaries() })
-
 function handleMoreCommand(command, row) {
   if (command === 'setDefault') handleSetDefault(row.id)
   else if (command === 'metadataSync') router?.push({ path: '/metadata-sync', query: { sourceId: row.id } })
   else if (command === 'delete') handleDelete(row)
 }
 
-function handlePermissionSourceChange(newSourceId) {
-  const found = clusters.value.find(c => String(c.id) === String(newSourceId))
-  if (found) permissionCluster.value = found
-}
 const loading = ref(false)
 const saving = ref(false)
 const clusters = ref([])
@@ -352,8 +304,7 @@ const formatDateTime = value => {
 async function loadClusters() {
   loading.value = true
   try {
-    const [list] = await Promise.all([api.list(), loadPermissionSummaries()])
-    clusters.value = list
+    clusters.value = await api.list()
   } finally {
     loading.value = false
   }

@@ -10,6 +10,23 @@ const INFO_TAB_NAME = 'info'
 const RESULT_TYPE_RESULT_SET = 'RESULT_SET'
 const RESULT_TYPE_UPDATE_COUNT = 'UPDATE_COUNT'
 
+const createEmptyQueryResult = () => ({
+  resultSets: [],
+  columns: [],
+  rows: [],
+  hasMore: false,
+  durationMs: 0,
+  executedAt: '',
+  executedSourceId: '',
+  executedDatabase: '',
+  executedSql: '',
+  sourceTable: null,
+  cancelled: false,
+  statementInfos: [],
+  message: '',
+  errorMessage: ''
+})
+
 const EMPTY_RESULT_SET = Object.freeze({
   index: 1,
   statementIndex: 1,
@@ -351,7 +368,9 @@ export function useQueryExecution({
         database: executionDatabase || undefined,
         sql: sqlToRun
       })
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
     } catch (error) {
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       const message = error?.response?.data?.message || error?.message || 'SQL 分析失败'
       state.queryResult = {
         resultSets: [],
@@ -393,6 +412,7 @@ export function useQueryExecution({
       : []
     const confirmations = []
     for (const challenge of confirmChallenges) {
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       const expected = String(challenge?.targetObject || '').trim()
       try {
         const { value } = await ElMessageBox.prompt(
@@ -412,6 +432,7 @@ export function useQueryExecution({
             }
           }
         )
+        if (state.queryRunId !== runId || tabStates[tabId] !== state) return
         confirmations.push({
           statementIndex: Number(challenge?.statementIndex || 0),
           targetObject: expected,
@@ -419,6 +440,7 @@ export function useQueryExecution({
           confirmToken: challenge?.confirmToken || ''
         })
       } catch (error) {
+        if (state.queryRunId !== runId || tabStates[tabId] !== state) return
         if (error === 'cancel' || error === 'close') {
           break
         }
@@ -495,7 +517,7 @@ export function useQueryExecution({
         limit: state.query.limit,
         confirmations
       }, { signal: state.queryAbortController?.signal })
-      if (state.queryRunId !== runId) return
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
 
       const resultSets = Array.isArray(res.resultSets) ? res.resultSets : []
       for (const { changedTable } of resultSets) {
@@ -556,7 +578,7 @@ export function useQueryExecution({
       syncResultPaneLayout(tabId)
       fetchHistory()
     } catch (error) {
-      if (state.queryRunId !== runId) return
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       const isCanceled =
         String(error?.code || '') === 'ERR_CANCELED' ||
         String(error?.name || '') === 'CanceledError' ||
@@ -608,7 +630,7 @@ export function useQueryExecution({
       ]
       state.resultViewTabs = ['table']
     } finally {
-      if (state.queryRunId !== runId) return
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       state.queryLoading = false
       if (!state.queryCancelable) {
         clearQueryTimer(tabId)
@@ -630,7 +652,7 @@ export function useQueryExecution({
     state.queryAbortController = null
     try {
       await dataQueryApi.stop({ clientQueryId: String(tabId) })
-      if (state.queryRunId !== runId) return
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       state.queryResult.durationMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : 0
       state.queryResult.executedAt = dayjs().format('YYYY-MM-DD HH:mm:ss')
       state.queryCancelable = false
@@ -655,7 +677,7 @@ export function useQueryExecution({
       })
       state.resultTab = INFO_TAB_NAME
     } catch (error) {
-      if (state.queryRunId !== runId) return
+      if (state.queryRunId !== runId || tabStates[tabId] !== state) return
       state.queryStopping = false
       const message = error?.response?.data?.message || error?.message || '停止失败'
       state.queryResult.errorMessage = message
@@ -704,8 +726,13 @@ export function useQueryExecution({
     }
   }
 
-  const resetQueryExecutionState = () => {
+  const resetQueryExecutionState = ({ clearResults = false } = {}) => {
     historySessionSeq += 1
+    try {
+      ElMessageBox.close?.()
+    } catch {
+      // ignored
+    }
     Object.values(tabStates).forEach((state) => {
       if (!state) return
       state.queryRunId = Number(state.queryRunId || 0) + 1
@@ -720,6 +747,13 @@ export function useQueryExecution({
       state.queryLoading = false
       state.queryStopping = false
       state.queryCancelable = false
+      if (clearResults) {
+        state.queryResult = createEmptyQueryResult()
+        state.resultTab = 'result-0'
+        state.page = { current: 1, size: state.page?.size || 20 }
+        state.charts = [{ type: 'bar', xAxis: '', yAxis: [] }]
+        state.resultViewTabs = ['table']
+      }
     })
     queryTimerHandles.forEach((handle) => clearInterval(handle))
     queryTimerHandles.clear()

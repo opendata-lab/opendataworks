@@ -2,7 +2,7 @@
   <div class="user-management-page">
     <div class="page-heading-bar">
       <div>
-        <span class="sub-title">管理普通用户与服务账号；点「数据权限」可查看或调整其在全部数据源的角色</span>
+        <span class="sub-title">管理普通用户与服务账号；点「空间」可查看或调整其所在空间与角色</span>
       </div>
       <div class="actions">
         <el-button type="primary" data-testid="new-user-btn" @click="openCreate()">
@@ -28,6 +28,23 @@
           @clear="loadUsers"
           @keyup.enter="loadUsers"
         />
+        <el-select
+          v-model="filters.spaceId"
+          placeholder="全部空间"
+          aria-label="空间筛选"
+          data-testid="space-filter"
+          class="space-select"
+          @change="loadUsers"
+        >
+          <el-option label="全部空间" value="" />
+          <el-option
+            v-for="space in allSpaces"
+            :key="String(space.id)"
+            :label="space.name"
+            :value="String(space.id)"
+          />
+          <el-option label="未加入任何空间" value="none" />
+        </el-select>
         <el-select
           v-model="filters.enabled"
           placeholder="全部状态"
@@ -97,27 +114,33 @@
           </template>
         </el-table-column>
       </template>
-      <el-table-column label="数据权限" min-width="220">
+      <el-table-column label="所在空间" min-width="240">
         <template #default="{ row }">
-          <button type="button" class="access-cell" :data-testid="`access-${row.id}`" @click="openAccess(row)">
-            <template v-if="row.accessSummary?.length">
+          <button type="button" class="spaces-cell" :data-testid="`spaces-${row.id}`" @click="openSpaces(row)">
+            <template v-if="row.spaces?.length">
               <el-tag
-                v-for="a in row.accessSummary"
-                :key="a.sourceId"
+                v-for="s in row.spaces"
+                :key="s.spaceId"
                 size="small"
-                :type="a.status === 'ERROR' ? 'danger' : 'info'"
-                class="access-tag"
+                type="info"
+                class="space-tag"
               >
-                {{ a.clusterName }}：{{ a.roleNames?.length ? a.roleNames.join('、') : '无角色' }}
+                {{ s.spaceName }} · {{ formatSpaceRole(s.role) }}
               </el-tag>
+              <span v-if="row.publicSpaceCount > 0" class="sub-cell">
+                + {{ row.publicSpaceCount }} 个公开空间
+              </span>
             </template>
-            <span v-else class="sub-cell">未授权</span>
+            <span v-else-if="row.publicSpaceCount > 0" class="sub-cell">
+              仅公开空间（{{ row.publicSpaceCount }} 个）
+            </span>
+            <span v-else class="sub-cell">未加入空间</span>
           </button>
         </template>
       </el-table-column>
-      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="登录方式" width="100">
+      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="来源" width="130">
         <template #default="{ row }">
-          {{ isLocalUser(row) ? '本地账号' : row.authSource }}
+          {{ formatUserSource(row) }}
         </template>
       </el-table-column>
       <el-table-column label="状态" width="90">
@@ -130,15 +153,15 @@
       <el-table-column v-if="filters.accountType !== 'SERVICE'" label="最近登录" min-width="160">
         <template #default="{ row }">{{ formatDateTime(row.lastLoginAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" fixed="right" width="300" class-name="user-actions">
+      <el-table-column label="操作" fixed="right" width="280" class-name="user-actions">
         <template #default="{ row }">
-          <el-button type="primary" text size="small" @click="openAccess(row)">数据权限</el-button>
+          <el-button type="primary" text size="small" :data-testid="`manage-spaces-${row.id}`" @click="openSpaces(row)">空间</el-button>
           <el-button type="primary" text size="small" @click="openEdit(row)">编辑</el-button>
           <el-button
             :type="row.enabled !== false ? 'warning' : 'success'"
             text
             size="small"
-            :disabled="saving || (row.enabled !== false && !! getProtectionReason(row, 'disable'))"
+            :disabled="saving || (row.enabled !== false && !!getProtectionReason(row, 'disable'))"
             :title="row.enabled !== false ? getProtectionReason(row, 'disable') : ''"
             @click="handleToggleEnabled(row)"
           >
@@ -151,7 +174,7 @@
             text
             size="small"
             :disabled="!isLocalUser(row)"
-            :title="!isLocalUser(row) ? '第三方账号不支持设置本地密码' : ''"
+            :title="!isLocalUser(row) ? '非本地账号不支持设置本地密码' : ''"
             @click="openResetPassword(row)"
           >
             重置密码
@@ -249,55 +272,14 @@
       v-model="tokensVisible"
       :account="tokenTarget"
       show-access-link
-      @configure-access="configureAccessFromTokens"
+      @configure-access="configureSpacesFromTokens"
     />
-    <SubjectAccessDrawer v-model="accessVisible" :account="accessTarget" @changed="loadUsers" />
-
-    <el-dialog
-      v-model="accessAction.visible"
-      :title="accessAction.action === 'delete' ? '删除账号' : '停用账号'"
-      width="520px"
-    >
-      <div v-if="accessAction.row" class="dialog-context">
-        确认{{ accessAction.action === 'delete' ? '删除' : '停用' }}「{{ accessAction.row.nickname || accessAction.row.username }}」？{{
-          accessAction.action === 'delete' ? '删除后该账号将无法使用平台。' : '停用后该账号无法登录或调用 Token。'
-        }}
-      </div>
-      <div v-loading="accessAction.loading" class="access-action-body">
-        <template v-if="accessActionSources.length">
-          <div class="dialog-context">该账号在以下数据源有访问权限：</div>
-          <ul class="access-source-list">
-            <li v-for="s in accessActionSources" :key="s.sourceId">
-              {{ s.clusterName }}<span v-if="s.member?.account?.username">（数据库账号 {{ s.member.account.username }}）</span>
-            </li>
-          </ul>
-          <el-checkbox v-model="accessAction.revoke" data-testid="revoke-with-action">
-            同时回收以上数据源权限，并删除平台创建的数据库登录账号
-          </el-checkbox>
-        </template>
-        <div v-else-if="!accessAction.loading && !accessAction.loadError" class="dialog-context">该账号没有数据源权限。</div>
-        <p v-if="accessAction.loadError" role="alert" class="form-error">
-          {{ accessAction.loadError }}
-          <el-button text type="primary" size="small" @click="openAccessAction(accessAction.row, accessAction.action)">重试</el-button>
-        </p>
-        <div v-if="accessAction.failures.length" role="alert" class="form-error">
-          以下数据源回收失败，账号未{{ accessAction.action === 'delete' ? '删除' : '停用' }}：
-          <div v-for="f in accessAction.failures" :key="f.sourceId">{{ f.clusterName }}：{{ f.message }}</div>
-        </div>
-      </div>
-      <template #footer>
-        <el-button :disabled="accessAction.working" @click="accessAction.visible = false">取消</el-button>
-        <el-button
-          type="danger"
-          data-testid="confirm-access-action"
-          :loading="accessAction.working"
-          :disabled="accessAction.loading || !!accessAction.loadError"
-          @click="confirmAccessAction"
-        >
-          确认{{ accessAction.action === 'delete' ? '删除' : '停用' }}
-        </el-button>
-      </template>
-    </el-dialog>
+    <UserSpacesDrawer
+      v-model="spacesVisible"
+      :account="spacesTarget"
+      :all-spaces="allSpaces"
+      @changed="loadUsers"
+    />
 
     <el-dialog
       v-model="resetDialogVisible"
@@ -334,28 +316,32 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { getActivePinia } from 'pinia'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { usersApi } from '@/api/users'
 import ServiceAccountTokens from './components/ServiceAccountTokens.vue'
-import SubjectAccessDrawer from './components/SubjectAccessDrawer.vue'
-import { revokeAllAccess, sourcesWithAccess } from './composables/permissions/subjectAccess'
+import UserSpacesDrawer from './components/UserSpacesDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
+import { spaceShortRoles, useSpaceStore } from '@/stores/spaces'
 import { validateNewUserDraft, validatePasswordBytes } from '@/utils/userValidation'
 
-const authStore = getActivePinia() ? useAuthStore() : { currentUser: null, isAdmin: true }
+const pinia = getActivePinia()
+const authStore = pinia ? useAuthStore() : { currentUser: null, isAdmin: true }
+const spacesStore = pinia ? useSpaceStore() : null
 
 const loading = ref(false)
 const saving = ref(false)
 const resetting = ref(false)
 const loadError = ref('')
 const users = ref([])
+const allSpaces = ref([])
 
 const filters = reactive({
   keyword: '',
   enabled: '',
-  accountType: 'USER'
+  accountType: 'USER',
+  spaceId: ''
 })
 
 const dialogVisible = ref(false)
@@ -386,74 +372,31 @@ const tokenTarget = ref(null)
 const isService = user => user?.accountType === 'SERVICE'
 function openTokens(row) { tokenTarget.value = row; tokensVisible.value = true }
 
-const accessVisible = ref(false)
-const accessTarget = ref(null)
-function openAccess(row) { accessTarget.value = row; accessVisible.value = true }
-function configureAccessFromTokens(account) { tokensVisible.value = false; openAccess(account) }
+const spacesVisible = ref(false)
+const spacesTarget = ref(null)
+function openSpaces(row) { spacesTarget.value = row; spacesVisible.value = true }
+function configureSpacesFromTokens(account) { tokensVisible.value = false; openSpaces(account) }
 
-// Delete / disable: optionally revoke datasource access first; any failed source stops the action.
-const accessAction = reactive({
-  visible: false, action: 'delete', row: null, access: null,
-  loading: false, loadError: '', revoke: true, working: false, failures: []
-})
-const accessActionSources = computed(() => sourcesWithAccess(accessAction.access))
-
-let accessActionSeq = 0
-async function openAccessAction(row, action) {
-  const seq = ++accessActionSeq
-  Object.assign(accessAction, {
-    visible: true, action, row, access: null,
-    loading: true, loadError: '', revoke: true, working: false, failures: []
-  })
-  try {
-    const access = await usersApi.datasourceAccess(row.id)
-    if (seq === accessActionSeq) accessAction.access = access
-  } catch (error) {
-    if (seq === accessActionSeq) {
-      accessAction.loadError = `无法读取该账号的数据源权限：${error?.message || '加载失败'}`
-    }
-  } finally {
-    if (seq === accessActionSeq) accessAction.loading = false
-  }
+const SOURCE_LABELS = {
+  LOCAL: '本地',
+  SSO: 'SSO',
+  MCP: '智能体自动创建'
 }
 
-// After a partial revoke, list only the sources still granted so a retry skips finished ones.
-async function reloadAccessActionSources(row) {
-  try {
-    accessAction.access = await usersApi.datasourceAccess(row.id)
-  } catch {
-    // Keep the previous list; removing an already removed member is reported by the backend.
-  }
+const formatSpaceRole = (role) => spaceShortRoles[role] || role || ''
+
+const formatUserSource = (user) => {
+  if (user?.source && SOURCE_LABELS[user.source]) return SOURCE_LABELS[user.source]
+  const raw = String(user?.authSource || '').trim().toLowerCase()
+  if (!raw || raw === 'local') return '本地'
+  if (raw === 'mcp') return '智能体自动创建'
+  return 'SSO'
 }
 
-async function confirmAccessAction() {
-  if (accessAction.working || accessAction.loading || accessAction.loadError || !accessAction.row) return
-  const { row, action } = accessAction
-  accessAction.working = true
-  accessAction.failures = []
-  try {
-    if (accessAction.revoke && accessActionSources.value.length) {
-      const failures = await revokeAllAccess(accessAction.access)
-      if (failures.length) {
-        accessAction.failures = failures
-        await reloadAccessActionSources(row)
-        return
-      }
-    }
-    if (action === 'delete') await usersApi.remove(row.id)
-    else await usersApi.update(row.id, { enabled: false })
-    accessAction.visible = false
-    ElMessage.success(action === 'delete' ? '账号已删除' : '账号已停用')
-  } catch (error) {
-    accessAction.failures = [{ sourceId: 'account', clusterName: '平台账号', message: error?.message || '操作失败' }]
-    await reloadAccessActionSources(row)
-  } finally {
-    accessAction.working = false
-    await loadUsers()
-  }
+const isLocalUser = (user) => {
+  if (user?.source) return user.source === 'LOCAL'
+  return !user?.authSource || String(user.authSource).toLowerCase() === 'local'
 }
-
-const isLocalUser = (user) => !user?.authSource || String(user.authSource).toLowerCase() === 'local'
 
 const isSelf = (user) => {
   if (!user || !authStore.currentUser) return false
@@ -468,7 +411,16 @@ const enabledAdminCount = computed(() =>
 )
 
 const isLastEnabledAdmin = (user) =>
-  Boolean(user && user.role === 'admin' && user.enabled !== false && !filters.keyword && filters.enabled === '' && filters.accountType !== 'SERVICE' && enabledAdminCount.value <= 1)
+  Boolean(
+    user &&
+    user.role === 'admin' &&
+    user.enabled !== false &&
+    !filters.keyword &&
+    filters.enabled === '' &&
+    !filters.spaceId &&
+    filters.accountType !== 'SERVICE' &&
+    enabledAdminCount.value <= 1
+  )
 
 const getProtectionReason = (user, action) => {
   if (!user) return ''
@@ -506,6 +458,16 @@ const formatDateTime = (value) => {
   return dayjs(value).format('YYYY-MM-DD HH:mm:ss')
 }
 
+async function loadAllSpaces() {
+  if (!spacesStore) return
+  try {
+    const rows = await spacesStore.manageable()
+    allSpaces.value = Array.isArray(rows) ? rows : []
+  } catch {
+    allSpaces.value = []
+  }
+}
+
 let loadSeq = 0
 async function loadUsers() {
   const seq = ++loadSeq
@@ -515,7 +477,8 @@ async function loadUsers() {
     const res = await usersApi.list({
       keyword: filters.keyword?.trim() || '',
       enabled: filters.enabled,
-      accountType: filters.accountType
+      accountType: filters.accountType,
+      spaceId: filters.spaceId
     })
     if (seq !== loadSeq) return
     users.value = Array.isArray(res) ? res : []
@@ -646,10 +609,9 @@ async function submitUser() {
     })
     form.password = ''
     dialogVisible.value = false
-    ElMessage.success('用户已创建，可在此分配数据权限')
+    ElMessage.success('用户已创建，可在此分配空间')
     await loadUsers()
-    // Onboarding continues straight into the per-person access drawer.
-    if (created?.id !== undefined) openAccess(created)
+    if (created?.id !== undefined) openSpaces(created)
   } catch (error) {
     formError.value = error?.message || '创建用户失败'
   } finally {
@@ -666,13 +628,20 @@ async function handleToggleEnabled(row) {
       ElMessage.warning(reason)
       return
     }
-    await openAccessAction(row, 'disable')
-    return
+    try {
+      await ElMessageBox.confirm(
+        `确认停用「${row.nickname || row.username}」？停用后该账号无法登录或调用 Token。`,
+        '停用账号',
+        { type: 'warning', confirmButtonText: '确认停用', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
   }
   saving.value = true
   try {
-    await usersApi.update(row.id, { enabled: true })
-    ElMessage.success('已启用账号')
+    await usersApi.update(row.id, { enabled: targetEnabled })
+    ElMessage.success(targetEnabled ? '已启用账号' : '账号已停用')
     await loadUsers()
   } finally {
     saving.value = false
@@ -687,7 +656,7 @@ function clearResetState() {
 function openResetPassword(row) {
   if (isService(row)) { ElMessage.warning('服务账号请管理 Token'); return }
   if (!isLocalUser(row)) {
-    ElMessage.warning('第三方账号不支持设置本地密码')
+    ElMessage.warning('非本地账号不支持设置本地密码')
     return
   }
   resetTarget.value = row
@@ -726,20 +695,37 @@ async function handleDelete(row) {
     ElMessage.warning(reason)
     return
   }
-  await openAccessAction(row, 'delete')
+  try {
+    await ElMessageBox.confirm(
+      `确认删除「${row.nickname || row.username}」？删除后该账号将无法使用平台。`,
+      '删除账号',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  saving.value = true
+  try {
+    await usersApi.remove(row.id)
+    ElMessage.success('账号已删除')
+    await loadUsers()
+  } finally {
+    saving.value = false
+  }
 }
 
-onMounted(loadUsers)
+onMounted(() => {
+  void loadAllSpaces()
+  void loadUsers()
+})
 </script>
 
 <style scoped>
 .account-tabs { margin-bottom: 8px; }
 .sub-cell { color: var(--el-text-color-secondary); font-size: 12px; }
-.access-cell { all: unset; cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px; }
-.access-cell:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
-.access-tag { max-width: 100%; }
-.access-source-list { margin: 0 0 12px; padding-left: 20px; line-height: 1.8; font-size: 13px; }
-.access-action-body { min-height: 40px; }
+.spaces-cell { all: unset; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.spaces-cell:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.space-tag { max-width: 100%; }
 .account-type-hint { margin: 0 0 18px 100px; color: var(--el-text-color-secondary); line-height: 1.6; font-size: 12px; }
 .user-management-page {
   min-width: 0;
@@ -790,6 +776,10 @@ onMounted(loadUsers)
   width: 240px;
 }
 
+.space-select {
+  width: 180px;
+}
+
 .status-select {
   width: 140px;
 }
@@ -808,22 +798,21 @@ onMounted(loadUsers)
 }
 
 .dialog-context {
+  margin-bottom: 14px;
   font-size: 13px;
-  color: #4b5563;
+  color: var(--el-text-color-regular);
   line-height: 1.6;
-  margin-bottom: 16px;
 }
 
 .field-hint {
-  font-size: 12px;
-  color: #8e620d;
   margin-top: 4px;
-  line-height: 1.4;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .form-error {
-  color: #b63737;
-  font-size: 12px;
   margin: 8px 0 0;
+  color: var(--el-color-danger);
+  font-size: 13px;
 }
 </style>

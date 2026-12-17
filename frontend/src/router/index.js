@@ -29,7 +29,7 @@ const routes = [
         path: '/datastudio',
         name: 'DataStudio',
         component: lazyView(() => import('@/views/datastudio/DataStudioNew.vue')),
-        meta: { title: '数据开发' }
+        meta: { title: '数据开发', space: true }
       },
       {
         path: '/datastudio-new',
@@ -74,7 +74,7 @@ const routes = [
         path: '/tables/:id(\\d+)',
         name: 'TableDetail',
         component: lazyView(() => import('@/views/TableDetail.vue')),
-        meta: { title: '表详情' }
+        meta: { title: '表详情', space: true }
       },
       {
         path: '/my-access',
@@ -86,7 +86,7 @@ const routes = [
         path: '/lineage',
         name: 'Lineage',
         component: lazyView(() => import('@/views/lineage/LineageView.vue')),
-        meta: { title: '数据血缘' }
+        meta: { title: '数据血缘', space: true }
       },
       {
         path: '/monitor',
@@ -96,7 +96,7 @@ const routes = [
         path: '/inspection',
         name: 'Inspection',
         component: lazyView(() => import('@/views/inspection/InspectionView.vue')),
-        meta: { title: '数据质量' }
+        meta: { title: '数据质量', space: true }
       },
       {
         path: '/integration',
@@ -108,7 +108,7 @@ const routes = [
         path: '/intelligent-query',
         name: 'IntelligentQuery',
         component: lazyView(() => import('@/views/IntelligentQueryRemoteEmbed.vue')),
-        meta: { title: '智能问数' }
+        meta: { title: '智能问数', space: true }
       },
       {
         path: '/intelligent-query/skills/:folder',
