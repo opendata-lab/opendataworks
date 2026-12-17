@@ -172,7 +172,7 @@ class SpaceDatasourceServiceTest {
         when(clusters.endpoint(7L)).thenReturn(endpoint);
         var saved = service.save(1L, null, request("DORIS", "pwd", true));
         assertFalse(saved.roIsolated());
-        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均使用")));
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均为")));
         var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
         verify(accounts, times(3)).insert(slots.capture());
         when(accounts.selectList(any())).thenReturn(slots.getAllValues());
@@ -198,7 +198,7 @@ class SpaceDatasourceServiceTest {
                 .open(anyString(), any(), isNull(), eq("VIEWER"), anyString(), eq(false));
         var error = assertThrows(IllegalArgumentException.class,
                 () -> service.save(1L, 42L, request("DORIS", "secret", false)));
-        assertTrue(error.getMessage().contains("VIEWER"));
+        assertTrue(error.getMessage().contains("只读账号"));
         assertFalse(error.getMessage().contains("secret"));
         var wrong = new PermissionInspectionJdbc(sql -> result(new String[]{"identity"}, new Object[]{"other@%"}));
         doReturn(wrong.connection).when(connections).open(anyString(), any(), isNull(), anyString(), anyString(), eq(false));

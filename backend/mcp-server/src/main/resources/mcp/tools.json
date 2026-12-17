@@ -28,7 +28,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -72,7 +72,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -127,7 +127,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -166,7 +166,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -205,7 +205,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -255,7 +255,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "description": {
           "type": "string",
@@ -314,7 +314,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "dbName": {
           "type": "string",
@@ -468,7 +468,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "dbName": {
           "type": "string",
@@ -623,7 +623,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "tableId": {
           "type": "integer",
@@ -783,7 +783,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "task": {
           "type": "object",
@@ -1020,7 +1020,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "taskId": {
           "type": "integer",
@@ -1228,7 +1228,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "taskId": {
           "type": "integer",
@@ -1258,7 +1258,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "keyword": {
           "type": "string",
@@ -1298,7 +1298,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflow": {
           "type": "object",
@@ -1375,7 +1375,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1457,7 +1457,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1487,7 +1487,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "keyword": {
           "type": "string",
@@ -1527,7 +1527,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1557,7 +1557,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1602,7 +1602,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1675,7 +1675,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1705,7 +1705,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "workflowId": {
           "type": "integer",
@@ -1735,7 +1735,7 @@
         "spaceId": {
           "type": "integer",
           "minimum": 1,
-          "description": "当前空间 ID，服务账号必须是该空间成员"
+          "description": "空间 ID，先调用 odw_list_my_spaces 获取可用空间"
         },
         "sql": {
           "type": "string",
