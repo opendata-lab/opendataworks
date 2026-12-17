@@ -41,6 +41,11 @@ public class HttpAuthenticationConfiguration {
     }
 
     @Bean
+    McpUserProvisioner mcpUserProvisioner(SysUserMapper m) {
+        return new McpUserProvisioner(m);
+    }
+
+    @Bean
     AuthorizationAspect authorizationAspect() {
         return new AuthorizationAspect();
     }
@@ -51,8 +56,9 @@ public class HttpAuthenticationConfiguration {
             HttpSecurityProperties h,
             JwtService j,
             SysUserService u,
-            ServiceAccountTokenService t) {
-        var bean = new FilterRegistrationBean<>(new HttpAuthenticationFilter(a, h, j, u, t));
+            ServiceAccountTokenService t,
+            McpUserProvisioner m) {
+        var bean = new FilterRegistrationBean<>(new HttpAuthenticationFilter(a, h, j, u, t, m));
         bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return bean;
     }

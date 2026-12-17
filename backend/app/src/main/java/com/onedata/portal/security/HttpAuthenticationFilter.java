@@ -2,7 +2,11 @@ package com.onedata.portal.security;
 
 import com.onedata.auth.autoconfigure.OdwAuthProperties;
 import com.onedata.auth.context.*;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.jwt.JwtService;
+import com.onedata.auth.user.McpUserProvisioner;
+import com.onedata.auth.user.OAuthUserProvisioner;
+import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserService;
 import com.onedata.portal.service.ServiceAccountTokenService;
 
@@ -22,6 +26,7 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwt;
     private final SysUserService users;
     private final ServiceAccountTokenService tokens;
+    private final McpUserProvisioner mcpUsers;
     private final AuthenticationRoutePolicy routes = new AuthenticationRoutePolicy();
 
     public HttpAuthenticationFilter(
@@ -29,12 +34,14 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
             HttpSecurityProperties http,
             JwtService jwt,
             SysUserService users,
-            ServiceAccountTokenService tokens) {
+            ServiceAccountTokenService tokens,
+            McpUserProvisioner mcpUsers) {
         this.auth = auth;
         this.http = http;
         this.jwt = jwt;
         this.users = users;
         this.tokens = tokens;
+        this.mcpUsers = mcpUsers;
     }
 
     @Override
@@ -72,18 +79,46 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
             String bearer = bearer(req.getHeader("Authorization"));
+            final Long serviceAccountId;
             try {
-                String id = tokens.authenticate(bearer);
-                // The token alone decides access. Reported agent/user are unverified and only
-                // recorded in the query audit.
-                principal =
-                        CurrentPrincipal.service(
-                                Long.valueOf(id),
-                                reported(req.getHeader("X-Agent-Id"), 191),
-                                reported(req.getHeader("X-Agent-User-Id"), 255));
+                serviceAccountId = Long.valueOf(tokens.authenticate(bearer));
             } catch (IllegalArgumentException e) {
                 reject(res, 401, "服务账号Token无效、已过期或账号已停用");
                 return;
+            }
+            String reportedAgentId = reported(req.getHeader("X-Agent-Id"), 191);
+            Optional<String> agentUserId;
+            try {
+                agentUserId = extractAgentUserId(req);
+            } catch (IllegalArgumentException e) {
+                reject(res, 400, e.getMessage());
+                return;
+            }
+            if (agentUserId.isEmpty()) {
+                principal = CurrentPrincipal.service(serviceAccountId, reportedAgentId, null);
+            } else {
+                String username = agentUserId.get();
+                try {
+                    SysUser user =
+                            mcpUsers.resolveOrCreate(
+                                    username, req.getHeader("X-Agent-User-Name"));
+                    principal =
+                            CurrentPrincipal.serviceUser(
+                                    user.getId(),
+                                    user.getUsername(),
+                                    // The reported user is unsigned: never grant platform-admin over MCP.
+                                    CurrentPrincipal.ROLE_USER,
+                                    user.getAuthSource(),
+                                    serviceAccountId,
+                                    reportedAgentId,
+                                    username);
+                } catch (IllegalArgumentException e) {
+                    reject(res, 400, e.getMessage());
+                    return;
+                } catch (ForbiddenException e) {
+                    reject(res, 403, e.getMessage());
+                    return;
+                }
             }
         } else {
             String token = null;
@@ -123,6 +158,22 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                                     ? ""
                                     : ":" + request.getServerPort());
         return origin.equals(request.getScheme() + "://" + host);
+    }
+
+    private static Optional<String> extractAgentUserId(HttpServletRequest req) {
+        Enumeration<String> headers = req.getHeaders("X-Agent-User-Id");
+        if (headers == null || !headers.hasMoreElements()) {
+            return Optional.empty();
+        }
+        String first = headers.nextElement();
+        if (headers.hasMoreElements()) {
+            throw new IllegalArgumentException("X-Agent-User-Id 请求头不能重复");
+        }
+        String trimmed = first == null ? "" : first.trim();
+        if (!OAuthUserProvisioner.isValidUsername(trimmed)) {
+            throw new IllegalArgumentException("X-Agent-User-Id 格式不合法");
+        }
+        return Optional.of(trimmed);
     }
 
     private static String reported(String header, int max) {

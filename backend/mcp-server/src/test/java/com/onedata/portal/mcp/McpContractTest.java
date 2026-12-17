@@ -70,6 +70,34 @@ class McpContractTest {
     }
 
     @Test
+    void acceptsServiceTokenUserPrincipalAndRejectsSessionPrincipal() {
+        when(tasks.listTasks("orders", null, 50, 1L)).thenReturn(List.of());
+        PrincipalContextHolder.setContext(
+                CurrentPrincipal.serviceUser(
+                        42L,
+                        "alice",
+                        "user",
+                        CurrentPrincipal.AUTH_SOURCE_MCP,
+                        7L,
+                        "agent_x",
+                        "alice"));
+        var ok = handlers.call("odw_list_tasks", Map.of("keyword", "orders", "spaceId", 1));
+        assertFalse(ok.isError());
+        verify(tasks).listTasks("orders", null, 50, 1L);
+
+        when(publish.publish(eq(1L), any()))
+                .thenReturn(new com.onedata.portal.entity.WorkflowPublishRecord());
+        handlers.call("odw_publish_workflow", Map.of("spaceId", 1, "workflowId", 1, "operation", "deploy"));
+        var captured = ArgumentCaptor.forClass(WorkflowPublishRequest.class);
+        verify(publish).publish(eq(1L), captured.capture());
+        assertEquals("42", captured.getValue().getOperator());
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("42", "alice", "user", "local"));
+        var denied = handlers.call("odw_list_tasks", Map.of("keyword", "orders", "spaceId", 1));
+        assertTrue(denied.isError());
+    }
+
+    @Test
     void registersExactly24TitledFlatSchemasWithCamelCaseInputs() {
         Set<String> names = new HashSet<>();
         Set<String> titles = new HashSet<>();

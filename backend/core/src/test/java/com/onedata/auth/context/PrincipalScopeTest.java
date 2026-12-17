@@ -83,5 +83,43 @@ class PrincipalScopeTest {
                         "local:admin");
         assertFalse(p.isAdmin());
         assertNull(p.getRole());
+        assertEquals(7L, p.getCallerServiceAccountId());
+    }
+
+    @Test
+    void serviceUserExposesUserSubjectAndCallerServiceAccountId() {
+        CurrentPrincipal session = new CurrentPrincipal("5", "alice", "user", "local");
+        assertNull(session.getCallerServiceAccountId());
+
+        CurrentPrincipal service = CurrentPrincipal.service(7L, "agent_a", null);
+        assertEquals(7L, service.getSubjectId());
+        assertEquals(7L, service.getCallerServiceAccountId());
+        assertEquals(CurrentPrincipal.AccountType.SERVICE, service.getAccountType());
+        assertEquals(
+                CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN,
+                service.getAuthenticationMethod());
+
+        CurrentPrincipal delegated =
+                CurrentPrincipal.serviceUser(
+                        42L,
+                        "alice",
+                        "user",
+                        CurrentPrincipal.AUTH_SOURCE_MCP,
+                        7L,
+                        "agent_a",
+                        "alice");
+        assertEquals(42L, delegated.getSubjectId());
+        assertEquals("42", delegated.getUserId());
+        assertEquals("alice", delegated.getUsername());
+        assertEquals("user", delegated.getRole());
+        assertEquals("mcp", delegated.getAuthSource());
+        assertEquals(CurrentPrincipal.AccountType.USER, delegated.getAccountType());
+        assertEquals(
+                CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN,
+                delegated.getAuthenticationMethod());
+        assertEquals(7L, delegated.getCallerServiceAccountId());
+        assertEquals("agent_a", delegated.getReportedAgentId());
+        assertEquals("alice", delegated.getReportedUserId());
+        assertFalse(delegated.isAdmin());
     }
 }

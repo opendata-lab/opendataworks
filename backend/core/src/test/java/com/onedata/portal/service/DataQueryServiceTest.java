@@ -205,6 +205,59 @@ class DataQueryServiceTest {
     }
 
     @Test
+    void mcpUserReadRecordsUserAsExecutorAndServiceAccountAsCaller()
+            throws Exception {
+        var access = mock(DatasourceSubjectAccessService.class);
+        var histories = mock(DataQueryHistoryMapper.class);
+        var ds = new com.onedata.portal.dto.DatasourceResolutionDto();
+        ds.setClusterId(1L);
+        ds.setDatabase("demo");
+        ds.setEngine("mysql");
+        ds.setSourceType("MYSQL");
+        when(access.resolveDatasource("demo", null)).thenReturn(ds);
+        Connection connection = mock(Connection.class);
+        Statement statement = mock(Statement.class);
+        ResultSet rows = mock(ResultSet.class);
+        when(access.openPrincipalConnection(1L, "demo", true)).thenReturn(connection);
+        var metadata = mock(DatabaseMetaData.class);
+        when(connection.getMetaData()).thenReturn(metadata);
+        when(metadata.getUserName()).thenReturn("service_native");
+        when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
+                .thenReturn(statement);
+        when(statement.executeQuery("SELECT 1")).thenReturn(rows);
+        when(rows.getMetaData()).thenReturn(mock(ResultSetMetaData.class));
+        var queries =
+                new DataQueryService(
+                        mock(DorisConnectionService.class),
+                        mock(DorisClusterService.class),
+                        histories,
+                        new ObjectMapper(),
+                        access, event -> {});
+        var request = new com.onedata.portal.dto.ReadOnlyQueryRequest();
+        request.setDatabase("demo");
+        request.setSql("SELECT 1");
+        PrincipalContextHolder.setContext(
+                CurrentPrincipal.serviceUser(42L, "alice", CurrentPrincipal.ROLE_USER, CurrentPrincipal.AUTH_SOURCE_MCP, 19L, "agent_sales", "alice"));
+        try {
+            PrincipalContextHolder.bindSpace(8L);
+            queries.readQuery(request);
+            var captured = ArgumentCaptor.forClass(DataQueryHistory.class);
+            verify(histories).insert(captured.capture());
+            assertEquals("42", captured.getValue().getExecutedBy());
+            assertEquals(8L, captured.getValue().getSpaceId());
+            assertNull(captured.getValue().getCheckAccount());
+            assertEquals("19", captured.getValue().getAgentId());
+            assertEquals("service_native", captured.getValue().getExecutionAccount());
+            assertEquals("agent_sales", captured.getValue().getReportedAgentId());
+            assertEquals("alice", captured.getValue().getReportedUserId());
+            // Only the service account's own connection is opened: no per-person check.
+            verify(access).openPrincipalConnection(1L, "demo", true);
+        } finally {
+            PrincipalContextHolder.clear();
+        }
+    }
+
+    @Test
     void permissionDenialsReturnDriverMessageAndStripOnlyDorisPrefix() {
         var mysql =
                 new java.sql.SQLException(
