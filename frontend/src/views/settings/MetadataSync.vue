@@ -748,8 +748,10 @@ const formatTime = value => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
 async function loadSpaceSources() {
   spaceSourcesLoading.value = true
   try {
-    if (isAdmin.value) spaceSources.value = await computeSourceApi.spaceDatasources()
-    else spaceSources.value = (await Promise.all(manageableSpaceIds.value.map(id => spaceDatasourceApi(id).collection()))).flat()
+    const rows = isAdmin.value
+      ? await computeSourceApi.spaceDatasources()
+      : (await Promise.all(manageableSpaceIds.value.map(id => spaceDatasourceApi(id).collection()))).flat()
+    spaceSources.value = Array.isArray(rows) ? rows.filter(Boolean) : []
   } catch (error) {
     spaceSources.value = []
   } finally { spaceSourcesLoading.value = false }
