@@ -51,6 +51,17 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 
 空间数据源的访问账号密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。配置的值无效时拒绝保存，不保存明文。
 
+<a id="scheduler-account"></a>
+## 调度账号与数据源统一升级（V76）
+
+本版本为空间数据源新增第四个账号「调度账号」（`SCHEDULER`），保存时自动同步到本空间 Dolphin 环境（固定名 `odw_s<spaceId>_ds<spaceDatasourceId>`），SQL 节点统一只选本空间数据源。设计见[调度账号与数据源统一设计](../docs/design/2026-12-17-scheduler-account-design.md)，实施计划见[实施计划](../docs/plans/2026-12-17-scheduler-account-plan.md)。
+
+1. **升级前**：暂停写入，备份门户库；同步部署匹配的 backend、frontend 和 `odw-skills`。Dolphin 调度不用暂停，已有手工建的 Dolphin 数据源不会被删除或接管。
+2. **Flyway V76 自动执行**：为 `space_datasource` 新增 `dolphin_datasource_id`、`dolphin_sync_status`、`dolphin_sync_error`；为 `space_datasource_account` 扩展 `SCHEDULER` 角色并直接复制现有 `DEVELOPER` 密文行；为 `data_task` 新增 `space_datasource_id`；创建一次性标记表 `scheduler_account_migration`。
+3. **首次启动自动迁移（一次性）**：后端自动为全部空间数据源同步一次 Dolphin（失败只记状态「调度未同步」或「尚未绑定调度环境」，不阻塞启动）；随后扫描 `space_datasource_id` 为空的存量 SQL 任务，在工作流 Dolphin 环境与空间绑定环境一致的前提下，按输入输出表 `cluster_id` 唯一匹配（无表关联且该空间仅有一个同类型源时兜底匹配）自动绑定空间数据源。未能自动匹配或环境不一致的任务保持原样，启动日志以 WARN 一次性打印任务 ID、名称、空间、原 Dolphin 数据源名及原因。
+4. **手动重新发布**：迁移不改动已上线流程的 Dolphin 定义，已上线流程照常按原数据源运行。运维可先在「管理中心 → 空间设置 → 数据源」为各源替换为独立的调度账号（保存后原地更新 Dolphin 数据源），再按需**手动**重新发布工作流以切换到调度账号执行。
+5. **回退**：停写，恢复升级前门户库与旧版镜像。平台在 Dolphin 中创建的 `odw_s*_ds*` 数据源保留，不影响旧版本（旧版本仍按名称引用原手工数据源）。
+
 ## Deployment Topology
 
 本目录只部署 OpenDataWorks 门户：MySQL、backend 与 frontend（原 `log-collector` 已移除）。DataAgent（智能问数）由独立仓库

@@ -23,8 +23,10 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeTaskDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeTaskEdge;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowSchedule;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowPublishRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -32,6 +34,7 @@ import com.onedata.portal.entity.WorkflowVersion;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowPublishRecordMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
@@ -109,6 +112,13 @@ public class WorkflowPublishService {
     private final TaskLineageWriteService lineageWriter;
     private final RuntimeBindingLock runtimeBindingLock;
     private final ObjectMapper objectMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    void setSpaceDatasourceMapper(SpaceDatasourceMapper spaceDatasourceMapper) {
+        this.spaceDatasourceMapper = spaceDatasourceMapper;
+    }
 
     public WorkflowPublishPreviewResponse previewPublish(Long workflowId) {
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
@@ -334,7 +344,7 @@ public class WorkflowPublishService {
         // 发布确认负责承载正常定义差异；修复元数据仅保留真实的元数据缺失问题，
         // 避免把 SQL / 调度等合理发布变更误判成“先修复元数据”。
         List<WorkflowPublishRepairIssue> repairIssues =
-                new ArrayList<>(buildPublishMetadataRepairIssues(workflow, platformDefinition));
+                new ArrayList<>(buildPublishMetadataRepairIssues(workflow, platformDefinition, boundTasks));
         // preview 阶段 definitionJson 尚未被 syncCurrentVersion 重建，定义漂移在这里是有效信号。
         List<WorkflowPublishRepairIssue> consistencyIssues =
                 lineageConsistencyChecker.checkWorkflow(workflow, true);
@@ -356,6 +366,13 @@ public class WorkflowPublishService {
         }
 
         if (previewOnly) {
+            if (workflowDeployService != null) {
+                List<RuntimeSyncIssue> sqlDatasourceErrors =
+                        workflowDeployService.precheckSqlSpaceDatasources(workflow, boundTasks);
+                if (!CollectionUtils.isEmpty(sqlDatasourceErrors)) {
+                    response.getErrors().addAll(sqlDatasourceErrors);
+                }
+            }
             List<RuntimeSyncIssue> batchSyncErrors = workflowDeployService.precheckBatchSync(workflow, boundTasks);
             if (!CollectionUtils.isEmpty(batchSyncErrors)) {
                 response.getErrors().addAll(batchSyncErrors);
@@ -472,6 +489,17 @@ public class WorkflowPublishService {
                     runtimeTask.setDatasourceId(metadata.getDatasourceId());
                 }
                 runtimeTask.setTaskGroupId(metadata.getTaskGroupId());
+            }
+            if (!isSeatunnel && "SQL".equalsIgnoreCase(nodeType) && task.getSpaceDatasourceId() != null
+                    && spaceDatasourceMapper != null) {
+                SpaceDatasource sd = spaceDatasourceMapper.selectById(task.getSpaceDatasourceId());
+                if (sd != null
+                        && Objects.equals(sd.getSpaceId(), workflow.getSpaceId())
+                        && DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
+                        && sd.getDolphinDatasourceId() != null
+                        && sd.getDolphinDatasourceId() > 0) {
+                    runtimeTask.setDatasourceId(sd.getDolphinDatasourceId());
+                }
             }
             runtimeTask.setTaskGroupName(StringUtils.hasText(task.getTaskGroupName())
                     ? task.getTaskGroupName()
@@ -849,7 +877,8 @@ public class WorkflowPublishService {
     }
 
     private List<WorkflowPublishRepairIssue> buildPublishMetadataRepairIssues(DataWorkflow workflow,
-            RuntimeWorkflowDefinition platformDefinition) {
+            RuntimeWorkflowDefinition platformDefinition,
+            List<DataTask> boundTasks) {
         if (workflow == null || platformDefinition == null || CollectionUtils.isEmpty(platformDefinition.getTasks())) {
             return Collections.emptyList();
         }
@@ -857,6 +886,14 @@ public class WorkflowPublishService {
         if (metadataByCode.isEmpty()) {
             return Collections.emptyList();
         }
+        Set<Long> spaceBoundTaskCodes = CollectionUtils.isEmpty(boundTasks)
+                ? Collections.emptySet()
+                : boundTasks.stream()
+                        .filter(Objects::nonNull)
+                        .filter(t -> t.getSpaceDatasourceId() != null)
+                        .map(this::resolveTaskCodeForDiff)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
         List<WorkflowPublishRepairIssue> result = new ArrayList<>();
         Set<String> dedupe = new LinkedHashSet<>();
         for (RuntimeTaskDefinition task : platformDefinition.getTasks()) {
@@ -864,7 +901,7 @@ public class WorkflowPublishService {
                 continue;
             }
             DefinitionTaskMetadata metadata = metadataByCode.get(task.getTaskCode());
-            if ("SQL".equalsIgnoreCase(task.getNodeType())) {
+            if ("SQL".equalsIgnoreCase(task.getNodeType()) && !spaceBoundTaskCodes.contains(task.getTaskCode())) {
                 Long datasourceId = metadata != null ? metadata.getDatasourceId() : null;
                 if (datasourceId == null || datasourceId <= 0) {
                     WorkflowPublishRepairIssue issue = new WorkflowPublishRepairIssue();
@@ -1047,17 +1084,19 @@ public class WorkflowPublishService {
                 localTask.setDolphinTaskVersion(runtimeTask.getTaskVersion());
                 changed = true;
             }
-            if (StringUtils.hasText(runtimeTask.getDatasourceName())
-                    && !Objects.equals(normalizeDiffValue(localTask.getDatasourceName()),
-                            normalizeDiffValue(runtimeTask.getDatasourceName()))) {
-                localTask.setDatasourceName(runtimeTask.getDatasourceName().trim());
-                changed = true;
-            }
-            if (StringUtils.hasText(runtimeTask.getDatasourceType())
-                    && !Objects.equals(normalizeDiffValue(localTask.getDatasourceType()),
-                            normalizeDiffValue(runtimeTask.getDatasourceType()))) {
-                localTask.setDatasourceType(runtimeTask.getDatasourceType().trim());
-                changed = true;
+            if (localTask.getSpaceDatasourceId() == null) {
+                if (StringUtils.hasText(runtimeTask.getDatasourceName())
+                        && !Objects.equals(normalizeDiffValue(localTask.getDatasourceName()),
+                                normalizeDiffValue(runtimeTask.getDatasourceName()))) {
+                    localTask.setDatasourceName(runtimeTask.getDatasourceName().trim());
+                    changed = true;
+                }
+                if (StringUtils.hasText(runtimeTask.getDatasourceType())
+                        && !Objects.equals(normalizeDiffValue(localTask.getDatasourceType()),
+                                normalizeDiffValue(runtimeTask.getDatasourceType()))) {
+                    localTask.setDatasourceType(runtimeTask.getDatasourceType().trim());
+                    changed = true;
+                }
             }
             if (StringUtils.hasText(runtimeTask.getTaskGroupName())
                     && !Objects.equals(normalizeDiffValue(localTask.getTaskGroupName()),
@@ -1190,10 +1229,13 @@ public class WorkflowPublishService {
             }
             ObjectNode taskObject = (ObjectNode) taskNode;
             ObjectNode taskParams = ensureObject(taskObject, "taskParams");
-            Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
-            String datasourceName = readText(taskParams, "datasourceName");
-            if (StringUtils.hasText(datasourceName) || (datasourceId != null && datasourceId > 0)) {
-                needDatasourceResolve = true;
+            Long spaceDatasourceId = readLong(taskObject.get("xPlatformTaskMeta"), "spaceDatasourceId");
+            if (spaceDatasourceId == null || spaceDatasourceId <= 0) {
+                Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
+                String datasourceName = readText(taskParams, "datasourceName");
+                if (StringUtils.hasText(datasourceName) || (datasourceId != null && datasourceId > 0)) {
+                    needDatasourceResolve = true;
+                }
             }
             Integer taskGroupId = readInt(taskObject, "taskGroupId");
             String taskGroupName = readText(taskObject, "taskGroupName");
@@ -1259,18 +1301,21 @@ public class WorkflowPublishService {
             }
             ObjectNode taskObject = (ObjectNode) taskNode;
             ObjectNode taskParams = ensureObject(taskObject, "taskParams");
-            Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
-            String datasourceName = readText(taskParams, "datasourceName");
-            DolphinDatasourceOption datasourceOption = resolveDatasourceOption(
-                    datasourceByName, datasourceById, datasourceId, datasourceName);
-            if (datasourceOption != null && datasourceOption.getId() != null && datasourceOption.getId() > 0) {
-                changed |= putLong(taskParams, "datasourceId", datasourceOption.getId());
-                changed |= putLong(taskParams, "datasource", datasourceOption.getId());
-                changed |= putText(taskParams, "datasourceType", datasourceOption.getType());
-                changed |= putText(taskParams, "type", datasourceOption.getType());
-            } else if (isFirstDeploy(workflow) && StringUtils.hasText(datasourceName)) {
-                changed |= removeField(taskParams, "datasourceId");
-                changed |= removeField(taskParams, "datasource");
+            Long spaceDatasourceId = readLong(taskObject.get("xPlatformTaskMeta"), "spaceDatasourceId");
+            if (spaceDatasourceId == null || spaceDatasourceId <= 0) {
+                Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
+                String datasourceName = readText(taskParams, "datasourceName");
+                DolphinDatasourceOption datasourceOption = resolveDatasourceOption(
+                        datasourceByName, datasourceById, datasourceId, datasourceName);
+                if (datasourceOption != null && datasourceOption.getId() != null && datasourceOption.getId() > 0) {
+                    changed |= putLong(taskParams, "datasourceId", datasourceOption.getId());
+                    changed |= putLong(taskParams, "datasource", datasourceOption.getId());
+                    changed |= putText(taskParams, "datasourceType", datasourceOption.getType());
+                    changed |= putText(taskParams, "type", datasourceOption.getType());
+                } else if (isFirstDeploy(workflow) && StringUtils.hasText(datasourceName)) {
+                    changed |= removeField(taskParams, "datasourceId");
+                    changed |= removeField(taskParams, "datasource");
+                }
             }
             Integer taskGroupId = readInt(taskObject, "taskGroupId");
             String taskGroupName = readText(taskObject, "taskGroupName");
@@ -1315,13 +1360,30 @@ public class WorkflowPublishService {
             return;
         }
         List<DataTask> boundTasks = new ArrayList<>();
+        RuntimeWorkflowDefinition platformDef = buildPlatformDefinition(workflow, boundTasks);
         List<WorkflowPublishRepairIssue> unresolvedIssues = buildPublishMetadataRepairIssues(
                 workflow,
-                buildPlatformDefinition(workflow, boundTasks)).stream()
+                platformDef,
+                boundTasks).stream()
                 .filter(this::isBlockingRepairIssue)
                 .collect(Collectors.toList());
         boolean batchSyncPrecheckError = false;
         if (scenario == BlockingCheckScenario.PUBLISH_DEPLOY) {
+            if (workflowDeployService != null) {
+                List<RuntimeSyncIssue> sqlDatasourceErrors =
+                        workflowDeployService.precheckSqlSpaceDatasources(workflow, boundTasks);
+                if (!CollectionUtils.isEmpty(sqlDatasourceErrors)) {
+                    for (RuntimeSyncIssue error : sqlDatasourceErrors) {
+                        if (error == null) {
+                            continue;
+                        }
+                        if (WorkflowDeployService.CODE_SPACE_DATASOURCE_FORBIDDEN.equals(error.getCode())) {
+                            throw new ForbiddenException(error.getMessage());
+                        }
+                        throw new BusinessException(error.getMessage());
+                    }
+                }
+            }
             // deploy 已经先执行 syncCurrentVersion()，definitionJson 必然与关系表一致，
             // 此时再比对定义漂移只会拦下 deploy 本来就会修好的工作流，因此显式排除。
             List<WorkflowPublishRepairIssue> consistencyIssues =

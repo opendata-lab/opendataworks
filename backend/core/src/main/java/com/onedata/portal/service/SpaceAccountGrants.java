@@ -26,11 +26,12 @@ final class SpaceAccountGrants {
         return result;
     }
 
-    /** 管理员账号 / 开发账号 / 只读账号 */
+    /** 管理员账号 / 开发账号 / 只读账号 / 调度账号 */
     static String roleLabel(String role) {
         return switch (role) {
             case "ADMIN" -> "管理员账号";
             case "DEVELOPER" -> "开发账号";
+            case "SCHEDULER" -> "调度账号";
             default -> "只读账号";
         };
     }

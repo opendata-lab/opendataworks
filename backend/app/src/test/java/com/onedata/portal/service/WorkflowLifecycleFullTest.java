@@ -1,13 +1,20 @@
 package com.onedata.portal.service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.Space;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
+import com.onedata.portal.mapper.SpaceMapper;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -61,6 +68,18 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
     @Autowired
     private DataLineageMapper dataLineageMapper;
 
+    @Autowired
+    private DorisClusterMapper dorisClusterMapper;
+
+    @Autowired
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @Autowired
+    private SpaceMapper spaceMapper;
+
+    private Long testClusterId;
+    private Long testSpaceDatasourceId;
+
     @BeforeAll
     static void setup() {
         System.out.println("\n" + createSep(80));
@@ -87,8 +106,9 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
     @Test
     @DisplayName("完整工作流生命周期测试")
     void testCompleteWorkflowLifecycle() {
-        // 步骤1：创建3个表
+        // 步骤1：创建3个表与本空间数据源
         System.out.println("\n[步骤1] 创建3个测试表\n");
+        createSpaceDatasource();
         String tableAName = "test_table_a_" + RUN_ID;
         String tableBName = "test_table_b_" + RUN_ID;
         String tableCName = "test_table_c_" + RUN_ID;
@@ -180,11 +200,45 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
         dataTableMapper.deleteById(tableCId);
         dataTableMapper.deleteById(tableVerifyId);
         dataTableMapper.deleteById(tableAnalyzeId);
+        if (testSpaceDatasourceId != null) {
+            spaceDatasourceMapper.deleteById(testSpaceDatasourceId);
+        }
+        if (testClusterId != null) {
+            dorisClusterMapper.deleteById(testClusterId);
+        }
         System.out.println("✅ 清理完成\n");
 
         System.out.println(createSep(80));
         System.out.println("✅ 所有测试通过！");
         System.out.println(createSep(80) + "\n");
+    }
+
+    private void createSpaceDatasource() {
+        Space defaultSpace = spaceMapper.selectOne(Wrappers.<Space>lambdaQuery().eq(Space::getIsDefault, true));
+        Long spaceId = defaultSpace != null ? defaultSpace.getId() : 1L;
+        DorisCluster cluster = new DorisCluster();
+        cluster.setClusterName("it_cluster_" + RUN_ID);
+        cluster.setSourceType("DORIS");
+        cluster.setFeHost("it-full-" + RUN_ID + ".local");
+        cluster.setFePort(9030);
+        cluster.setUsername("root");
+        cluster.setPassword("pwd");
+        cluster.setStatus("active");
+        dorisClusterMapper.insert(cluster);
+        testClusterId = cluster.getId();
+
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setSpaceId(spaceId);
+        sd.setClusterId(testClusterId);
+        sd.setName("doris_test_" + RUN_ID);
+        sd.setIsDefault(0);
+        sd.setStatus("active");
+        sd.setAutoSync(0);
+        sd.setRoIsolated(false);
+        sd.setDolphinDatasourceId(1L);
+        sd.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_SYNCED);
+        spaceDatasourceMapper.insert(sd);
+        testSpaceDatasourceId = sd.getId();
     }
 
     private Long createTable(String name, String layer, String comment) {
@@ -208,6 +262,7 @@ class WorkflowLifecycleFullTest implements SpaceTestPrincipal {
         task.setTaskType("batch");
         task.setEngine("dolphin");
         task.setDolphinNodeType("SQL");
+        task.setSpaceDatasourceId(testSpaceDatasourceId);
         task.setDatasourceName("doris_test");
         task.setDatasourceType("DORIS");
         task.setTaskSql(sql);

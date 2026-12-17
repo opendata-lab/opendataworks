@@ -18,4 +18,10 @@ public interface SpaceDatasourceMapper extends BaseMapper<SpaceDatasource> {
 
     @Delete("DELETE FROM space_datasource_import_pending WHERE cluster_id = #{clusterId}")
     int deletePendingImport(Long clusterId);
+
+    @Select("SELECT completed FROM scheduler_account_migration WHERE id = 1")
+    Integer selectSchedulerMigrationCompleted();
+
+    @Update("UPDATE scheduler_account_migration SET completed = 1, completed_at = NOW() WHERE id = 1 AND completed = 0")
+    int markSchedulerMigrationCompleted();
 }

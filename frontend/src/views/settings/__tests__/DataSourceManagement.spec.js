@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
   types: vi.fn(), options: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(),
   testConnection: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
 }))
-const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 const scoped = vi.hoisted(() => vi.fn(() => api))
 const alert = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: api, computeSourceApi: api, spaceDatasourceApi: scoped }))
@@ -46,13 +46,14 @@ describe('DataSourceManagement', () => {
   it('空间管理员可生成 Doris SQL、选计算源且无主机字段、同号保存并显示只读未隔离，切换 MySQL 显示主机字段', async () => {
     const pinia = createPinia()
     useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
-    const roles = ['ADMIN', 'DEVELOPER', 'VIEWER']
+    const roles = ['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER']
     const same = Object.fromEntries(roles.map(key => [key, { username: 'shared', password: 'secret' }]))
     api.accountSql.mockResolvedValue({ accounts: same, sql: 'CREATE USER ...' })
-    api.create.mockResolvedValue({ warnings: ['三个账号位均使用 shared，只读未隔离'] })
+    api.create.mockResolvedValue({ warnings: ['四个账号位均使用 shared，只读未隔离'], dolphinSyncStatus: 'FAILED', dolphinSyncError: 'Dolphin 不可达' })
     api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{
       id: 9, clusterId: 7, computeSourceName: '生产 Doris', clusterName: '生产', sourceType: 'DORIS',
-      roIsolated: false, accounts: { VIEWER: { user: 'shared' } }
+      roIsolated: false, dolphinSyncStatus: 'FAILED', dolphinSyncError: 'Dolphin 不可达',
+      accounts: { VIEWER: { user: 'shared' } }
     }])
     const wrapper = mount(DataSourceManagement, {
       props: { spaceId: 4 },
@@ -87,24 +88,28 @@ describe('DataSourceManagement', () => {
     Object.assign(vm.form, { clusterId: 7, clusterName: '生产' })
     await vm.generate()
     expect(vm.sql).toContain('CREATE USER')
-    expect(wrapper.findAll('input[type=password]')).toHaveLength(3)
+    expect(wrapper.text()).toContain('Dolphin 定时运行使用')
+    expect(wrapper.findAll('input[type=password]')).toHaveLength(4)
     await vm.handleSubmit()
     await flushPromises()
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ clusterId: 7, sourceType: 'DORIS', accounts: same }))
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('feHost')
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('fePort')
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('password')
+    expect(messages.warning).toHaveBeenCalled()
     expect(alert).toHaveBeenCalled()
     expect(wrapper.text()).toContain('只读未隔离')
+    expect(wrapper.text()).toContain('调度未同步')
     expect(vm.sql).toBe('')
     expect(vm.slots.VIEWER.password).toBe('')
+    expect(vm.slots.SCHEDULER.password).toBe('')
     wrapper.unmount()
     setActivePinia(undefined)
   })
 
   it('编辑时不回填密码，跨空间 403 后不关闭或误报成功', async () => {
     api.getById.mockResolvedValue({
-      id: 9, sourceType: 'MYSQL', accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' } }
+      id: 9, sourceType: 'MYSQL', accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' }, SCHEDULER: { user: 'd' } }
     })
     api.update.mockRejectedValueOnce({ response: { status: 403 } })
     const wrapper = shallowMount(DataSourceManagement, {

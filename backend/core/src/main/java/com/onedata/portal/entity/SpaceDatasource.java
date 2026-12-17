@@ -22,4 +22,7 @@ public class SpaceDatasource {
     private String syncCron;
     private LocalDateTime lastSyncTime;
     private Boolean roIsolated;
+    private Long dolphinDatasourceId;
+    private String dolphinSyncStatus;
+    private String dolphinSyncError;
 }

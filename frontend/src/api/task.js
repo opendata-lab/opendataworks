@@ -52,6 +52,11 @@ export const createTaskApi = request => ({
     return request.get('/v1/tasks/check-task-name', { params })
   },
 
+  // 获取本空间数据源选项（供 SQL 节点使用）
+  fetchSpaceDatasources(spaceId) {
+    return request.get(`/v1/spaces/${spaceId}/datasources/options`)
+  },
+
   // 获取 Dolphin 数据源列表
   fetchDatasources(params = {}) {
     return request.get('/v1/dolphin/datasources', { params })

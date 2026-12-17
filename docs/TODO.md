@@ -23,7 +23,7 @@
   - 首页（用户 2026-12-16 同意方向，发版后先写用例页和原型）：顶栏第一项加「首页」，取消单独的控制台。参照 Databricks、Snowsight、OpenMetadata、DataWorks 的首页：最上面一个大搜索框（表、工作流、任务，只含本人所在空间可见的，标明空间）；下面放最近访问（表、工作流、查询，需新增访问记录）、我的空间（角色和快捷入口）、待处理（失败运行、未处理质量问题）；平台管理员另有「平台状态」面板（计算源健康、采集失败），现控制台统计并入此处。
   - 2026-12-17 端到端验收发现（已有或非本次范围，未修）：Element Plus 未配置中文语言包，确认气泡与弹窗按钮显示 Yes/No/OK（main 上同样存在）；`X-Agent-User-Name` 为中文时无法直接作为 HTTP 头发送，需与 DataAgent 约定编码（如 URL 编码）后由后端解码；MCP 调用缺少 spaceId 时，SDK 返回的英文 schema 校验信息（含 outputSchema 字样）不直观，应改为「请先调用 odw_list_my_spaces 并传入 spaceId」。
   - 平台级 MCP 工具（如元数据采集任务状态），不带 spaceId、与门户对应页面同权限（平台管理员）；有具体需求时再加。
-- 门户数据源与 Dolphin 统一绑定见 #591，作为空间数据源账号之后的下一个 PR：空间源加调度账号（绑定 Dolphin 已有数据源或平台同步建源），SQL 节点只选平台源，发布时转换为 Dolphin 数据源 ID，并补上调度账号的空间隔离（空间账号改造期间调度账号不受空间隔离，与现状相同）。
+- 门户数据源与 Dolphin 统一绑定（#591）已完成，见文末「已完成」。
 
 ### 项目空间管理员验证（2026-12-15，#619）
 
@@ -125,7 +125,6 @@
 - **持久化采集范围与多采集器**（2026-10-29）：自动按源全量、手动库/表选择只对本次生效；若以后需要保存范围或多周期采集器，再设计范围变更与历史/调度语义。
 - **字段血缘与影响报告**（2026-10-29）：当前关系模型提供表级关系与 taskId；字段级存储/解析及导出报告需独立需求和设计。
 - **完整数据建模**（2026-10-29）：当前主要是业务域/数据域维护；本次只将菜单归为数据建模，页面仍是域管理，不将其当完整维度模型/指标系统。
-- **门户与 Dolphin 数据源映射**（2026-10-29）：当前需显式选择调度端数据源；本次不按名称自动映射，未来统一需独立设计绑定。
 - **跨调度绑定历史定位**（2026-10-29）：仅 workflowId/数字 instanceId 不能证明切换 Dolphin 后的旧实例归属；完整历史定位需独立执行目标快照设计，本次不新增运行详情。
 - **完整运行日志与执行快照**（2026-10-29，2026-12-13 更新）：门户原生任务实例分段日志查看（[PR #605](https://github.com/opendata-lab/opendataworks/pull/605)）以及工作流实例重跑、从失败处重跑、停止与单节点运行（只跑本节点/加下游，[PR #609](https://github.com/opendata-lab/opendataworks/pull/609)）已交付。剩余：全局监控仅展示最近 50 条、平台提交历史不等于全量周期实例、暂无完整运行 SQL 快照契约。
 
@@ -172,6 +171,7 @@
 
 ## 已完成
 
+- **调度账号与数据源统一（2026-12-17 完成，#591）**：V76 迁移为空间数据源新增第四个必填账号 `SCHEDULER`（「调度账号」）、同步状态列与 `data_task.space_datasource_id`；保存事务提交后经 `DolphinDatasourceSyncService` 同步到本空间 Dolphin 环境（固定名 `odw_s<spaceId>_ds<spaceDatasourceId>`，不接管同名手工源，失败仅标「调度未同步」/「尚未绑定调度环境」）；SQL 节点改为单一本空间数据源下拉（`GET /v1/spaces/{spaceId}/datasources/options`），保存校验归属并覆盖 `datasourceName`/`datasourceType`，发布直用 `dolphin_datasource_id` 并校验环境一致与同步状态；`SchedulerAccountMigrationRunner` 升级一次性迁移存量 SQL 任务并 WARN 打印未匹配项；同步更新版本快照/回滚/导入、MCP 工具说明与 `odw-skills`。见[设计](design/2026-12-17-scheduler-account-design.md)、[实施计划](plans/2026-12-17-scheduler-account-plan.md)。
 - **删除数据源后 MCP 按库名查询解析到已删除数据源；删除数据源不检查引用、不清理表元数据（2026-12-09 v1.8 发版验收发现，2026-12-14 完成，[PR #628](https://github.com/opendata-lab/opendataworks/pull/628)）**：`DorisClusterService.delete` 删除前检查 `table_task_relation` 与批同步 `sync_config_json` 引用，存在引用时拒绝并列出最多 10 个任务/工作流；无引用时同事务逻辑删除其 `data_field` 与 `data_table` 元数据（保留权限中心历史记录，不自动删除远端托管登录并已在手册说明）；`DatasourceSubjectAccessService` / `DataTableMapper.selectActiveClusterIdsByDbName` 按库名解析数据源时排除已删除数据源。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 - **PostgreSQL 血缘解析标识符引号与大小写匹配（2026-10-23 发现，2026-12-14 完成，[PR #631](https://github.com/opendata-lab/opendataworks/pull/631)）**：`SqlTableMatcherService` 改为遵循引擎标识符规则——双引号标识符保留原始大小写与内部空格（支持 `""` 转义），未加引号标识符折叠为小写，正则回退与 CTE 匹配支持双引号与反引号并跳过双引号字面量内的关键字；候选表匹配按 `DorisCluster.sourceType` 区分引擎（`POSTGRESQL` 按采集的 `db_name`/`table_name` 精确区分大小写，MySQL/Doris 保持反引号与大小写不敏感匹配），并补齐 `SqlTableMatcherServiceTest` 回归单测。原来源：2026-10-23 codex review（[PostgreSQL 数据源设计](design/2026-10-22-postgresql-datasource-design.md)）。
 - **DolphinScheduler 中 PostgreSQL 数据源的调度接入（2026-10-23 发现，2026-12-13 核对已完成）**：SQL 节点已直接拉取并绑定 DolphinScheduler 全类型数据源（含 `POSTGRESQL`，见 `DolphinOpenApiClient.listDatasources`、`WorkflowDefinitionAssembler`），真实 PostgreSQL SQL 任务已在 Dolphin 3.2.2 端到端跑通（[PR #605](https://github.com/opendata-lab/opendataworks/pull/605)、[PR #609](https://github.com/opendata-lab/opendataworks/pull/609)）；SeaTunnel 批同步节点已支持 `POSTGRESQL ↔ DORIS`（[PR #530](https://github.com/opendata-lab/opendataworks/pull/530)–[PR #543](https://github.com/opendata-lab/opendataworks/pull/543)、[PR #570](https://github.com/opendata-lab/opendataworks/pull/570)，见[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)）。门户与 Dolphin 数据源自动映射另在上方通用条目跟踪。

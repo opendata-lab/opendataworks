@@ -4,7 +4,7 @@
         <div class="card-header">
           <div>
             <template v-if="spaceId">
-              <span class="sub-title">按空间角色配置三个账号。保存时逐个连接并核验身份。</span>
+              <span class="sub-title">按空间角色配置管理员、开发、只读和调度四个账号。保存时逐个连接并核验身份。</span>
             </template>
             <template v-else>
               <h3 class="page-title">计算源</h3>
@@ -56,10 +56,28 @@
           </template>
         </el-table-column>
         <el-table-column v-else prop="username" label="平台账号" min-width="120" />
-        <el-table-column label="状态" min-width="120">
+        <el-table-column label="状态" min-width="170">
           <template #default="{ row }">
             <el-tag type="success" v-if="row.status === 'active'">启用</el-tag>
             <el-tag type="info" v-else>停用</el-tag>
+            <el-tooltip
+              v-if="spaceId && row.dolphinSyncStatus === 'FAILED'"
+              :content="row.dolphinSyncError || 'Dolphin 同步失败，请重新保存'"
+              placement="top"
+            >
+              <el-tag type="danger" size="small" style="margin-left: 6px" data-testid="dolphin-unsynced-tag">
+                调度未同步
+              </el-tag>
+            </el-tooltip>
+            <el-tooltip
+              v-else-if="spaceId && row.dolphinSyncStatus === 'UNBOUND'"
+              :content="row.dolphinSyncError || '尚未绑定调度环境'"
+              placement="top"
+            >
+              <el-tag type="warning" size="small" style="margin-left: 6px" data-testid="dolphin-unbound-tag">
+                尚未绑定调度环境
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="默认" min-width="90">
@@ -156,6 +174,7 @@
               <el-input v-model="slots[role].password" type="password" show-password autocomplete="new-password"
                         :aria-label="label + '密码'" :placeholder="isEdit ? '留空沿用原密码' : '密码'" />
             </div>
+            <div v-if="accountRoleHelp[role]" class="cron-tip">{{ accountRoleHelp[role] }}</div>
           </el-form-item>
           <p class="account-tip">允许使用同一登录。更换计算源或地址须重填全部密码，变更用户名须重填对应密码。</p>
         </template>
@@ -204,7 +223,8 @@ const { spaceId } = defineProps({ spaceId: Number })
 const api = spaceId ? spaceDatasourceApi(spaceId) : computeSourceApi
 const platformAdmin = computed(() => !spaceId && authStore.isAdmin)
 const canManage = computed(() => !!spaceId || platformAdmin.value)
-const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读' }
+const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读', SCHEDULER: '调度' }
+const accountRoleHelp = { SCHEDULER: 'Dolphin 定时运行使用' }
 const slots = reactive({})
 const sql = ref('')
 const generating = ref(false)
@@ -430,7 +450,7 @@ async function openEdit(id) {
     form.password = ''
     Object.assign(form, connectionDefaults(selectedDefinition.value), data, data.connectionOptions || {})
     if (spaceId) {
-      for (const role in accountRoles) slots[role].username = data.accounts[role].user
+      for (const role in accountRoles) slots[role].username = data.accounts?.[role]?.user || ''
     }
     form.password = ''
     dialogVisible.value = true
@@ -489,7 +509,13 @@ async function handleSubmit() {
   try {
     const result = editing ? await api.update(currentId.value, payload) : await api.create(payload)
     if (seq !== editRequestSeq) return
-    ElMessage.success(editing ? '更新成功' : '创建成功')
+    if (spaceId && result?.dolphinSyncStatus === 'FAILED') {
+      ElMessage.warning(`数据源已保存，但调度未同步：${result.dolphinSyncError || '请稍后重新保存'}`)
+    } else if (spaceId && result?.dolphinSyncStatus === 'UNBOUND') {
+      ElMessage.warning('数据源已保存，但当前空间尚未绑定调度环境')
+    } else {
+      ElMessage.success(editing ? '更新成功' : '创建成功')
+    }
     if (result?.warnings?.length) {
       ElMessageBox.alert(result.warnings.join('\n'), '已保存，请核对权限', {
         type: 'warning', customStyle: { whiteSpace: 'pre-line' }

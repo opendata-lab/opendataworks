@@ -175,6 +175,84 @@ public class DolphinOpenApiClient {
         }
     }
 
+    /** Find one datasource by exact name. Throws on API/transport errors instead of returning null. */
+    public DolphinDatasource findDatasourceByName(DolphinConfig targetConfig, String name) {
+        if (!StringUtils.hasText(name)) {
+            return null;
+        }
+        int pageNo = 1;
+        int pageSize = 100;
+        int maxPages = 20;
+        while (pageNo <= maxPages) {
+            MultiValueMap<String, String> queryParams = new LinkedMultiValueMap<>();
+            queryParams.add("pageNo", String.valueOf(pageNo));
+            queryParams.add("pageSize", String.valueOf(pageSize));
+            queryParams.add("searchVal", name);
+            JsonNode data = getWithParams(targetConfig, "/datasources", queryParams);
+            if (data == null) {
+                return null;
+            }
+            JsonNode list = data.path("totalList");
+            if (list.isArray()) {
+                for (JsonNode node : list) {
+                    if (name.equals(node.path("name").asText(null))) {
+                        try {
+                            return objectMapper.treeToValue(node, DolphinDatasource.class);
+                        } catch (Exception e) {
+                            throw new RuntimeException("Failed to parse Dolphin datasource: " + e.getMessage(), e);
+                        }
+                    }
+                }
+            }
+            int totalPage = data.path("totalPage").asInt(0);
+            if (totalPage > 0 && pageNo >= totalPage) {
+                return null;
+            }
+            if (!list.isArray() || list.size() < pageSize) {
+                return null;
+            }
+            pageNo++;
+        }
+        return null;
+    }
+
+    /** Create a datasource in DolphinScheduler (POST /datasources). Never logs credentials. */
+    public Long createDatasource(DolphinConfig targetConfig, Map<String, Object> payload) {
+        JsonNode data = postJson(targetConfig, "/datasources", payload);
+        Long id = extractDatasourceId(data);
+        if (id != null && id > 0) {
+            return id;
+        }
+        Object nameObj = payload.get("name");
+        if (nameObj instanceof String name && StringUtils.hasText(name)) {
+            DolphinDatasource created = findDatasourceByName(targetConfig, name);
+            if (created != null && created.getId() != null && created.getId() > 0) {
+                return created.getId();
+            }
+        }
+        throw new IllegalStateException("Dolphin 创建数据源未返回有效 ID");
+    }
+
+    /** Update an existing datasource in DolphinScheduler (PUT /datasources/{id}). Never logs credentials. */
+    public void updateDatasource(DolphinConfig targetConfig, long datasourceId, Map<String, Object> payload) {
+        putJson(targetConfig, "/datasources/" + datasourceId, payload);
+    }
+
+    private Long extractDatasourceId(JsonNode data) {
+        if (data == null || data.isNull() || data.isMissingNode()) {
+            return null;
+        }
+        if (data.isIntegralNumber()) {
+            long id = data.asLong();
+            return id > 0 ? id : null;
+        }
+        if (data.hasNonNull("id")) {
+            long id = data.path("id").asLong(-1);
+            return id > 0 ? id : null;
+        }
+        return null;
+    }
+
     /** List task groups. */
     public DolphinPageData<DolphinTaskGroup> listTaskGroups(
             DolphinConfig targetConfig,
@@ -1065,6 +1143,16 @@ public class DolphinOpenApiClient {
                         .uri(path)
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .body(formData));
+    }
+
+    private JsonNode putJson(DolphinConfig targetConfig, String path, Object payload) {
+        return executeRequest(
+                getRestClient(targetConfig),
+                getRestClient(targetConfig)
+                        .put()
+                        .uri(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(payload));
     }
 
     private JsonNode delete(DolphinConfig targetConfig, String path) {

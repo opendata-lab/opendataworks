@@ -47,13 +47,13 @@ odw_create_table { spaceId: 7,
 odw_create_task {
   spaceId: 7,
   task: { taskName, taskType:"batch", engine:"dolphin",
-          dolphinNodeType:"SQL", taskSql, datasourceName, datasourceType,
+          dolphinNodeType:"SQL", taskSql, datasourceName:"<本空间数据源名>",
           taskDesc, status:"draft" },
   inputTableIds:  [<来自 analyze>],
   outputTableIds: [<来自 analyze>]
 }
 ```
-非 `SEATUNNEL` 任务创建时两个血缘字段都必须显式给出；无输入表就传 `[]`，输出表至少一个。
+SQL 节点的 `datasourceName` 必须填**当前空间的数据源名称**（可由 `odw_resolve_datasource` / 空间数据源配置获知），服务端会校验归属、解析为 `spaceDatasourceId` 并自动写入同步后的 Dolphin 数据源名与类型（发布前需确保该数据源已同步到 Dolphin）。非 `SEATUNNEL` 任务创建时两个血缘字段都必须显式给出；无输入表就传 `[]`，输出表至少一个。
 
 更新：`odw_update_task { spaceId: 7, taskId, task, inputTableIds?, outputTableIds?}`（仅 draft）。
 

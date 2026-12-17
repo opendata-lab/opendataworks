@@ -9,15 +9,34 @@ import {
 } from '../taskEditForm'
 
 describe('taskEditForm', () => {
-  it('defaults dolphinFlag to YES and datasourceType to null for new tasks without legacy DataX fields', () => {
+  it('defaults dolphinFlag to YES, spaceDatasourceId and datasourceType to null for new tasks without legacy DataX fields', () => {
     const model = createDefaultTaskModel()
     expect(model.dolphinFlag).toBe('YES')
+    expect(model.spaceDatasourceId).toBeNull()
     expect(model.datasourceType).toBeNull()
     expect(model.syncConfig).toBeNull()
     expect(model).not.toHaveProperty('targetDatasourceName')
     expect(model).not.toHaveProperty('sourceTable')
     expect(model).not.toHaveProperty('targetTable')
     expect(model).not.toHaveProperty('columnMapping')
+  })
+
+  it('preserves spaceDatasourceId for SQL tasks and clears it for non-SQL tasks', () => {
+    const sqlPayload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'sql_with_space_ds',
+      dolphinNodeType: 'SQL',
+      spaceDatasourceId: 42
+    })
+    expect(sqlPayload.spaceDatasourceId).toBe(42)
+
+    const shellPayload = buildTaskPayload({
+      ...createDefaultTaskModel(),
+      taskName: 'shell_task',
+      dolphinNodeType: 'SHELL',
+      spaceDatasourceId: 42
+    })
+    expect(shellPayload.spaceDatasourceId).toBeNull()
   })
 
   it('builds SEATUNNEL payload with syncConfig and omits legacy DataX fields', () => {

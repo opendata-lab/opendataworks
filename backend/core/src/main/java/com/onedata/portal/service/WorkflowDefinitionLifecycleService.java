@@ -22,13 +22,17 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeTaskDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeTaskEdge;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowSchedule;
+import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.WorkflowVersion;
+import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.DolphinConfigMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
 import com.onedata.portal.service.lineage.TaskLineageConsistencyChecker;
 import java.time.LocalDateTime;
@@ -91,6 +95,12 @@ public class WorkflowDefinitionLifecycleService {
     private final WorkflowVersionMapper workflowVersionMapper;
     private final WorkflowVersionService workflowVersionService;
     private final ObjectMapper objectMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DataTableMapper dataTableMapper;
 
     public PageResult<DolphinRuntimeWorkflowOption> listDolphinWorkflows(Long spaceId, Long dolphinConfigId,
             Long projectCode,
@@ -1053,6 +1063,9 @@ public class WorkflowDefinitionLifecycleService {
             task.setDolphinNodeType(StringUtils.hasText(runtimeTask.getNodeType())
                     ? runtimeTask.getNodeType().trim()
                     : null);
+            if ("SQL".equalsIgnoreCase(task.getDolphinNodeType())) {
+                task.setSpaceDatasourceId(resolveImportedSpaceDatasourceId(spaceId, runtimeTask));
+            }
             task.setDatasourceName(runtimeTask.getDatasourceName());
             task.setDatasourceType(runtimeTask.getDatasourceType());
             task.setTaskGroupName(runtimeTask.getTaskGroupName());
@@ -1074,6 +1087,60 @@ public class WorkflowDefinitionLifecycleService {
             result.setCreatedTaskCount(result.getCreatedTaskCount() + 1);
         }
         return result;
+    }
+
+    private Long resolveImportedSpaceDatasourceId(Long spaceId, RuntimeTaskDefinition runtimeTask) {
+        if (spaceId == null || runtimeTask == null || spaceDatasourceMapper == null) {
+            return null;
+        }
+        List<SpaceDatasource> spaceSources = spaceDatasourceMapper.selectList(
+                Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId));
+        if (CollectionUtils.isEmpty(spaceSources)) {
+            return null;
+        }
+        if (runtimeTask.getDatasourceId() != null && runtimeTask.getDatasourceId() > 0) {
+            List<SpaceDatasource> byDolphinId = spaceSources.stream()
+                    .filter(sd -> Objects.equals(sd.getDolphinDatasourceId(), runtimeTask.getDatasourceId()))
+                    .toList();
+            if (byDolphinId.size() == 1) {
+                return byDolphinId.get(0).getId();
+            }
+        }
+        String dsName = StringUtils.hasText(runtimeTask.getDatasourceName())
+                ? runtimeTask.getDatasourceName().trim()
+                : null;
+        if (dsName != null) {
+            for (SpaceDatasource sd : spaceSources) {
+                if (dsName.equals(DolphinDatasourceSyncService.dolphinDatasourceName(spaceId, sd.getId()))
+                        || dsName.equals(sd.getName())) {
+                    return sd.getId();
+                }
+            }
+        }
+        if (dataTableMapper != null) {
+            Set<Long> tableIds = new LinkedHashSet<>();
+            if (runtimeTask.getInputTableIds() != null) {
+                tableIds.addAll(runtimeTask.getInputTableIds());
+            }
+            if (runtimeTask.getOutputTableIds() != null) {
+                tableIds.addAll(runtimeTask.getOutputTableIds());
+            }
+            tableIds.remove(null);
+            if (!tableIds.isEmpty()) {
+                Set<Long> clusterIds = dataTableMapper.selectBatchIds(tableIds).stream()
+                        .filter(Objects::nonNull)
+                        .map(DataTable::getClusterId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+                List<SpaceDatasource> byCluster = spaceSources.stream()
+                        .filter(sd -> clusterIds.contains(sd.getClusterId()))
+                        .toList();
+                if (byCluster.size() == 1) {
+                    return byCluster.get(0).getId();
+                }
+            }
+        }
+        return null;
     }
 
     private String resolveUniqueTaskName(String originalName, Long taskCode, Set<String> reservedNames) {

@@ -76,6 +76,18 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
             """)
     List<BatchSyncTaskReference> selectActiveBatchSyncTasks(@Param("spaceId") Long spaceId);
 
+    @Select("""
+            SELECT DISTINCT t.id AS task_id, t.task_name AS task_name, w.workflow_name AS workflow_name
+            FROM data_task t
+            LEFT JOIN workflow_task_relation wtr ON wtr.task_id = t.id AND wtr.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0 AND w.space_id = t.space_id
+            WHERE t.deleted = 0 AND t.space_datasource_id = #{spaceDatasourceId}
+              AND (#{spaceId} IS NULL OR t.space_id = #{spaceId})
+            ORDER BY t.id ASC
+            """)
+    List<TaskReference> selectReferencingTasksBySpaceDatasource(
+            @Param("spaceDatasourceId") Long spaceDatasourceId, @Param("spaceId") Long spaceId);
+
     /**
      * 查找与目标连接坐标冲突的未删除数据源。
      * 规则与 V67 唯一索引 uk_doris_cluster_active_endpoint 保持一致：

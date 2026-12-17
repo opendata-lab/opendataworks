@@ -30,7 +30,7 @@ class SpaceDatasourceServiceTest {
 
     private Request request(String type, String password, boolean shared) {
         var logins = new LinkedHashMap<String, Login>();
-        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER"))
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER"))
             logins.put(role, new Login(shared ? "one" : role, password));
         if ("DORIS".equals(type)) {
             return new Request(7L, "sales", type, null, null, null, Map.of(), 1, "active", logins);
@@ -85,13 +85,15 @@ class SpaceDatasourceServiceTest {
         assertFalse(saved.roIsolated());
         assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("sales") && s.contains("LOAD_PRIV")));
         assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("开发") && s.contains("未见")));
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("调度账号") && s.contains("未见")));
+        assertTrue(published.stream().anyMatch(e -> e instanceof SpaceDatasourceSavedEvent se && Long.valueOf(42L).equals(se.spaceDatasourceId())));
         var row = ArgumentCaptor.forClass(SpaceDatasource.class);
         verify(sources).insert(row.capture());
         verify(sources).clearDefault(1L);
         assertEquals(1L, row.getValue().getSpaceId());
         assertEquals(7L, row.getValue().getClusterId());
         var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
-        verify(accounts, times(3)).insert(slots.capture());
+        verify(accounts, times(4)).insert(slots.capture());
         for (var slot : slots.getAllValues()) {
             assertEquals(slot.getRole(), slot.getUsername());
             assertEquals(42L, slot.getSpaceDatasourceId());
@@ -106,25 +108,35 @@ class SpaceDatasourceServiceTest {
         assertNull(view.fePort());
         String json = new ObjectMapper().writeValueAsString(view);
         assertTrue(json.contains("VIEWER"));
+        assertTrue(json.contains("SCHEDULER"));
         assertFalse(json.contains("secret") || json.contains("password") || json.contains("v1:"));
 
         clearInvocations(connections);
         var otherCompute = dorisComputeSource(8L);
         when(clusters.endpoint(8L)).thenReturn(otherCompute);
         var logins = new LinkedHashMap<String, Login>();
-        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, ""));
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER")) logins.put(role, new Login(role, ""));
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, 42L,
                 new Request(8L, "sales", "DORIS", null, null, null, Map.of(), 1, "active", logins)));
         verifyNoInteractions(connections);
-        verify(clusters).ensureNoTaskReferences(1L, 7L, "sales");
+        verify(clusters).ensureNoTaskReferences(1L, 7L, "sales", 42L);
         service.save(1L, 42L, request("DORIS", "", false));
-        verify(connections, times(3)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
+        verify(connections, times(4)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
         verify(sources).updateById(any(SpaceDatasource.class));
+    }
+
+    @Test void schedulerAccountIsRequiredAndMissingSlotIsRejected() {
+        var logins = new LinkedHashMap<String, Login>();
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, "pwd"));
+        var ex = assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
+                new Request(7L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+        assertTrue(ex.getMessage().contains("调度"));
+        verifyNoInteractions(connections, accounts);
     }
 
     @Test void dorisRequiresComputeSourceClusterIdAndRejectsAddressFields() {
         var logins = new LinkedHashMap<String, Login>();
-        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, "pwd"));
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER")) logins.put(role, new Login(role, "pwd"));
         // Rejects host/port on Doris
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
                 new Request(7L, "sales", "DORIS", "10.0.0.1", 9030, null, Map.of(), 0, "active", logins)));
@@ -153,7 +165,7 @@ class SpaceDatasourceServiceTest {
         sessions("MYSQL", null);
         var unknown = service.save(1L, null, request("MYSQL", "pwd", false));
         assertTrue(unknown.warnings().stream().allMatch(s -> s.contains("无法判断")));
-        assertEquals(3, unknown.warnings().size());
+        assertEquals(4, unknown.warnings().size());
     }
 
     @Test void newMysqlSourceIsCollectedNowAndDaily() throws Exception {
@@ -174,7 +186,7 @@ class SpaceDatasourceServiceTest {
         assertFalse(saved.roIsolated());
         assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均为")));
         var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
-        verify(accounts, times(3)).insert(slots.capture());
+        verify(accounts, times(4)).insert(slots.capture());
         when(accounts.selectList(any())).thenReturn(slots.getAllValues());
         var row = new SpaceDatasource();
         row.setSpaceId(1L);
@@ -213,7 +225,9 @@ class SpaceDatasourceServiceTest {
     @Test void templatesAreEphemeralAndGrantOnlyTheDocumentedPrivileges() {
         var template = service.accountSql(1L, "DORIS");
         assertNotEquals(template.accounts(), service.accountSql(1L, "DORIS").accounts());
-        assertEquals(3, template.accounts().size());
+        assertEquals(4, template.accounts().size());
+        assertTrue(template.accounts().containsKey("SCHEDULER"));
+        assertTrue(template.accounts().get("SCHEDULER").username().endsWith("_sched"));
         assertFalse(template.sql().contains("GRANT_PRIV"));
         assertTrue(template.sql().contains("GRANT SELECT_PRIV, LOAD_PRIV, CREATE_PRIV, ALTER_PRIV, DROP_PRIV ON"));
         assertTrue(template.sql().contains("GRANT SELECT_PRIV ON `internal`.`<库>`.*"));

@@ -84,8 +84,22 @@ public class DorisClusterService {
     }
 
     void ensureNoTaskReferences(Long spaceId, Long clusterId, String clusterName) {
+        ensureNoTaskReferences(spaceId, clusterId, clusterName, null);
+    }
+
+    void ensureNoTaskReferences(Long spaceId, Long clusterId, String clusterName, Long spaceDatasourceId) {
         if (clusterName != null) clusterName = clusterName.trim();
         Map<Long, String> refs = new LinkedHashMap<>();
+        if (spaceDatasourceId != null) {
+            var directRefs = dorisClusterMapper.selectReferencingTasksBySpaceDatasource(spaceDatasourceId, spaceId);
+            if (directRefs != null) {
+                for (var ref : directRefs) {
+                    if (ref != null && ref.taskId() != null) {
+                        refs.putIfAbsent(ref.taskId(), formatTaskRef(ref.taskId(), ref.taskName(), ref.workflowName()));
+                    }
+                }
+            }
+        }
         var tableRefs = dorisClusterMapper.selectReferencingTasksByTableRelation(clusterId, spaceId);
         if (tableRefs != null) {
             for (var ref : tableRefs) {
