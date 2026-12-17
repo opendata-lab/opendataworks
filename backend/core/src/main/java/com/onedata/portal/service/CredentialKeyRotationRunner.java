@@ -29,6 +29,7 @@ public class CredentialKeyRotationRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        clusters.clearDeletedCredentials();
         int rotated = 0, failed = 0;
         for (SpaceDatasourceAccount a : accounts.selectList(null)) {
             try {

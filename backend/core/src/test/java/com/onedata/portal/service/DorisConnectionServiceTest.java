@@ -95,6 +95,19 @@ class DorisConnectionServiceTest {
         DriverManager.registerDriver(testDriver);
     }
 
+    @Test
+    void freshnessExpressionsUseOnlyTheSpaceReaderEvenInPlatformScope() throws Exception {
+        when(userMappingService.openFreshnessConnection(1L, "sales")).thenReturn(connection);
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeQuery(anyString())).thenReturn(resultSet);
+        DatasourceSubjectAccessService.platform(1L, () -> {
+            dorisConnectionService.probeMaxLoadedAtByQuery(1L, "sales", "select max(ts) from orders", 10);
+            dorisConnectionService.probeMaxLoadedAt(1L, "sales", "orders", "ts", "id > 0", 10);
+        });
+        verify(userMappingService, org.mockito.Mockito.times(2)).openFreshnessConnection(1L, "sales");
+        verify(userMappingService, never()).openSystemConnection(any(), any());
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         if (testDriver != null) {

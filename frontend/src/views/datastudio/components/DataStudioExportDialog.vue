@@ -181,7 +181,9 @@ const submit = async () => {
   }
   exporting.value = true
   try {
-    const response = await dataQueryApi.exportFile(built.body)
+    const response = await dataQueryApi.exportFile(built.body, {
+      params: { spaceId: props.resultSet?.executedSpaceId }
+    })
     const meta = readExportResponseMeta(response.headers)
     const fileName = meta.fileName || `${form.fileName || 'export'}${fileExtension.value}`
     triggerDownload(response.data, fileName)

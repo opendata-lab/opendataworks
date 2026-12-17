@@ -19,6 +19,7 @@ import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
 import com.onedata.portal.service.SchemaBackupService;
+import com.onedata.portal.service.datasource.model.DatasourceTypeDefinition;
 
 
 import lombok.RequiredArgsConstructor;
@@ -49,14 +50,22 @@ public class DorisClusterController {
     private final SchemaBackupService schemaBackupService;
     private final com.onedata.portal.service.SpaceAccessService spaces;
 
+    public record DatasourceOption(Long id, String clusterName, String sourceType,
+                                   DatasourceTypeDefinition typeDefinition) {
+        static DatasourceOption from(DorisCluster source) {
+            return new DatasourceOption(source.getId(), source.getClusterName(), source.getSourceType(),
+                    source.getTypeDefinition());
+        }
+    }
+
     @GetMapping
-    public Result<List<DorisCluster>> list() {
-        return Result.success(dorisClusterService.listAll());
+    public Result<List<DatasourceOption>> list() {
+        return Result.success(dorisClusterService.listAll().stream().map(DatasourceOption::from).toList());
     }
 
     @GetMapping("/{id}")
-    public Result<DorisCluster> getById(@PathVariable Long id) {
-        return Result.success(dorisClusterService.getById(id));
+    public Result<DatasourceOption> getById(@PathVariable Long id) {
+        return Result.success(DatasourceOption.from(dorisClusterService.getById(id)));
     }
 
     @RequireAuth

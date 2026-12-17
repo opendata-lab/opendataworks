@@ -30,10 +30,8 @@ public class DataTaskController {
     private final SpaceAccessService spaces;
 
     @ModelAttribute
-    void checkRequestedSpace(@PathVariable(required = false) Long id,
-                             @RequestParam(required = false) Long spaceId) {
-        if (spaceId != null) spaces.bind(spaceId);
-        if (id != null && spaceId != null) SpaceAccessService.match(spaces.task(id), spaceId);
+    void checkRequestedSpace(@PathVariable(required = false) Long id) {
+        if (id != null) spaces.task(id);
     }
 
     private final DataTaskService dataTaskService;

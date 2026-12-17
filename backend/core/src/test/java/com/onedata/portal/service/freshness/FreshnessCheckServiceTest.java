@@ -41,8 +41,10 @@ class FreshnessCheckServiceTest {
     private final FreshnessContractResolver resolver = new FreshnessContractResolver();
     private final FreshnessCheckProperties properties = new FreshnessCheckProperties();
 
+    private final com.onedata.portal.mapper.DataWorkflowMapper workflowMapper =
+        mock(com.onedata.portal.mapper.DataWorkflowMapper.class);
     private final FreshnessCheckService service = new FreshnessCheckService(
-        doris, configMapper, resultMapper, dataTableMapper, resolver, properties);
+        doris, configMapper, resultMapper, dataTableMapper, resolver, properties, workflowMapper);
 
     private DataTable table() {
         DataTable t = new DataTable();
@@ -240,7 +242,8 @@ class FreshnessCheckServiceTest {
 
         TableFreshnessConfig cfg = new TableFreshnessConfig();
         cfg.setTableId(1L);
-        cfg.setMode("metadata");
+        cfg.setMode("partition");
+        cfg.setPartitionFormat("yyyyMMdd");
         cfg.setWarnAfterCount(2);
         cfg.setWarnAfterPeriod("hour");
         cfg.setErrorAfterCount(4);
@@ -248,9 +251,10 @@ class FreshnessCheckServiceTest {
         cfg.setEnabled(true);
         when(configMapper.selectList(any())).thenReturn(Collections.singletonList(cfg));
 
-        LocalDateTime snap = LocalDateTime.now();
-        when(doris.probeMetadataUpdateTime(any(), any(), any(), anyInt()))
-            .thenReturn(new FreshnessProbe(snap.minusHours(1), snap));
+        when(doris.listPartitionsAsSystem(10L, "dwd", "dwd_order_di")).thenAnswer(call -> {
+            assertTrue(com.onedata.portal.service.DatasourceSubjectAccessService.inPlatformScope());
+            return List.of(partition("p20260806"));
+        });
 
         List<FreshnessCheckResult> results = service.checkBatch(
             Arrays.asList(configured, unconfigured), "workflow", "system");
@@ -258,6 +262,34 @@ class FreshnessCheckServiceTest {
         // 只有 configured 被检查；unconfigured 无契约，跳过、不落结果
         assertEquals(1, results.size());
         assertEquals(1L, results.get(0).getTableId());
+        assertEquals(LocalDateTime.of(2026, 8, 6, 0, 0), results.get(0).getMaxLoadedAt());
+    }
+
+    @Test
+    void workflowRunsUserAuthoredContractsWithTheWorkflowSpaceReadOnlyAccount() {
+        var workflow = new com.onedata.portal.entity.DataWorkflow();
+        workflow.setId(5L);
+        workflow.setSpaceId(2L);
+        when(workflowMapper.selectById(5L)).thenReturn(workflow);
+        var cfg = new TableFreshnessConfig();
+        cfg.setTableId(1L);
+        cfg.setWarnAfterCount(1);
+        cfg.setWarnAfterPeriod("hour");
+        cfg.setLoadedAtQuery("select max(ts) from dwd.dwd_order_di");
+        cfg.setLoadedAtField("ts");
+        cfg.setEnabled(true);
+        when(configMapper.selectList(any())).thenReturn(List.of(cfg));
+        org.mockito.stubbing.Answer<Object> inSpace = call -> {
+            assertEquals(2L, com.onedata.portal.service.DatasourceSubjectAccessServiceTestAccess.freshnessSpace());
+            assertTrue(!com.onedata.portal.service.DatasourceSubjectAccessService.inPlatformScope());
+            return new DorisConnectionService.FreshnessProbe(LocalDateTime.now(), LocalDateTime.now());
+        };
+        when(doris.probeMaxLoadedAtByQuery(any(), any(), any(), any(Integer.class))).thenAnswer(inSpace);
+        when(doris.probeMaxLoadedAt(any(), any(), any(), any(), any(), any(Integer.class))).thenAnswer(inSpace);
+        for (String mode : List.of("custom_sql", "column")) {
+            cfg.setMode(mode);
+            assertEquals(1, service.checkBatch(List.of(table()), "workflow", "system", 5L, 9L).size(), mode);
+        }
     }
 
     private TablePartitionInfo partition(String name) {

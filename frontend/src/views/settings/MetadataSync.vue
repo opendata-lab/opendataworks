@@ -50,11 +50,17 @@
             <h2 id="space-source-title">空间数据源</h2>
             <p class="section-description">空间接入的 MySQL / PostgreSQL 用只读账号采集：保存后自动采集一次，之后每天采集。</p>
           </div>
-          <el-select v-model="spaceFilter" clearable placeholder="全部空间" aria-label="按空间筛选" style="width: 200px">
-            <el-option v-for="space in spaceOptions" :key="space.id" :label="space.name" :value="space.id" />
-          </el-select>
+          <div class="space-source-actions">
+            <el-select v-model="spaceFilter" clearable placeholder="全部空间" aria-label="按空间筛选" style="width: 200px">
+              <el-option v-for="space in spaceOptions" :key="space.id" :label="space.name" :value="space.id" />
+            </el-select>
+            <el-button :loading="spaceSourcesLoading" @click="loadSpaceSources">刷新</el-button>
+          </div>
         </div>
-        <el-table v-loading="spaceSourcesLoading" :data="filteredSpaceSources" empty-text="暂无空间数据源" data-testid="space-source-table">
+        <el-alert v-if="spaceSourcesFailed" title="空间数据源加载失败" type="error" :closable="false" show-icon>
+          <el-button text @click="loadSpaceSources">重试</el-button>
+        </el-alert>
+        <el-table v-else v-loading="spaceSourcesLoading" :data="filteredSpaceSources" empty-text="暂无空间数据源" data-testid="space-source-table">
           <el-table-column prop="name" label="数据源" min-width="180">
             <template #default="{ row }">
               <span>{{ row.name }}</span>
@@ -73,7 +79,7 @@
             <template #default="{ row }">
               <template v-if="row.lastSync">
                 <el-tag :type="row.lastSync.status === 'SUCCESS' ? 'success' : row.lastSync.status === 'PARTIAL' ? 'warning' : 'danger'" size="small">{{ syncStatusText(row.lastSync.status) }}</el-tag>
-                <span class="source-address">{{ formatTime(row.lastSync.finishedAt) }}</span>
+                <span class="source-address sync-time">{{ formatTime(row.lastSync.finishedAt) }}</span>
                 <div v-if="row.lastSync.errorSummary" class="source-address" :title="row.lastSync.errorSummary">{{ row.lastSync.errorSummary }}</div>
               </template>
               <span v-else class="source-address">尚未采集</span>
@@ -733,6 +739,7 @@ const manageableSpaceIds = computed(() => isAdmin.value ? [] :
   (spaceStore?.items || []).filter(space => space.role === 'ADMIN').map(space => space.id))
 const spaceSources = ref([])
 const spaceSourcesLoading = ref(false)
+const spaceSourcesFailed = ref(false)
 const spaceFilter = ref(null)
 const collectingId = ref(null)
 const spaceOptions = computed(() => {
@@ -747,6 +754,7 @@ const syncStatusText = status => statusLabels[status] || status || '未知'
 const formatTime = value => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
 async function loadSpaceSources() {
   spaceSourcesLoading.value = true
+  spaceSourcesFailed.value = false
   try {
     const rows = isAdmin.value
       ? await computeSourceApi.spaceDatasources()
@@ -754,13 +762,14 @@ async function loadSpaceSources() {
     spaceSources.value = Array.isArray(rows) ? rows.filter(Boolean) : []
   } catch (error) {
     spaceSources.value = []
+    spaceSourcesFailed.value = true
   } finally { spaceSourcesLoading.value = false }
 }
 async function collectSpaceSource(row) {
   collectingId.value = row.id
   try {
     await spaceDatasourceApi(row.spaceId).collect(row.id)
-    ElMessage.success('已开始采集，稍后刷新查看结果')
+    ElMessage.success('已提交采集，可点击「刷新」查看最新结果')
   } finally { collectingId.value = null }
 }
 async function initialize() {
@@ -776,6 +785,9 @@ initialize()
 </script>
 <style scoped>
 .space-source-section { margin-top: 28px; }
+.space-source-section:first-child { margin-top: 0; }
+.space-source-actions { display: flex; gap: 8px; align-items: center; }
+.sync-time { margin-left: 8px; }
 .metadata-sync { background: var(--odw-bg-card); padding: 20px 24px; overflow: auto; height: 100%; box-sizing: border-box; container-type: inline-size; }
 .collection-list-heading, .collection-detail-heading, .collection-toolbar, .collection-actions, .section-heading, .scope-toolbar, .history-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .collection-list-heading { justify-content: space-between; margin-bottom: 20px; }
