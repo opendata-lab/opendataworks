@@ -42,7 +42,7 @@ tools: [Bash, Read]
 - 调度：`odw_upsert_schedule`、`odw_workflow_schedule_online`、`odw_workflow_schedule_offline`。
 - 完善元数据：`odw_update_table_metadata`（给已有表补齐描述/字段注释/受控属性/数据新鲜度，草稿级写工具）。
 
-先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。调用其余 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。服务账号须显式加入该空间，表写入须为该空间 ADMIN。更新、发布和调度按资源归属检查开发权限。遇到 403 请核对服务账号成员关系，上报用户名不授予权限。
+先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。调用其余 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。调用按当前用户（`X-Agent-User-Id`）在该空间的角色执行：表写入须为该空间 ADMIN，更新、发布和调度按资源归属检查开发权限。遇到 403「你还不是空间 X 的成员」时，请用户联系空间管理员把他本人加入该空间。
 
 字段契约见 `reference/10-task-fields.md`，生命周期与状态机见 `reference/20-workflow-lifecycle.md`，建表 DDL 规范见 `reference/40-ddl-standards.md`，常见加工场景模板见 `reference/50-sql-scenarios.md`，命名/校验规则见 `assets/dev-policies.json`，引擎建表默认值见 `assets/engine-ddl-rules.json`，任务模板见 `assets/task-template.json`。
 
@@ -70,7 +70,7 @@ tools: [Bash, Read]
      - 写入模式按现行实现约束：**Doris 目标**支持 `append`（仅 `UNIQUE` 模型表）与 `overwrite`（支持 `UNIQUE` 与 `DUPLICATE` 模型表，必填 `target.partitionColumn`；`DUPLICATE` 模型表仅允许 `overwrite`；`UNIQUE` 表用 `overwrite` 时切片列须在 Unique Key 列中，分区表切片列须与单分区列一致，缺主键元数据时需先重新采集；拒绝 `AGGREGATE`、未知模型与 `upsert`）；**MySQL / PostgreSQL 目标**支持 `append`、`upsert`（必填 `target.primaryKeys`）、`overwrite`（必填 `target.partitionColumn`）。
      - `overwrite` 切片列必须在源/目标同名列映射中，且两端同为 `DATE` 族或同为字符族（不支持 `DATETIME`/`TIMESTAMP` 或跨类型族）；使用 `overwrite` 或在 `source.where` 等处引用 `${biz_date}` 时，工作流 `globalParams` 必须定义 `biz_date`（MCP 传序列化后的 Dolphin Property 数组 JSON 字符串）。全局参数（保存/预检）与任务本地参数（预检）禁止以 `ODW_` 开头。
      - 血缘由 `syncConfig` 自动推导（源表 `read`、目标表 `write`）并刷新工作流 DAG 边；创建/更新时可省略 `inputTableIds` / `outputTableIds`，显式传入与定义冲突的表 ID 会被拒绝。
-   - 一律以 draft 创建（`status: draft`）；调用除 `odw_list_my_spaces` 外的 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。服务账号须显式加入该空间，表写入须为该空间 ADMIN。更新、发布和调度按资源归属检查开发权限。遇到 403 请核对服务账号成员关系，上报用户名不授予权限。
+   - 一律以 draft 创建（`status: draft`）；调用除 `odw_list_my_spaces` 外的 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。调用按当前用户（`X-Agent-User-Id`）在该空间的角色执行：表写入须为该空间 ADMIN，更新、发布和调度按资源归属检查开发权限。遇到 403「你还不是空间 X 的成员」时，请用户联系空间管理员把他本人加入该空间。
 
 字段契约见 `reference/10-task-fields.md`，命名遵循 `assets/dev-policies.json`。
 

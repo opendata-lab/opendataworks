@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createApp, reactive, ref } from 'vue'
 
 vi.mock('element-plus', () => ({
-  ElMessage: { warning: vi.fn(), error: vi.fn() },
-  ElMessageBox: { confirm: vi.fn(() => Promise.resolve()) },
+  ElMessage: { warning: vi.fn(), error: vi.fn(), info: vi.fn() },
+  ElMessageBox: { confirm: vi.fn(() => Promise.resolve()), prompt: vi.fn() },
 }))
 vi.mock('@/api/query', () => ({ dataQueryApi: { analyze: vi.fn(), execute: vi.fn(), history: vi.fn(), stop: vi.fn() } }))
 
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { dataQueryApi } from '@/api/query'
 import request from '@/utils/request'
 
@@ -321,6 +321,22 @@ describe('sourceTable and result metadata tracking', () => {
     })
     await api.executeQuery('t1')
     expect(tabStates.t1.queryResult.sourceTable).toBeNull()
+    unmount()
+  })
+})
+
+
+describe('high-risk confirmation', () => {
+  it('cancelling the confirmation stops the run and executes nothing', async () => {
+    dataQueryApi.analyze.mockResolvedValue({ riskItems: [], confirmChallenges: [{ statementIndex: 1, targetObject: 'db.orders', confirmToken: 't' }] })
+    ElMessageBox.prompt.mockRejectedValue('cancel')
+    const { tabStates, api, unmount } = setup()
+    tabStates.t1.query.sql = 'DELETE FROM db.orders'
+    tabStates.t1.query.hasSelection = false
+    await api.executeQuery('t1')
+    expect(dataQueryApi.execute).not.toHaveBeenCalled()
+    expect(ElMessage.info).toHaveBeenCalledWith('已取消执行')
+    expect(tabStates.t1.queryLoading).toBeFalsy()
     unmount()
   })
 })

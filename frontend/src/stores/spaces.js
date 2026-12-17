@@ -16,9 +16,6 @@ export const useSpaceStore = defineStore('spaces', () => {
   const loaded = ref(false)
   const failed = ref(false)
   const draft = ref(null)
-  const canDevelop = computed(() => items.value.some(canWriteSpace))
-  const canAdmin = computed(() => items.value.some(space => space.role === 'ADMIN'))
-  const canWriteTables = computed(() => canDevelop.value)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const currentSpaceId = computed(() => {
     if (lastId.value && find(lastId.value)) return String(lastId.value)
@@ -26,6 +23,11 @@ export const useSpaceStore = defineStore('spaces', () => {
     return ''
   })
   const current = computed(() => find(currentSpaceId.value) || null)
+  // Business actions follow the role in the current space; canAdmin (any space) only decides
+  // whether the admin center is shown.
+  const canDevelop = computed(() => !!current.value && canWriteSpace(current.value))
+  const canWriteTables = computed(() => current.value?.role === 'ADMIN')
+  const canAdmin = computed(() => items.value.some(space => space.role === 'ADMIN'))
   const key = () => 'odw.space.' + user.value
   let generation = 0
 
@@ -73,7 +75,7 @@ export const useSpaceStore = defineStore('spaces', () => {
   // Keep SQL and table selections in memory for one trip from Studio or lineage.
   function createTask(router, initialData) {
     draft.value = initialData
-    const target = (current.value && canWriteSpace(current.value) ? current.value : items.value.find(canWriteSpace)) || current.value
+    const target = current.value
     const query = target
       ? { spaceId: String(target.id), tab: 'tasks', createTask: '1' }
       : { tab: 'tasks', createTask: '1' }

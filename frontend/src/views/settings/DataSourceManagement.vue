@@ -21,6 +21,15 @@
     </div>
 
       <el-alert v-if="typeError" :title="typeError" type="error" :closable="false" />
+      <el-alert
+        v-if="spaceId && unisolated.length"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="unisolated-alert"
+        data-testid="unisolated-alert"
+        :title="`${unisolated.join('、')} 的只读账号未隔离：只读成员和「所有用户」可能写入或删除数据。请为只读角色配置只有查询权限的独立账号。`"
+      />
       <el-table v-loading="loading" :data="clusters" border style="width: 100%">
         <el-table-column v-if="platformAdmin" type="expand" width="42">
           <template #default="{ row }">
@@ -206,6 +215,7 @@ const platformAdmin = computed(() => !spaceId && authStore.isAdmin)
 const canManage = computed(() => !!spaceId || platformAdmin.value)
 const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读' }
 const slots = reactive({})
+const unisolated = computed(() => (clusters.value || []).filter(row => row.roIsolated === false).map(row => row.clusterName))
 const sql = ref('')
 const generating = ref(false)
 const computeOptions = ref([])
@@ -218,6 +228,15 @@ function clearAccounts() {
 clearAccounts()
 
 async function generate() {
+  const filled = Object.values(slots).some(slot => slot?.username || slot?.password)
+  if (filled) {
+    try {
+      await ElMessageBox.confirm('生成新账号将覆盖当前填写的三个访问账号及密码，确认继续？', '覆盖已填写的账号',
+        { type: 'warning', confirmButtonText: '覆盖', cancelButtonText: '取消' })
+    } catch {
+      return
+    }
+  }
   const seq = ++editRequestSeq
   generating.value = true
   try {
@@ -560,6 +579,7 @@ initialize()
 </script>
 
 <style scoped>
+.unisolated-alert { margin-bottom: 12px; }
 .source-heading { margin-bottom: 16px; }
 .page-title { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
 .account-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
