@@ -238,7 +238,7 @@ it('reads the workflow binding without admin settings and clears the detail on a
   await flushPromises()
   expect(wrapper.getComponent(WorkflowDetail).vm.executionQuery.pageNum).toBe(1)
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
-})
+}, 15000) // mounts the full layout and admin settings; takes just over 5 s on CI runners
 
 it('creates a project in 平台设置 → 空间 and manages user and service memberships in 空间设置 → 成员', async () => {
   auth.currentUser.role = 'admin'
