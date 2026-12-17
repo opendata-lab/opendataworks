@@ -24,8 +24,9 @@ class SpaceDatasourceServiceTest {
     private final DorisClusterService clusters = mock(DorisClusterService.class);
     private final DatasourceConnectionFactory connections = mock(DatasourceConnectionFactory.class);
     private final PermissionCredentialCipher cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
+    private final java.util.List<Object> published = new java.util.ArrayList<>();
     private final SpaceDatasourceService service = new SpaceDatasourceService(access, sources, accounts, clusters,
-            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, event -> {});
+            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, published::add);
 
     private Request request(String type, String password, boolean shared) {
         var logins = new LinkedHashMap<String, Login>();
@@ -153,6 +154,16 @@ class SpaceDatasourceServiceTest {
         var unknown = service.save(1L, null, request("MYSQL", "pwd", false));
         assertTrue(unknown.warnings().stream().allMatch(s -> s.contains("无法判断")));
         assertEquals(3, unknown.warnings().size());
+    }
+
+    @Test void newMysqlSourceIsCollectedNowAndDaily() throws Exception {
+        sessions("MYSQL", "GRANT SELECT ON `sales`.* TO 'v'@'%'");
+        service.save(1L, null, request("MYSQL", "pwd", false));
+        var row = org.mockito.ArgumentCaptor.forClass(com.onedata.portal.entity.SpaceDatasource.class);
+        verify(sources).insert(row.capture());
+        assertEquals(1, row.getValue().getAutoSync());
+        assertEquals("0 0 2 * * ?", row.getValue().getSyncCron());
+        assertEquals(1, published.stream().filter(e -> e instanceof MetadataRefresh).count());
     }
 
     @Test void threeIdenticalLoginsWarnEvenWithoutWriteGrantsAndDropOnlyOnce() throws Exception {

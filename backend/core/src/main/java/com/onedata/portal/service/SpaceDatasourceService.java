@@ -43,6 +43,7 @@ public class SpaceDatasourceService {
     public record View(Long id, Long clusterId, String computeSourceName, String clusterName, String sourceType, String feHost, Integer fePort,
                        String databaseName, Map<String, Object> connectionOptions, Integer isDefault, String status,
                        boolean roIsolated, Map<String, Identity> accounts) {}
+    static final String DEFAULT_SYNC_CRON = "0 0 2 * * ?";
     public record Saved(Long id, boolean roIsolated, List<String> warnings) {}
 
     public List<View> list(Long spaceId) {
@@ -179,6 +180,11 @@ public class SpaceDatasourceService {
                 .eq(SpaceDatasource::getClusterId, row.getClusterId()).ne(id != null, SpaceDatasource::getId, id)))
             throw new IllegalArgumentException("本空间已有相同地址的数据源");
         if (row.getIsDefault() == 1) sources.clearDefault(spaceId);
+        if (old == null && !doris) {
+            // New MySQL/PG sources are collected right away and then daily with the read-only slot.
+            row.setAutoSync(1);
+            row.setSyncCron(DEFAULT_SYNC_CRON);
+        }
         if (old == null) sources.insert(row);
         else {
             sources.updateById(row);
