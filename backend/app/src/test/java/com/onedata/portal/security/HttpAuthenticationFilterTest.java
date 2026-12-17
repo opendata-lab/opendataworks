@@ -175,8 +175,9 @@ class HttpAuthenticationFilterTest {
                     assertEquals(42L, p.getSubjectId());
                     assertEquals("42", p.getUserId());
                     assertEquals("alice", p.getUsername());
-                    assertEquals("admin", p.getRole());
-                    assertTrue(p.isAdmin());
+                    // A platform admin reported over MCP is still only a normal user.
+                    assertEquals("user", p.getRole());
+                    assertFalse(p.isAdmin());
                     assertEquals("sso", p.getAuthSource());
                     assertEquals(7L, p.getCallerServiceAccountId());
                     assertEquals("agent_sales", p.getReportedAgentId());

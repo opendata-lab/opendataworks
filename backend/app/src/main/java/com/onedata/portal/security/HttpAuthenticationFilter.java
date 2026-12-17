@@ -106,7 +106,8 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                             CurrentPrincipal.serviceUser(
                                     user.getId(),
                                     user.getUsername(),
-                                    user.getRole(),
+                                    // The reported user is unsigned: never grant platform-admin over MCP.
+                                    CurrentPrincipal.ROLE_USER,
                                     user.getAuthSource(),
                                     serviceAccountId,
                                     reportedAgentId,
