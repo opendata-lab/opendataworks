@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 /**
  * 表清单及统计信息自动同步任务。
  * - Doris：按计算源使用平台账号运行一次。
- * - MySQL/PostgreSQL：按空间数据源使用只读位运行。
+ * - MySQL/PostgreSQL：按空间数据源使用只读账号运行。
  */
 @Slf4j
 @Component

@@ -106,7 +106,7 @@ public class DorisConnectionService {
         return getConnection(cluster, database);
     }
 
-    /** 采集任务使用指定空间源的只读位，交互请求使用成员角色账号 */
+    /** 采集任务使用指定空间源的只读账号，交互请求使用成员角色账号 */
     public Connection getSystemConnection(Long clusterId) throws SQLException {
         DorisCluster cluster = resolveCluster(clusterId);
         return getSystemConnection(cluster, null);
