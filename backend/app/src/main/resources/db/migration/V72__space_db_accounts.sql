@@ -10,7 +10,8 @@ SET m.role = 'VIEWER' WHERE s.is_default = 1;
 INSERT INTO space_member_rel (space_id, subject_type, subject_id, role)
 SELECT id, 'ALL', 0, 'VIEWER' FROM space WHERE is_default = 1;
 
--- No implicit bindings, even for the default space. V67 and V69 stay physical.
+-- Existing active datasources are queued for default-space import on startup (encrypted by Java cipher).
+-- V67 and V69 stay physical.
 CREATE TABLE space_datasource (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     space_id BIGINT NOT NULL,
@@ -40,6 +41,15 @@ CREATE TABLE space_datasource_account (
     PRIMARY KEY (space_datasource_id, role),
     FOREIGN KEY (space_datasource_id) REFERENCES space_datasource(id) ON DELETE CASCADE
 );
+
+CREATE TABLE space_datasource_import_pending (
+    cluster_id BIGINT PRIMARY KEY
+);
+INSERT INTO space_datasource_import_pending (cluster_id)
+SELECT id FROM doris_cluster
+WHERE deleted = 0
+  AND username IS NOT NULL AND TRIM(username) <> ''
+  AND EXISTS (SELECT 1 FROM space WHERE is_default = 1);
 
 ALTER TABLE data_query_history ADD space_id BIGINT,
     ADD INDEX idx_query_space_user_time (space_id, executed_by, executed_at);

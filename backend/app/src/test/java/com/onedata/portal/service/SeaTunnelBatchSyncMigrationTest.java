@@ -571,7 +571,7 @@ class SeaTunnelBatchSyncMigrationTest {
     void spacesUpgradePreservesHistoryIdentitiesAndEnvironmentBindings() throws Exception {
         assumeIsolatedMysqlConfigured();
         String url = schemaJdbcUrl(createIsolatedSchema("odw_spaces"));
-        configureFlyway(url).target("69").load().migrate();
+        configureFlyway(url).target("70").load().migrate();
         try (Connection db = DriverManager.getConnection(url, username, password);
                 Statement st = db.createStatement()) {
             st.execute("INSERT INTO sys_user(id,username,account_type,enabled,deleted) VALUES "
@@ -579,6 +579,8 @@ class SeaTunnelBatchSyncMigrationTest {
                     + "(703,'service','SERVICE',1,0),(704,'deleted','USER',1,1)");
             st.execute("INSERT INTO service_account_token(user_id,name,token_hash,token_prefix,expires_at,created_by)"
                     + " VALUES(703,'old',SHA2('sample',256),'sample','2030-01-01','1')");
+            st.execute("INSERT INTO doris_cluster(id,cluster_name,source_type,fe_host,fe_port,username,password,is_default,status,deleted) VALUES "
+                    + "(1,'legacy_deleted','DORIS','127.0.0.1',9030,'root','',0,'active',0)");
             st.execute("INSERT INTO datasource_subject_account(source_id,subject_type,subject_id,username,managed)"
                     + " VALUES(1,'USER','701','external',0),(1,'SERVICE','703','managed',1)");
             st.execute("UPDATE dolphin_config SET is_default=0");
@@ -605,7 +607,7 @@ class SeaTunnelBatchSyncMigrationTest {
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space WHERE is_default=1 AND dolphin_config_id=701 AND project_code=101"));
             assertEquals(queryInt(db, "SELECT COUNT(*) FROM sys_user WHERE deleted=0"),
                     queryInt(db, "SELECT COUNT(*) FROM space_member_rel m JOIN sys_user u ON m.subject_id=u.id"
-                            + " AND m.subject_type=u.account_type WHERE m.role='DEVELOPER' AND u.deleted=0"));
+                            + " AND m.subject_type=u.account_type COLLATE utf8mb4_unicode_ci WHERE m.role='DEVELOPER' AND u.deleted=0"));
             assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM space_member_rel WHERE subject_id=704"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM service_account_token WHERE user_id=703 AND token_hash=SHA2('sample',256)"));
             assertEquals(2, queryInt(db, "SELECT COUNT(*) FROM datasource_subject_account WHERE (username='external' AND managed=0)"
@@ -625,6 +627,9 @@ class SeaTunnelBatchSyncMigrationTest {
             st.execute("INSERT INTO datasource_access_member(source_id,subject_type,subject_id,native_identity,status)"
                     + " VALUES(1,'SERVICE','703',JSON_OBJECT('user','managed','host','%'),'ACTIVE')");
             st.execute("UPDATE doris_cluster SET deleted=1 WHERE id=1");
+            st.execute("INSERT INTO doris_cluster(id,cluster_name,source_type,fe_host,fe_port,username,password,is_default,status,deleted) VALUES "
+                    + "(2,'legacy_active','DORIS','127.0.0.1',19030,'legacy_user','legacy_pwd',1,'active',0),"
+                    + "(3,'legacy_blank_user','DORIS','127.0.0.1',19031,'   ','',0,'active',0)");
             st.execute("INSERT INTO data_query_history(sql_text) VALUES('select 1')");
             var accounts = configureFlyway(url).target("72").load();
             assertEquals(1, accounts.migrate().migrationsExecuted);
@@ -635,6 +640,8 @@ class SeaTunnelBatchSyncMigrationTest {
             org.junit.jupiter.api.Assertions.assertThrows(SQLException.class, () ->
                     st.execute("UPDATE space_member_rel SET role='ADMIN' WHERE subject_type='ALL'"));
             assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM space_datasource"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_datasource_import_pending"));
+            assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM space_datasource_import_pending WHERE cluster_id=2"));
             assertEquals(0, queryInt(db, "SELECT COUNT(*) FROM data_query_history WHERE space_id IS NOT NULL"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login"));
             assertEquals(1, queryInt(db, "SELECT COUNT(*) FROM legacy_managed_login WHERE username='managed' AND host='%'"));
