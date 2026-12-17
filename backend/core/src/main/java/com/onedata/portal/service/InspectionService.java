@@ -161,7 +161,7 @@ public class InspectionService {
         return visibleIssues(issues);
     }
 
-    private List<InspectionIssue> visibleIssues(List<InspectionIssue> issues) {
+    List<InspectionIssue> visibleIssues(List<InspectionIssue> issues) {
         Set<Long> taskIds = new HashSet<>();
         for (var issue : issues) {
             if ("task".equals(issue.getResourceType()) && issue.getResourceId() != null)
@@ -178,6 +178,12 @@ public class InspectionService {
             return issue.getClusterId() != null
                     && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
                             TableVisibility.name(issue.getDbName(), issue.getResourceName()));
+        }
+        if ("query".equals(issue.getResourceType())) {
+            // Slow-query issues carry SQL text: show them only in the space whose access account ran the query.
+            String name = issue.getResourceName();
+            int at = name == null ? -1 : name.lastIndexOf('@');
+            return at > 0 && datasourceAccess.ownsLogin(issue.getClusterId(), name.substring(0, at));
         }
         if (issue.getClusterId() != null) {
             return datasourceAccess.usesCluster(issue.getClusterId());
