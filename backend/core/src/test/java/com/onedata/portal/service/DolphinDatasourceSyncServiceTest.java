@@ -78,10 +78,24 @@ class DolphinDatasourceSyncServiceTest {
         assertEquals("odw_s2_ds10", payload.get("name"));
         assertEquals("10.0.0.8", payload.get("host"));
         assertEquals(9030, payload.get("port"));
-        assertEquals("", payload.get("database"));
+        // Dolphin 3.2 rejects an empty database name (acceptance bug #1).
+        assertEquals("information_schema", payload.get("database"));
         assertEquals("sched_user", payload.get("userName"));
         assertEquals("sched_secret", payload.get("password"));
         verify(sources).update(isNull(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    void retriesOnceWhenAPooledConnectionIsStaleAfterADolphinRestart() {
+        SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "生产 Doris", 501L);
+        setupCommonMocks(sd, "DORIS", "10.0.0.8", 9030, null, "sched_user", "sched_secret");
+        org.mockito.Mockito.doThrow(new org.springframework.web.client.ResourceAccessException(
+                        "I/O error: HTTP/1.1 header parser received no bytes"))
+                .doNothing()
+                .when(openApiClient).updateDatasource(any(), eq(501L), any());
+
+        assertTrue(service.sync(10L));
+        verify(openApiClient, org.mockito.Mockito.times(2)).updateDatasource(any(), eq(501L), any());
     }
 
     @Test

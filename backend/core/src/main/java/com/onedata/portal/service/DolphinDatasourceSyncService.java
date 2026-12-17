@@ -103,7 +103,13 @@ public class DolphinDatasourceSyncService {
      * Sync one space datasource to DolphinScheduler and persist the sync result.
      * Never throws; all errors are recorded on {@code space_datasource}.
      */
+    static final String DEFAULT_DATABASE = "information_schema";
+
     public boolean sync(Long spaceDatasourceId) {
+        return sync(spaceDatasourceId, false);
+    }
+
+    private boolean sync(Long spaceDatasourceId, boolean retried) {
         if (spaceDatasourceId == null) {
             return false;
         }
@@ -162,6 +168,11 @@ public class DolphinDatasourceSyncService {
                     spaceDatasourceId, source.getSpaceId(), source.getName(), dolphinName, targetId);
             return true;
         } catch (Exception ex) {
+            // A pooled keep-alive connection can be stale right after Dolphin restarts: retry once.
+            if (!retried && ex instanceof org.springframework.web.client.ResourceAccessException) {
+                log.info("Retrying Dolphin datasource sync for space datasource {} after I/O error", spaceDatasourceId);
+                return sync(spaceDatasourceId, true);
+            }
             String sanitized = sanitizeError(ex, decryptedPassword);
             log.warn("Failed to sync space datasource {} (spaceId={}, name={}) to Dolphin: {}",
                     spaceDatasourceId, source.getSpaceId(), source.getName(), sanitized);
@@ -187,7 +198,10 @@ public class DolphinDatasourceSyncService {
         payload.put("note", "Managed by OpenDataWorks (space " + spaceId + ")");
         payload.put("host", endpoint.getFeHost());
         payload.put("port", endpoint.getFePort());
-        payload.put("database", StringUtils.hasText(endpoint.getDatabaseName()) ? endpoint.getDatabaseName().trim() : "");
+        // Dolphin 3.2 rejects an empty database name; Doris compute sources and MySQL sources without a
+        // database connect to information_schema (scheduled SQL uses fully qualified names).
+        payload.put("database", StringUtils.hasText(endpoint.getDatabaseName())
+                ? endpoint.getDatabaseName().trim() : DEFAULT_DATABASE);
         payload.put("userName", username);
         payload.put("password", password == null ? "" : password);
         payload.put("other", Collections.emptyMap());

@@ -2419,6 +2419,7 @@ defineExpose({
   color: var(--el-text-color-primary);
 }
 .query-target-hint {
+  width: 100%;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
@@ -2633,6 +2634,7 @@ defineExpose({
 }
 
 .error-text {
+  width: 100%;
   color: #f56c6c;
   font-size: 12px;
   margin-top: 4px;
