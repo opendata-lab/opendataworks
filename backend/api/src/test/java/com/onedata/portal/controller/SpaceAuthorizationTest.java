@@ -255,15 +255,30 @@ class SpaceAuthorizationTest {
     @Test
     void foreignWorkflowInstanceEndpointsRejectBeforeCallingMonitor() throws Exception {
         var monitor = mock(WorkflowExecutionMonitorService.class);
-        var mvc = MockMvcBuilders.standaloneSetup(new TaskExecutionController(access, monitor))
-                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var mvc = MockMvcBuilders.standaloneSetup(new TaskExecutionController(access, monitor),
+                new DataTaskController(access, null, null, null),
+                new WorkflowController(access, null, null, null, null, null, null, null))
+                .setControllerAdvice(new GlobalExceptionHandler(), new DataSpaceAdvice(access)).build();
+        var viewer = new SpaceMember();
+        viewer.setSpaceId(1L);
+        viewer.setRole("VIEWER");
+        var developer = new SpaceMember();
+        developer.setSpaceId(2L);
+        developer.setRole("DEVELOPER");
+        when(members.selectList(any())).thenReturn(List.of(viewer, developer));
         var row = new DataWorkflow();
         row.setSpaceId(2L);
         when(workflows.selectById(6L)).thenReturn(row);
         PrincipalContextHolder.setContext(user);
         for (var path : List.of("/workflow-instances?workflowId=6", "/workflows/6/instances/3/tasks",
                 "/workflows/6/task-instances/9/log?instanceId=3"))
-            mvc.perform(get("/v1/executions" + path)).andExpect(status().isForbidden());
+            mvc.perform(get("/v1/executions" + path).param("spaceId", "1")).andExpect(status().isForbidden());
+        mvc.perform(post("/v1/executions/workflows/6/instances/3/execute?action=STOP&spaceId=1"))
+                .andExpect(status().isForbidden());
+        for (String path : List.of("/v1/tasks", "/v1/workflows", "/v1/executions/workflow-instances")) {
+            mvc.perform(get(path)).andExpect(status().isBadRequest());
+            mvc.perform(get(path).param("spaceId", "1", "2")).andExpect(status().isBadRequest());
+        }
         verifyNoInteractions(monitor);
     }
 }

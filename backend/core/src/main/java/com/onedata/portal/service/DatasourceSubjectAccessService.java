@@ -53,6 +53,39 @@ public class DatasourceSubjectAccessService {
         return open(source(clusterId), spaces.currentRole(), database, readOnly);
     }
 
+    private static final ThreadLocal<Long> FRESHNESS_SPACE = new ThreadLocal<>();
+
+    /**
+     * Background (workflow-triggered) freshness checks have no user principal: run user-authored
+     * expressions with the read-only account of the workflow's own space.
+     */
+    static Long freshnessSpace() {
+        return FRESHNESS_SPACE.get();
+    }
+
+    public static <T> T inFreshnessSpace(Long spaceId, java.util.function.Supplier<T> job) {
+        if (spaceId == null) throw new ForbiddenException("工作流未归属空间，无法执行新鲜度检查");
+        Long previous = FRESHNESS_SPACE.get();
+        FRESHNESS_SPACE.set(spaceId);
+        try {
+            return job.get();
+        } finally {
+            if (previous == null) FRESHNESS_SPACE.remove();
+            else FRESHNESS_SPACE.set(previous);
+        }
+    }
+
+    // Saved freshness expressions must never inherit a platform scope or a writer account.
+    Connection openFreshnessConnection(Long clusterId, String database) throws SQLException {
+        Long space = FRESHNESS_SPACE.get();
+        if (space == null) return open(source(clusterId), "VIEWER", database, true);
+        SpaceDatasource source = sources.selectOne(new LambdaQueryWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getSpaceId, space).eq(SpaceDatasource::getClusterId, clusterId)
+                .eq(SpaceDatasource::getStatus, "active"));
+        if (source == null) throw new ForbiddenException("工作流所在空间没有该表的数据源，无法执行新鲜度检查");
+        return open(source, "VIEWER", database, true);
+    }
+
     // Only collection jobs may supply an explicit persisted source without a principal.
     private static final ThreadLocal<SpaceDatasource> COLLECTION = new ThreadLocal<>();
 
@@ -101,14 +134,11 @@ public class DatasourceSubjectAccessService {
         return stored;
     }
 
-    /** Whether a database login is one of the current space's access accounts on that cluster. */
+    /** Count all bindings, including inactive sources, but only allow an active current source. */
     public boolean ownsLogin(Long clusterId, String username) {
-        var source = clusterId == null || username == null ? null : active().get(clusterId);
-        if (source == null) return false;
-        String bare = username.contains("'") ? username.replaceAll("^'|'@.*$", "") : username;
-        return accounts.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers.<com.onedata.portal.entity.SpaceDatasourceAccount>lambdaQuery()
-                        .eq(com.onedata.portal.entity.SpaceDatasourceAccount::getSpaceDatasourceId, source.getId()))
-                .stream().anyMatch(a -> bare.equals(a.getUsername()));
+        if (clusterId == null || !StringUtils.hasText(username)) return false;
+        var source = active().get(clusterId);
+        return source != null && source.getSpaceId().equals(accounts.uniqueLoginSpace(clusterId, username));
     }
 
     public boolean usesCluster(Long clusterId) {

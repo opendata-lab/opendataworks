@@ -37,6 +37,7 @@ const ElDialogStub = defineComponent({
 })
 
 const resultSet = {
+  executedSpaceId: '2',
   statementIndex: 1,
   columns: ['id', 'note'],
   columnMeta: [
@@ -134,6 +135,7 @@ describe('DataStudioExportDialog', () => {
     exportFileMock.mockResolvedValue({ data: new Blob(['x']), headers: { 'x-odw-export-truncated': 'true' } })
     await clickSubmit(wrapper)
     expect(exportFileMock.mock.calls[0][0]).toMatchObject({ mode: 'RERUN', limit: 10000, sql: 'select * from orders', clusterId: 3 })
+    expect(exportFileMock.mock.calls[0][1].params.spaceId).toBe('2')
     expect(messageWarning).toHaveBeenCalledWith('已达 10,000 行上限，只导出了前 10,000 行')
   })
 

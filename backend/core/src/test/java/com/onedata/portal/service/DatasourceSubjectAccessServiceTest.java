@@ -73,6 +73,8 @@ class DatasourceSubjectAccessServiceTest {
         });
         service.openPrincipalConnection(1L, "sales", true);
         verify(factory).open(eq("DORIS"), any(), eq("sales"), eq("rw"), eq("secret"), eq(true));
+        service.openFreshnessConnection(1L, "sales");
+        verify(factory).open(eq("DORIS"), any(), eq("sales"), eq("ro"), eq("secret"), eq(true));
         assertThrows(com.onedata.auth.exception.ForbiddenException.class,
                 () -> service.openPrincipalConnection(2L, "sales", false));
         var source = service.source(1L);

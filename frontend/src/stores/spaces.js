@@ -1,7 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { defineStore, getActivePinia } from 'pinia'
+import { defineStore } from 'pinia'
 import request from '@/utils/request'
-import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import { useAuthStore } from './auth'
 
 export const spaceRoles = { VIEWER: '只读', DEVELOPER: '开发', ADMIN: '空间管理员' }
@@ -16,9 +15,6 @@ export const useSpaceStore = defineStore('spaces', () => {
   const loaded = ref(false)
   const failed = ref(false)
   const draft = ref(null)
-  const canDevelop = computed(() => items.value.some(canWriteSpace))
-  const canAdmin = computed(() => items.value.some(space => space.role === 'ADMIN'))
-  const canWriteTables = computed(() => canDevelop.value)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const currentSpaceId = computed(() => {
     if (lastId.value && find(lastId.value)) return String(lastId.value)
@@ -26,6 +22,11 @@ export const useSpaceStore = defineStore('spaces', () => {
     return ''
   })
   const current = computed(() => find(currentSpaceId.value) || null)
+  // Business actions follow the role in the current space; canAdmin (any space) only decides
+  // whether the admin center is shown.
+  const canDevelop = computed(() => !!current.value && canWriteSpace(current.value))
+  const canWriteTables = computed(() => current.value?.role === 'ADMIN')
+  const canAdmin = computed(() => items.value.some(space => space.role === 'ADMIN'))
   const key = () => 'odw.space.' + user.value
   let generation = 0
 
@@ -58,9 +59,10 @@ export const useSpaceStore = defineStore('spaces', () => {
       const rows = await request.get('/v1/spaces', { skipAuthRefresh: true })
       if (seq !== generation) return false
       items.value = rows
+      // A different browser tab may have changed the saved preference.
+      if (!loaded.value) lastId.value = String(find(localStorage.getItem(key()))?.id ?? '')
       loaded.value = true
       failed.value = false
-      remember(find(localStorage.getItem(key()))?.id)
     } catch {
       if (seq !== generation) return false
       items.value = []
@@ -73,7 +75,7 @@ export const useSpaceStore = defineStore('spaces', () => {
   // Keep SQL and table selections in memory for one trip from Studio or lineage.
   function createTask(router, initialData) {
     draft.value = initialData
-    const target = (current.value && canWriteSpace(current.value) ? current.value : items.value.find(canWriteSpace)) || current.value
+    const target = current.value
     const query = target
       ? { spaceId: String(target.id), tab: 'tasks', createTask: '1' }
       : { tab: 'tasks', createTask: '1' }
@@ -86,11 +88,6 @@ export const useSpaceStore = defineStore('spaces', () => {
     canDevelop, canAdmin, canWriteTables,
     find, remember, refresh, manageable, createTask
   }
-})
-
-registerSpaceIdGetter(() => {
-  if (!getActivePinia()) return ''
-  return useSpaceStore().currentSpaceId
 })
 
 export function destination(space, query = {}) {
@@ -119,7 +116,7 @@ export async function checkSpaces(to, from) {
   if (!await spaces.refresh()) return false
   const requested = to.query.spaceId
   if (requested) {
-    if (spaces.find(requested)) spaces.remember(requested)
+    if (typeof requested === 'string' && spaces.find(requested)) spaces.remember(requested)
     return
   }
   const id = (spaces.lastId && spaces.find(spaces.lastId) ? spaces.lastId : spaces.items[0]?.id)

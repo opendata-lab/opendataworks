@@ -50,10 +50,8 @@ public class WorkflowController {
     private final SpaceAccessService spaces;
 
     @ModelAttribute
-    void checkRequestedSpace(@PathVariable(required = false) Long id,
-                             @RequestParam(required = false) Long spaceId) {
-        if (spaceId != null) spaces.bind(spaceId);
-        if (id != null && spaceId != null) SpaceAccessService.match(spaces.workflow(id, false), spaceId);
+    void checkRequestedSpace(@PathVariable(required = false) Long id) {
+        if (id != null) spaces.workflow(id, false);
     }
 
     private final WorkflowService workflowService;

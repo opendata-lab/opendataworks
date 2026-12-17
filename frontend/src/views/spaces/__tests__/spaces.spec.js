@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import request from '@/utils/request'
+import { dataQueryApi } from '@/api/query'
 import appRouter from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore, checkSpaces } from '@/stores/spaces'
@@ -78,6 +79,33 @@ async function click(text) {
   await flushPromises()
 }
 
+it('pins requests to the validated route across tab refresh and keeps one run in its original space', async () => {
+  localStorage.setItem('odw.space.12', '2')
+  await start('/datastudio')
+  expect(router.currentRoute.value.query.spaceId).toBe('2')
+  localStorage.setItem('odw.space.12', '1')
+  await spaces.refresh()
+  expect(spaces.currentSpaceId).toBe('2')
+  spaces.remember(1) // switch requested, navigation has not committed
+  await request.get('/v1/tables')
+  expect(requests.at(-1).params.spaceId).toBe('2')
+  const normal = respond
+  respond = c => c.url.endsWith('/execute') ? { resultSets: [{}] } : normal(c)
+  const run = { clientQueryId: 't1' }
+  await dataQueryApi.analyze(run)
+  await router.push('/datastudio?spaceId=1')
+  const result = await dataQueryApi.execute(run)
+  await dataQueryApi.stop(run)
+  await dataQueryApi.exportFile({}, { params: { spaceId: result.resultSets[0].executedSpaceId } })
+  expect(requests.filter(c => c.url.startsWith('/v1/data-query/')).map(c => c.params.spaceId))
+    .toEqual(['2', '2', '2', '2'])
+  dataQueryApi.releaseTab('t1')
+  rows = [B]
+  await spaces.refresh()
+  await request.get('/v1/tables')
+  expect(requests.at(-1).params?.spaceId).toBeUndefined()
+})
+
 it('switches via top-bar switcher, aborts old monitoring and hides writes in a viewer space', async () => {
   await start('/workflows?spaceId=1')
   expect(router.currentRoute.value.query.spaceId).toBe('1')
@@ -107,7 +135,9 @@ it('switches via top-bar switcher, aborts old monitoring and hides writes in a v
   expect(wrapper.text()).not.toContain('新建工作流')
   expect(wrapper.text()).not.toContain('新建任务')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
-  expect(spaces.canWriteTables).toBe(true)
+  // In 财务 (VIEWER) nothing is writable even though the user develops in 研发.
+  expect(spaces.canWriteTables).toBe(false)
+  expect(spaces.canDevelop).toBe(false)
   for (const url of ['/v1/tasks', '/v1/workflows', '/v1/executions/workflow-instances'])
     expect(requests.filter(c => c.url === url).at(-1).params.spaceId).toBe(2)
   rows = [B]
@@ -275,4 +305,16 @@ it('limits member management to my admin space in 空间设置 → 成员 and re
   expect(wrapper.findComponent(SpaceAdmin).exists()).toBe(false)
   expect(wrapper.text()).toContain('没有管理中心访问权限')
   expect(requests.at(-1).url).toBe('/v1/spaces')
+})
+
+it('derives business actions from the current space role only', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const store = useSpaceStore()
+  store.items = [{ id: 1, name: '研发', role: 'DEVELOPER' }, { id: 2, name: '财务', role: 'VIEWER' }, { id: 3, name: '运营', role: 'ADMIN' }]
+  const expectations = { 1: [true, false], 2: [false, false], 3: [true, true] }
+  for (const [id, [develop, tables]] of Object.entries(expectations)) {
+    store.lastId = id
+    expect([store.canDevelop, store.canWriteTables], `space ${id}`).toEqual([develop, tables])
+  }
+  expect(store.canAdmin).toBe(true)
 })

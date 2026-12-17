@@ -6,6 +6,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 
 /**
@@ -13,6 +14,11 @@ import org.apache.ibatis.annotations.Select;
  */
 @Mapper
 public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
+
+    // Explicit SQL includes rows hidden from BaseMapper by @TableLogic.
+    @Update("UPDATE doris_cluster SET password = '', connection_options = NULL "
+            + "WHERE deleted = 1 AND (LENGTH(password) > 0 OR connection_options IS NOT NULL)")
+    int clearDeletedCredentials();
 
     @Select("SELECT COUNT(*) FROM space_datasource WHERE cluster_id = #{id}")
     int countSpaceBindings(Long id);

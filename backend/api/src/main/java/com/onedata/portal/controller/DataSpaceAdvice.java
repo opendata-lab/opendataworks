@@ -9,7 +9,8 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 /** The authentication filter owns the principal scope and clears it on every exit. */
 @ControllerAdvice(assignableTypes = {DataQueryController.class, DataTableController.class,
         DataTableVersionController.class, TableDesignerController.class, SqlTableMatcherController.class,
-        LineageController.class, DorisClusterController.class, InspectionController.class})
+        LineageController.class, DorisClusterController.class, InspectionController.class,
+        TaskExecutionController.class, DataTaskController.class, WorkflowController.class})
 @RequiredArgsConstructor
 public class DataSpaceAdvice {
     private final SpaceAccessService spaces;

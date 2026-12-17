@@ -74,6 +74,30 @@ class DorisClusterControllerTest {
                 .build();
     }
 
+    @Test void memberListAndDetailExposeOnlyIdentityAndEngine() throws Exception {
+        var cluster = new com.onedata.portal.entity.DorisCluster();
+        cluster.setId(7L);
+        cluster.setClusterName("sales");
+        cluster.setSourceType("DORIS");
+        cluster.setFeHost("internal");
+        cluster.setFePort(9031);
+        cluster.setUsername("platform");
+        cluster.setConnectionOptions(Map.of("feHttpPort", 8031));
+        when(dorisClusterService.listAll()).thenReturn(List.of(cluster));
+        when(dorisClusterService.getById(7L)).thenReturn(cluster);
+        for (String suffix : List.of("", "/7")) {
+            String path = suffix.isEmpty() ? "$.data[0]" : "$.data";
+            mockMvc.perform(get("/v1/doris-clusters" + suffix))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath(path + ".clusterName").value("sales"))
+                    .andExpect(jsonPath(path + ".sourceType").value("DORIS"))
+                    .andExpect(jsonPath(path + ".feHost").doesNotHaveJsonPath())
+                    .andExpect(jsonPath(path + ".fePort").doesNotHaveJsonPath())
+                    .andExpect(jsonPath(path + ".username").doesNotHaveJsonPath())
+                    .andExpect(jsonPath(path + ".connectionOptions").doesNotHaveJsonPath());
+        }
+    }
+
     @Test void spaceManagementChecksBothPathAndOwnershipAndNeverCachesAccountSql() throws Exception {
         var access = mock(SpaceAccessService.class);
         var sources = mock(SpaceDatasourceMapper.class);

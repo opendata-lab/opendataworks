@@ -1,6 +1,6 @@
 {
   "description": "SQL 数据任务创建模板(odw_create_task 的 task 字段)。占位符用 <> 标注,填写前替换。inputTableIds/outputTableIds 是全量列表,创建时必须显式填写,outputTableIds 至少一个,留空会被后端拒绝。",
-  "spaceId": "<管理员提供的数字空间 ID，替换后去掉引号>",
+  "spaceId": "<odw_list_my_spaces 返回的空间 ID，替换后去掉引号>",
   "task": {
     "taskName": "<dwd_layer_table_di>",
     "taskType": "batch",

@@ -15,6 +15,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { notifyError } from '@/utils/errorNotification'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore } from '@/stores/spaces'
+import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import request from '../request'
 
 const originalAdapter = request.defaults.adapter
@@ -284,10 +285,12 @@ describe('request interceptor and errorNotification contract', () => {
         { id: 7, name: '销售分析', role: 'DEVELOPER' },
         { id: 9, name: '财务报表', role: 'VIEWER' }
       ]
-      spaces.remember(7)
+      spaces.remember(9)
+      registerSpaceIdGetter(() => spaces.find('7')?.id)
     })
 
     afterEach(() => {
+      registerSpaceIdGetter(null)
       setActivePinia(undefined)
     })
 
