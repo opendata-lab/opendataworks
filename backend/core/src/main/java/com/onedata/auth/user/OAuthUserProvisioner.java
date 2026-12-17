@@ -18,7 +18,7 @@ public class OAuthUserProvisioner {
 
     public static final String ERROR_OAUTH_FAILED = "oauth_failed";
     public static final String ERROR_ACCOUNT_DISABLED = "oauth_account_disabled";
-    public static final int MAX_NICKNAME_LENGTH = 128;
+    public static final int MAX_NICKNAME_LENGTH = UserProvisioningSupport.MAX_NICKNAME_LENGTH;
     public static final int MAX_EMAIL_LENGTH = 128;
 
     private static final Pattern REGISTRATION_ID_PATTERN =
@@ -27,10 +27,8 @@ public class OAuthUserProvisioner {
             Set.of(
                     CurrentPrincipal.AUTH_SOURCE_LOCAL,
                     "service",
+                    CurrentPrincipal.AUTH_SOURCE_MCP,
                     CurrentPrincipal.AUTH_SOURCE_ANONYMOUS);
-
-    private static final Pattern USERNAME_PATTERN =
-            Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$");
 
     private final SysUserMapper sysUserMapper;
 
@@ -41,7 +39,7 @@ public class OAuthUserProvisioner {
                     "Invalid OAuth2 client registration id '"
                             + registrationId
                             + "': must be 1-32 chars starting with letter/digit using"
-                            + " [A-Za-z0-9._-] and not local/service/anonymous");
+                            + " [A-Za-z0-9._-] and not local/service/mcp/anonymous");
         }
     }
 
@@ -127,21 +125,9 @@ public class OAuthUserProvisioner {
             return refreshLogin(sameName, nickname, email, now);
         }
 
-        SysUser created = new SysUser();
-        created.setUsername(username);
-        created.setAccountType("USER");
-        created.setPasswordHash(null);
-        created.setNickname(nickname);
-        created.setEmail(email);
-        created.setRole(CurrentPrincipal.ROLE_USER);
-        created.setEnabled(true);
-        created.setAuthSource(registrationId);
-        created.setSessionVersion(0);
-        created.setFailedAttempts(0);
-        created.setLastLoginAt(now);
-        created.setCreatedAt(now);
-        created.setUpdatedAt(now);
-        created.setDeleted(0);
+        SysUser created =
+                UserProvisioningSupport.newUser(
+                        username, nickname, email, registrationId, now, now);
         sysUserMapper.insert(created);
         sysUserMapper.insertIdentity(registrationId, subject, created.getId());
         return created;
@@ -149,7 +135,7 @@ public class OAuthUserProvisioner {
 
     /** 用户名规则与 DataAgent 相同：1-128 位英文、数字或 . _ @ + -，以字母或数字开头 */
     public static boolean isValidUsername(String username) {
-        return username != null && USERNAME_PATTERN.matcher(username).matches();
+        return UserProvisioningSupport.isValidUsername(username);
     }
 
     private static String resolveUsername(String preferredUsername, String subject) {
@@ -179,8 +165,7 @@ public class OAuthUserProvisioner {
     }
 
     private static void requireActive(SysUser user) {
-        if (Integer.valueOf(1).equals(user.getDeleted())
-                || !Boolean.TRUE.equals(user.getEnabled())) {
+        if (!UserProvisioningSupport.isActive(user)) {
             throw new OAuthProvisioningException(ERROR_ACCOUNT_DISABLED, "账号已停用");
         }
     }
@@ -208,8 +193,7 @@ public class OAuthUserProvisioner {
     }
 
     private static String normalizeNickname(String nickname, String sub) {
-        String candidate = nickname != null && !nickname.isBlank() ? nickname.trim() : sub;
-        return truncate(candidate, MAX_NICKNAME_LENGTH);
+        return UserProvisioningSupport.normalizeNickname(nickname, sub);
     }
 
     private static String normalizeEmail(String email) {
@@ -221,14 +205,5 @@ public class OAuthUserProvisioner {
             return null;
         }
         return trimmed;
-    }
-
-    private static String truncate(String value, int maxLength) {
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        int end =
-                Character.isHighSurrogate(value.charAt(maxLength - 1)) ? maxLength - 1 : maxLength;
-        return value.substring(0, end);
     }
 }

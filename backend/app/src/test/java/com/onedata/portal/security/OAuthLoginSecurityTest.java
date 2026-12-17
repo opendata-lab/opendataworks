@@ -21,6 +21,7 @@ import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.jwt.Hs256JwtService;
 import com.onedata.auth.jwt.JwtService;
 import com.onedata.auth.jwt.SessionCookieIssuer;
+import com.onedata.auth.user.McpUserProvisioner;
 import com.onedata.auth.user.OAuthUserProvisioner;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
@@ -642,13 +643,19 @@ class OAuthLoginSecurityTest {
         }
 
         @Bean
+        McpUserProvisioner mcpUserProvisioner(SysUserMapper mapper) {
+            return new McpUserProvisioner(mapper);
+        }
+
+        @Bean
         HttpAuthenticationFilter httpAuthenticationFilter(
                 OdwAuthProperties auth,
                 HttpSecurityProperties http,
                 JwtService jwt,
                 SysUserService users,
-                ServiceAccountTokenService tokens) {
-            return new HttpAuthenticationFilter(auth, http, jwt, users, tokens);
+                ServiceAccountTokenService tokens,
+                McpUserProvisioner mcpUsers) {
+            return new HttpAuthenticationFilter(auth, http, jwt, users, tokens, mcpUsers);
         }
 
         @RestController

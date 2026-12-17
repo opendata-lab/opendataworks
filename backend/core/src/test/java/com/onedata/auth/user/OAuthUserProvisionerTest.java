@@ -174,6 +174,69 @@ class OAuthUserProvisionerTest {
     }
 
     @Test
+    void ssoFirstLoginBindsToMcpCreatedUserOfSameName() {
+        McpUserProvisioner mcpProvisioner = new McpUserProvisioner(sysUserMapper);
+        when(sysUserMapper.findAllByUsername("alice")).thenReturn(null);
+        when(sysUserMapper.insert(any(SysUser.class)))
+                .thenAnswer(
+                        call -> {
+                            SysUser user = call.getArgument(0);
+                            user.setId(55L);
+                            return 1;
+                        });
+
+        SysUser mcpCreated = mcpProvisioner.resolveOrCreate("alice", null);
+        assertEquals(55L, mcpCreated.getId());
+        assertEquals("alice", mcpCreated.getUsername());
+        assertEquals("alice", mcpCreated.getNickname());
+        assertEquals("USER", mcpCreated.getAccountType());
+        assertEquals("user", mcpCreated.getRole());
+        assertEquals("mcp", mcpCreated.getAuthSource());
+        assertNull(mcpCreated.getPasswordHash());
+        assertNull(mcpCreated.getLastLoginAt());
+        verify(sysUserMapper, never()).insertIdentity(any(), any(), any());
+
+        when(sysUserMapper.findUserIdByIdentity("sso", "sub-alice")).thenReturn(null);
+        when(sysUserMapper.findAllByUsername("alice")).thenReturn(mcpCreated);
+        when(sysUserMapper.updateOAuthLoginProfile(
+                        eq(55L), eq("Alice Wang"), eq("alice@corp.com"), any(), any()))
+                .thenReturn(1);
+
+        SysUser bound =
+                provisioner.provision("sso", "sub-alice", "alice", "Alice Wang", "alice@corp.com");
+
+        assertEquals(55L, bound.getId());
+        assertEquals("alice", bound.getUsername());
+        assertEquals("Alice Wang", bound.getNickname());
+        assertEquals("alice@corp.com", bound.getEmail());
+        assertEquals("mcp", bound.getAuthSource());
+        assertNotNull(bound.getLastLoginAt());
+        verify(sysUserMapper).insertIdentity("sso", "sub-alice", 55L);
+        verify(sysUserMapper, times(1)).insert(any());
+    }
+
+    @Test
+    void ssoFirstLoginBindsToMcpCreatedUserAndKeepsDisplayNickname() {
+        SysUser mcpCreated = activeUser(56L, "bob", "mcp", "user");
+        mcpCreated.setNickname("鲍勃");
+        mcpCreated.setPasswordHash(null);
+        when(sysUserMapper.findUserIdByIdentity("sso", "sub-bob")).thenReturn(null);
+        when(sysUserMapper.findAllByUsername("bob")).thenReturn(mcpCreated);
+        when(sysUserMapper.updateOAuthLoginProfile(
+                        eq(56L), eq("鲍勃"), eq("bob@corp.com"), any(), any()))
+                .thenReturn(1);
+
+        SysUser bound =
+                provisioner.provision("sso", "sub-bob", "bob", "Bob SSO", "bob@corp.com");
+
+        assertEquals(56L, bound.getId());
+        assertEquals("鲍勃", bound.getNickname());
+        assertEquals("mcp", bound.getAuthSource());
+        verify(sysUserMapper).insertIdentity("sso", "sub-bob", 56L);
+        verify(sysUserMapper, never()).insert(any());
+    }
+
+    @Test
     void neverBindsAServiceAccount() {
         SysUser service = activeUser(6L, "etl-bot", "local", "user");
         service.setAccountType("SERVICE");
@@ -301,6 +364,8 @@ class OAuthUserProvisionerTest {
                     "LOCAL",
                     "service",
                     "Service",
+                    "mcp",
+                    "MCP",
                     "anonymous",
                     "ANONYMOUS"
                 }) {

@@ -73,8 +73,9 @@ public class McpToolHandlers {
     public McpSchema.CallToolResult call(String name, Map<String, Object> input) {
         try {
             CurrentPrincipal principal = PrincipalContextHolder.require();
-            if (principal.getAccountType() != CurrentPrincipal.AccountType.SERVICE)
-                throw new IllegalArgumentException("需要服务账号身份");
+            if (principal.getAuthenticationMethod()
+                    != CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN)
+                throw new IllegalArgumentException("需要服务令牌身份");
             Map<String, Object> safeInput = input == null ? Map.of() : input;
             schemas.validate(name, mapper.valueToTree(safeInput));
             Map<String, Object> args = new LinkedHashMap<>(safeInput);

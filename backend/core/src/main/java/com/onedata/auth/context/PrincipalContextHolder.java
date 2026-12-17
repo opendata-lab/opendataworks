@@ -42,7 +42,9 @@ public final class PrincipalContextHolder {
 
     private static boolean same(CurrentPrincipal a, CurrentPrincipal b) {
         return a.getSubjectId().equals(b.getSubjectId())
-                && a.getAccountType() == b.getAccountType();
+                && a.getAccountType() == b.getAccountType()
+                && a.getAuthenticationMethod() == b.getAuthenticationMethod()
+                && Objects.equals(a.getCallerServiceAccountId(), b.getCallerServiceAccountId());
     }
 
     public static <T> T runWith(CurrentPrincipal p, Supplier<T> action) {
