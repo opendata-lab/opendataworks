@@ -52,7 +52,6 @@ public class DataQueryController {
     @RequireAuth
     @PostMapping("/execute")
     public Result<SqlQueryResponse> execute(@Validated @RequestBody SqlQueryRequest request) {
-        // 用户上下文已由切面自动设置，DorisConnectionService会自动使用用户凭据
         return Result.success(dataQueryService.executeQuery(request));
     }
 

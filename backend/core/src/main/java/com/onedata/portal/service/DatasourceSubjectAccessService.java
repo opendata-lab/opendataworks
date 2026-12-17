@@ -2,18 +2,14 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.auth.context.*;
-import com.onedata.auth.context.CurrentPrincipal;
-import com.onedata.auth.context.PrincipalContextHolder;
-import com.onedata.auth.user.SysUser;
-import com.onedata.auth.user.SysUserMapper;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.DatasourceResolutionDto;
-import com.onedata.portal.entity.DatasourceSubjectAccount;
-import com.onedata.portal.entity.DorisCluster;
-import com.onedata.portal.mapper.DatasourceSubjectAccountMapper;
-import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
 import com.onedata.portal.service.datasource.model.ConnectionConfig;
+import com.onedata.portal.service.permission.PermissionCredentialCipher;
 import com.onedata.portal.service.datasource.spi.DatasourceMetadataReader;
 
 import lombok.RequiredArgsConstructor;
@@ -24,90 +20,161 @@ import org.springframework.util.StringUtils;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.*;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class DatasourceSubjectAccessService {
-    private final com.onedata.portal.mapper.DataTableMapper dataTableMapper;
-    private final DatasourceSubjectAccountMapper accountMapper;
+    private final SpaceAccessService spaces;
+    private final SpaceDatasourceMapper sources;
+    private final SpaceDatasourceAccountMapper accounts;
     private final DorisClusterMapper clusterMapper;
-    private final SysUserMapper userMapper;
     private final DatasourceConnectionFactory connectionFactory;
-    private final com.onedata.portal.mapper.DatasourceAccessPermissionMapper permissions;
-    private final com.onedata.portal.service.permission.PermissionCredentialCipher credentialCipher;
+    private final PermissionCredentialCipher credentialCipher;
 
-    public DatasourceSubjectAccount require(Long sourceId, String type, String subjectId) {
-        validateSubject(type, subjectId);
-        DatasourceSubjectAccount account =
-                accountMapper.selectOne(
-                        new LambdaQueryWrapper<DatasourceSubjectAccount>()
-                                .eq(DatasourceSubjectAccount::getSourceId, sourceId)
-                                .eq(DatasourceSubjectAccount::getSubjectType, type)
-                                .eq(DatasourceSubjectAccount::getSubjectId, subjectId));
-        if (account == null) {
-            throw new IllegalArgumentException("尚未配置表权限，请联系管理员");
-        }
-        Long uncertain = permissions.countUncertain(sourceId, type, subjectId);
-        if (uncertain != null && uncertain > 0) {
-            throw new IllegalArgumentException("该成员或所属角色的原生权限结果待核对，请联系管理员查看授权记录");
-        }
-        return account;
+    Map<Long, SpaceDatasource> active() {
+        Long space = spaces.current();
+        return PrincipalContextHolder.cached(List.of(SpaceDatasource.class, space), () ->
+                sources.selectList(new LambdaQueryWrapper<SpaceDatasource>()
+                        .eq(SpaceDatasource::getSpaceId, space).eq(SpaceDatasource::getStatus, "active")
+                        .orderByDesc(SpaceDatasource::getIsDefault).orderByAsc(SpaceDatasource::getName))
+                        .stream().collect(Collectors.toMap(SpaceDatasource::getClusterId, s -> s,
+                                (a, b) -> a, LinkedHashMap::new)));
     }
 
-    public String currentUserId() {
-        CurrentPrincipal context = PrincipalContextHolder.getContext();
-        if (context == null || "anonymous".equals(context.getAuthSource())) {
-            throw new IllegalArgumentException("请登录后访问数据源");
-        }
-        SysUser user = userMapper.selectById(context.getUserId());
-        requireEnabled(user);
-        return String.valueOf(user.getId());
+    public SpaceDatasource source(Long clusterId) {
+        var source = active().get(clusterId);
+        if (source == null) throw new ForbiddenException("当前空间无权访问该数据源或数据源已停用");
+        return source;
     }
 
-    private void validateSubject(String type, String id) {
-        if (!"USER".equals(type) && !"SERVICE".equals(type))
-            throw new IllegalArgumentException("主体类型必须为USER或SERVICE");
-        final Long key;
-        try {
-            key = Long.valueOf(id);
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException("请选择平台已有账号");
-        }
-        SysUser user = userMapper.selectById(key);
-        requireEnabled(user);
-        if ("SERVICE".equals(type) != user.isServiceAccount())
-            throw new IllegalArgumentException("账号类型与授权主体不一致");
-    }
-
-    private void requireEnabled(SysUser user) {
-        if (user == null
-                || !Boolean.TRUE.equals(user.getEnabled())
-                || Integer.valueOf(1).equals(user.getDeleted())) {
-            throw new IllegalArgumentException("用户不存在或已停用");
-        }
-    }
-
-    public Connection openPrincipalConnection(Long sourceId, String database, boolean readOnly)
+    public Connection openPrincipalConnection(Long clusterId, String database, boolean readOnly)
             throws SQLException {
-        CurrentPrincipal p = PrincipalContextHolder.require();
-        return open(sourceId, p.getAccountType().name(), p.getUserId(), database, readOnly);
+        return open(source(clusterId), spaces.currentRole(), database, readOnly);
     }
 
-    public Connection openSystemConnection(Long sourceId, String database) throws SQLException {
-        DorisCluster c = clusterMapper.selectById(sourceId);
-        if (c == null) throw new IllegalArgumentException("数据源不存在");
+    // Only collection jobs may supply an explicit persisted source without a principal.
+    private static final ThreadLocal<SpaceDatasource> COLLECTION = new ThreadLocal<>();
+
+    // Only platform background jobs and compute-source admin endpoints may enter platform scope.
+    private static final ThreadLocal<Long> PLATFORM = new ThreadLocal<>();
+    public static final Long ANY_COMPUTE_SOURCE = 0L;
+
+    public static void collect(SpaceDatasource source, Runnable job) {
+        collect(source, () -> { job.run(); return null; });
+    }
+
+    static <T> T collect(SpaceDatasource source, java.util.function.Supplier<T> job) {
+        SpaceDatasource previous = COLLECTION.get();
+        COLLECTION.set(source);
+        try {
+            return job.get();
+        } finally {
+            if (previous == null) COLLECTION.remove();
+            else COLLECTION.set(previous);
+        }
+    }
+
+    public static void platform(Long clusterId, Runnable job) {
+        platform(clusterId, () -> { job.run(); return null; });
+    }
+
+    public static <T> T platform(Long clusterId, java.util.function.Supplier<T> job) {
+        if (clusterId == null || clusterId < 0) throw new IllegalArgumentException("无效的计算源 ID");
+        Long previous = PLATFORM.get();
+        PLATFORM.set(clusterId);
+        try {
+            return job.get();
+        } finally {
+            if (previous == null) PLATFORM.remove();
+            else PLATFORM.set(previous);
+        }
+    }
+
+    public static boolean inPlatformScope() {
+        return PLATFORM.get() != null;
+    }
+
+    public String decryptPlatformPassword(String stored) {
+        if (stored == null || stored.isEmpty()) return "";
+        if (stored.startsWith("v1:")) return credentialCipher.decrypt(stored);
+        return stored;
+    }
+
+    public boolean usesCluster(Long clusterId) {
+        return clusterId != null && active().containsKey(clusterId);
+    }
+
+    public boolean usesAnyDoris() {
+        for (Long id : active().keySet()) {
+            DorisCluster endpoint = clusterMapper.selectById(id);
+            if (endpoint != null && "DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(endpoint.getSourceType()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    <T> T previewCollection(Long id, java.util.function.Function<String, T> preview) {
+        var selected = source(id);
+        var viewer = accounts.slot(selected, "VIEWER");
+        if (viewer == null) throw new ForbiddenException("空间数据源未配置只读账号");
+        return collect(selected, () -> preview.apply(viewer.getUsername()));
+    }
+
+    public Connection openSystemConnection(Long clusterId, String database) throws SQLException {
+        Long platformTarget = PLATFORM.get();
+        if (platformTarget != null) {
+            if (!ANY_COMPUTE_SOURCE.equals(platformTarget) && !platformTarget.equals(clusterId)) {
+                throw new ForbiddenException("计算源不匹配");
+            }
+            return openPlatformConnection(clusterId, database);
+        }
+        var selected = COLLECTION.get();
+        if (selected != null) {
+            if (!clusterId.equals(selected.getClusterId()) || !"active".equals(selected.getStatus()))
+                throw new ForbiddenException("采集数据源不匹配");
+            return open(selected, "VIEWER", database, true);
+        }
+        return openPrincipalConnection(clusterId, database, false);
+    }
+
+    private Connection openPlatformConnection(Long clusterId, String database) throws SQLException {
+        DorisCluster cluster = clusterMapper.selectById(clusterId);
+        if (cluster == null || !"DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(cluster.getSourceType()))) {
+            throw new ForbiddenException("计算源不存在");
+        }
         return connectionFactory.open(
-                c.getSourceType(),
-                ConnectionConfig.from(c),
+                cluster.getSourceType(),
+                ConnectionConfig.from(cluster),
                 database,
-                c.getUsername(),
-                c.getPassword(),
+                cluster.getUsername(),
+                decryptPlatformPassword(cluster.getPassword()),
                 false);
+    }
+
+    public void executeAsSystem(Long clusterId, String database, String sql) {
+        if (!inPlatformScope()) {
+            throw new ForbiddenException("仅平台后台作业和计算源管理接口可使用平台账号");
+        }
+        try (Connection c = openSystemConnection(clusterId, database);
+                java.sql.Statement st = c.createStatement()) {
+            st.execute(sql);
+        } catch (SQLException e) {
+            throw new IllegalArgumentException("系统数据库操作失败", e);
+        }
+    }
+
+    private Connection open(SpaceDatasource source, String role, String database, boolean readOnly)
+            throws SQLException {
+        var cluster = clusterMapper.selectById(source.getClusterId());
+        if (cluster == null) throw new ForbiddenException("数据源不存在");
+        var account = accounts.slot(source, role);
+        if (account == null) throw new ForbiddenException("空间数据源未配置 " + role + " 账号");
+        var config = new ConnectionConfig(cluster.getFeHost(), cluster.getFePort(), account.getUsername(),
+                cluster.getDatabaseName(), source.getConnectionOptions());
+        return connectionFactory.open(cluster.getSourceType(), config, database, account.getUsername(),
+                credentialCipher.decrypt(account.getPasswordCipher()), readOnly);
     }
 
     public void executeAsPrincipal(Long sourceId, String database, String action, String sql) {
@@ -123,25 +190,6 @@ public class DatasourceSubjectAccessService {
         }
     }
 
-    public Connection open(
-            Long sourceId, String type, String subjectId, String namespace, boolean readOnly)
-            throws SQLException {
-        DorisCluster cluster = clusterMapper.selectById(sourceId);
-        if (cluster == null) {
-            throw new IllegalArgumentException("数据源不存在");
-        }
-        DatasourceSubjectAccount account = require(sourceId, type, subjectId);
-        return connectionFactory.open(
-                cluster.getSourceType(),
-                ConnectionConfig.from(cluster),
-                namespace,
-                account.getUsername(),
-                Boolean.TRUE.equals(account.getManaged())
-                        ? credentialCipher.decrypt(account.getPassword())
-                        : account.getPassword(),
-                readOnly);
-    }
-
     private final DatasourceAdapterRegistry adapters;
 
     public boolean isVisible(Long sourceId, String database, String table) {
@@ -154,32 +202,21 @@ public class DatasourceSubjectAccessService {
     }
 
     private Map<String, Set<String>> visibleColumns(Long sourceId) {
-        CurrentPrincipal p = PrincipalContextHolder.require();
-        return PrincipalContextHolder.cached(
-                java.util.List.of(
-                        sourceId,
-                        p.getSubjectId(),
-                        p.getAccountType()),
+        if (!active().containsKey(sourceId)) return Map.of();
+        return PrincipalContextHolder.cached(List.of("columns", spaces.current(), sourceId, spaces.currentRole()),
                 () -> loadVisibleColumns(sourceId));
     }
 
     private Map<String, Set<String>> loadVisibleColumns(Long sourceId) {
-        CurrentPrincipal identity = PrincipalContextHolder.require();
         DorisCluster cluster = clusterMapper.selectById(sourceId);
         if (cluster == null) {
             return new LinkedHashMap<>();
         }
         DatasourceMetadataReader reader = adapters.require(cluster.getSourceType()).metadata();
-        try (Connection agent =
-                open(
-                        sourceId,
-                        identity.getAccountType().name(),
-                        identity.getUserId(),
-                        null,
-                        true)) {
+        try (Connection agent = openPrincipalConnection(sourceId, null, true)) {
             return enumerate(reader, agent);
         } catch (SQLException | IllegalArgumentException e) {
-            // 无映射/不可连接的源不出现在模型的目录中；实际查询仍返回明确拒绝原因。
+            // 缺账号/不可连接的源不出现在模型的目录中；实际查询仍返回明确拒绝原因。
             return new LinkedHashMap<>();
         } catch (RuntimeException e) {
             // JdbcMetadataReader 包装枚举时的 SQL 异常。缓存空结果，避免逐表重试。
@@ -230,13 +267,13 @@ public class DatasourceSubjectAccessService {
             normalizedPreferredEngine = normalizedPreferredEngine.toLowerCase(Locale.ROOT);
         }
 
-        Long clusterId = resolveClusterIdFromTables(targetDatabase);
+        Long clusterId = resolveVisibleCluster(targetDatabase);
         if (clusterId == null) {
-            throw new IllegalArgumentException("未找到 namespace 对应的数据源，请先同步元数据");
+            throw new IllegalArgumentException("当前空间未找到可见的数据库");
         }
 
         return resolveClusterDatasource(
-                clusterId, targetDatabase, normalizedPreferredEngine, "subject_mapping");
+                clusterId, targetDatabase, normalizedPreferredEngine, "space_datasource");
     }
 
     public DatasourceResolutionDto resolveClusterDatasource(
@@ -258,33 +295,41 @@ public class DatasourceSubjectAccessService {
         response.setDatabase(targetDatabase);
         response.setSourceType(sourceType);
         response.setClusterId(cluster.getId());
-        response.setClusterName(trimToEmpty(cluster.getClusterName()));
+        response.setClusterName(source(clusterId).getName());
         response.setResolvedBy(resolvedBy);
-        require(
-                response.getClusterId(),
-                com.onedata.auth.context.PrincipalContextHolder.require().getAccountType().name(),
-                com.onedata.auth.context.PrincipalContextHolder.require().getUserId());
         return response;
     }
 
-    private Long resolveClusterIdFromTables(String database) {
-        // 不同数据源可能有同名 database（典型如多个 PostgreSQL 的 public），先排除已删除数据源，再按授权范围收窄后判冲突
-        List<Long> candidateClusterIds = dataTableMapper.selectActiveClusterIdsByDbName(database);
-        if (candidateClusterIds == null || candidateClusterIds.isEmpty()) {
-            return null;
+    public List<String> databases(Long clusterId) {
+        if (clusterId != null) source(clusterId);
+        Set<String> names = new TreeSet<>();
+        for (Long id : active().keySet()) {
+            if (clusterId == null || clusterId.equals(id)) names.addAll(namespaces(id));
         }
-        Set<Long> clusterIds =
-                candidateClusterIds.stream()
-                        .filter(Objects::nonNull)
-                        .filter(id -> clusterMapper.selectById(id) != null)
-                        .filter(id -> visibleColumns(id).keySet().stream()
-                                .anyMatch(key -> key.startsWith(restrictedKey(database, ""))))
-                        .collect(Collectors.toCollection(LinkedHashSet::new));
-        if (clusterIds.size() > 1) {
-            throw new IllegalArgumentException(
-                    "database `" + database + "` 命中了多个 cluster_id " + clusterIds + "，请通过数据源 ID 定位");
-        }
-        return clusterIds.stream().findFirst().orElse(null);
+        return List.copyOf(names);
+    }
+
+    private List<String> namespaces(Long id) {
+        return PrincipalContextHolder.cached(List.of("namespaces", spaces.current(), id, spaces.currentRole()), () -> {
+            DorisCluster endpoint = clusterMapper.selectById(id);
+            if (endpoint == null) return List.of();
+            try (Connection c = openPrincipalConnection(id, null, true)) {
+                return adapters.require(endpoint.getSourceType()).metadata().namespaces(c).stream()
+                        .map(ns -> ns.getName()).toList();
+            } catch (SQLException | IllegalArgumentException failure) {
+                return List.of();
+            } catch (RuntimeException failure) {
+                if (!(failure.getCause() instanceof SQLException)) throw failure;
+                return List.of();
+            }
+        });
+    }
+
+    private Long resolveVisibleCluster(String database) {
+        var ids = active().keySet().stream().filter(id -> namespaces(id).contains(database)).toList();
+        if (ids.size() > 1)
+            throw new IllegalArgumentException("database `" + database + "` 命中了多个 cluster_id " + ids + "，请通过数据源 ID 定位");
+        return ids.isEmpty() ? null : ids.get(0);
     }
 
     private void ensurePreferredEngine(
@@ -311,16 +356,4 @@ public class DatasourceSubjectAccessService {
         return s == null || s.trim().isEmpty() ? null : s.trim();
     }
 
-    private String trimToEmpty(String s) {
-        return s == null ? "" : s.trim();
-    }
-
-    public void executeAsSystem(Long sourceId, String database, String sql) {
-        try (Connection c = openSystemConnection(sourceId, database);
-                java.sql.Statement st = c.createStatement()) {
-            st.execute(sql);
-        } catch (SQLException e) {
-            throw new IllegalArgumentException("系统数据库操作失败", e);
-        }
-    }
 }

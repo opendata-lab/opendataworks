@@ -52,6 +52,7 @@ public class WorkflowController {
     @ModelAttribute
     void checkRequestedSpace(@PathVariable(required = false) Long id,
                              @RequestParam(required = false) Long spaceId) {
+        if (spaceId != null) spaces.bind(spaceId);
         if (id != null && spaceId != null) SpaceAccessService.match(spaces.workflow(id, false), spaceId);
     }
 
@@ -79,6 +80,7 @@ public class WorkflowController {
      */
     @GetMapping("/{id}/freshness")
     public Result<WorkflowFreshnessResponse> freshness(@PathVariable Long id) {
+        spaces.current();
         return Result.success(tableFreshnessService.workflowFreshness(id));
     }
 
@@ -163,6 +165,7 @@ public class WorkflowController {
      */
     @GetMapping("/{id}/lineage-consistency")
     public Result<WorkflowLineageConsistencyResponse> lineageConsistency(@PathVariable Long id) {
+        spaces.current();
         spaces.workflow(id, false);
         return Result.success(lineageConsistencyChecker.report(id));
     }

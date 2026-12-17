@@ -81,6 +81,23 @@ it('clears structure on navigation and ignores late success after denial', async
   expect(router.currentRoute.value.fullPath).toBe('/my-access')
 })
 
+it('reloads table detail on spaceId switch and ignores stale responses from the previous space', async () => {
+  let resolveSpace1
+  request.get
+    .mockReturnValueOnce(new Promise(resolve => { resolveSpace1 = resolve }))
+    .mockResolvedValueOnce({ ...detail, tableComment: '空间2注释' })
+    .mockResolvedValueOnce({ writeTasks: [], readTasks: [] })
+  await router.push('/tables/1?spaceId=1')
+  wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
+  await flushPromises()
+  await router.push('/tables/1?spaceId=2')
+  await flushPromises()
+  resolveSpace1({ ...detail, tableComment: '空间1旧注释' })
+  await flushPromises()
+  expect(wrapper.text()).toContain('空间2注释')
+  expect(wrapper.text()).not.toContain('空间1旧注释')
+})
+
 it('opens the selected graph node as a table detail route', async () => {
   request.get.mockImplementation(async path => path === '/v1/lineage' ? { nodes: [{ id: 8 }] } : [])
   await router.push('/lineage')

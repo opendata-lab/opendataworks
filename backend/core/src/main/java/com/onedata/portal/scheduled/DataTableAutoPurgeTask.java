@@ -36,7 +36,7 @@ public class DataTableAutoPurgeTask {
 
         for (DataTable table : dueTables) {
             try {
-                dataTableService.dropPhysicalTableIfRequired(table);
+                dataTableService.dropPhysicalTableAsPlatform(table);
                 dataTableService.purgeTableMetadata(table.getId());
                 log.info("Auto purged deprecated table, tableId={}, db={}, table={}",
                         table.getId(), table.getDbName(), table.getTableName());

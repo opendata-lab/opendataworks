@@ -71,6 +71,18 @@ class DataTableServiceTest {
     private DataTableService service;
 
     @Test
+    void catalogFiltersBeforeCountingAndPaging() {
+        var hidden = table(1L, 4L, 1);
+        var visible = table(2L, 8L, 1);
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(hidden, visible));
+        when(access.isVisible(4L, null, "metadata_table")).thenReturn(false);
+        when(access.isVisible(8L, null, "metadata_table")).thenReturn(true);
+        var page = service.list(1, 1, null, null, null, null, null);
+        assertEquals(1, page.getTotal());
+        assertEquals(2L, page.getRecords().get(0).getId());
+    }
+
+    @Test
     void relatedTasksLabelReadableRowsAndOnlySignalOtherSpaces() {
         var relation = new com.onedata.portal.entity.TableTaskRelation();
         relation.setTaskId(8L);
@@ -313,6 +325,9 @@ class DataTableServiceTest {
         draft.setTableName("orders_draft");
 
         when(dataTableMapper.selectList(any())).thenReturn(Arrays.asList(synced, draft));
+        var source = new com.onedata.portal.entity.SpaceDatasource();
+        source.setName("space-8");
+        when(access.source(8L)).thenReturn(source);
         when(access.isVisible(eq(8L), eq("shop"), any())).thenReturn(true);
         when(dorisClusterMapper.selectBatchIds(any()))
                 .thenReturn(Collections.singletonList(cluster(8L, "MYSQL")));
@@ -320,6 +335,7 @@ class DataTableServiceTest {
         List<TableOption> options = service.searchTableOptions("orders", 30, null, "shop", 8L);
 
         assertEquals(2, options.size());
+        assertEquals("space-8", options.get(0).getClusterName());
         assertEquals(Integer.valueOf(1), options.get(0).getIsSynced());
         assertEquals(Integer.valueOf(0), options.get(1).getIsSynced());
     }

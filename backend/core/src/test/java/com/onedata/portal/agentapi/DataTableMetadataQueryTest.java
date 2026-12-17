@@ -233,6 +233,9 @@ class DataTableMetadataQueryTest {
         cluster.setFePort(9030);
         cluster.setUsername("cluster_user");
         cluster.setPassword("cluster_pass");
+        var source = new com.onedata.portal.entity.SpaceDatasource();
+        source.setName("space-a");
+        when(datasourceAccess.source(12L)).thenReturn(source);
 
         when(dataTableMapper.selectList(any())).thenReturn(Collections.singletonList(table));
         when(dorisClusterMapper.selectBatchIds(any()))
@@ -243,8 +246,8 @@ class DataTableMetadataQueryTest {
         assertEquals(1, rows.size());
         Map<String, Object> row = rows.get(0);
         assertEquals("doris", row.get("engine"));
-        assertEquals("cluster-a", row.get("cluster_name"));
-        assertEquals("subject_mapping", row.get("resolved_by"));
+        assertEquals("space-a", row.get("cluster_name"));
+        assertEquals("space_datasource", row.get("resolved_by"));
         assertTrue(!row.containsKey("fe_host"));
         assertTrue(!row.containsKey("password"));
         assertTrue(!row.containsKey("readonly_password"));

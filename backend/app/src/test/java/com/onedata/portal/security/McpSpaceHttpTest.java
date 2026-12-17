@@ -147,7 +147,7 @@ class McpSpaceHttpTest {
         var handlers =
                 new McpToolHandlers(
                         registry, mapper, null, null, null, null, null, null, tasks, workflows,
-                        publish, null, access);
+                        publish, null, access, null);
         MockMvc mvc =
                 MockMvcBuilders.routerFunctions(
                                 new McpServerConfiguration().mcpRoutes(registry, handlers))
@@ -217,8 +217,8 @@ class McpSpaceHttpTest {
         for (String tool : List.of("get_workflow", "publish_workflow")) {
             String args =
                     tool.equals("get_workflow")
-                            ? "{\"workflowId\":42}"
-                            : "{\"workflowId\":42,\"operation\":\"deploy\"}";
+                            ? "{\"spaceId\":1,\"workflowId\":42}"
+                            : "{\"spaceId\":1,\"workflowId\":42,\"operation\":\"deploy\"}";
             mvc.perform(
                             post(path)
                                     .with(servlet)
@@ -228,6 +228,11 @@ class McpSpaceHttpTest {
                                     .content(CALL.formatted(tool, args)))
                     .andExpect(status().isForbidden());
         }
+        mvc.perform(post(path).with(servlet).header("Authorization", "Bearer valid")
+                .header("X-Agent-User-Id", "alice").contentType("application/json")
+                .content(CALL.formatted("search_tables", "{\"spaceId\":2}")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("你还不是空间 2 的成员，请联系空间管理员"));
         verifyNoInteractions(publish, workflows);
 
         // 6. Unknown user auto-provisioned with auth_source=mcp can read space 3 via ALL (VIEWER)

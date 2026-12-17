@@ -4,12 +4,14 @@ import { definition } from '@/utils/__tests__/datasourceFixtures'
 // onMounted 与模板渲染（子组件被 stub）。若 composable 抽取破坏了引用或响应式，
 // 挂载/渲染会抛错，本测试即失败 —— 这是 build/lint 之外能在本环境拿到的运行时验证。
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { shallowMount, flushPromises } from '@vue/test-utils'
+import { reactive } from 'vue'
+import { mount, shallowMount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
 
 // 所有被访问的方法都返回一个稳定的空响应，避免 onMounted 内的接口调用抛错。
 // 用 vi.hoisted 让工厂可在被提升的 vi.mock 中安全引用。
-const { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, logoutApi } = vi.hoisted(() => {
+const { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, queryAnalyze, queryExecute, msgBoxClose, logoutApi } = vi.hoisted(() => {
   const routeState = { query: {}, params: {}, path: '/datastudio', fullPath: '/datastudio' }
   const replaceRoute = vi.fn()
   const listClusters = vi.fn(() => Promise.resolve([]))
@@ -18,6 +20,9 @@ const { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, 
   const createField = vi.fn(() => Promise.resolve({}))
   const getFields = vi.fn(() => Promise.resolve([]))
   const queryHistory = vi.fn(() => Promise.resolve({ records: [], total: 0 }))
+  const queryAnalyze = vi.fn(() => Promise.resolve({ riskItems: [], confirmChallenges: [] }))
+  const queryExecute = vi.fn(() => Promise.resolve({ columns: [], rows: [], resultSets: [] }))
+  const msgBoxClose = vi.fn()
   const logoutApi = vi.fn(() => Promise.resolve())
   const apiStub = (overrides = {}) =>
     new Proxy(
@@ -27,21 +32,22 @@ const { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, 
           Promise.resolve({ data: [], records: [], total: 0, code: 0, success: true })),
       }
     )
-  return { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, logoutApi }
+  return { apiStub, routeState, replaceRoute, listClusters, getTable, getTableDdl, createField, getFields, queryHistory, queryAnalyze, queryExecute, msgBoxClose, logoutApi }
 })
 
 vi.mock('@/api/auth', () => ({ authApi: apiStub({ logout: logoutApi }) }))
 vi.mock('@/api/table', () => ({ tableApi: apiStub({ getById: getTable, getTableDdl, createField, getFields }) }))
 vi.mock('@/api/lineage', () => ({ lineageApi: apiStub() }))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: apiStub({ list: listClusters, getDatabases: () => Promise.resolve([]) }) }))
-vi.mock('@/api/query', () => ({ dataQueryApi: apiStub({ history: queryHistory }) }))
+vi.mock('@/api/query', () => ({ dataQueryApi: apiStub({ history: queryHistory, analyze: queryAnalyze, execute: queryExecute }) }))
 vi.mock('@/api/domain', () => ({ businessDomainApi: apiStub(), dataDomainApi: apiStub() }))
 
 vi.mock('@/utils/loadEcharts', () => ({ loadEcharts: vi.fn(() => Promise.resolve({})) }))
 vi.mock('@/demo/runtime', () => ({ isDemoMode: false, showDemoReadonlyMessage: vi.fn() }))
 
+const reactiveRouteState = reactive(routeState)
 vi.mock('vue-router', () => ({
-  useRoute: () => routeState,
+  useRoute: () => reactiveRouteState,
   useRouter: () => ({ push: vi.fn(), replace: replaceRoute, currentRoute: { value: { query: {} } } }),
 }))
 
@@ -61,12 +67,16 @@ vi.mock('element-plus', async (importOriginal) => {
       ...actual.ElMessageBox,
       confirm: vi.fn(() => Promise.resolve()),
       alert: vi.fn(() => Promise.resolve()),
+      prompt: vi.fn(() => Promise.resolve({ value: '' })),
+      close: msgBoxClose,
     },
   }
 })
 
 import DataStudioNew from '../DataStudioNew.vue'
+import DataStudioResultPanel from '../components/DataStudioResultPanel.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import {
   LEGACY_WORKSPACE_TABS_STORAGE_KEY,
   buildWorkspaceTabsStorageKey,
@@ -107,7 +117,7 @@ describe('DataStudioNew runtime mount smoke', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
-    routeState.query = {}
+    reactiveRouteState.query = {}
     replaceRoute.mockClear()
     listClusters.mockReset().mockResolvedValue([])
     getTable.mockReset().mockResolvedValue({})
@@ -115,6 +125,9 @@ describe('DataStudioNew runtime mount smoke', () => {
     createField.mockReset().mockResolvedValue({})
     getFields.mockReset().mockResolvedValue([])
     queryHistory.mockReset().mockResolvedValue({ records: [], total: 0 })
+    queryAnalyze.mockReset().mockResolvedValue({ riskItems: [], confirmChallenges: [] })
+    queryExecute.mockReset().mockResolvedValue({ columns: [], rows: [], resultSets: [] })
+    msgBoxClose.mockClear()
     logoutApi.mockReset().mockResolvedValue(undefined)
     vi.stubGlobal('IntersectionObserver', NoopObserver)
     vi.stubGlobal('ResizeObserver', NoopObserver)
@@ -167,7 +180,7 @@ describe('DataStudioNew runtime mount smoke', () => {
     const authStore = useAuthStore()
     authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
     const target = { id: 20, tableName: 'target_table', dbName: 'db', clusterId: 3, sourceType: 'MYSQL', isSynced: 1 }
-    routeState.query = { clusterId: '3', database: 'db', tableId: '20', tableName: 'target_table', tab: '3::db.target_table' }
+    reactiveRouteState.query = { clusterId: '3', database: 'db', tableId: '20', tableName: 'target_table', tab: '3::db.target_table' }
     let resolveClusters
     listClusters.mockReturnValueOnce(new Promise(resolve => { resolveClusters = resolve }))
     getTable.mockImplementation(id => Promise.resolve(Number(id) === 20 ? target : { id: 10, tableName: 'cached_table', dbName: 'old_db', clusterId: 1 }))
@@ -486,6 +499,150 @@ describe('DataStudioNew runtime mount smoke', () => {
     expect(getTableDdl).toHaveBeenCalledTimes(2)
     expect(state.tabStates[tabId].ddl).toBe('CREATE TABLE orders (id BIGINT, note VARCHAR(64))')
     wrapper.unmount()
+  })
+
+  it('switching space clears results, selected datasource, confirmations and catalog caches, drops stale responses, and keeps user drafts intact', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'alice', role: 'user' }
+    const spaces = useSpaceStore()
+    spaces.items = [
+      { id: 1, name: '销售分析', role: 'DEVELOPER' },
+      { id: 2, name: '财务报表', role: 'VIEWER' }
+    ]
+    spaces.remember(1)
+    reactiveRouteState.query = { spaceId: '1' }
+
+    listClusters
+      .mockResolvedValueOnce([{ id: 10, clusterName: 'sales_doris', sourceType: 'DORIS', isDefault: 1 }])
+      .mockResolvedValueOnce([{ id: 20, clusterName: 'fin_doris', sourceType: 'DORIS', isDefault: 1 }])
+
+    const wrapper = mountStudio()
+    await flushPromises()
+    const state = wrapper.vm.$.setupState
+
+    state.openTabs = [{ id: 'query:draft1', kind: 'query', tableName: '无标题 - 查询', dbName: 'sales', sourceId: '10' }]
+    state.tabStates['query:draft1'] = state.createTabState({ tableName: '', dbName: 'sales', sourceId: '10' })
+    state.tabStates['query:draft1'].query.sql = 'SELECT * FROM sales.orders'
+    state.tabStates['query:draft1'].query.sourceId = '10'
+    state.tabStates['query:draft1'].query.dbName = 'sales'
+    state.tabStates['query:draft1'].queryResult.rows = [{ id: 1 }]
+    state.tabStates['query:draft1'].queryResult.columns = ['id']
+    state.activeTab = 'query:draft1'
+    state.schemaStore['10'] = ['sales']
+    state.tableStore['10'] = { sales: [{ id: 100, tableName: 'orders' }] }
+    state.columnStore['10::sales::orders'] = [{ fieldName: 'id' }]
+    state.lineageCache[100] = { upstreamTables: [{ id: 99 }], downstreamTables: [] }
+
+    // Start a query in space 1 whose execute response arrives AFTER switching to space 2.
+    let resolveStaleExec
+    queryExecute.mockReturnValueOnce(new Promise(resolve => { resolveStaleExec = resolve }))
+    const runPromise = state.executeQuery('query:draft1')
+    await flushPromises()
+    expect(state.tabStates['query:draft1'].queryLoading).toBe(true)
+
+    // Switch to space 2.
+    spaces.remember(2)
+    reactiveRouteState.query = { spaceId: '2' }
+    await flushPromises()
+
+    expect(msgBoxClose).toHaveBeenCalled()
+    expect(state.tabStates['query:draft1'].queryResult.rows).toEqual([])
+    expect(state.tabStates['query:draft1'].query.sourceId).toBe('')
+    expect(state.tabStates['query:draft1'].query.dbName).toBe('')
+    expect(state.schemaStore['10']).toBeUndefined()
+    expect(state.tableStore['10']).toBeUndefined()
+    expect(state.columnStore['10::sales::orders']).toBeUndefined()
+    expect(state.lineageCache[100]).toBeUndefined()
+    expect(state.dataSources.map(s => s.id)).toEqual([20])
+
+    // Late response from space 1 must be dropped.
+    resolveStaleExec({ columns: ['secret'], rows: [{ secret: 'leaked' }], resultSets: [{ columns: ['secret'], rows: [{ secret: 'leaked' }] }] })
+    await runPromise
+    await flushPromises()
+    expect(state.tabStates['query:draft1'].queryResult.rows).toEqual([])
+
+    // User draft SQL and user-only storage key remain unaffected by space switch.
+    expect(state.openTabs.map(t => t.id)).toEqual(['query:draft1'])
+    expect(state.tabStates['query:draft1'].query.sql).toBe('SELECT * FROM sales.orders')
+    const key = buildWorkspaceTabsStorageKey({ user: authStore.currentUser })
+    expect(key).toBe('odw:datastudio:workspace-tabs:v1:user:1')
+    wrapper.unmount()
+    const persisted = JSON.parse(localStorage.getItem(key))
+    expect(persisted.tabs[0].sql).toBe('SELECT * FROM sales.orders')
+
+    // Remounting Studio in space 2 restores the same user draft without space-keyed isolation.
+    listClusters.mockResolvedValueOnce([{ id: 20, clusterName: 'fin_doris', sourceType: 'DORIS', isDefault: 1 }])
+    const wrapper2 = mountStudio()
+    await flushPromises()
+    expect(wrapper2.vm.$.setupState.openTabs.map(t => t.id)).toEqual(['query:draft1'])
+    expect(wrapper2.vm.$.setupState.tabStates['query:draft1'].query.sql).toBe('SELECT * FROM sales.orders')
+    wrapper2.unmount()
+  })
+
+  it('shows empty datasource hint in Studio when current space has no datasources', async () => {
+    const authStore = useAuthStore()
+    authStore.currentUser = { userId: '1', username: 'alice', role: 'user' }
+    listClusters.mockResolvedValueOnce([])
+    const wrapper = mountStudio()
+    await flushPromises()
+    expect(wrapper.vm.$.setupState.catalogEmptyText).toBe('请空间管理员添加数据源')
+    expect(wrapper.text()).toContain('请空间管理员添加数据源')
+    wrapper.unmount()
+  })
+
+  it('renders the 空间 column in query history with spaceName and — fallback', async () => {
+    const tab = { id: 'query:h1', kind: 'query', tableName: '查询' }
+    const tabStates = reactive({
+      'query:h1': {
+        table: {},
+        query: { sql: '', sourceId: '', dbName: '' },
+        queryLoading: false,
+        queryCancelable: false,
+        queryResult: { resultSets: [], statementInfos: [], message: '', errorMessage: '' },
+        resultTab: 'history',
+        resultViewTabs: ['table'],
+        charts: [{ type: 'bar', xAxis: '', yAxis: [] }]
+      }
+    })
+    const panel = mount(DataStudioResultPanel, {
+      props: { tab },
+      global: {
+        plugins: [ElementPlus],
+        provide: {
+          dataStudioQueryCtx: {
+            tabStates,
+            dataSources: { value: [] },
+            getLiveDurationMs: () => 0,
+            getStatementStatusTagType: () => 'info',
+            getDisplayResultSets: () => [],
+            isResultSetType: () => true,
+            getResultSetCountText: () => '0 行',
+            getResultSetAlertType: () => 'success',
+            getResultRowKeyPrefix: () => 'query:h1::0',
+            applyHistory: vi.fn(),
+            historyData: [
+              { id: 1, sqlText: 'SELECT 1', spaceId: 1, spaceName: '销售分析', databaseName: 'sales', clusterId: 10, durationMs: 12 },
+              { id: 2, sqlText: 'SELECT 2', spaceId: null, spaceName: null, databaseName: 'legacy', clusterId: 10, durationMs: 8 }
+            ],
+            historyPager: reactive({ pageNum: 1, pageSize: 15, total: 2 }),
+            historyLoading: false,
+            getNumericColumns: () => [],
+            setChartRef: vi.fn(),
+            canRenderChart: () => false
+          }
+        },
+        stubs: {
+          DataStudioResultGrid: true,
+          DataStudioValueViewer: true,
+          DataStudioExportDialog: true
+        }
+      }
+    })
+    await flushPromises()
+    expect(panel.text()).toContain('空间')
+    expect(panel.text()).toContain('销售分析')
+    expect(panel.text()).toContain('—')
+    panel.unmount()
   })
 
 })

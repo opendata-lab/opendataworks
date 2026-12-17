@@ -64,7 +64,6 @@ class DorisConnectionServicePartitionsTest {
                         properties,
                         userMappingService,
                         DatasourceAdapterFixtures.registry(properties));
-        org.mockito.Mockito.lenient().when(userMappingService.currentUserId()).thenReturn("1");
         org.mockito.Mockito.lenient()
                 .when(
                         userMappingService.openPrincipalConnection(

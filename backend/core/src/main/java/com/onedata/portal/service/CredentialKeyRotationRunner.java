@@ -1,25 +1,30 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.SpaceDatasourceAccount;
+import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.SpaceDatasourceAccountMapper;
+import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 /**
- * On startup, re-encrypt stored account slot passwords that were encrypted with a previous key
- * (ODW_CREDENTIAL_KEY_PREVIOUS or the built-in default) using the current key, so changing the key
- * never requires re-entering passwords.
+ * On startup, encrypt legacy plaintext platform passwords on Doris compute sources and re-encrypt
+ * stored credentials (space datasource account slots and Doris compute source platform passwords)
+ * encrypted with a previous key using the current key.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class CredentialKeyRotationRunner implements ApplicationRunner {
     private final SpaceDatasourceAccountMapper accounts;
+    private final DorisClusterMapper clusters;
     private final PermissionCredentialCipher cipher;
 
     @Override
@@ -38,8 +43,33 @@ public class CredentialKeyRotationRunner implements ApplicationRunner {
                 failed++;
             }
         }
+        int clusterRotated = 0, clusterFailed = 0;
+        for (DorisCluster c : clusters.selectList(null)) {
+            if (!"DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(c.getSourceType()))) continue;
+            String stored = c.getPassword();
+            if (stored == null) continue;
+            if (!stored.startsWith("v1:") && !StringUtils.hasText(c.getUsername()) && stored.isEmpty()) continue;
+            try {
+                String fresh;
+                if (!stored.startsWith("v1:")) {
+                    fresh = cipher.encrypt(stored);
+                } else if (cipher.isCurrent(stored)) {
+                    continue;
+                } else {
+                    fresh = cipher.encrypt(cipher.decrypt(stored));
+                }
+                clusters.update(null, Wrappers.<DorisCluster>update()
+                        .eq("id", c.getId())
+                        .set("password", fresh));
+                clusterRotated++;
+            } catch (IllegalStateException e) {
+                clusterFailed++;
+            }
+        }
         if (rotated > 0) log.info("已用当前 ODW_CREDENTIAL_KEY 重新加密 {} 个数据源账号密码", rotated);
-        if (failed > 0)
-            log.error("{} 个数据源账号密码无法用当前或旧密钥解密；请在 ODW_CREDENTIAL_KEY_PREVIOUS 配置原密钥后重启", failed);
+        if (clusterRotated > 0) log.info("已用当前 ODW_CREDENTIAL_KEY 加密或重新加密 {} 个计算源平台账号密码", clusterRotated);
+        if (failed + clusterFailed > 0)
+            log.error("{} 个数据库凭据无法用当前或旧密钥解密；请在 ODW_CREDENTIAL_KEY_PREVIOUS 配置原密钥后重启",
+                    failed + clusterFailed);
     }
 }

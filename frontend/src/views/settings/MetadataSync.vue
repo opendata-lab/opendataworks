@@ -57,8 +57,8 @@
         <el-tab-pane label="基本信息" name="basic" :disabled="busy">
           <section aria-labelledby="source-title" class="collection-section">
             <div class="section-heading">
-              <h3 id="source-title">数据源信息</h3>
-              <router-link :to="{ path: '/settings', query: { tab: 'datasource', sourceId: source.id } }">修改数据源</router-link>
+              <h3 id="source-title">计算源信息</h3>
+              <router-link :to="{ path: '/settings', query: { tab: 'compute', sourceId: source.id } }">修改计算源</router-link>
             </div>
             <el-descriptions :column="2" class="source-summary">
               <el-descriptions-item label="数据源名称">{{ source.clusterName }}</el-descriptions-item>
@@ -352,7 +352,7 @@ import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { dorisClusterApi } from '@/api/doris'
+import { computeSourceApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
 import { useMetadataCollection } from './composables/useMetadataCollection'
 
@@ -417,7 +417,7 @@ async function submitConfig() {
 async function auditMetadata() {
   if (unavailable.value || busy.value || scopeType.value !== 'all') return
   auditLoading.value = true
-  try { auditResult.value = { ...await tableApi.auditMetadata(source.value.id), time: new Date().toLocaleString() } }
+  try { auditResult.value = { ...await computeSourceApi.auditMetadata(source.value.id), time: new Date().toLocaleString() } }
   catch { /* request interceptor reports error */ }
   finally { auditLoading.value = false }
 }
@@ -559,7 +559,7 @@ async function loadSyncHistory() {
   syncHistoryLoading.value = true
   syncHistoryError.value = ''
   try {
-    const data = await dorisClusterApi.getSyncHistory(sourceId, {
+    const data = await computeSourceApi.getSyncHistory(sourceId, {
       pageNum: syncHistoryPager.pageNum,
       pageSize: syncHistoryPager.pageSize
     })
@@ -592,7 +592,7 @@ async function viewSyncHistoryDetail(row) {
   if (!sourceId || !row?.id) return
   const request = historyRequest
   try {
-    const detail = await dorisClusterApi.getSyncHistoryDetail(sourceId, row.id)
+    const detail = await computeSourceApi.getSyncHistoryDetail(sourceId, row.id)
     if (request !== historyRequest) return
     syncHistoryDetail.value = detail
     syncHistoryDetailVisible.value = true
@@ -680,7 +680,7 @@ watch([() => route.query.sourceId, () => route.query.database, () => route.query
 async function initialize() {
   loading.value = true
   sourceLoadError.value = ''
-  try { clusters.value = await dorisClusterApi.list(); await applyRoute() }
+  try { clusters.value = await computeSourceApi.list(); await applyRoute() }
   catch (error) { sourceLoadError.value = `加载数据源失败：${error.message || '请稍后重试'}` }
   finally { loading.value = false }
 }

@@ -1,8 +1,10 @@
 package com.onedata.portal.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.service.permission.PermissionCredentialCipher;
 
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -20,8 +22,11 @@ import java.util.*;
 @RequiredArgsConstructor
 public class HealthCheckService {
 
+    private static final String DORIS_FILTER = "UPPER(TRIM(COALESCE(source_type, 'DORIS'))) = 'DORIS'";
+
     private final DolphinConfigService dolphinConfigService;
     private final DorisClusterMapper dorisClusterMapper;
+    private final PermissionCredentialCipher credentialCipher;
     private final RestClient.Builder restClientBuilder;
 
     /** 检查所有服务健康状态 */
@@ -31,8 +36,8 @@ public class HealthCheckService {
         // 检查 DolphinScheduler OpenAPI
         results.put("dolphinscheduler", checkDolphinSchedulerApi());
 
-        // 检查 Doris 集群
-        results.put("doris-cluster", checkDorisCluster());
+        // 检查 Doris 计算源
+        results.put("doris", checkDorisHealth());
 
         return results;
     }
@@ -86,62 +91,47 @@ public class HealthCheckService {
         return status;
     }
 
-    /** 检查 Doris 集群健康状态 */
-    public ServiceHealthStatus checkDorisCluster() {
+    /** 检查默认 Doris 计算源健康状态 */
+    public ServiceHealthStatus checkDorisHealth() {
         ServiceHealthStatus status = new ServiceHealthStatus();
         status.setServiceName("Doris Cluster");
 
         try {
-            // 获取默认集群
-            DorisCluster cluster =
-                    dorisClusterMapper.selectList(null).stream()
-                            .filter(c -> c.getIsDefault() == 1)
-                            .findFirst()
-                            .orElse(null);
-
+            DorisCluster cluster = resolveDefaultDorisComputeSource();
             if (cluster == null) {
                 status.setHealthy(false);
-                status.setMessage("未配置 Doris 集群");
+                status.setMessage("未配置 Doris 计算源");
                 return status;
             }
 
-            status.setServiceUrl(
-                    String.format("http://%s:%d", cluster.getFeHost(), cluster.getFePort()));
+            status.setClusterId(cluster.getId());
+            int httpPort = resolveFeHttpPort(cluster);
+            status.setServiceUrl(String.format("http://%s:%d", cluster.getFeHost(), httpPort));
 
             long startTime = System.currentTimeMillis();
-
-            // 通过 HTTP API 检查 Doris FE 状态
             RestClient client = healthClient(Duration.ofSeconds(5));
-            String healthUrl =
-                    String.format(
-                            "http://%s:%d/api/health", cluster.getFeHost(), cluster.getFePort());
+            String healthUrl = String.format("http://%s:%d/api/health", cluster.getFeHost(), httpPort);
 
             try {
                 String response = client.get().uri(healthUrl).retrieve().body(String.class);
-
                 long responseTime = System.currentTimeMillis() - startTime;
 
                 if (response != null && !response.isEmpty()) {
                     status.setHealthy(true);
                     status.setMessage("Doris FE 运行正常");
                     status.setResponseTimeMs(responseTime);
-
-                    // 获取更多详细信息
-                    Map<String, Object> details = getDorisDetails(cluster);
-                    status.setDetails(details);
+                    status.setDetails(getDorisDetails(cluster));
                 } else {
                     status.setHealthy(false);
                     status.setMessage("Doris FE 无响应");
                     status.setResponseTimeMs(responseTime);
                 }
-
             } catch (Exception e) {
                 log.error("Failed to connect to Doris cluster", e);
                 status.setHealthy(false);
                 status.setMessage("无法连接到 Doris: " + e.getMessage());
                 status.setError(e.getClass().getSimpleName());
             }
-
         } catch (Exception e) {
             log.error("Failed to check Doris cluster health", e);
             status.setHealthy(false);
@@ -152,48 +142,38 @@ public class HealthCheckService {
         return status;
     }
 
-    /** 获取 Doris 集群详细信息（通过 SQL 查询） */
     private Map<String, Object> getDorisDetails(DorisCluster cluster) {
         Map<String, Object> details = new HashMap<>();
-
         try {
-            // 这里可以通过 JDBC 连接 Doris 查询系统表获取详细信息
-            // 由于没有直接的 JDBC 连接,这里返回基本信息
             details.put("cluster_name", cluster.getClusterName());
             details.put("fe_host", cluster.getFeHost());
             details.put("fe_port", cluster.getFePort());
             details.put("status", cluster.getStatus());
-
         } catch (Exception e) {
             log.warn("Failed to get Doris details", e);
         }
-
         return details;
     }
 
-    /** 检查 Doris 节点资源使用情况 */
+    /** 检查 Doris 计算源节点资源使用情况（使用计算源平台账号） */
+    @SuppressWarnings("unchecked")
     public List<DorisNodeResourceStatus> checkDorisNodeResources() {
         List<DorisNodeResourceStatus> nodeStatuses = new ArrayList<>();
 
         try {
-            // 获取默认集群
-            DorisCluster cluster =
-                    dorisClusterMapper.selectList(null).stream()
-                            .filter(c -> c.getIsDefault() == 1)
-                            .findFirst()
-                            .orElse(null);
-
+            DorisCluster cluster = resolveDefaultDorisComputeSource();
             if (cluster == null) {
-                log.warn("No default Doris cluster found");
+                log.warn("No active Doris compute source found");
                 return nodeStatuses;
             }
 
-            // 通过 Doris REST API 获取 Backend 节点信息
+            int httpPort = resolveFeHttpPort(cluster);
             RestClient client = healthClient(Duration.ofSeconds(10));
             String backendUrl =
                     String.format(
                             "http://%s:%d/rest/v1/system?path=//backends",
-                            cluster.getFeHost(), cluster.getFePort());
+                            cluster.getFeHost(), httpPort);
+            String plainPassword = decryptPassword(cluster.getPassword());
 
             try {
                 Map<String, Object> response =
@@ -206,8 +186,7 @@ public class HealthCheckService {
                                                             .encodeToString(
                                                                     (cluster.getUsername()
                                                                                     + ":"
-                                                                                    + cluster
-                                                                                            .getPassword())
+                                                                                    + plainPassword)
                                                                             .getBytes());
                                             headers.set("Authorization", "Basic " + auth);
                                         })
@@ -219,18 +198,16 @@ public class HealthCheckService {
                     if (data.containsKey("backends")) {
                         List<Map<String, Object>> backends =
                                 (List<Map<String, Object>>) data.get("backends");
-
                         for (Map<String, Object> backend : backends) {
                             DorisNodeResourceStatus nodeStatus = parseBackendInfo(backend);
+                            nodeStatus.setClusterId(cluster.getId());
                             nodeStatuses.add(nodeStatus);
                         }
                     }
                 }
-
             } catch (Exception e) {
                 log.error("Failed to get Doris backend info via REST API", e);
             }
-
         } catch (Exception e) {
             log.error("Failed to check Doris node resources", e);
         }
@@ -238,21 +215,56 @@ public class HealthCheckService {
         return nodeStatuses;
     }
 
-    /** 解析 Backend 节点信息 */
+    private DorisCluster resolveDefaultDorisComputeSource() {
+        List<DorisCluster> clusters = dorisClusterMapper.selectList(
+                new LambdaQueryWrapper<DorisCluster>()
+                        .apply(DORIS_FILTER)
+                        .eq(DorisCluster::getStatus, "active")
+                        .orderByDesc(DorisCluster::getIsDefault)
+                        .orderByAsc(DorisCluster::getId));
+        if (clusters == null || clusters.isEmpty()) {
+            return null;
+        }
+        return clusters.stream()
+                .filter(c -> Integer.valueOf(1).equals(c.getIsDefault()))
+                .findFirst()
+                .orElse(clusters.get(0));
+    }
+
+    private int resolveFeHttpPort(DorisCluster cluster) {
+        if (cluster.getConnectionOptions() != null) {
+            Object httpPort = cluster.getConnectionOptions().get("feHttpPort");
+            if (httpPort instanceof Number) {
+                int port = ((Number) httpPort).intValue();
+                if (port > 0 && port <= 65535) {
+                    return port;
+                }
+            }
+        }
+        return cluster.getFePort() != null ? cluster.getFePort() : 8030;
+    }
+
+    private String decryptPassword(String stored) {
+        if (stored == null || stored.isEmpty()) {
+            return "";
+        }
+        if (stored.startsWith("v1:")) {
+            return credentialCipher.decrypt(stored);
+        }
+        return stored;
+    }
+
     private DorisNodeResourceStatus parseBackendInfo(Map<String, Object> backend) {
         DorisNodeResourceStatus status = new DorisNodeResourceStatus();
-
         try {
             status.setNodeId(String.valueOf(backend.get("BackendId")));
             status.setHost(String.valueOf(backend.get("Host")));
             status.setPort(Integer.parseInt(String.valueOf(backend.get("HeartbeatPort"))));
             status.setAlive("true".equalsIgnoreCase(String.valueOf(backend.get("Alive"))));
 
-            // 解析磁盘使用率
             String diskUsage = String.valueOf(backend.getOrDefault("DiskUsage", "0%"));
             status.setDiskUsagePercent(parseDiskUsage(diskUsage));
 
-            // 解析内存使用
             String memLimit = String.valueOf(backend.getOrDefault("MemLimit", "0"));
             String memUsed = String.valueOf(backend.getOrDefault("MemUsed", "0"));
             status.setMemoryLimitBytes(parseMemorySize(memLimit));
@@ -263,20 +275,16 @@ public class HealthCheckService {
                         (double) status.getMemoryUsedBytes() / status.getMemoryLimitBytes() * 100);
             }
 
-            // 判断节点健康状态
             status.setHealthy(
                     status.isAlive()
                             && status.getDiskUsagePercent() < 90.0
                             && status.getMemoryUsagePercent() < 90.0);
-
         } catch (Exception e) {
             log.warn("Failed to parse backend info: {}", backend, e);
         }
-
         return status;
     }
 
-    /** 解析磁盘使用率字符串 (例如: "75.5%") */
     private double parseDiskUsage(String diskUsage) {
         try {
             return Double.parseDouble(diskUsage.replace("%", "").trim());
@@ -285,14 +293,12 @@ public class HealthCheckService {
         }
     }
 
-    /** 解析内存大小字符串 (例如: "16.00 GB") */
     private long parseMemorySize(String memSize) {
         try {
             String[] parts = memSize.trim().split("\\s+");
             if (parts.length == 2) {
                 double value = Double.parseDouble(parts[0]);
                 String unit = parts[1].toUpperCase();
-
                 switch (unit) {
                     case "GB":
                         return (long) (value * 1024 * 1024 * 1024);
@@ -315,6 +321,7 @@ public class HealthCheckService {
     /** 服务健康状态 */
     @Data
     public static class ServiceHealthStatus {
+        private Long clusterId;
         private String serviceName;
         private String serviceUrl;
         private boolean healthy;
@@ -327,6 +334,7 @@ public class HealthCheckService {
     /** Doris 节点资源状态 */
     @Data
     public static class DorisNodeResourceStatus {
+        private Long clusterId;
         private String nodeId;
         private String host;
         private Integer port;

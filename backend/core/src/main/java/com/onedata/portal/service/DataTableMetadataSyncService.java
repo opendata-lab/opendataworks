@@ -34,10 +34,6 @@ public class DataTableMetadataSyncService {
     private final DatasourceSubjectAccessService access;
 
     public Long refreshVisible(Long clusterId, String database, String tableName) {
-        spaces.requireTableWriter();
-        if (!access.isVisible(clusterId, database, tableName)) {
-            throw new ForbiddenException("无权刷新该表");
-        }
         Map<String, Object> sync = syncTableByName(clusterId, database, tableName);
         if (!Boolean.TRUE.equals(sync.get("success")) || sync.get("tableId") == null) {
             throw new IllegalArgumentException("刷新失败，请联系管理员检查采集记录");
@@ -49,7 +45,9 @@ public class DataTableMetadataSyncService {
      * 稽核/比对 Doris 元数据（只检查差异，不同步）。
      */
     public Map<String, Object> auditAllMetadata(Long clusterId) {
-        DorisMetadataSyncService.AuditResult result = dorisMetadataSyncService.auditAllMetadata(clusterId);
+        requireCluster(clusterId);
+        DorisMetadataSyncService.AuditResult result = DatasourceSubjectAccessService.collect(access.source(clusterId),
+                    () -> dorisMetadataSyncService.auditAllMetadata(clusterId));
 
         Map<String, Object> response = new HashMap<>();
         response.put("hasDifferences", result.hasDifferences());
@@ -70,7 +68,8 @@ public class DataTableMetadataSyncService {
         LocalDateTime startedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult result;
         try {
-            result = dorisMetadataSyncService.syncAllMetadata(clusterId);
+            result = DatasourceSubjectAccessService.collect(access.source(clusterId),
+                    () -> dorisMetadataSyncService.syncAllMetadata(clusterId));
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
             result.addError("元数据同步失败: " + e.getMessage());
@@ -85,11 +84,13 @@ public class DataTableMetadataSyncService {
      */
     public Map<String, Object> syncDatabase(Long clusterId, String database) {
         DorisCluster cluster = requireCluster(clusterId);
+        if (!access.databases(clusterId).contains(database)) throw new ForbiddenException("无权刷新该库");
 
         LocalDateTime startedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult result;
         try {
-            result = dorisMetadataSyncService.syncDatabase(clusterId, database, null);
+            result = DatasourceSubjectAccessService.collect(access.source(clusterId),
+                    () -> dorisMetadataSyncService.syncDatabase(clusterId, database, null));
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
             result.addError("数据库元数据同步失败: " + e.getMessage());
@@ -107,11 +108,13 @@ public class DataTableMetadataSyncService {
      */
     public Map<String, Object> syncTableByName(Long clusterId, String database, String tableName) {
         DorisCluster cluster = requireCluster(clusterId);
+        if (!access.isVisible(clusterId, database, tableName)) throw new ForbiddenException("无权刷新该表");
 
         LocalDateTime startedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult result;
         try {
-            result = dorisMetadataSyncService.syncTable(clusterId, database, tableName);
+            result = DatasourceSubjectAccessService.collect(access.source(clusterId),
+                    () -> dorisMetadataSyncService.syncTable(clusterId, database, tableName));
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
             result.addError("表元数据同步失败: " + e.getMessage());
@@ -132,7 +135,7 @@ public class DataTableMetadataSyncService {
      * 同步指定表（按表 ID）的元数据。
      */
     public Map<String, Object> syncTable(Long id, Long clusterId) {
-        DataTable table = dataTableService.getById(id);
+        DataTable table = dataTableService.requireVisibleSchema(id, clusterId);
         if (table == null) {
             throw new RuntimeException("表不存在");
         }
@@ -146,7 +149,8 @@ public class DataTableMetadataSyncService {
         LocalDateTime startedAt = LocalDateTime.now();
         DorisMetadataSyncService.SyncResult result;
         try {
-            result = dorisMetadataSyncService.syncTable(actualClusterId, database, actualTableName);
+            result = DatasourceSubjectAccessService.collect(access.source(actualClusterId),
+                    () -> dorisMetadataSyncService.syncTable(actualClusterId, database, actualTableName));
         } catch (Exception e) {
             result = new DorisMetadataSyncService.SyncResult();
             result.addError("表元数据同步失败: " + e.getMessage());
@@ -161,7 +165,93 @@ public class DataTableMetadataSyncService {
         return response;
     }
 
+    /** 平台管理员对 Doris 计算源执行元数据稽核（使用平台账号）。 */
+    public Map<String, Object> auditComputeSource(DorisCluster cluster) {
+        requireActiveComputeSource(cluster);
+        Long clusterId = cluster.getId();
+        DorisMetadataSyncService.AuditResult result = DatasourceSubjectAccessService.platform(clusterId,
+                () -> dorisMetadataSyncService.auditAllMetadata(clusterId));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("hasDifferences", result.hasDifferences());
+        response.put("totalDifferences", result.getTotalDifferences());
+        response.put("statisticsSynced", result.getStatisticsSynced());
+        response.put("differences", result.getTableDifferences());
+        response.put("errors", result.getErrors());
+        response.put("auditTime", LocalDateTime.now());
+        return response;
+    }
+
+    /** 平台管理员对 Doris 计算源执行全量同步（使用平台账号）。 */
+    public Map<String, Object> syncComputeSourceAll(DorisCluster cluster) {
+        requireActiveComputeSource(cluster);
+        Long clusterId = cluster.getId();
+        LocalDateTime startedAt = LocalDateTime.now();
+        DorisMetadataSyncService.SyncResult result;
+        try {
+            result = DatasourceSubjectAccessService.platform(clusterId,
+                    () -> dorisMetadataSyncService.syncAllMetadata(clusterId));
+        } catch (Exception e) {
+            result = new DorisMetadataSyncService.SyncResult();
+            result.addError("元数据同步失败: " + e.getMessage());
+        }
+        MetadataSyncHistory history = metadataSyncHistoryService.record(cluster, "manual", "all", null, startedAt, result);
+        return buildSyncResponse(result, history);
+    }
+
+    /** 平台管理员对 Doris 计算源执行指定数据库同步（使用平台账号）。 */
+    public Map<String, Object> syncComputeSourceDatabase(DorisCluster cluster, String database) {
+        requireActiveComputeSource(cluster);
+        Long clusterId = cluster.getId();
+        LocalDateTime startedAt = LocalDateTime.now();
+        DorisMetadataSyncService.SyncResult result;
+        try {
+            result = DatasourceSubjectAccessService.platform(clusterId,
+                    () -> dorisMetadataSyncService.syncDatabase(clusterId, database, null));
+        } catch (Exception e) {
+            result = new DorisMetadataSyncService.SyncResult();
+            result.addError("数据库元数据同步失败: " + e.getMessage());
+        }
+        MetadataSyncHistory history = metadataSyncHistoryService.record(cluster, "manual", "database", database, startedAt, result);
+        Map<String, Object> response = buildSyncResponse(result, history);
+        response.put("database", database);
+        return response;
+    }
+
+    /** 平台管理员对 Doris 计算源执行指定表同步（使用平台账号）。 */
+    public Map<String, Object> syncComputeSourceTableByName(DorisCluster cluster, String database, String tableName) {
+        requireActiveComputeSource(cluster);
+        Long clusterId = cluster.getId();
+        LocalDateTime startedAt = LocalDateTime.now();
+        DorisMetadataSyncService.SyncResult result;
+        try {
+            result = DatasourceSubjectAccessService.platform(clusterId,
+                    () -> dorisMetadataSyncService.syncTable(clusterId, database, tableName));
+        } catch (Exception e) {
+            result = new DorisMetadataSyncService.SyncResult();
+            result.addError("表元数据同步失败: " + e.getMessage());
+        }
+        String scopeTarget = database + "." + tableName;
+        MetadataSyncHistory history = metadataSyncHistoryService.record(cluster, "manual", "table", scopeTarget, startedAt, result);
+        Map<String, Object> response = buildSyncResponse(result, history);
+        DataTable syncedTable = dataTableService.getByDbAndTableName(clusterId, database, tableName);
+        response.put("database", database);
+        response.put("tableName", tableName);
+        response.put("tableId", syncedTable != null ? syncedTable.getId() : null);
+        return response;
+    }
+
+    private void requireActiveComputeSource(DorisCluster cluster) {
+        if (cluster == null || !ComputeSourceService.isDoris(cluster.getSourceType())) {
+            throw new IllegalArgumentException("计算源不存在");
+        }
+        if (!"active".equals(cluster.getStatus())) {
+            throw new IllegalArgumentException("计算源已停用");
+        }
+    }
+
     private DorisCluster requireCluster(Long clusterId) {
+        spaces.requireTableWriter();
         if (clusterId == null) {
             throw new RuntimeException("请指定数据源");
         }

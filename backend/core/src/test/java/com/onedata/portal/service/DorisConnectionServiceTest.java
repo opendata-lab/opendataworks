@@ -69,7 +69,7 @@ class DorisConnectionServiceTest {
                         dorisJdbcProperties,
                         userMappingService,
                         DatasourceAdapterFixtures.registry(dorisJdbcProperties));
-        org.mockito.Mockito.lenient().when(userMappingService.currentUserId()).thenReturn("1");
+        org.mockito.Mockito.lenient().when(userMappingService.openSystemConnection(1L, null)).thenReturn(connection);
         org.mockito.Mockito.lenient()
                 .when(
                         userMappingService.openPrincipalConnection(
@@ -146,7 +146,7 @@ class DorisConnectionServiceTest {
     }
 
     @Test
-    void getSystemConnectionUsesSourceCredentialsWithoutPrincipal() throws Exception {
+    void systemConnectionDelegatesToSpaceAccess() throws Exception {
         PrincipalContextHolder.clear();
         assertNull(PrincipalContextHolder.getContext());
 

@@ -63,7 +63,7 @@ class TableDetailTest {
                 tables, fields, null, null, access, freshness);
         mvc = MockMvcBuilders.standaloneSetup(
                 new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, query, null, freshness),
-                new DashboardController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
+                new DashboardController(spaces, service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
                         mock(com.onedata.portal.mapper.DataDomainMapper.class),
                         mock(com.onedata.portal.mapper.TaskExecutionLogMapper.class),
                         mock(com.onedata.portal.mapper.InspectionIssueMapper.class), audit),
@@ -80,6 +80,7 @@ class TableDetailTest {
 
     @Test
     void usersBrowseOnlyTheirOwnTablesAndOptionsBeforePagination() throws Exception {
+        when(access.databases(null)).thenReturn(List.of("dw", "empty"));
         var bob = table(2L, "orders_private");
         var hidden = table(3L, "orders_archived");
         hidden.setDbName("archive");
@@ -95,7 +96,7 @@ class TableDetailTest {
                     .andExpect(jsonPath("$.data.length()").value(1))
                     .andExpect(jsonPath("$.data[0].id").value((int) id));
             mvc.perform(get("/v1/tables/databases"))
-                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data.length()").value(2))
                     .andExpect(jsonPath("$.data[0]").value("dw"));
             mvc.perform(get("/v1/tables/options?keyword=orders&limit=1"))
                     .andExpect(jsonPath("$.data.length()").value(1))
@@ -107,6 +108,9 @@ class TableDetailTest {
     void dashboardFiltersSharedRankingsWithoutMutatingTheCache() throws Exception {
         when(tables.selectList(any())).thenReturn(List.of(orders, table(2L, "private")));
         when(access.isVisible(7L, "dw", "orders")).thenReturn(true);
+        when(spaces.readable(null)).thenReturn(java.util.Set.of(1L));
+        when(spaces.inSpace(org.mockito.ArgumentMatchers.eq(1L), any()))
+                .thenAnswer(inv -> inv.<java.util.function.Supplier<?>>getArgument(1).get());
         var item = new DashboardTableAccessItem();
         item.setTableId(2L);
         var summary = new DashboardTableAccessSummary();

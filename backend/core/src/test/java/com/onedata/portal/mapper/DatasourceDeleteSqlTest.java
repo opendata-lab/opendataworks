@@ -26,6 +26,8 @@ class DatasourceDeleteSqlTest {
         conn = DriverManager.getConnection("jdbc:duckdb:");
         try (Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE doris_cluster (id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
+            st.execute("CREATE TABLE space_datasource(space_id BIGINT, cluster_id BIGINT, name VARCHAR, status VARCHAR)");
+            st.execute("INSERT INTO space_datasource VALUES (7,2,'sales','active'),(7,3,'crm','active'),(8,3,'other','active')");
             st.execute("CREATE TABLE data_table (id BIGINT, cluster_id BIGINT, db_name VARCHAR, table_name VARCHAR, table_comment VARCHAR, layer VARCHAR, owner VARCHAR, status VARCHAR, deleted INTEGER)");
             st.execute("CREATE TABLE data_field (id BIGINT, table_id BIGINT, field_name VARCHAR, field_comment VARCHAR, deleted INTEGER)");
             st.execute("CREATE TABLE data_task (id BIGINT, task_name VARCHAR, sync_config_json VARCHAR, deleted INTEGER, space_id BIGINT)");
@@ -82,8 +84,22 @@ class DatasourceDeleteSqlTest {
     }
 
     @Test
+    void spaceSearchFiltersBeforeLimitAndUsesTheLocalName() throws Exception {
+        String search = sql(DataTableMapper.class, "searchCandidates", String.class, Long.class)
+                .replace("#{spaceId}", "?").replace("#{keyword}", "''");
+        try (var q = conn.prepareStatement(search + " LIMIT 1")) {
+            q.setLong(1, 8L);
+            try (var rows = q.executeQuery()) {
+                org.junit.jupiter.api.Assertions.assertTrue(rows.next());
+                assertEquals(30L, rows.getLong("table_id"));
+                assertEquals("other", rows.getString("cluster_name"));
+            }
+        }
+    }
+
+    @Test
     void softDeleteByClusterRemovesOnlyThatClustersTablesAndFieldsFromSearch() throws Exception {
-        String searchSql = sql(DataTableMapper.class, "searchCandidates", String.class).replace("#{keyword}", "?");
+        String searchSql = sql(DataTableMapper.class, "searchCandidates", String.class, Long.class).replace("#{spaceId}", "7").replace("#{keyword}", "?");
         assertEquals(1, countSearch(searchSql, "orders"));
         assertEquals(1, execUpdate(DataFieldMapper.class, "softDeleteByClusterId", 2L));
         assertEquals(1, execUpdate(DataTableMapper.class, "softDeleteByClusterId", 2L));

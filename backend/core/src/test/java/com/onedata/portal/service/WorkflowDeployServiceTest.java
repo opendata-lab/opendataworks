@@ -684,8 +684,8 @@ class WorkflowDeployServiceTest {
         assertTrue(ex.getMessage().contains("reporting.order_summary")
                         && ex.getMessage().contains("sync_export")
                         && ex.getMessage().contains("pg_crm")
-                        && ex.getMessage().contains("pg_meta_reader"),
-                "物理表不可见/不存在应给出任务、数据源、表与元数据账号: " + ex.getMessage());
+                        && ex.getMessage().contains("当前空间账号"),
+                "物理表不可见/不存在应给出任务、数据源、表与空间账号: " + ex.getMessage());
 
         verify(dolphinSchedulerService, never()).getProjectCodeAtTarget(any(), anyBoolean());
         verify(dolphinSchedulerService, never()).checkWorkflowExistsAtTarget(any(), anyLong());
@@ -734,7 +734,7 @@ class WorkflowDeployServiceTest {
     }
 
     @Test
-    void precheckBatchSyncShouldReportPhysicalTableMissingOrInvisibleWithMetadataAccount() {
+    void precheckBatchSyncShouldReportPhysicalTableMissingOrInvisibleWithSpaceAccount() {
         defaultConfig.setSeatunnelEnvironmentCode(555001L);
         DataWorkflow workflow = new DataWorkflow();
         workflow.setId(1L);
@@ -756,9 +756,9 @@ class WorkflowDeployServiceTest {
                 i.getMessage().contains("sync_orders")
                         && i.getMessage().contains("shop.orders")
                         && i.getMessage().contains("mysql_order")
-                        && i.getMessage().contains("mysql_meta_reader")
+                        && i.getMessage().contains("当前空间账号")
                         && i.getMessage().contains("不可见")
-                        && i.getMessage().contains("授予元数据访问权限")));
+                        && i.getMessage().contains("核对表名和数据库权限")));
     }
 
     @Test

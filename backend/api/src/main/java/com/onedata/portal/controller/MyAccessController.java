@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Map;
 
 @RestController
 @RequestMapping("/v1/me")
@@ -20,8 +19,8 @@ import java.util.Map;
 public class MyAccessController {
     private final SubjectAccessService access;
 
-    @GetMapping("/datasource-access")
-    public Result<Map<String, Object>> datasourceAccess() {
+    @GetMapping("/spaces")
+    public Result<java.util.List<SubjectAccessService.Access>> spaces() {
         CurrentPrincipal context = PrincipalContextHolder.getContext();
         if (context == null || context.getUserId() == null) {
             throw new UnauthorizedException("未登录或会话已过期");
@@ -32,6 +31,6 @@ public class MyAccessController {
         } catch (NumberFormatException e) {
             throw new UnauthorizedException("当前会话无效");
         }
-        return Result.success(access.selfAccess(userId));
+        return Result.success(access.spaces(userId));
     }
 }

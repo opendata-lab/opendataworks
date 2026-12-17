@@ -36,29 +36,21 @@ class MyAccessControllerTest {
 
     @Test
     void endpointHasNoIdParameterAndAllowsNonAdminCaller() throws Exception {
-        Method method = MyAccessController.class.getMethod("datasourceAccess");
+        Method method = MyAccessController.class.getMethod("spaces");
         assertEquals(0, method.getParameterCount());
         assertNull(method.getAnnotation(RequireRole.class));
 
         PrincipalContextHolder.setContext(new CurrentPrincipal("5", "alice", "user", "local", 0));
-        when(access.selfAccess(5L)).thenReturn(Map.of(
-                "username", "alice", "nickname", "Alice", "role", "user",
-                "sources", List.of(Map.of("sourceId", 1L, "clusterName", "PG Prod", "engine", "POSTGRESQL",
-                        "roles", List.of(Map.of("id", 10L, "name", "PG只读")), "accountStatus", "READY"))));
-
-        mvc.perform(get("/v1/me/datasource-access").param("id", "99"))
+        when(access.spaces(5L)).thenReturn(List.of(new SubjectAccessService.Access(7L, "sales", "VIEWER", "ALL")));
+        mvc.perform(get("/v1/me/spaces").param("id", "99"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.username").value("alice"))
-                .andExpect(jsonPath("$.data.role").value("user"))
-                .andExpect(jsonPath("$.data.sources[0].roles[0].name").value("PG只读"))
-                .andExpect(jsonPath("$.data.sources[0].accountStatus").value("READY"));
-        verify(access).selfAccess(5L);
+                .andExpect(jsonPath("$.data[0].via").value("ALL"));
+        verify(access).spaces(5L);
     }
 
     @Test
     void rejectsUnauthenticatedRequest() throws Exception {
-        mvc.perform(get("/v1/me/datasource-access")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/me/spaces")).andExpect(status().isUnauthorized());
         verifyNoInteractions(access);
     }
 }

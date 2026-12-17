@@ -23,13 +23,6 @@ import java.util.concurrent.TimeoutException;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler(com.onedata.portal.service.permission.PermissionConflictException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    public Result<Void> handlePermissionConflict(
-            com.onedata.portal.service.permission.PermissionConflictException e) {
-        return Result.fail(e.getMessage());
-    }
-
     /** Preserve MVC routing status when a removed route reaches Boot's resource handler. */
     @ExceptionHandler({
         NoResourceFoundException.class,

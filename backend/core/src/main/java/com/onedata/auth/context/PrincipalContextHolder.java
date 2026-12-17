@@ -5,7 +5,7 @@ import java.util.function.Supplier;
 
 /** Scope-bound principal and request cache, restored across nested execution. */
 public final class PrincipalContextHolder {
-    private record Scope(CurrentPrincipal principal, Map<Object, Object> cache) {}
+    private record Scope(CurrentPrincipal principal, Map<Object, Object> cache, Long spaceId) {}
 
     private static final ThreadLocal<Scope> CURRENT = new ThreadLocal<>();
 
@@ -21,7 +21,16 @@ public final class PrincipalContextHolder {
     }
 
     public static void setContext(CurrentPrincipal p) {
-        if (p != null) CURRENT.set(new Scope(p, new HashMap<>()));
+        if (p != null) CURRENT.set(new Scope(p, new HashMap<>(), null));
+    }
+
+    public static Long spaceId() {
+        return CURRENT.get() == null ? null : CURRENT.get().spaceId();
+    }
+
+    public static void bindSpace(Long id) {
+        Scope scope = CURRENT.get();
+        CURRENT.set(new Scope(scope.principal(), scope.cache(), id));
     }
 
     public static void clear() {
@@ -55,7 +64,8 @@ public final class PrincipalContextHolder {
                         p,
                         previous != null && same(previous.principal(), p)
                                 ? previous.cache()
-                                : new HashMap<>()));
+                                : new HashMap<>(),
+                        previous != null && same(previous.principal(), p) ? previous.spaceId() : null));
         try {
             return action.get();
         } finally {

@@ -61,6 +61,21 @@ class DataQueryControllerTest {
     }
 
     @Test
+    void spaceIsRequiredBeforeReadingEvenAnExportBodyOrListingHistory() throws Exception {
+        var spaces = org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class);
+        org.mockito.Mockito.doThrow(new ForbiddenException("非成员")).when(spaces).bind(8L);
+        var mvc = MockMvcBuilders.standaloneSetup(new DataQueryController(dataQueryService, dataExportService, objectMapper))
+                .setControllerAdvice(new DataSpaceAdvice(spaces), new GlobalExceptionHandler()).build();
+        for (String route : List.of("analyze", "execute", "stop", "export")) {
+            mvc.perform(post("/v1/data-query/" + route)).andExpect(status().isBadRequest());
+            mvc.perform(post("/v1/data-query/" + route + "?spaceId=8")).andExpect(status().isForbidden());
+        }
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/v1/data-query/history"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(dataQueryService, dataExportService);
+    }
+
+    @Test
     void exportStreamsFileWithUtf8FilenameAndTruncationHeaders() throws Exception {
         byte[] payload = "\uFEFFid\r\n1\r\n".getBytes(StandardCharsets.UTF_8);
         when(dataExportService.export(any(SqlExportRequest.class), any()))

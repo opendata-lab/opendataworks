@@ -21,6 +21,7 @@ export const moduleMenus = {
     { key: 'quality', label: '数据质量', icon: 'Warning', target: '/inspection', demo: false }
   ],
   management: [
+    { key: 'compute', label: '计算源', icon: 'Monitor', target: '/settings?tab=compute', admin: true },
     { key: 'datasource', label: '数据源', icon: 'Coin', target: '/settings?tab=datasource' },
     { key: 'users', label: '账号管理', icon: 'User', target: '/settings?tab=users', admin: true },
     { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin', admin: true },
@@ -52,7 +53,7 @@ export function resolveNavigation(route) {
   else if (/^\/(intelligent-query|nl2sql)(\/|$)/.test(path)) { moduleKey = 'query'; key = 'query' }
   else if (path === '/settings') {
     moduleKey = 'management'
-    key = ['datasource', 'users', 'dolphin', 'minio', 'agent'].includes(route.query?.tab) ? route.query.tab : 'datasource'
+    key = ['compute', 'datasource', 'users', 'dolphin', 'minio', 'agent'].includes(route.query?.tab) ? route.query.tab : 'datasource'
   }
   const leaves = Object.values(moduleMenus).flatMap(items => items.flatMap(item => item.children || [item]))
   const title = key === 'query' ? '智能问数' : leaves.find(item => item.key === key)?.label

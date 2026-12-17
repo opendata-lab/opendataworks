@@ -22,7 +22,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -36,7 +35,25 @@ import static org.mockito.Mockito.verify;
 @SpringBootTest
 @Import(DatasourceConnectionOptionsIntegrationTest.Configuration.class)
 @Transactional
-class DatasourceConnectionOptionsIntegrationTest {
+class DatasourceConnectionOptionsIntegrationTest implements SpaceTestPrincipal {
+    @Autowired private com.onedata.portal.mapper.SpaceDatasourceMapper sources;
+    @Autowired private com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry registry;
+
+    private DorisCluster save(DorisCluster input) {
+        registry.validate(input.getSourceType(), ConnectionConfig.from(input));
+        input.setSourceType(input.getSourceType().toUpperCase(java.util.Locale.ROOT));
+        var source = new com.onedata.portal.entity.SpaceDatasource();
+        source.setConnectionOptions(input.getConnectionOptions());
+        source.setName(input.getClusterName());
+        source.setSpaceId(1L);
+        source.setRoIsolated(false);
+        input.setConnectionOptions(null);
+        source.setClusterId(clusters.reuseOrInsertEndpoint(input));
+        sources.insert(source);
+        com.onedata.auth.context.PrincipalContextHolder.bindSpace(1L);
+        return clusters.getById(source.getClusterId());
+    }
+
 
     private static final Connection CONNECTION = mock(Connection.class);
     private static final ExtraDriver DRIVER = new ExtraDriver(CONNECTION);
@@ -70,33 +87,28 @@ class DatasourceConnectionOptionsIntegrationTest {
         options.put("serviceName", "sales");
         options.put("accessToken", "extra-secret");
         input.setConnectionOptions(options);
-        DorisCluster saved = clusters.create(input);
+        DorisCluster saved = save(input);
         DorisCluster restored = clusters.getById(saved.getId());
         assertEquals(options, restored.getConnectionOptions());
         assertEquals("TEST_DB", restored.getTypeDefinition().getDescriptor().getType());
         assertFalse(json.writeValueAsString(restored).contains("extra-secret"));
 
-        // HTTP 更新请求是独立对象，不能修改 MyBatis 会话缓存中的查询结果。
-        DorisCluster update = json.readValue(json.writeValueAsString(restored), DorisCluster.class);
-        update.setConnectionOptions(Collections.singletonMap("serviceName", "sales"));
-        clusters.update(saved.getId(), update);
-        restored = clusters.getById(saved.getId());
-        assertEquals("extra-secret", restored.getConnectionOptions().get("accessToken"));
-        try (Connection ignored = connections.open("test_db", ConnectionConfig.from(restored),
-                "sales", restored.getUsername(), "", true)) {
+        try (Connection ignored = connections.open("test_db", new ConnectionConfig(
+                restored.getFeHost(), restored.getFePort(), "reader", null, restored.getConnectionOptions()),
+                "sales", "reader", "", true)) {
             verify(CONNECTION).setReadOnly(true);
             verify(CONNECTION).setSchema("sales");
         }
         Map<String, Object> invalid = new LinkedHashMap<>(options);
         invalid.put("serviceName", "sales?readOnlyMode=never");
         input.setConnectionOptions(invalid);
-        assertThrows(IllegalArgumentException.class, () -> clusters.create(input));
+        assertThrows(IllegalArgumentException.class, () -> save(input));
         invalid.put("serviceName", 123);
-        assertThrows(IllegalArgumentException.class, () -> clusters.create(input));
+        assertThrows(IllegalArgumentException.class, () -> save(input));
         invalid.remove("serviceName");
-        assertThrows(IllegalArgumentException.class, () -> clusters.create(input));
+        assertThrows(IllegalArgumentException.class, () -> save(input));
         invalid.put("readOnlyMode", "never");
-        assertThrows(IllegalArgumentException.class, () -> clusters.create(input));
+        assertThrows(IllegalArgumentException.class, () -> save(input));
     }
 
     @Test
@@ -105,7 +117,7 @@ class DatasourceConnectionOptionsIntegrationTest {
         input.setClusterName("test-doris-batch-sync-options");
         input.setSourceType("DORIS");
         input.setFeHost("127.0.0.1");
-        input.setFePort(9030);
+        input.setFePort(29030);
         input.setUsername("doris_reader");
         input.setPassword("doris-secret");
         Map<String, Object> options = new LinkedHashMap<>();
@@ -113,7 +125,7 @@ class DatasourceConnectionOptionsIntegrationTest {
         options.put("syncUsername", "odw_sync");
         input.setConnectionOptions(options);
 
-        DorisCluster saved = clusters.create(input);
+        DorisCluster saved = save(input);
         DorisCluster restored = clusters.getById(saved.getId());
         assertEquals(18030, restored.getConnectionOptions().get("feHttpPort"));
         assertEquals("odw_sync", restored.getConnectionOptions().get("syncUsername"));

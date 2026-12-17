@@ -116,6 +116,7 @@ public class WorkflowPublishService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), false);
+        spaces.bind(workflow.getSpaceId());
         try (WorkflowDeployService.PrecheckCacheScope ignored =
                 workflowDeployService != null ? workflowDeployService.openPrecheckCacheScope() : null) {
             return buildPublishPreview(workflow);
@@ -129,6 +130,7 @@ public class WorkflowPublishService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), true);
+        spaces.bind(workflow.getSpaceId());
         if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
 
         String operator = request != null && StringUtils.hasText(request.getOperator())
@@ -182,6 +184,7 @@ public class WorkflowPublishService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), true);
+        spaces.bind(workflow.getSpaceId());
         if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
         if ("deploy".equals(operation)) {
             if (request.getVersionId() != null

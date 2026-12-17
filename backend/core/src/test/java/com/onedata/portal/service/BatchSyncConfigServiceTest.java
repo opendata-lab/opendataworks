@@ -16,7 +16,6 @@ import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
-import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.adapters.Descriptors;
 import com.onedata.portal.service.datasource.adapters.doris.DorisAdapter;
 import com.onedata.portal.service.datasource.adapters.mysql.MysqlAdapter;
@@ -52,7 +51,6 @@ class BatchSyncConfigServiceTest {
         TableInfoHelper.initTableInfo(assistant, DataField.class);
     }
 
-    private DorisClusterMapper dorisClusterMapper;
     private DataTableMapper dataTableMapper;
     private DataFieldMapper dataFieldMapper;
     private DatasourceAdapterRegistry adapterRegistry;
@@ -62,7 +60,6 @@ class BatchSyncConfigServiceTest {
 
     @BeforeEach
     void setUp() {
-        dorisClusterMapper = mock(DorisClusterMapper.class);
         dataTableMapper = mock(DataTableMapper.class);
         dataFieldMapper = mock(DataFieldMapper.class);
         DatasourceJdbcProperties jdbcProps = new DatasourceJdbcProperties();
@@ -73,8 +70,7 @@ class BatchSyncConfigServiceTest {
                         new PostgresqlAdapter(),
                         noBatchSyncAdapter()),
                 new JdbcDriverRegistry());
-        dorisClusterService = new DorisClusterService(
-                dorisClusterMapper, dataTableMapper, dataFieldMapper, adapterRegistry, event -> {});
+        dorisClusterService = mock(DorisClusterService.class);
         objectMapper = new ObjectMapper();
         service = new BatchSyncConfigService(
                 dorisClusterService, dataTableMapper, dataFieldMapper, adapterRegistry, objectMapper);
@@ -87,9 +83,9 @@ class BatchSyncConfigServiceTest {
         DataTable srcTable = table(101L, 1L, "shop", "orders", null);
         DataTable tgtTable = table(202L, 2L, "ods", "ods_orders", "UNIQUE");
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql,
+                doris);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTable),
                 Collections.singletonList(tgtTable));
@@ -145,8 +141,8 @@ class BatchSyncConfigServiceTest {
 
         when(dataTableMapper.selectById(101L)).thenReturn(srcTable);
         when(dataTableMapper.selectById(202L)).thenReturn(tgtTable);
-        when(dorisClusterMapper.selectById(1L)).thenReturn(mysql);
-        when(dorisClusterMapper.selectById(2L)).thenReturn(doris);
+        when(dorisClusterService.getById(1L)).thenReturn(mysql);
+        when(dorisClusterService.getById(2L)).thenReturn(doris);
 
         BatchSyncConfig hydrated = service.hydrateForDisplay(resolved.getCanonicalJson());
         assertEquals("mysql_order_v2", hydrated.getSource().getDatasource());
@@ -176,9 +172,9 @@ class BatchSyncConfigServiceTest {
         DataTable srcTable = table(202L, 2L, "ads", "ads_order_summary", "UNIQUE");
         DataTable tgtTable = table(303L, 3L, "reporting", "order_summary", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTable),
                 Collections.singletonList(tgtTable));
@@ -211,9 +207,9 @@ class BatchSyncConfigServiceTest {
         DataTable srcTable = table(201L, 2L, "ads", "user_metrics", "UNIQUE");
         DataTable tgtTable = table(102L, 1L, "app", "user_metrics", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTable),
                 Collections.singletonList(tgtTable));
@@ -234,23 +230,8 @@ class BatchSyncConfigServiceTest {
     }
 
     @Test
-    void rejectsAmbiguousDatasourceNameWithoutLimit1() {
-        DorisCluster first = cluster(1L, "dup_mysql", "MYSQL", null, "sync_u");
-        DorisCluster second = cluster(2L, "dup_mysql", "MYSQL", null, "sync_u");
-        when(dorisClusterMapper.selectList(any())).thenReturn(Arrays.asList(first, second));
-
-        BatchSyncConfig input = new BatchSyncConfig();
-        input.setSource(source("dup_mysql", "shop.orders", null));
-        input.setTarget(target("doris_dw", "ods.orders", "append", null, null));
-
-        IllegalArgumentException ex =
-                assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(input));
-        assertTrue(ex.getMessage().contains("歧义"));
-    }
-
-    @Test
     void rejectsMissingDatasource() {
-        when(dorisClusterMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dorisClusterService.resolveUniqueByName("missing_ds")).thenThrow(new IllegalArgumentException("数据源不存在"));
 
         BatchSyncConfig input = new BatchSyncConfig();
         input.setSource(source("missing_ds", "shop.orders", null));
@@ -265,9 +246,9 @@ class BatchSyncConfigServiceTest {
     void rejectsDatasourceWithoutBatchSyncCapability() {
         DorisCluster clickhouse = cluster(9L, "ch_ds", "CLICKHOUSE", null, "sync_ch");
         DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(clickhouse),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                clickhouse,
+                doris);
 
         BatchSyncConfig input = new BatchSyncConfig();
         input.setSource(source("ch_ds", "db.tbl", null));
@@ -283,9 +264,9 @@ class BatchSyncConfigServiceTest {
         DorisCluster mysqlNoSyncUser = cluster(1L, "mysql_order", "MYSQL", null, null);
         mysqlNoSyncUser.setUsername("high_priv_admin");
         DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysqlNoSyncUser),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysqlNoSyncUser,
+                doris);
 
         BatchSyncConfig input = new BatchSyncConfig();
         input.setSource(source("mysql_order", "shop.orders", null));
@@ -308,9 +289,9 @@ class BatchSyncConfigServiceTest {
         for (String[] pair : forbiddenPairs) {
             DorisCluster src = cluster(1L, "src_ds", pair[0], "POSTGRESQL".equals(pair[0]) ? "db1" : null, "sync_u");
             DorisCluster tgt = cluster(2L, "tgt_ds", pair[1], "POSTGRESQL".equals(pair[1]) ? "db2" : null, "sync_u");
-            when(dorisClusterMapper.selectList(any())).thenReturn(
-                    Collections.singletonList(src),
-                    Collections.singletonList(tgt));
+            when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                    src,
+                    tgt);
 
             BatchSyncConfig input = new BatchSyncConfig();
             input.setSource(source("src_ds", "s.t1", null));
@@ -328,9 +309,9 @@ class BatchSyncConfigServiceTest {
     void rejectsPostgresqlWithoutConnectionDatabaseOrThreePartTableName() {
         DorisCluster pgNoDb = cluster(3L, "pg_no_db", "POSTGRESQL", "  ", "sync_pg");
         DorisCluster doris = cluster(2L, "doris_dw", "DORIS", null, "sync_doris");
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(pgNoDb),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                pgNoDb,
+                doris);
 
         BatchSyncConfig missingDb = new BatchSyncConfig();
         missingDb.setSource(source("pg_no_db", "public.orders", null));
@@ -339,18 +320,18 @@ class BatchSyncConfigServiceTest {
 
         // 3-part name rejected (PG uses schema.table, not database.schema.table)
         DorisCluster pgValid = cluster(3L, "pg_ok", "POSTGRESQL", "crm_db", "sync_pg");
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(pgValid),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                pgValid,
+                doris);
         BatchSyncConfig threePart = new BatchSyncConfig();
         threePart.setSource(source("pg_ok", "crm_db.public.orders", null));
         threePart.setTarget(target("doris_dw", "ods.orders", "append", null, null));
         assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(threePart));
 
         // 1-part name rejected
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(pgValid),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                pgValid,
+                doris);
         BatchSyncConfig onePart = new BatchSyncConfig();
         onePart.setSource(source("pg_ok", "orders", null));
         onePart.setTarget(target("doris_dw", "ods.orders", "append", null, null));
@@ -390,9 +371,9 @@ class BatchSyncConfigServiceTest {
         DataTable t1 = table(101L, 1L, "shop", "orders", null);
         DataTable t2 = table(102L, 1L, "shop", "shop.orders", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql,
+                doris);
         when(dataTableMapper.selectList(any())).thenReturn(Arrays.asList(t1, t2));
 
         BatchSyncConfig input = new BatchSyncConfig();
@@ -455,8 +436,8 @@ class BatchSyncConfigServiceTest {
         assertDorisModeRejected(mysql, doris, mysqlSrc, dupTarget, "overwrite", "biz_date", Collections.singletonList("id"), "primaryKeys");
 
         // Doris overwrite with renamed partitionColumn -> rejected (must be same-name mapping)
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql), Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql, doris);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(mysqlSrc), Collections.singletonList(dupTarget));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -665,9 +646,9 @@ class BatchSyncConfigServiceTest {
         DataTable src = table(201L, 2L, "ads", "src_t", "UNIQUE");
         DataTable tgt = table(102L, 1L, "app", "tgt_t", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(src),
                 Collections.singletonList(tgt));
@@ -768,8 +749,8 @@ class BatchSyncConfigServiceTest {
         DataTable mysqlTbl = table(102L, 1L, "app", "orders", null);
 
         // Doris -> PG explicit mapping with double quote in PG target column
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris), Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris, pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisTbl), Collections.singletonList(pgTbl));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -784,8 +765,8 @@ class BatchSyncConfigServiceTest {
         assertTrue(pgEx.getMessage().contains("gross\"amount"));
 
         // Doris -> MySQL implicit same-name intersection with backtick in MySQL target column
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris), Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris, mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisTbl), Collections.singletonList(mysqlTbl));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -798,8 +779,8 @@ class BatchSyncConfigServiceTest {
         assertTrue(mysqlEx.getMessage().contains("gross`amount"));
 
         // MySQL -> Doris explicit mapping with backtick in Doris target column
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql), Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql, doris);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(mysqlTbl), Collections.singletonList(dorisTbl));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -817,8 +798,8 @@ class BatchSyncConfigServiceTest {
     private void assertOverwritePartitionTypesAccepted(
             DorisCluster srcCluster, DorisCluster tgtCluster, DataTable srcTbl, DataTable tgtTbl,
             String srcType, String tgtType) {
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(srcCluster), Collections.singletonList(tgtCluster));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                srcCluster, tgtCluster);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTbl), Collections.singletonList(tgtTbl));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -834,8 +815,8 @@ class BatchSyncConfigServiceTest {
     private IllegalArgumentException assertOverwritePartitionTypesRejected(
             DorisCluster srcCluster, DorisCluster tgtCluster, DataTable srcTbl, DataTable tgtTbl,
             String srcType, String tgtType) {
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(srcCluster), Collections.singletonList(tgtCluster));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                srcCluster, tgtCluster);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTbl), Collections.singletonList(tgtTbl));
         when(dataFieldMapper.selectList(any())).thenReturn(
@@ -868,9 +849,9 @@ class BatchSyncConfigServiceTest {
         DataTable pgUpper = table(302L, 3L, "reporting", "Orders", null);
 
         // PG: asking for reporting.Orders when only reporting.orders exists -> NOT FOUND
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisSrc),
                 Collections.singletonList(pgLower));
@@ -882,9 +863,9 @@ class BatchSyncConfigServiceTest {
         assertTrue(notFound.getMessage().contains("不存在"), "Actual: " + notFound.getMessage());
 
         // PG: schema case mismatch Reporting.orders vs reporting.orders -> NOT FOUND
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisSrc),
                 Collections.singletonList(pgLower));
@@ -894,9 +875,9 @@ class BatchSyncConfigServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(pgSchemaMismatch));
 
         // PG: when both reporting.orders and reporting.Orders exist, reporting.Orders binds to exact match
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisSrc),
                 Arrays.asList(pgLower, pgUpper));
@@ -910,9 +891,9 @@ class BatchSyncConfigServiceTest {
 
         // PG: two exact matches -> AMBIGUOUS
         DataTable pgUpperDup = table(303L, 3L, "reporting", "Orders", null);
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(pg));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                pg);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisSrc),
                 Arrays.asList(pgUpper, pgUpperDup));
@@ -923,9 +904,9 @@ class BatchSyncConfigServiceTest {
         // MySQL: keeps case-insensitive portal DB lookup behavior
         DorisCluster mysql = cluster(1L, "mysql_app", "MYSQL", null, "sync_mysql");
         DataTable mysqlLower = table(101L, 1L, "app", "orders", null);
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(dorisSrc),
                 Collections.singletonList(mysqlLower));
@@ -964,9 +945,9 @@ class BatchSyncConfigServiceTest {
         DataTable src = table(201L, 2L, "ads", "orders", "UNIQUE");
         DataTable tgt = table(102L, 1L, "app", "orders", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(src),
                 Collections.singletonList(tgt));
@@ -982,9 +963,9 @@ class BatchSyncConfigServiceTest {
 
     private void assertTableRejected(
             DorisCluster mysql, DorisCluster doris, DataTable srcTable, DataTable tgtTable, String expectedKeyword) {
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql,
+                doris);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(srcTable),
                 Collections.singletonList(tgtTable));
@@ -1007,9 +988,9 @@ class BatchSyncConfigServiceTest {
             String partitionColumn,
             List<String> primaryKeys,
             String expectedKeyword) {
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(mysql),
-                Collections.singletonList(doris));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                mysql,
+                doris);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(src),
                 Collections.singletonList(tgt));
@@ -1033,9 +1014,9 @@ class BatchSyncConfigServiceTest {
         DataTable src = table(201L, 2L, "ads", "orders", "UNIQUE");
         DataTable tgt = table(102L, 1L, "app", "orders", null);
 
-        when(dorisClusterMapper.selectList(any())).thenReturn(
-                Collections.singletonList(doris),
-                Collections.singletonList(mysql));
+        when(dorisClusterService.resolveUniqueByName(any())).thenReturn(
+                doris,
+                mysql);
         when(dataTableMapper.selectList(any())).thenReturn(
                 Collections.singletonList(src),
                 Collections.singletonList(tgt));

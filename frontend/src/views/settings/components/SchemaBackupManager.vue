@@ -201,7 +201,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { capabilityReason } from '@/utils/datasourceTypes'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { dorisClusterApi } from '@/api/doris'
+import { computeSourceApi } from '@/api/doris'
 import { settingsApi } from '@/api/settings'
 
 const props = defineProps({
@@ -281,7 +281,7 @@ const loadSchemaBackups = async () => {
   }
   loading.value = true
   try {
-    const list = await dorisClusterApi.listSchemaBackups(props.cluster.id)
+    const list = await computeSourceApi.listSchemaBackups(props.cluster.id)
     schemaBackups.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载 schema 备份配置失败:', error)
@@ -338,7 +338,7 @@ const saveConfig = async () => {
 
   configSaving.value = true
   try {
-    await dorisClusterApi.saveSchemaBackup(props.cluster.id, activeSchema.value.schemaName, {
+    await computeSourceApi.saveSchemaBackup(props.cluster.id, activeSchema.value.schemaName, {
       repositoryName: configForm.repositoryName,
       minioConfigId: configForm.minioConfigId,
       minioBucket: configForm.minioBucket,
@@ -377,7 +377,7 @@ const handleTriggerBackup = async row => {
   }
 
   try {
-    const res = await dorisClusterApi.triggerSchemaBackup(props.cluster.id, row.schemaName)
+    const res = await computeSourceApi.triggerSchemaBackup(props.cluster.id, row.schemaName)
     ElMessage.success(`备份任务已提交，快照: ${res?.snapshotName || '-'}`)
     await loadSchemaBackups()
     if (activeSchema.value?.schemaName === row.schemaName && snapshotDialogVisible.value) {
@@ -399,7 +399,7 @@ const loadSnapshots = async () => {
   if (!activeSchema.value?.schemaName) return
   snapshotLoading.value = true
   try {
-    const list = await dorisClusterApi.listSchemaSnapshots(props.cluster.id, activeSchema.value.schemaName)
+    const list = await computeSourceApi.listSchemaSnapshots(props.cluster.id, activeSchema.value.schemaName)
     snapshots.value = Array.isArray(list) ? list : []
   } catch (error) {
     console.error('加载快照失败:', error)
@@ -442,7 +442,7 @@ const submitRestore = async () => {
 
   restoreLoading.value = true
   try {
-    await dorisClusterApi.restoreSchemaSnapshot(props.cluster.id, activeSchema.value.schemaName, {
+    await computeSourceApi.restoreSchemaSnapshot(props.cluster.id, activeSchema.value.schemaName, {
       snapshotName: activeSnapshot.value.snapshotName,
       backupTimestamp: activeSnapshot.value.backupTimestamp,
       tableName: restoreForm.scope === 'table' ? restoreForm.tableName : null

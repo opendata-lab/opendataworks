@@ -200,6 +200,7 @@ public class DataTaskService {
         BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
         task.setId(null);
         task.setSpaceId(spaces.target(task.getSpaceId(), true));
+        spaces.bind(task.getSpaceId());
         if (task.getWorkflowId() != null)
             SpaceAccessService.match(spaces.workflow(task.getWorkflowId(), true), task.getSpaceId());
         List<Long> effectiveInputTableIds = inputTableIds;
@@ -351,6 +352,7 @@ public class DataTaskService {
                 workflowRelation != null ? workflowRelation.getWorkflowId() : null;
         Long effectiveWorkflowId = workflowIdProvided ? task.getWorkflowId() : previousWorkflowId;
         spaces.require(exists.getSpaceId(), true);
+        spaces.bind(exists.getSpaceId());
         SpaceAccessService.match(exists.getSpaceId(), task.getSpaceId());
         task.setSpaceId(exists.getSpaceId());
         if (previousWorkflowId != null)
@@ -1529,8 +1531,9 @@ public class DataTaskService {
                 continue;
             }
             try {
-                task.setSyncConfig(
-                        batchSyncConfigService.hydrateForDisplay(task.getSyncConfigJson()));
+                task.setSyncConfig(com.onedata.auth.context.PrincipalContextHolder.isAuthenticated()
+                        ? spaces.inSpace(task.getSpaceId(), () -> batchSyncConfigService.hydrateForDisplay(task.getSyncConfigJson()))
+                        : batchSyncConfigService.hydrateForDisplay(task.getSyncConfigJson()));
             } catch (Exception ex) {
                 log.warn(
                         "Failed to hydrate syncConfig for task {}: {}",

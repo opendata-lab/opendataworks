@@ -138,10 +138,12 @@ class DataQueryServiceTest {
         request.setSql("SELECT 1 WHERE 1 = 0");
         PrincipalContextHolder.setContext(new CurrentPrincipal("2", "alice", "user", "local"));
         try {
+            PrincipalContextHolder.bindSpace(7L);
             queries.executeQuery(request);
             ArgumentCaptor<DataQueryHistory> history =
                     ArgumentCaptor.forClass(DataQueryHistory.class);
             verify(histories).insert(history.capture());
+            assertEquals(7L, history.getValue().getSpaceId());
             assertEquals("mapped-person", history.getValue().getExecutionAccount());
             assertEquals("2", history.getValue().getExecutedBy());
         } finally {
@@ -160,13 +162,13 @@ class DataQueryServiceTest {
         ds.setEngine("mysql");
         ds.setSourceType("MYSQL");
         when(access.resolveDatasource("demo", null)).thenReturn(ds);
-        var serviceAccount = new com.onedata.portal.entity.DatasourceSubjectAccount();
-        serviceAccount.setUsername("service_native");
-        when(access.require(1L, "SERVICE", "19")).thenReturn(serviceAccount);
         Connection connection = mock(Connection.class);
         Statement statement = mock(Statement.class);
         ResultSet rows = mock(ResultSet.class);
         when(access.openPrincipalConnection(1L, "demo", true)).thenReturn(connection);
+        var metadata = mock(DatabaseMetaData.class);
+        when(connection.getMetaData()).thenReturn(metadata);
+        when(metadata.getUserName()).thenReturn("service_native");
         when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
                 .thenReturn(statement);
         when(statement.executeQuery("SELECT 1")).thenReturn(rows);
@@ -184,10 +186,12 @@ class DataQueryServiceTest {
         PrincipalContextHolder.setContext(
                 CurrentPrincipal.service(19L, "agent_sales", "local:alice"));
         try {
+            PrincipalContextHolder.bindSpace(8L);
             queries.readQuery(request);
             var captured = ArgumentCaptor.forClass(DataQueryHistory.class);
             verify(histories).insert(captured.capture());
-            assertNull(captured.getValue().getExecutedBy());
+            assertEquals("19", captured.getValue().getExecutedBy());
+            assertEquals(8L, captured.getValue().getSpaceId());
             assertNull(captured.getValue().getCheckAccount());
             assertEquals("19", captured.getValue().getAgentId());
             assertEquals("service_native", captured.getValue().getExecutionAccount());
@@ -195,8 +199,6 @@ class DataQueryServiceTest {
             assertEquals("local:alice", captured.getValue().getReportedUserId());
             // Only the service account's own connection is opened: no per-person check.
             verify(access).openPrincipalConnection(1L, "demo", true);
-            verify(access, org.mockito.Mockito.never())
-                    .open(any(), eq("USER"), any(), any(), anyBoolean());
         } finally {
             PrincipalContextHolder.clear();
         }
@@ -896,18 +898,28 @@ class DataQueryServiceTest {
         analyze.setSql(request.getSql());
         analyze.setClusterId(1L);
         analyze.setDatabase("demo");
-        request.setConfirmations(queries.analyzeQuery(analyze).getConfirmChallenges().stream().map(c -> {
-            var confirmation = new SqlQueryRequest.SqlConfirmation();
-            confirmation.setStatementIndex(c.getStatementIndex());
-            confirmation.setInputText(c.getTargetObject());
-            confirmation.setTargetObject(c.getTargetObject());
-            confirmation.setConfirmToken(c.getConfirmToken());
-            return confirmation;
-        }).toList());
-        var response = queries.executeQuery(request);
-        assertEquals(List.of(MetadataRefresh.table(1L, "demo", "t1"), MetadataRefresh.table(1L, "dw", "t1"),
-                new MetadataRefresh(1L, "demo", "t2", true)), events);
-        assertEquals("dw", response.getResultSets().get(1).getChangedTable().getDatabase());
+        PrincipalContextHolder.runWith(new CurrentPrincipal("2", "alice", "user", "local"), () -> {
+            PrincipalContextHolder.bindSpace(7L);
+            request.setConfirmations(queries.analyzeQuery(analyze).getConfirmChallenges().stream().map(c -> {
+                var confirmation = new SqlQueryRequest.SqlConfirmation();
+                confirmation.setStatementIndex(c.getStatementIndex());
+                confirmation.setInputText(c.getTargetObject());
+                confirmation.setTargetObject(c.getTargetObject());
+                confirmation.setConfirmToken(c.getConfirmToken());
+                return confirmation;
+            }).toList());
+            PrincipalContextHolder.bindSpace(8L);
+            var blocked = queries.executeQuery(request);
+            assertTrue(blocked.getResultSets().get(1).getMessage().contains("空间不匹配"));
+            assertEquals(1, events.size());
+            events.clear();
+            PrincipalContextHolder.bindSpace(7L);
+            var response = queries.executeQuery(request);
+            assertEquals(List.of(MetadataRefresh.table(1L, "demo", "t1"), MetadataRefresh.table(1L, "dw", "t1"),
+                    new MetadataRefresh(1L, "demo", "t2", true)), events);
+            assertEquals("dw", response.getResultSets().get(1).getChangedTable().getDatabase());
+            return null;
+        });
         when(statement.execute(any())).thenThrow(new SQLException("DDL failed"));
         queries.executeQuery(request);
         assertEquals(3, events.size());

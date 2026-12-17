@@ -30,14 +30,15 @@ public class PlatformUserManagementController {
     public Result<List<SubjectAccessService.UserView>> list(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Boolean enabled,
-            @RequestParam(required = false) String accountType) {
-        return Result.success(access.listUsers(keyword, enabled, accountType));
+            @RequestParam(required = false) String accountType,
+            @RequestParam(required = false) String spaceId) {
+        return Result.success(access.listUsers(keyword, enabled, accountType, spaceId));
     }
 
     @RequireRole("admin")
-    @GetMapping("/{id}/datasource-access")
-    public Result<Map<String, Object>> datasourceAccess(@PathVariable Long id) {
-        return Result.success(access.access(id));
+    @GetMapping("/{id}/spaces")
+    public Result<List<SubjectAccessService.Access>> spaces(@PathVariable Long id) {
+        return Result.success(access.spaces(id));
     }
 
     @RequireRole("admin")

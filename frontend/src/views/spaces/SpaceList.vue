@@ -1,7 +1,7 @@
 <template>
   <section>
     <div class="toolbar">
-      <span>{{ route.query.createTask ? '选择开发空间继续创建任务' : route.query.integration ? '选择空间进入数据集成' : '选择空间进入任务调度' }}</span>
+      <span>{{ route.query.createTask ? '选择开发空间继续创建任务' : route.query.integration ? '选择空间进入数据集成' : route.query.redirect ? '选择空间继续访问' : '选择空间进入任务调度' }}</span>
       <el-button v-if="auth.isAdmin" type="primary" @click="manage(null)">新建空间</el-button>
     </div>
     <el-result v-if="spaces.failed" icon="error" title="空间加载失败">

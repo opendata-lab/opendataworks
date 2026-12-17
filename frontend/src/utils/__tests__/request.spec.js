@@ -11,7 +11,10 @@ vi.mock('@/demo/runtime', () => ({ isDemoMode: false }))
 vi.mock('@/demo/mockServer', () => ({ demoAdapter: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { error: messageError } }))
 
+import { createPinia, setActivePinia } from 'pinia'
 import { notifyError } from '@/utils/errorNotification'
+import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import request from '../request'
 
 const originalAdapter = request.defaults.adapter
@@ -269,5 +272,96 @@ describe('request interceptor and errorNotification contract', () => {
     expect(notifyError(caught, { message: '导出超过上限' })).toBe(true)
     expect(messageError).toHaveBeenCalledTimes(1)
     expect(messageError).toHaveBeenCalledWith('导出超过上限')
+  })
+
+  describe('spaceId query param interceptor', () => {
+    beforeEach(() => {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      useAuthStore().currentUser = { userId: '10', role: 'user' }
+      const spaces = useSpaceStore()
+      spaces.items = [
+        { id: 7, name: '销售分析', role: 'DEVELOPER' },
+        { id: 9, name: '财务报表', role: 'VIEWER' }
+      ]
+      spaces.remember(7)
+    })
+
+    afterEach(() => {
+      setActivePinia(undefined)
+    })
+
+    it.each([
+      ['get', '/v1/query/run'],
+      ['post', '/v1/data-query/execute'],
+      ['post', '/v1/data-query/analyze'],
+      ['post', '/v1/data-query/export'],
+      ['get', '/v1/tables'],
+      ['put', '/v1/tables/12/comment'],
+      ['delete', '/v1/tables/12'],
+      ['post', '/v1/table-designer'],
+      ['post', '/v1/table-create'],
+      ['get', '/v1/lineage'],
+      ['get', '/v1/doris-clusters'],
+      ['get', '/v1/doris-clusters/3/databases'],
+      ['post', '/v1/data-export'],
+      ['post', '/v1/inspections/run'],
+      ['get', '/v1/inspection/records']
+    ])('appends spaceId to %s %s', async (method, url) => {
+      const seen = []
+      request.defaults.adapter = async (config) => {
+        seen.push(config)
+        return { status: 200, config, headers: {}, data: { code: 200, data: {} } }
+      }
+
+      if (method === 'get' || method === 'delete') {
+        await request[method](url, { params: { keyword: 'orders' } })
+      } else {
+        await request[method](url, { sql: 'SELECT 1' })
+      }
+
+      expect(seen).toHaveLength(1)
+      expect(seen[0].params.spaceId).toBe('7')
+    })
+
+    it.each([
+      ['get', '/v1/spaces'],
+      ['get', '/v1/spaces/manageable'],
+      ['post', '/v1/spaces/7/members'],
+      ['get', '/v1/spaces/7/datasources'],
+      ['get', '/v1/users'],
+      ['get', '/v1/users/5/spaces'],
+      ['get', '/v1/auth/me'],
+      ['get', '/auth/me'],
+      ['get', '/v1/settings/agent'],
+      ['get', '/v1/me/spaces'],
+      ['get', '/v1/dashboard/statistics']
+    ])('never appends spaceId to %s %s', async (method, url) => {
+      const seen = []
+      request.defaults.adapter = async (config) => {
+        seen.push(config)
+        return { status: 200, config, headers: {}, data: { code: 200, data: {} } }
+      }
+
+      if (method === 'get') {
+        await request.get(url)
+      } else {
+        await request.post(url, {})
+      }
+
+      expect(seen).toHaveLength(1)
+      expect(seen[0].params?.spaceId).toBeUndefined()
+    })
+
+    it('preserves an explicit spaceId passed by the caller', async () => {
+      const seen = []
+      request.defaults.adapter = async (config) => {
+        seen.push(config)
+        return { status: 200, config, headers: {}, data: { code: 200, data: {} } }
+      }
+
+      await request.get('/v1/tables', { params: { spaceId: 9 } })
+      expect(seen[0].params.spaceId).toBe(9)
+    })
   })
 })

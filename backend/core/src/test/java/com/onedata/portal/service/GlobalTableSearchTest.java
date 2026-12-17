@@ -26,6 +26,8 @@ class GlobalTableSearchTest {
 
     @BeforeEach
     void setUp() throws SQLException {
+        PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
+        PrincipalContextHolder.bindSpace(7L);
         // 由 MyBatis 直接执行生产 @Select，同时校验参数绑定和结果映射。
         var db = new UnpooledDataSource("org.duckdb.DuckDBDriver", "jdbc:duckdb:", null, null);
         var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
@@ -35,6 +37,8 @@ class GlobalTableSearchTest {
         service = new DataTableQueryService(null, null, null, null, null, null,
                 session.getMapper(DataTableMapper.class), null, null, null, access, null);
         try (var s = session.getConnection().createStatement()) {
+            s.execute("CREATE TABLE space_datasource(space_id BIGINT, cluster_id BIGINT, name VARCHAR, status VARCHAR)");
+            s.execute("INSERT INTO space_datasource VALUES (7,1,'甲','active'),(7,2,'乙','active'),(7,3,'丙','active')");
             s.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
             s.execute("INSERT INTO doris_cluster VALUES (1,'生产',0),(2,'分析',0),(3,'其他',0)");
             s.execute("""
@@ -50,6 +54,7 @@ class GlobalTableSearchTest {
 
     @AfterEach
     void close() {
+        PrincipalContextHolder.clear();
         session.close();
     }
 
@@ -100,7 +105,7 @@ class GlobalTableSearchTest {
         when(access.isColumnVisible(1L, "dw", "orders", "amount")).thenReturn(true);
         for (long id : List.of(1L, 2L)) {
             var user = new CurrentPrincipal(String.valueOf(id), "u" + id, id == 1 ? "admin" : "user", "local");
-            var results = PrincipalContextHolder.runWith(user, () -> service.globalSearch("订单金额"));
+            var results = PrincipalContextHolder.runWith(user, () -> { PrincipalContextHolder.bindSpace(7L); return service.globalSearch("订单金额"); });
             assertEquals(List.of(id), results.stream().map(TableSearchResult::tableId).toList());
         }
     }

@@ -242,6 +242,11 @@
             height="100%"
           >
             <el-table-column prop="sqlText" label="SQL" min-width="220" show-overflow-tooltip />
+            <el-table-column label="空间" width="120" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ row.spaceName || '—' }}
+              </template>
+            </el-table-column>
             <el-table-column prop="databaseName" label="数据库" width="120" />
             <el-table-column prop="clusterId" label="连接" width="100" />
             <el-table-column label="执行时间" width="160">

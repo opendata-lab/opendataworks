@@ -74,10 +74,16 @@ public class InspectionService {
                             new LambdaQueryWrapper<InspectionRule>()
                                     .eq(InspectionRule::getEnabled, true));
 
-            for (InspectionRule rule : rules) {
-                List<InspectionIssue> issues = ruleRegistry.dispatch(record.getId(), rule);
-                totalIssues += issues.size();
-            }
+            totalIssues = DatasourceSubjectAccessService.platform(
+                    DatasourceSubjectAccessService.ANY_COMPUTE_SOURCE,
+                    () -> {
+                        int count = 0;
+                        for (InspectionRule rule : rules) {
+                            List<InspectionIssue> issues = ruleRegistry.dispatch(record.getId(), rule);
+                            count += issues.size();
+                        }
+                        return count;
+                    });
 
             // 更新巡检记录
             record.setStatus("completed");
@@ -111,7 +117,9 @@ public class InspectionService {
         if (limit != null && limit > 0) {
             wrapper.last("LIMIT " + limit);
         }
-        return inspectionRecordMapper.selectList(wrapper);
+        var records = inspectionRecordMapper.selectList(wrapper);
+        for (var record : records) record.setIssueCount(getInspectionIssues(record.getId(), null, null).size());
+        return records;
     }
 
     /** 获取巡检问题列表 */
@@ -166,9 +174,16 @@ public class InspectionService {
     }
 
     private boolean visibleIssue(InspectionIssue issue) {
-        return !"table".equals(issue.getResourceType()) || (issue.getClusterId() != null
-                && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
-                        TableVisibility.name(issue.getDbName(), issue.getResourceName())));
+        if ("table".equals(issue.getResourceType())) {
+            return issue.getClusterId() != null
+                    && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
+                            TableVisibility.name(issue.getDbName(), issue.getResourceName()));
+        }
+        if (issue.getClusterId() != null) {
+            return datasourceAccess.usesCluster(issue.getClusterId());
+        }
+        return "service".equals(issue.getResourceType())
+                || ("doris_node".equals(issue.getResourceType()) && datasourceAccess.usesAnyDoris());
     }
 
     private InspectionIssue requireVisibleIssue(Long id) {
@@ -196,6 +211,7 @@ public class InspectionService {
     @Transactional
     public Map<String, Object> fixIssue(Long issueId, String fixedBy) {
         InspectionIssue issue = requireVisibleIssue(issueId);
+        spaces.requireTableWriter();
         if (!"open".equals(issue.getStatus())) {
             throw new IllegalArgumentException("仅待处理(open)问题支持一键修复");
         }

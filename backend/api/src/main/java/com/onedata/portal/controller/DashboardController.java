@@ -7,7 +7,6 @@ import com.onedata.portal.dto.DashboardIssueStatistics;
 import com.onedata.portal.dto.DashboardStatistics;
 import com.onedata.portal.dto.DashboardTableAccessSummary;
 import com.onedata.portal.dto.Result;
-import com.onedata.portal.entity.DataDomain;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.mapper.DataDomainMapper;
@@ -58,8 +57,12 @@ public class DashboardController {
                 tableWrapper.eq("cluster_id", clusterId);
             }
             tableWrapper.select("id", "cluster_id", "db_name", "table_name");
-            var visibleIds = dataTableMapper.selectList(tableWrapper).stream()
-                    .filter(tables::isVisible).map(DataTable::getId).collect(java.util.stream.Collectors.toSet());
+            var candidates = dataTableMapper.selectList(tableWrapper);
+            var visibleIds = new java.util.HashSet<Long>();
+            for (Long id : allowed) {
+                visibleIds.addAll(spaces.inSpace(id, () -> candidates.stream()
+                        .filter(tables::isVisible).map(DataTable::getId).toList()));
+            }
             long totalTables = visibleIds.size();
 
             // 2. 统计任务数量

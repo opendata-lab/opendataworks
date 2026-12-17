@@ -39,6 +39,7 @@ public class ServiceHealthRuleHandler implements InspectionRuleHandler {
             if (!status.isHealthy()) {
                 InspectionIssue issue = new InspectionIssue();
                 issue.setRecordId(recordId);
+                issue.setClusterId(status.getClusterId());
                 issue.setIssueType(rule.getRuleType());
                 issue.setSeverity("critical");
                 issue.setResourceType("service");

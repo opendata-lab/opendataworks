@@ -3,7 +3,6 @@ package com.onedata.portal.controller;
 import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
-import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.PageResult;
@@ -187,8 +186,6 @@ public class DataTableController {
         dataTableService.requireVisible(id, null);
         return Result.success(dataTableService.getRelatedLineage(id));
     }
-
-    /** 创建表 */
 
     /** 更新表 */
     @PutMapping("/{id}")
@@ -424,10 +421,10 @@ public class DataTableController {
     }
 
     /** 稽核/比对 Doris 元数据（只检查差异，不同步） */
-    @RequireRole("admin")
     @PostMapping("/audit-metadata")
     public Result<Map<String, Object>> auditAllMetadata(
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         try {
             Map<String, Object> response = dataTableMetadataSyncService.auditAllMetadata(clusterId);
             boolean hasDifferences = Boolean.TRUE.equals(response.get("hasDifferences"));
@@ -437,62 +434,72 @@ public class DataTableController {
                         String.format("发现 %d 处差异，请确认后同步", response.get("totalDifferences")));
             }
             return Result.success(response, "元数据一致，无需同步");
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
             return Result.fail("元数据稽核失败: " + e.getMessage());
         }
     }
 
     /** 手动触发 Doris 元数据同步（全量同步） 建议先调用 audit-metadata 接口确认差异后再调用此接口 */
-    @RequireRole("admin")
     @PostMapping("/sync-metadata")
     public Result<Map<String, Object>> syncAllMetadata(
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         try {
             Map<String, Object> response = dataTableMetadataSyncService.syncAll(clusterId);
             return respondSync(response, "元数据同步成功", "元数据同步完成，但存在部分错误", "元数据同步失败");
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
     }
 
     /** 手动触发指定数据库的元数据同步 */
-    @RequireRole("admin")
     @PostMapping("/sync-metadata/database/{database}")
     public Result<Map<String, Object>> syncDatabaseMetadata(
             @PathVariable String database, @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         try {
             Map<String, Object> response =
                     dataTableMetadataSyncService.syncDatabase(clusterId, database);
             return respondSync(response, "数据库元数据同步成功", "数据库元数据同步完成，但存在部分错误", "数据库元数据同步失败");
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
     }
 
     /** 手动按库表名同步指定表的元数据，用于平台尚未有 tableId 的 Doris 表。 */
-    @RequireRole("admin")
     @PostMapping("/sync-metadata/database/{database}/table/{tableName}")
     public Result<Map<String, Object>> syncTableMetadataByName(
             @PathVariable String database,
             @PathVariable String tableName,
             @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         try {
             Map<String, Object> response =
                     dataTableMetadataSyncService.syncTableByName(clusterId, database, tableName);
             return respondSync(response, "表元数据同步成功", "表元数据同步完成，但存在部分错误", "表元数据同步失败");
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
     }
 
     /** 手动触发指定表的元数据同步 */
-    @RequireRole("admin")
     @PostMapping("/{id}/sync-metadata")
     public Result<Map<String, Object>> syncTableMetadata(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+        spaces.requireTableWriter();
         try {
             Map<String, Object> response = dataTableMetadataSyncService.syncTable(id, clusterId);
             return respondSync(response, "表元数据同步成功", "表元数据同步完成，但存在部分错误", "表元数据同步失败");
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            throw e;
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
