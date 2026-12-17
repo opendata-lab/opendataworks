@@ -114,6 +114,7 @@ public class DorisNodeResourcesRuleHandler implements InspectionRuleHandler {
                                                    HealthCheckService.DorisNodeResourceStatus nodeStatus) {
         InspectionIssue issue = new InspectionIssue();
         issue.setRecordId(recordId);
+        issue.setClusterId(nodeStatus.getClusterId());
         issue.setIssueType(rule.getRuleType());
         issue.setSeverity(rule.getSeverity());
         issue.setResourceType("doris_node");

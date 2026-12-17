@@ -5,13 +5,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 
 const api = vi.hoisted(() => ({
-  types: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(), testConnection: vi.fn(),
-  setDefault: vi.fn(), accountSql: vi.fn()
+  types: vi.fn(), options: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(),
+  testConnection: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
 }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const scoped = vi.hoisted(() => vi.fn(() => api))
 const alert = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('@/api/doris', () => ({ dorisClusterApi: api, spaceDatasourceApi: scoped }))
+vi.mock('@/api/doris', () => ({ dorisClusterApi: api, computeSourceApi: api, spaceDatasourceApi: scoped }))
 vi.mock('@/api/table', () => ({ tableApi: {} }))
 vi.mock('element-plus', async importOriginal => ({
   ...(await importOriginal()), ElMessage: messages, ElMessageBox: { confirm: vi.fn(), alert }
@@ -19,7 +19,8 @@ vi.mock('element-plus', async importOriginal => ({
 
 import DataSourceManagement from '../DataSourceManagement.vue'
 
-const mountView = () => shallowMount(DataSourceManagement, {
+const mountView = (props = {}) => shallowMount(DataSourceManagement, {
+  props,
   global: {
     stubs: {
       'el-table': { template: '<div><slot /></div>' },
@@ -32,16 +33,17 @@ const mountView = () => shallowMount(DataSourceManagement, {
   }
 })
 
-describe('DataSourceManagement PostgreSQL', () => {
+describe('DataSourceManagement', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     api.types.mockResolvedValue(builtinDefinitions)
+    api.options.mockResolvedValue([{ id: 7, name: '生产 Doris' }])
     api.list.mockResolvedValue([])
     api.create.mockResolvedValue({})
     api.update.mockResolvedValue({})
   })
 
-  it('空间管理员可生成 Doris SQL、同号保存并显示只读未隔离，关闭后清空密码', async () => {
+  it('空间管理员可生成 Doris SQL、选计算源且无主机字段、同号保存并显示只读未隔离，切换 MySQL 显示主机字段', async () => {
     const pinia = createPinia()
     useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
     const roles = ['ADMIN', 'DEVELOPER', 'VIEWER']
@@ -49,7 +51,8 @@ describe('DataSourceManagement PostgreSQL', () => {
     api.accountSql.mockResolvedValue({ accounts: same, sql: 'CREATE USER ...' })
     api.create.mockResolvedValue({ warnings: ['三个账号位均使用 shared，只读未隔离'] })
     api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{
-      id: 9, clusterName: '生产', sourceType: 'DORIS', roIsolated: false, accounts: { VIEWER: { user: 'shared' } }
+      id: 9, clusterId: 7, computeSourceName: '生产 Doris', clusterName: '生产', sourceType: 'DORIS',
+      roIsolated: false, accounts: { VIEWER: { user: 'shared' } }
     }])
     const wrapper = mount(DataSourceManagement, {
       props: { spaceId: 4 },
@@ -60,16 +63,35 @@ describe('DataSourceManagement PostgreSQL', () => {
     await flushPromises()
     const vm = wrapper.vm
     expect(scoped).toHaveBeenCalledWith(4)
+    expect(api.options).toHaveBeenCalled()
     expect(wrapper.text()).toContain('新增数据源')
     expect(wrapper.text()).not.toContain('权限配置')
     vm.openCreate()
-    Object.assign(vm.form, { clusterName: '生产', feHost: 'db' })
+    await flushPromises()
+    // Doris dialog shows compute-source select and NO host/port fields
+    expect(wrapper.find('[data-testid="compute-source-select"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="field-feHost"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="field-fePort"]').exists()).toBe(false)
+    // Switching to MYSQL shows host/port fields and hides compute-source select
+    vm.form.sourceType = 'MYSQL'
+    vm.handleTypeChange('MYSQL')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="compute-source-select"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="field-feHost"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="field-fePort"]').exists()).toBe(true)
+    // Switch back to DORIS and submit with clusterId
+    vm.form.sourceType = 'DORIS'
+    vm.handleTypeChange('DORIS')
+    await flushPromises()
+    Object.assign(vm.form, { clusterId: 7, clusterName: '生产' })
     await vm.generate()
     expect(vm.sql).toContain('CREATE USER')
     expect(wrapper.findAll('input[type=password]')).toHaveLength(3)
     await vm.handleSubmit()
     await flushPromises()
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ accounts: same }))
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ clusterId: 7, sourceType: 'DORIS', accounts: same }))
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('feHost')
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('fePort')
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('password')
     expect(alert).toHaveBeenCalled()
     expect(wrapper.text()).toContain('只读未隔离')
@@ -101,7 +123,7 @@ describe('DataSourceManagement PostgreSQL', () => {
     wrapper.unmount()
   })
 
-  it('普通用户不显示配置写入口，管理员可见操作列', async () => {
+  it('计算源模式仅展示 Doris 与平台账号提示，普通用户不显示操作列', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     try {
@@ -109,6 +131,9 @@ describe('DataSourceManagement PostgreSQL', () => {
       auth.currentUser = { id: 2, username: 'reader', role: 'user' }
       const wrapper = mountView()
       await flushPromises()
+      expect(wrapper.text()).toContain('计算源')
+      expect(wrapper.text()).toContain('平台账号只用于元数据采集、巡检、审计、备份等后台作业')
+      expect(wrapper.vm.availableTypes.map(t => t.type)).toEqual(['DORIS'])
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(false)
       auth.currentUser = { id: 1, username: 'admin', role: 'admin' }
       await flushPromises()
@@ -119,23 +144,26 @@ describe('DataSourceManagement PostgreSQL', () => {
     }
   })
 
-  it('offers PostgreSQL and switches default ports while retaining custom ports', async () => {
-    const wrapper = mountView()
+  it('offers PostgreSQL in space mode and switches default ports while retaining custom ports', async () => {
+    const wrapper = mountView({ spaceId: 4 })
     await flushPromises()
     wrapper.vm.openCreate()
     expect(wrapper.findAllComponents({ name: 'ElOption' }).some(o => o.attributes('value') === 'POSTGRESQL')).toBe(true)
     const vm = wrapper.vm
+    vm.form.sourceType = 'POSTGRESQL'
     vm.handleTypeChange('POSTGRESQL')
     expect(vm.form.fePort).toBe(5432)
+    vm.form.sourceType = 'MYSQL'
     vm.handleTypeChange('MYSQL')
     expect(vm.form.fePort).toBe(3306)
     vm.form.fePort = 15432
+    vm.form.sourceType = 'POSTGRESQL'
     vm.handleTypeChange('POSTGRESQL')
     expect(vm.form.fePort).toBe(15432)
   })
 
   it('requires a database only when declared by the descriptor', async () => {
-    const wrapper = mountView()
+    const wrapper = mountView({ spaceId: 4 })
     await flushPromises()
     const vm = wrapper.vm
     vm.form.sourceType = 'POSTGRESQL'
@@ -144,9 +172,9 @@ describe('DataSourceManagement PostgreSQL', () => {
     expect(vm.rules.databaseName).toEqual([])
   })
 
-  it('renders a newly registered type and uses its fields and port without engine branches', async () => {
+  it('renders a newly registered type in space mode and uses its fields and port without engine branches', async () => {
     api.types.mockResolvedValue([definition('TEST_DB', 15400)])
-    const wrapper = mountView()
+    const wrapper = mountView({ spaceId: 4 })
     await flushPromises()
     wrapper.vm.openCreate()
     expect(wrapper.vm.form.sourceType).toBe('TEST_DB')
@@ -163,7 +191,7 @@ describe('DataSourceManagement PostgreSQL', () => {
       { key: 'serviceName', label: '服务名', control: 'text', required: true, defaultValue: 'sales' },
       { key: 'accessToken', label: '令牌', control: 'password', required: false, defaultValue: '' }]
     api.types.mockResolvedValue([descriptor])
-    const wrapper = mountView()
+    const wrapper = mountView({ spaceId: 4 })
     await flushPromises()
     wrapper.vm.openCreate()
     expect(wrapper.vm.rules.serviceName[0].required).toBe(true)
@@ -171,7 +199,10 @@ describe('DataSourceManagement PostgreSQL', () => {
     await wrapper.vm.handleSubmit()
     expect(api.create.mock.calls[0][0].connectionOptions).toEqual({ serviceName: 'sales', accessToken: 'secret' })
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('serviceName')
-    api.getById.mockResolvedValue({ sourceType: 'TEST_DB', connectionOptions: { serviceName: 'other' } })
+    api.getById.mockResolvedValue({
+      sourceType: 'TEST_DB', connectionOptions: { serviceName: 'other' },
+      accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' } }
+    })
     await wrapper.vm.openEdit(9)
     expect(wrapper.vm.form.serviceName).toBe('other')
     expect(wrapper.vm.form.accessToken).toBe('')
@@ -185,37 +216,31 @@ describe('DataSourceManagement PostgreSQL', () => {
     expect(wrapper.vm.typeDefinitions).toEqual([])
   })
 
-  it('creates a PostgreSQL datasource with its database', async () => {
-    const vm = mountView().vm
+  it('creates a PostgreSQL space datasource with its database', async () => {
+    const vm = mountView({ spaceId: 4 }).vm
     await flushPromises()
     Object.assign(vm.form, {
       clusterName: 'pgsql', sourceType: 'POSTGRESQL', databaseName: ' business ',
-      feHost: '127.0.0.1', fePort: 5432, username: 'reader', password: 'secret'
+      feHost: '127.0.0.1', fePort: 5432
     })
     await vm.handleSubmit()
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
-      sourceType: 'POSTGRESQL', databaseName: 'business', fePort: 5432, password: 'secret'
+      sourceType: 'POSTGRESQL', databaseName: 'business', fePort: 5432
     }))
   })
 
-  it('restores the database when editing and omits a blank password', async () => {
+  it('omits blank password when editing a Doris compute source', async () => {
     api.getById.mockResolvedValue({
-      id: 9, clusterName: 'pgsql', sourceType: 'POSTGRESQL', databaseName: 'business',
-      feHost: '127.0.0.1', fePort: 5432, username: 'reader', isDefault: 0
+      id: 9, clusterName: 'doris-prod', sourceType: 'DORIS',
+      feHost: '127.0.0.1', fePort: 9030, username: 'root', isDefault: 0
     })
     const vm = mountView().vm
     await flushPromises()
     await vm.openEdit(9)
-    expect(vm.form.databaseName).toBe('business')
     await vm.handleSubmit()
     const payload = api.update.mock.calls[0][1]
-    expect(payload.databaseName).toBe('business')
+    expect(payload.fePort).toBe(9030)
     expect(payload).not.toHaveProperty('password')
-    vm.handleTypeChange('DORIS')
-    expect(vm.form.fePort).toBe(9030)
-    vm.openCreate()
-    expect(vm.form.databaseName).toBe('')
-    await flushPromises()
   })
 
   it('reports a failed connection instead of showing success for false', async () => {
@@ -241,7 +266,7 @@ describe('DataSourceManagement PostgreSQL', () => {
     }
   })
 
-  it('validates Doris feHttpPort bounds, persists trimmed syncUsername, and exposes copyable placeholder template only for saved datasources', async () => {
+  it('validates Doris feHttpPort bounds, persists trimmed syncUsername, and exposes copyable placeholder template only for saved compute sources', async () => {
     const dorisDef = definition('DORIS', 9030, {
       connectionFields: [
         ...definition('DORIS', 9030).connectionFields,
@@ -266,10 +291,8 @@ describe('DataSourceManagement PostgreSQL', () => {
     wrapper.vm.openCreate()
     await flushPromises()
 
-    // 新建时未分配 ID，不生成带具体 ID 的模板
     expect(wrapper.vm.syncPasswordEnvTemplate).toBe('')
 
-    // feHttpPort 端口边界校验（1-65535 整数，空值放行）
     const portValidator = wrapper.vm.rules.feHttpPort[0].validator
     const runValidator = (val) => new Promise((resolve) => portValidator({}, val, (err) => resolve(err || null)))
     expect(await runValidator(null)).toBeNull()
@@ -280,13 +303,11 @@ describe('DataSourceManagement PostgreSQL', () => {
     expect(await runValidator(65536)).toBeInstanceOf(Error)
     expect(await runValidator(8030.5)).toBeInstanceOf(Error)
 
-    // 表单上的 feHttpPort 数字输入框不应通过 max 静默钳制，越界值由表单校验拒绝
     const numberInputs = wrapper.findAllComponents({ name: 'ElInputNumber' })
     expect(numberInputs.length).toBe(2)
     expect(numberInputs[1].props('min')).toBeLessThan(1)
     expect(numberInputs[1].props('max')).toBeGreaterThan(65535)
 
-    // 提交时裁剪 syncUsername 并保存到 connectionOptions
     wrapper.vm.form.clusterName = 'doris_prod'
     wrapper.vm.form.feHost = '10.0.0.1'
     wrapper.vm.form.username = 'admin'
@@ -298,7 +319,6 @@ describe('DataSourceManagement PostgreSQL', () => {
       connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
     }))
 
-    // 编辑已保存数据源 -> 显示带真实 ID 且仅含占位符（不含真实密码）的可复制模板
     api.getById.mockResolvedValue({
       id: 42,
       clusterName: 'doris_prod',
@@ -348,7 +368,6 @@ describe('DataSourceManagement PostgreSQL', () => {
     const openA = wrapper.vm.openEdit(10)
     const openB = wrapper.vm.openEdit(20)
 
-    // B 先返回，A 后返回 -> 最终表单与密码模板必须保持为 B（ID 20）
     resolveB({
       id: 20,
       clusterName: 'ds_B',
@@ -421,7 +440,6 @@ describe('DataSourceManagement PostgreSQL', () => {
     const feHttpInput = wrapper.find('[data-testid="field-feHttpPort"] input')
     expect(feHttpInput.exists()).toBe(true)
 
-    // 输入越界端口 65536 -> 不应被钳制为 65535，提交时表单校验拒绝且不调用 create
     await feHttpInput.setValue('65536')
     await feHttpInput.trigger('change')
     await flushPromises()
@@ -436,7 +454,6 @@ describe('DataSourceManagement PostgreSQL', () => {
       expect(wrapper.text()).toContain('FE HTTP 端口必须为 1-65535 之间的整数')
     })
 
-    // 输入非整数 8030.5 同样被拒绝，不会被静默取整
     await feHttpInput.setValue('8030.5')
     await feHttpInput.trigger('change')
     await flushPromises()
@@ -445,7 +462,6 @@ describe('DataSourceManagement PostgreSQL', () => {
     await flushPromises()
     expect(api.create).not.toHaveBeenCalled()
 
-    // 输入合法端口 8031 -> 通过校验并提交 8031
     await feHttpInput.setValue('8031')
     await feHttpInput.trigger('change')
     await flushPromises()

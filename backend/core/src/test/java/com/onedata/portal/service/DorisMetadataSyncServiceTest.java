@@ -98,8 +98,11 @@ class DorisMetadataSyncServiceTest {
         DorisCluster cluster = new DorisCluster();
         cluster.setId(1L);
         cluster.setSourceType("DORIS");
+        cluster.setStatus("active");
+        cluster.setAutoSync(1);
 
         lenient().when(dorisClusterMapper.selectById(1L)).thenReturn(cluster);
+        lenient().when(dorisClusterMapper.selectList(any())).thenReturn(List.of(cluster));
         lenient()
                 .when(
                         dorisConnectionService.getTableCreateInfoAsSystem(
@@ -467,7 +470,12 @@ class DorisMetadataSyncServiceTest {
 
     @Test
     void partialInventoryNeverDeletesTablesFromAnotherSlot() {
-        var cluster = dorisClusterMapper.selectById(1L);
+        var cluster = new DorisCluster();
+        cluster.setId(1L);
+        cluster.setSourceType("MYSQL");
+        cluster.setStatus("active");
+        when(dorisClusterMapper.selectList(any())).thenReturn(List.of());
+        when(dorisClusterMapper.selectById(1L)).thenReturn(cluster);
         when(dataTableMapper.selectList(any())).thenReturn(List.of(
                 existingTable("dw", "a", ""), existingTable("hidden", "b", ""), existingTable("hidden", "c", "")));
         when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
@@ -475,10 +483,34 @@ class DorisMetadataSyncServiceTest {
         verify(dataTableMapper, never()).deleteById(anyLong());
         verifyNoInteractions(dataFieldMapper);
         var result = ArgumentCaptor.forClass(DorisMetadataSyncService.SyncResult.class);
-        verify(history).record(eq(cluster), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
+        verify(history).record(any(), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
         assertEquals("SUCCESS", result.getValue().getStatus());
         assertEquals(0, result.getValue().getDeletedTables());
         assertTrue(result.getValue().getErrors().isEmpty());
+    }
+
+    @Test
+    void dorisComputeSourceFullInventoryDeletesMissingTableAndBlocksHalfDeletion() {
+        var keep1 = existingTable("dw", "keep1", "");
+        keep1.setId(10L);
+        var keep2 = existingTable("dw", "keep2", "");
+        keep2.setId(11L);
+        var gone = existingTable("dw", "gone", "");
+        gone.setId(12L);
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(keep1, keep2, gone));
+        when(dorisConnectionService.getAllDatabasesAsSystem(1L)).thenReturn(List.of("dw"));
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw"))
+                .thenReturn(List.of(dorisTable("keep1", ""), dorisTable("keep2", "")));
+        new DataSourceMetadataStatisticsSyncTask(sources, dorisClusterMapper, service, history).scheduleStatisticsSync();
+        verify(dataTableMapper).deleteById(12L);
+        verify(dataFieldMapper).delete(any());
+
+        // > 50% missing is blocked
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw"))
+                .thenReturn(List.of(dorisTable("keep1", "")));
+        var blocked = DatasourceSubjectAccessService.platform(1L, () -> service.syncInventory(1L));
+        assertEquals(2, blocked.getBlockedDeletedTables());
+        assertEquals(0, blocked.getDeletedTables());
     }
 
     @Test

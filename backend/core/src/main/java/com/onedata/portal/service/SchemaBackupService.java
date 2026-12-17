@@ -66,7 +66,8 @@ public class SchemaBackupService {
     public List<SchemaBackupItem> listSchemaBackupItems(Long clusterId) {
         requireDorisCluster(clusterId);
 
-        List<String> schemas = dorisConnectionService.getAllDatabasesAsSystem(clusterId);
+        List<String> schemas = DatasourceSubjectAccessService.platform(
+                clusterId, () -> dorisConnectionService.getAllDatabasesAsSystem(clusterId));
         Map<Long, MinioConfig> minioConfigMap =
                 minioConfigService.listAll(null).stream()
                         .collect(
@@ -95,6 +96,11 @@ public class SchemaBackupService {
                             minioConfigMap));
         }
 
+        // 保留配置中存在但 Doris 当前未返回的 schema，避免配置“丢失”。
+        for (SchemaBackupConfig remaining : configMap.values()) {
+            result.add(toItem(clusterId, remaining.getSchemaName(), remaining, minioConfigMap));
+        }
+
         result.sort(Comparator.comparing(item -> item.getSchemaName().toLowerCase(Locale.ROOT)));
         return result;
     }
@@ -102,7 +108,6 @@ public class SchemaBackupService {
     public SchemaBackupItem getSchemaBackupItem(Long clusterId, String schemaName) {
         requireDorisCluster(clusterId);
         String normalizedSchema = normalizeSchemaName(schemaName);
-        requireSchemaExists(clusterId, normalizedSchema);
         SchemaBackupConfig config = findConfig(clusterId, normalizedSchema);
         Map<Long, MinioConfig> minioConfigMap =
                 minioConfigService.listAll(null).stream()
@@ -275,7 +280,6 @@ public class SchemaBackupService {
     public List<SchemaBackupSnapshot> listSnapshots(Long clusterId, String schemaName) {
         requireDorisCluster(clusterId);
         String normalizedSchema = normalizeSchemaName(schemaName);
-        requireSchemaExists(clusterId, normalizedSchema);
         SchemaBackupConfig config = requireConfig(clusterId, normalizedSchema);
 
         String sql = "SHOW SNAPSHOT ON `" + config.getRepositoryName() + "`";
@@ -343,7 +347,8 @@ public class SchemaBackupService {
                 .append(escapeDoubleQuotes(backupTimestamp))
                 .append("\")");
 
-        access.executeAsPrincipal(clusterId, null, "备份或恢复", sql.toString());
+        DatasourceSubjectAccessService.platform(
+                clusterId, () -> access.executeAsSystem(clusterId, null, sql.toString()));
 
         SchemaBackupRestoreResponse response = new SchemaBackupRestoreResponse();
         response.setSchemaName(normalizedSchema);
@@ -430,7 +435,8 @@ public class SchemaBackupService {
                         + "` TO `"
                         + config.getRepositoryName()
                         + "`";
-        access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", sql);
+        DatasourceSubjectAccessService.platform(
+                config.getClusterId(), () -> access.executeAsSystem(config.getClusterId(), null, sql));
 
         LocalDateTime now = LocalDateTime.now();
         schemaBackupConfigMapper.update(
@@ -452,7 +458,8 @@ public class SchemaBackupService {
         String location = buildS3Location(config.getMinioBucket(), config.getMinioBasePath());
         String modernSql = buildRepositorySql(config, profile, location, false);
         try {
-            access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", modernSql);
+            DatasourceSubjectAccessService.platform(
+                    config.getClusterId(), () -> access.executeAsSystem(config.getClusterId(), null, modernSql));
             return;
         } catch (RuntimeException modernError) {
             log.warn(
@@ -464,7 +471,8 @@ public class SchemaBackupService {
         }
 
         String legacySql = buildRepositorySql(config, profile, location, true);
-        access.executeAsPrincipal(config.getClusterId(), null, "备份或恢复", legacySql);
+        DatasourceSubjectAccessService.platform(
+                config.getClusterId(), () -> access.executeAsSystem(config.getClusterId(), null, legacySql));
     }
 
     private String buildRepositorySql(
@@ -518,33 +526,35 @@ public class SchemaBackupService {
     }
 
     private List<Map<String, Object>> query(Long clusterId, String database, String sql) {
-        try (Connection connection = access.openPrincipalConnection(clusterId, database, true);
-                Statement statement = connection.createStatement();
-                ResultSet rs = statement.executeQuery(sql)) {
+        return DatasourceSubjectAccessService.platform(clusterId, () -> {
+            try (Connection connection = access.openSystemConnection(clusterId, database);
+                    Statement statement = connection.createStatement();
+                    ResultSet rs = statement.executeQuery(sql)) {
 
-            List<Map<String, Object>> rows = new ArrayList<>();
-            ResultSetMetaData metaData = rs.getMetaData();
-            int count = metaData.getColumnCount();
-            while (rs.next()) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                for (int i = 1; i <= count; i++) {
-                    String label = metaData.getColumnLabel(i);
-                    Object value = rs.getObject(i);
-                    row.put(label, value);
-                    if (StringUtils.hasText(label)) {
-                        row.put(label.toLowerCase(Locale.ROOT), value);
+                List<Map<String, Object>> rows = new ArrayList<>();
+                ResultSetMetaData metaData = rs.getMetaData();
+                int count = metaData.getColumnCount();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 1; i <= count; i++) {
+                        String label = metaData.getColumnLabel(i);
+                        Object value = rs.getObject(i);
+                        row.put(label, value);
+                        if (StringUtils.hasText(label)) {
+                            row.put(label.toLowerCase(Locale.ROOT), value);
+                        }
                     }
+                    rows.add(row);
                 }
-                rows.add(row);
+                return rows;
+            } catch (SQLException e) {
+                throw new RuntimeException("执行 Doris 查询失败: " + e.getMessage(), e);
             }
-            return rows;
-        } catch (SQLException e) {
-            throw new RuntimeException("执行 Doris 查询失败: " + e.getMessage(), e);
-        }
+        });
     }
 
     private DorisCluster requireDorisCluster(Long clusterId) {
-        DorisCluster cluster = dorisClusterService.getById(clusterId);
+        DorisCluster cluster = dorisClusterService.endpoint(clusterId);
         if (cluster == null) {
             throw new IllegalArgumentException("数据源不存在: " + clusterId);
         }
@@ -553,7 +563,8 @@ public class SchemaBackupService {
     }
 
     private void requireSchemaExists(Long clusterId, String schemaName) {
-        List<String> schemas = dorisConnectionService.getAllDatabasesAsSystem(clusterId);
+        List<String> schemas = DatasourceSubjectAccessService.platform(
+                clusterId, () -> dorisConnectionService.getAllDatabasesAsSystem(clusterId));
         for (String db : schemas) {
             if (schemaName.equalsIgnoreCase(normalizeSchemaName(db))) {
                 return;

@@ -61,7 +61,7 @@ public class MissingRetentionPolicyRuleHandler implements InspectionRuleHandler 
         support.applyTableScope(wrapper, config);
 
         for (DataTable table : dataTableMapper.selectList(wrapper)) {
-            if (table == null || support.isHidden(table) || support.isViewTable(table)
+            if (table == null || support.isViewTable(table)
                     || !isTargetLogOrDetailTable(table, targetModels, targetLayers, nameKeywords)) {
                 continue;
             }

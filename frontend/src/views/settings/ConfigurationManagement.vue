@@ -1,9 +1,9 @@
 <template>
   <section class="settings-content">
-    <template v-if="activeTab === 'datasource'">
+    <DataSourceManagement v-if="activeTab === 'compute'" key="compute" :space-id="0" />
+    <template v-else-if="activeTab === 'datasource'">
       <el-select v-if="managed.length" v-model="selected" @change="unavailable = false" aria-label="管理空间" style="width: 280px; margin-bottom: 16px">
         <el-option v-for="space in managed" :key="space.id" :value="space.id" :label="space.name" />
-        <el-option label="平台数据源" :value="0" />
       </el-select>
       <el-empty v-if="unavailable" description="没有该空间的数据源管理权限" />
       <DataSourceManagement v-else-if="selected != null" :key="selected" :space-id="selected" />
@@ -31,14 +31,14 @@ const authStore = getActivePinia() ? useAuthStore() : null
 const canManage = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
 const activeTab = computed(() => {
   const tab = route?.query?.tab
-  if (['users', 'minio', 'dolphin'].includes(tab)) return canManage.value ? tab : 'datasource'
+  if (['compute', 'users', 'minio', 'dolphin'].includes(tab)) return canManage.value ? tab : 'datasource'
   return tab === 'agent' ? tab : 'datasource'
 })
 const spaces = authStore && useSpaceStore()
 const managed = ref([])
-const selected = ref(0)
+const selected = ref(authStore?.currentUser?.userId ? null : 0)
 const unavailable = ref(false)
-watch([activeTab, () => route?.query?.spaceId, () => route?.query?.sourceId], async ([tab, id, sourceId], _, onCleanup) => {
+watch([activeTab, () => route?.query?.spaceId], async ([tab, id], _, onCleanup) => {
   if (tab !== 'datasource' || !authStore?.currentUser?.userId) return
   let stale = false
   onCleanup(() => { stale = true })
@@ -50,8 +50,8 @@ watch([activeTab, () => route?.query?.spaceId, () => route?.query?.sourceId], as
     if (stale) return
     managed.value = rows
     const target = id ? rows.find(row => String(row.id) === String(id)) : rows[0]
-    unavailable.value = !!id && !target
-    if (!unavailable.value) selected.value = sourceId || !target ? 0 : target.id
+    unavailable.value = !target
+    if (target) selected.value = target.id
   } catch {
     if (!stale) unavailable.value = true
   }

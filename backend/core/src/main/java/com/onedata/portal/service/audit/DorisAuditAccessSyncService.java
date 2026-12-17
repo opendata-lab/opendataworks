@@ -81,6 +81,11 @@ public class DorisAuditAccessSyncService {
     public void syncCluster(DorisCluster cluster) {
         adapterRegistry.requireCapability(cluster.getSourceType(), "auditAccess");
         Long clusterId = cluster.getId();
+        com.onedata.portal.service.DatasourceSubjectAccessService.platform(
+                clusterId, () -> syncClusterWithPlatformAccount(clusterId));
+    }
+
+    private void syncClusterWithPlatformAccount(Long clusterId) {
         long startedAt = System.currentTimeMillis();
         String auditSourceName = null;
         try {

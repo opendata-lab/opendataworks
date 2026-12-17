@@ -43,7 +43,6 @@ public class TaskScheduleRuleHandler implements InspectionRuleHandler {
         // 查询已发布但长期未执行的任务
         List<DataTask> publishedTasks = dataTaskMapper.selectList(
             new LambdaQueryWrapper<DataTask>()
-                .eq(DataTask::getSpaceId, com.onedata.auth.context.PrincipalContextHolder.spaceId())
                 .eq(DataTask::getStatus, "published")
         );
 

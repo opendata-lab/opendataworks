@@ -14,6 +14,9 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
 
+    @Select("SELECT COUNT(*) FROM space_datasource WHERE cluster_id = #{id}")
+    int countSpaceBindings(Long id);
+
     @Select("""
             SELECT c.id, c.cluster_name, c.status, p.username, p.password, p.connection_options,
                    p.is_default, p.auto_sync, p.sync_cron, p.last_sync_time

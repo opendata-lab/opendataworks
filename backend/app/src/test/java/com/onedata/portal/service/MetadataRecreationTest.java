@@ -1,7 +1,9 @@
 package com.onedata.portal.service;
 
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.DataTableMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.service.lineage.TaskLineageWriteService;
 import java.util.List;
@@ -28,6 +30,7 @@ class MetadataRecreationTest {
     @Autowired DorisMetadataSyncService sync;
     @Autowired DataTableService tableService;
     @Autowired DataTableMapper tables;
+    @Autowired SpaceDatasourceMapper spaceDatasources;
     @Autowired TableTaskRelationMapper relations;
     @Autowired TaskLineageWriteService lineage;
     @Autowired LineageService graph;
@@ -84,10 +87,17 @@ class MetadataRecreationTest {
                 .thenReturn(List.of(Map.of("columnName", "id", "dataType", "INT", "ordinalPosition", 1)));
         assertEquals(1, sync.syncInventory(id).getNewTables());
         assertEquals(1, tableService.list(1, 10, null, "t_del_check", null, null, id).getRecords().size());
-        jdbc.update("INSERT INTO space_datasource(space_id,cluster_id,name,ro_isolated) VALUES(1,?,'demo',0)", id);
+        var spaceSource = new SpaceDatasource();
+        spaceSource.setSpaceId(1L);
+        spaceSource.setClusterId(id);
+        spaceSource.setName("demo");
+        spaceSource.setStatus("active");
+        spaceSource.setIsDefault(0);
+        spaceSource.setRoIsolated(false);
+        spaceDatasources.insert(spaceSource);
         assertEquals(1, tables.searchCandidates("t_del_check", 1L).size());
 
-        jdbc.update("DELETE FROM space_datasource WHERE cluster_id=?", id);
+        spaceDatasources.deleteById(spaceSource.getId());
         when(access.isVisible(any(), any(), any())).thenReturn(false);
 
         assertTrue(tables.searchCandidates("t_del_check", 1L).isEmpty());

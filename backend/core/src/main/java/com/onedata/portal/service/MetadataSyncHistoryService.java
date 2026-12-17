@@ -41,7 +41,6 @@ public class MetadataSyncHistoryService {
         LocalDateTime finishedAt = LocalDateTime.now();
 
         MetadataSyncHistory history = new MetadataSyncHistory();
-        history.setSpaceId(DatasourceSubjectAccessService.collectionSpace());
         history.setClusterId(cluster != null ? cluster.getId() : null);
         history.setClusterName(cluster != null ? cluster.getClusterName() : null);
         history.setSourceType(cluster != null ? cluster.getSourceType() : null);
@@ -95,7 +94,6 @@ public class MetadataSyncHistoryService {
         Page<MetadataSyncHistory> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<MetadataSyncHistory> wrapper = new LambdaQueryWrapper<MetadataSyncHistory>()
                 .eq(MetadataSyncHistory::getClusterId, clusterId)
-                .eq(MetadataSyncHistory::getSpaceId, DatasourceSubjectAccessService.collectionSpace())
                 .orderByDesc(MetadataSyncHistory::getStartedAt)
                 .orderByDesc(MetadataSyncHistory::getId);
 

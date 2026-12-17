@@ -94,7 +94,43 @@ class DatasourceSubjectAccessServiceTest {
                     service.openSystemConnection(1L, null);
                 }));
         verify(factory).open(eq("DORIS"), any(), eq(null), eq("ro"), eq("secret"), eq(true));
-        org.junit.jupiter.api.Assertions.assertNull(DatasourceSubjectAccessService.collectionSpace());
+        org.junit.jupiter.api.Assertions.assertFalse(DatasourceSubjectAccessService.inPlatformScope());
+    }
+
+    @Test
+    void userPrincipalOnDataRequestNeverResolvesPlatformAccount() throws Exception {
+        // Compute source has encrypted platform credentials, but user's space has no datasource for cluster 9.
+        var compute = new DorisCluster();
+        compute.setId(9L);
+        compute.setSourceType("DORIS");
+        compute.setFeHost("doris.internal");
+        compute.setFePort(9030);
+        compute.setUsername("platform_root");
+        compute.setPassword(cipher.encrypt("platform-secret"));
+        when(clusters.selectById(9L)).thenReturn(compute);
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> service.openPrincipalConnection(9L, "sales", true));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> service.openSystemConnection(9L, "sales"));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> service.executeAsSystem(9L, "sales", "SELECT 1"));
+        org.mockito.Mockito.verifyNoInteractions(factory);
+
+        // Explicit platform scope resolves the decrypted platform credentials for that compute source only.
+        DatasourceSubjectAccessService.platform(9L, () ->
+                org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> service.openSystemConnection(9L, "sales")));
+        verify(factory).open(eq("DORIS"), any(), eq("sales"), eq("platform_root"), eq("platform-secret"), eq(false));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> DatasourceSubjectAccessService.platform(9L, () -> {
+                    try {
+                        service.openSystemConnection(1L, "sales");
+                    } catch (java.sql.SQLException e) {
+                        throw new RuntimeException(e);
+                    }
+                }));
+        org.junit.jupiter.api.Assertions.assertFalse(DatasourceSubjectAccessService.inPlatformScope());
     }
 
     @Test

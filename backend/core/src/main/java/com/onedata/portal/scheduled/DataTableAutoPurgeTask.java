@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 
@@ -25,7 +26,7 @@ public class DataTableAutoPurgeTask {
     /**
      * 每天凌晨 03:15 清理到期废弃表
      */
-    // Disabled until the job stores an explicit space datasource.
+    @Scheduled(cron = "0 15 3 * * ?")
     public void purgeExpiredTables() {
         LocalDateTime now = LocalDateTime.now();
         List<DataTable> dueTables = dataTableService.listDueForPurge(now, BATCH_SIZE);
@@ -35,7 +36,7 @@ public class DataTableAutoPurgeTask {
 
         for (DataTable table : dueTables) {
             try {
-                dataTableService.dropPhysicalTableIfRequired(table);
+                dataTableService.dropPhysicalTableAsPlatform(table);
                 dataTableService.purgeTableMetadata(table.getId());
                 log.info("Auto purged deprecated table, tableId={}, db={}, table={}",
                         table.getId(), table.getDbName(), table.getTableName());

@@ -91,8 +91,8 @@ class SpaceSqlTest {
             st.execute("INSERT INTO task_execution_log VALUES (1,'success','2026-12-09'), (2,'failed','2026-12-09')");
             st.execute("CREATE TABLE data_task(id BIGINT, space_id BIGINT, deleted INTEGER)");
             st.execute("INSERT INTO data_task VALUES(1,1,0),(2,2,0)");
-            st.execute("CREATE TABLE inspection_issue(space_id BIGINT, resource_id BIGINT, resource_type VARCHAR, severity VARCHAR, status VARCHAR)");
-            st.execute("INSERT INTO inspection_issue VALUES(1,1,'task','critical','open'), (2,2,'task','low','open'), (NULL,3,'table','critical','open')");
+            st.execute("CREATE TABLE inspection_issue(resource_id BIGINT, resource_type VARCHAR, severity VARCHAR, status VARCHAR)");
+            st.execute("INSERT INTO inspection_issue VALUES(1,'task','critical','open'), (2,'task','low','open')");
             try (var session = new MybatisSqlSessionFactoryBuilder().build(config).openSession(db)) {
                 var slots = session.getMapper(SpaceDatasourceAccountMapper.class);
                 var source = new com.onedata.portal.entity.SpaceDatasource();

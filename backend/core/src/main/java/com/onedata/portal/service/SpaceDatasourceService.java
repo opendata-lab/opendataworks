@@ -38,9 +38,9 @@ public class SpaceDatasourceService {
     public record Login(String username, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password) {
         @Override public String toString() { return "[login]"; }
     }
-    public record Request(String clusterName, String sourceType, String feHost, Integer fePort, String databaseName,
+    public record Request(Long clusterId, String clusterName, String sourceType, String feHost, Integer fePort, String databaseName,
                           Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts) {}
-    public record View(Long id, Long clusterId, String clusterName, String sourceType, String feHost, Integer fePort,
+    public record View(Long id, Long clusterId, String computeSourceName, String clusterName, String sourceType, String feHost, Integer fePort,
                        String databaseName, Map<String, Object> connectionOptions, Integer isDefault, String status,
                        boolean roIsolated, Map<String, Identity> accounts) {}
     public record Saved(Long id, boolean roIsolated, List<String> warnings) {}
@@ -71,10 +71,12 @@ public class SpaceDatasourceService {
 
     private View view(SpaceDatasource row) {
         var endpoint = clusters.endpoint(row.getClusterId());
+        boolean doris = ComputeSourceService.isDoris(endpoint.getSourceType());
         Map<String, Identity> logins = new LinkedHashMap<>();
         stored(row.getId()).forEach((role, a) -> logins.put(role, new Identity(a.getUsername(), a.getHost())));
-        return new View(row.getId(), row.getClusterId(), row.getName(), endpoint.getSourceType(), endpoint.getFeHost(),
-                endpoint.getFePort(), endpoint.getDatabaseName(), row.getConnectionOptions(), row.getIsDefault(),
+        return new View(row.getId(), row.getClusterId(), doris ? endpoint.getClusterName() : null, row.getName(),
+                endpoint.getSourceType(), doris ? null : endpoint.getFeHost(), doris ? null : endpoint.getFePort(),
+                doris ? null : endpoint.getDatabaseName(), row.getConnectionOptions(), row.getIsDefault(),
                 row.getStatus(), row.getRoIsolated(), logins);
     }
 
@@ -94,13 +96,27 @@ public class SpaceDatasourceService {
             if ("password".equals(field.getControl()) && options.containsKey(field.getKey()))
                 throw new IllegalArgumentException("连接选项不能保存密码");
 
-        var endpoint = new DorisCluster();
-        endpoint.setSourceType(type);
-        endpoint.setFeHost(JdbcUrlParts.requireHost(request.feHost()));
-        endpoint.setFePort(request.fePort());
-        if ("POSTGRESQL".equals(type) && request.databaseName() != null)
-            endpoint.setDatabaseName(request.databaseName().trim());
-        boolean moved = old != null && !clusters.sameEndpoint(clusters.endpoint(old.getClusterId()), endpoint);
+        boolean doris = "DORIS".equals(type);
+        DorisCluster endpoint;
+        boolean moved;
+        if (doris) {
+            if (StringUtils.hasText(request.feHost()) || request.fePort() != null || StringUtils.hasText(request.databaseName()))
+                throw new IllegalArgumentException("Doris 数据源请从已登记的计算源中选择，不能填写地址");
+            if (request.clusterId() == null)
+                throw new IllegalArgumentException("请选择 Doris 计算源");
+            endpoint = clusters.endpoint(request.clusterId());
+            if (endpoint == null || !ComputeSourceService.isDoris(endpoint.getSourceType()))
+                throw new IllegalArgumentException("所选 Doris 计算源不存在");
+            moved = old != null && !endpoint.getId().equals(old.getClusterId());
+        } else {
+            endpoint = new DorisCluster();
+            endpoint.setSourceType(type);
+            endpoint.setFeHost(JdbcUrlParts.requireHost(request.feHost()));
+            endpoint.setFePort(request.fePort());
+            if ("POSTGRESQL".equals(type) && request.databaseName() != null)
+                endpoint.setDatabaseName(request.databaseName().trim());
+            moved = old != null && !clusters.sameEndpoint(clusters.endpoint(old.getClusterId()), endpoint);
+        }
         if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName());
 
         var row = new SpaceDatasource();
@@ -158,7 +174,7 @@ public class SpaceDatasourceService {
             isolated = false;
         }
         row.setRoIsolated(isolated);
-        row.setClusterId(clusters.reuseOrInsertEndpoint(endpoint));
+        row.setClusterId(doris ? endpoint.getId() : clusters.reuseOrInsertEndpoint(endpoint));
         if (sources.exists(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
                 .eq(SpaceDatasource::getClusterId, row.getClusterId()).ne(id != null, SpaceDatasource::getId, id)))
             throw new IllegalArgumentException("本空间已有相同地址的数据源");
@@ -172,7 +188,7 @@ public class SpaceDatasourceService {
             account.setSpaceDatasourceId(row.getId());
             accounts.insert(account);
         }
-        if ((old == null || moved) && "active".equals(row.getStatus()))
+        if ((old == null || moved) && "active".equals(row.getStatus()) && !doris)
             events.publishEvent(new MetadataRefresh(row.getClusterId(), null, null, false, spaceId));
         return new Saved(row.getId(), isolated, warnings);
     }

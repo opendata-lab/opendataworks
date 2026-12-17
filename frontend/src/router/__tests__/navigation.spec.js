@@ -14,9 +14,14 @@ describe('门户导航', () => {
     expect(getModuleMenus('governance')[0].children.map(n => n.key)).toEqual(['lineage'])
     expect(getModuleMenus('governance', { isAdmin: true })[0].children.map(n => n.key)).toEqual(['metadata', 'lineage'])
   })
-  it('管理中心左侧账号管理入口仅管理员可见', () => {
+  it('管理中心左侧计算源与账号管理入口仅管理员可见', () => {
     expect(getModuleMenus('management', { isAdmin: false }).map(n => n.key)).toEqual(['datasource', 'agent'])
-    expect(getModuleMenus('management', { isAdmin: true }).map(n => n.key)).toEqual(['datasource', 'users', 'dolphin', 'minio', 'agent'])
+    expect(getModuleMenus('management', { isAdmin: true }).map(n => n.key)).toEqual(['compute', 'datasource', 'users', 'dolphin', 'minio', 'agent'])
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'compute' } })).toMatchObject({
+      moduleKey: 'management',
+      key: 'compute',
+      title: '计算源'
+    })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'users' } })).toMatchObject({
       moduleKey: 'management',
       key: 'users',

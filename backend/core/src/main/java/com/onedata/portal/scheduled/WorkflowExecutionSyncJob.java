@@ -3,10 +3,13 @@ package com.onedata.portal.scheduled;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.service.DolphinExecutionMapper;
 import com.onedata.portal.service.DolphinSchedulerService;
 import com.onedata.portal.service.WorkflowInstanceCacheService;
+import com.onedata.portal.service.freshness.WorkflowFreshnessTrigger;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -17,7 +20,10 @@ import org.springframework.stereotype.Component;
 
 
 
-/** 同步 Dolphin 实例缓存。没有明确空间源时停用成功后的自动新鲜度探测。 */
+/**
+ * 周期同步 Dolphin 工作流实例的定时任务。同步中识别「新变为成功」的实例，
+ * 触发该工作流写出表的新鲜度检查。
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -28,6 +34,7 @@ public class WorkflowExecutionSyncJob {
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowInstanceCacheService cacheService;
     private final DolphinSchedulerService dolphinSchedulerService;
+    private final WorkflowFreshnessTrigger workflowFreshnessTrigger;
 
     @Scheduled(cron = "0 */5 * * * ?")
     public void syncRecentInstances() {
@@ -38,13 +45,32 @@ public class WorkflowExecutionSyncJob {
         );
         for (DataWorkflow workflow : workflows) {
             try {
+                // 同步前记录已成功的实例，用于识别本轮新变为成功的实例
+                Set<Long> priorSuccess = successInstanceIds(cacheService.listRecent(workflow, 10));
+
                 List<WorkflowInstanceSummary> instances =
                     dolphinSchedulerService.listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), 10);
                 cacheService.replaceCache(workflow, instances);
+
+                latestNewlySucceeded(instances, priorSuccess).ifPresent(instance ->
+                    workflowFreshnessTrigger.onWorkflowSucceeded(workflow.getId(), instance.getInstanceId()));
             } catch (Exception ex) {
                 log.warn("Failed to sync workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
             }
         }
+    }
+
+    private Set<Long> successInstanceIds(List<WorkflowInstanceCache> caches) {
+        Set<Long> ids = new HashSet<>();
+        if (caches == null) {
+            return ids;
+        }
+        for (WorkflowInstanceCache cache : caches) {
+            if (isSuccess(cache.getState()) && cache.getInstanceId() != null) {
+                ids.add(cache.getInstanceId());
+            }
+        }
+        return ids;
     }
 
     /**

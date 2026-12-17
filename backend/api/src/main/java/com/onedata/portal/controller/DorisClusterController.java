@@ -235,8 +235,7 @@ public class DorisClusterController {
             @PathVariable Long id, @PathVariable Long runId) {
         dorisClusterService.getById(id);
         MetadataSyncHistory history = metadataSyncHistoryService.getById(runId);
-        if (history == null || !Objects.equals(history.getClusterId(), id)
-                || !Objects.equals(history.getSpaceId(), com.onedata.auth.context.PrincipalContextHolder.spaceId())) {
+        if (history == null || !Objects.equals(history.getClusterId(), id)) {
             return Result.fail("同步记录不存在");
         }
         return Result.success(history);
@@ -264,7 +263,6 @@ public class DorisClusterController {
             @PathVariable Long id,
             @PathVariable String schema,
             @RequestBody SchemaBackupConfigRequest request) {
-        spaces.requireTableWriter();
         return Result.success(schemaBackupService.upsertConfig(id, schema, request));
     }
 
@@ -273,7 +271,6 @@ public class DorisClusterController {
     @PostMapping("/{id}/schema-backups/{schema}/backup")
     public Result<SchemaBackupTriggerResponse> triggerSchemaBackup(
             @PathVariable Long id, @PathVariable String schema) {
-        spaces.requireTableWriter();
         return Result.success(schemaBackupService.triggerBackup(id, schema, "manual"));
     }
 
@@ -292,7 +289,6 @@ public class DorisClusterController {
             @PathVariable Long id,
             @PathVariable String schema,
             @RequestBody SchemaBackupRestoreRequest request) {
-        spaces.requireTableWriter();
         return Result.success(schemaBackupService.restoreSnapshot(id, schema, request));
     }
 

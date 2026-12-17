@@ -56,6 +56,10 @@ public class DatasourceSubjectAccessService {
     // Only collection jobs may supply an explicit persisted source without a principal.
     private static final ThreadLocal<SpaceDatasource> COLLECTION = new ThreadLocal<>();
 
+    // Only platform background jobs and compute-source admin endpoints may enter platform scope.
+    private static final ThreadLocal<Long> PLATFORM = new ThreadLocal<>();
+    public static final Long ANY_COMPUTE_SOURCE = 0L;
+
     public static void collect(SpaceDatasource source, Runnable job) {
         collect(source, () -> { job.run(); return null; });
     }
@@ -71,8 +75,44 @@ public class DatasourceSubjectAccessService {
         }
     }
 
-    static Long collectionSpace() {
-        return COLLECTION.get() == null ? PrincipalContextHolder.spaceId() : COLLECTION.get().getSpaceId();
+    public static void platform(Long clusterId, Runnable job) {
+        platform(clusterId, () -> { job.run(); return null; });
+    }
+
+    public static <T> T platform(Long clusterId, java.util.function.Supplier<T> job) {
+        if (clusterId == null || clusterId < 0) throw new IllegalArgumentException("无效的计算源 ID");
+        Long previous = PLATFORM.get();
+        PLATFORM.set(clusterId);
+        try {
+            return job.get();
+        } finally {
+            if (previous == null) PLATFORM.remove();
+            else PLATFORM.set(previous);
+        }
+    }
+
+    public static boolean inPlatformScope() {
+        return PLATFORM.get() != null;
+    }
+
+    public String decryptPlatformPassword(String stored) {
+        if (stored == null || stored.isEmpty()) return "";
+        if (stored.startsWith("v1:")) return credentialCipher.decrypt(stored);
+        return stored;
+    }
+
+    public boolean usesCluster(Long clusterId) {
+        return clusterId != null && active().containsKey(clusterId);
+    }
+
+    public boolean usesAnyDoris() {
+        for (Long id : active().keySet()) {
+            DorisCluster endpoint = clusterMapper.selectById(id);
+            if (endpoint != null && "DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(endpoint.getSourceType()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     <T> T previewCollection(Long id, java.util.function.Function<String, T> preview) {
@@ -83,11 +123,46 @@ public class DatasourceSubjectAccessService {
     }
 
     public Connection openSystemConnection(Long clusterId, String database) throws SQLException {
+        Long platformTarget = PLATFORM.get();
+        if (platformTarget != null) {
+            if (!ANY_COMPUTE_SOURCE.equals(platformTarget) && !platformTarget.equals(clusterId)) {
+                throw new ForbiddenException("计算源不匹配");
+            }
+            return openPlatformConnection(clusterId, database);
+        }
         var selected = COLLECTION.get();
-        if (selected == null) return openPrincipalConnection(clusterId, database, false);
-        if (!clusterId.equals(selected.getClusterId()) || !"active".equals(selected.getStatus()))
-            throw new ForbiddenException("采集数据源不匹配");
-        return open(selected, "VIEWER", database, true);
+        if (selected != null) {
+            if (!clusterId.equals(selected.getClusterId()) || !"active".equals(selected.getStatus()))
+                throw new ForbiddenException("采集数据源不匹配");
+            return open(selected, "VIEWER", database, true);
+        }
+        return openPrincipalConnection(clusterId, database, false);
+    }
+
+    private Connection openPlatformConnection(Long clusterId, String database) throws SQLException {
+        DorisCluster cluster = clusterMapper.selectById(clusterId);
+        if (cluster == null || !"DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(cluster.getSourceType()))) {
+            throw new ForbiddenException("计算源不存在");
+        }
+        return connectionFactory.open(
+                cluster.getSourceType(),
+                ConnectionConfig.from(cluster),
+                database,
+                cluster.getUsername(),
+                decryptPlatformPassword(cluster.getPassword()),
+                false);
+    }
+
+    public void executeAsSystem(Long clusterId, String database, String sql) {
+        if (!inPlatformScope()) {
+            throw new ForbiddenException("仅平台后台作业和计算源管理接口可使用平台账号");
+        }
+        try (Connection c = openSystemConnection(clusterId, database);
+                java.sql.Statement st = c.createStatement()) {
+            st.execute(sql);
+        } catch (SQLException e) {
+            throw new IllegalArgumentException("系统数据库操作失败", e);
+        }
     }
 
     private Connection open(SpaceDatasource source, String role, String database, boolean readOnly)

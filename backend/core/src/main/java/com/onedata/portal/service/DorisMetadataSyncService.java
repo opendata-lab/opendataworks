@@ -464,6 +464,9 @@ public class DorisMetadataSyncService {
                             .collect(Collectors.toList());
             log.info("Found {} databases to audit (filtered)", databases.size());
 
+            if (DatasourceSubjectAccessService.inPlatformScope()) {
+                appendInaccessibleDatabaseWarnings(clusterId, databases, result);
+            }
 
             for (String database : databases) {
                 try {
@@ -505,9 +508,12 @@ public class DorisMetadataSyncService {
         Map<String, DataTable> localTableMap =
                 localTables.stream().collect(Collectors.toMap(DataTable::getTableName, t -> t));
 
+        Set<String> dorisTableNames = new HashSet<>();
+
         // 遍历 Doris 中的表，检查差异
         for (Map<String, Object> dorisTable : dorisTables) {
             String tableName = (String) dorisTable.get("tableName");
+            dorisTableNames.add(tableName);
 
             try {
                 DataTable localTable = localTableMap.get(tableName);
@@ -537,6 +543,19 @@ public class DorisMetadataSyncService {
             } catch (Exception e) {
                 log.error("Failed to audit table {}.{}", database, tableName, e);
                 result.addError("稽核表 " + database + "." + tableName + " 失败: " + e.getMessage());
+            }
+        }
+
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 检查平台有但 Doris 没有的表（冗余表）
+            for (DataTable localTable : localTables) {
+                if (!dorisTableNames.contains(localTable.getTableName())) {
+                    TableDifference diff =
+                            new TableDifference(
+                                    database, localTable.getTableName(), DifferenceType.REMOVED);
+                    diff.addChange("表在平台中存在，但 Doris 中已删除");
+                    result.addTableDifference(diff);
+                }
             }
         }
 
@@ -729,9 +748,12 @@ public class DorisMetadataSyncService {
         Map<String, DataField> localFieldMap =
                 localFields.stream().collect(Collectors.toMap(DataField::getFieldName, f -> f));
 
+        Set<String> dorisFieldNames = new HashSet<>();
+
         // 遍历 Doris 中的字段
         for (Map<String, Object> dorisColumn : dorisColumns) {
             String fieldName = (String) dorisColumn.get("columnName");
+            dorisFieldNames.add(fieldName);
 
             DataField localField = localFieldMap.get(fieldName);
 
@@ -770,6 +792,17 @@ public class DorisMetadataSyncService {
             }
         }
 
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 检查冗余字段
+            for (DataField localField : localFields) {
+                if (!dorisFieldNames.contains(localField.getFieldName())) {
+                    FieldDifference fieldDiff =
+                            new FieldDifference(localField.getFieldName(), DifferenceType.REMOVED);
+                    fieldDiff.addChange("status", "存在", "已删除");
+                    tableDiff.addFieldDifference(fieldDiff);
+                }
+            }
+        }
     }
 
     /** 同步指定集群的所有元数据 */
@@ -894,9 +927,35 @@ public class DorisMetadataSyncService {
                 && !"deprecated".equalsIgnoreCase(table.getStatus());
     }
 
+    private void appendInaccessibleDatabaseWarnings(
+            Long clusterId, List<String> visibleDatabases, AuditResult result) {
+        Set<String> visible =
+                visibleDatabases == null ? Collections.emptySet() : new HashSet<>(visibleDatabases);
+        List<DataTable> localTables =
+                dataTableMapper.selectList(
+                        new LambdaQueryWrapper<DataTable>()
+                                .eq(DataTable::getClusterId, clusterId)
+                                .eq(DataTable::getStatus, "active"));
+
+        Set<String> hiddenDatabases =
+                localTables.stream()
+                        .map(DataTable::getDbName)
+                        .filter(StringUtils::hasText)
+                        .filter(db -> !visible.contains(db))
+                        .collect(Collectors.toCollection(TreeSet::new));
+
+        if (!hiddenDatabases.isEmpty()) {
+            result.addError(
+                    "检测到本地存在当前 Doris 账号不可见的数据库: "
+                            + String.join(", ", hiddenDatabases)
+                            + "。可能是权限收缩导致的历史元数据残留。");
+        }
+    }
+
     private SyncResult reconcile(Long clusterId, String scope, boolean inventory, SyncResult result) {
         boolean engineProperties = hasEngineProperties(resolveCluster(clusterId));
         List<DataTable> local = localTables(clusterId);
+        long previous = local.stream().filter(this::collected).count();
         Map<String, Map<String, DataTable>> remaining = new HashMap<>();
         for (DataTable table : local) {
             if (scope == null || scope.equals(table.getDbName())) {
@@ -932,8 +991,31 @@ public class DorisMetadataSyncService {
                 }
             }
         }
-        // A slot may enumerate only part of an endpoint. Absence never proves deletion.
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            List<DataTable> missing = remaining.values().stream()
+                    .flatMap(db -> db.values().stream()).filter(this::collected).toList();
+            deleteMissing(previous, missing, result);
+        }
         return result;
+    }
+
+    private void deleteMissing(long previous, List<DataTable> missing, SyncResult result) {
+        if (missing.isEmpty()) {
+            return;
+        }
+        if (missing.size() > previous / 2) {
+            missing.forEach(table -> result.addBlockedDeletedTable());
+            result.addError("数据源消失表超过一半（" + missing.size() + "/" + previous
+                    + "），已阻止本次全部删除，请检查采集账号权限");
+            return;
+        }
+        for (DataTable table : missing) {
+            dataTableMapper.deleteById(table.getId());
+            dataFieldMapper.delete(new LambdaQueryWrapper<DataField>()
+                    .eq(DataField::getTableId, table.getId()));
+            result.addDeletedTable();
+            result.addDeletedTableDetail(table.getDbName(), table.getTableName(), "源表消失，已逻辑删除");
+        }
     }
 
     private void syncNewTable(
@@ -1361,9 +1443,12 @@ public class DorisMetadataSyncService {
         Map<String, DataField> localFieldMap =
                 localFields.stream().collect(Collectors.toMap(DataField::getFieldName, f -> f));
 
+        Set<String> dorisFieldNames = new HashSet<>();
+
         // 遍历 Doris 中的字段
         for (Map<String, Object> dorisColumn : dorisColumns) {
             String fieldName = (String) dorisColumn.get("columnName");
+            dorisFieldNames.add(fieldName);
 
             DataField localField = localFieldMap.get(fieldName);
 
@@ -1456,6 +1541,22 @@ public class DorisMetadataSyncService {
             }
         }
 
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 处理冗余字段（在本地存在但在 Doris 中不存在的字段）
+            for (DataField localField : localFields) {
+                if (!dorisFieldNames.contains(localField.getFieldName())) {
+                    dataFieldMapper.deleteById(localField.getId());
+                    changes.markDeleted();
+                    result.addDeletedField();
+                    result.addDeletedFieldDetail(database, tableName, localField.getFieldName());
+                    log.info(
+                            "Logically deleted field: {} from table {}",
+                            localField.getFieldName(),
+                            tableId);
+                }
+            }
+        }
+
         return changes;
     }
 
@@ -1524,7 +1625,15 @@ public class DorisMetadataSyncService {
                         .filter(t -> tableName.equals(t.get("tableName")))
                         .findFirst()
                         .orElse(null);
-        if (dorisTable == null && dropped) return result;
+        if (dorisTable == null && dropped) {
+            if (DatasourceSubjectAccessService.inPlatformScope()) {
+                List<DataTable> previous = localTables(clusterId).stream().filter(this::collected).toList();
+                deleteMissing(previous.size(), previous.stream()
+                        .filter(t -> database.equals(t.getDbName()) && tableName.equals(t.getTableName()))
+                        .toList(), result);
+            }
+            return result;
+        }
         if (dorisTable == null) {
             result.addError(tableNotVisibleMessage(clusterId, database, tableName));
             return result;

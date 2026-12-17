@@ -525,6 +525,28 @@ public class DataTableService {
         engine.handler.dropTable(engine.clusterId, tableRef.database, tableRef.tableName);
     }
 
+    /** 平台到期清理任务使用计算源平台账号删除 Doris 物理表；非 Doris 数据源无平台账号，仅跳过物理清理。 */
+    public void dropPhysicalTableAsPlatform(DataTable table) {
+        ResolvedTableEngine engine = resolveSyncedPhysicalEngine(table, null);
+        if (engine == null) {
+            return;
+        }
+        if (!ComputeSourceService.isDoris(engine.handler.sourceType())) {
+            log.info("Skip auto physical drop for non-Doris tableId={}, type={}",
+                    table.getId(), engine.handler.sourceType());
+            return;
+        }
+        TableRef tableRef = resolveTableRef(table);
+        if (tableRef == null) {
+            throw new RuntimeException("缺少数据库名或表名");
+        }
+        String sql = String.format("DROP TABLE IF EXISTS `%s`.`%s`", tableRef.database, tableRef.tableName);
+        DatasourceSubjectAccessService.platform(engine.clusterId,
+                () -> datasourceAccess.executeAsSystem(engine.clusterId, tableRef.database, sql));
+        log.info("Auto dropped Doris physical table {}.{} on compute source {}",
+                tableRef.database, tableRef.tableName, engine.clusterId);
+    }
+
     /** 解析表的物理位置（库名 + 去前缀后的实际表名）。 优先使用 dbName 字段，否则从 {@code db.table} 形式的表名解析；无法解析时抛出标准提示。 */
     public TableLocation requireTableLocation(DataTable table) {
         String database;

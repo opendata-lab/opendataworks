@@ -57,7 +57,6 @@ public class InspectionService {
         log.info("Starting full inspection, trigger={}, createdBy={}", triggerType, createdBy);
 
         InspectionRecord record = new InspectionRecord();
-        record.setSpaceId(spaces.current());
         record.setInspectionType("full");
         record.setInspectionTime(LocalDateTime.now());
         record.setTriggerType(triggerType);
@@ -75,11 +74,16 @@ public class InspectionService {
                             new LambdaQueryWrapper<InspectionRule>()
                                     .eq(InspectionRule::getEnabled, true));
 
-            for (InspectionRule rule : rules) {
-                // Audit SQL has no space attribution.
-                if ("slow_large_query".equals(rule.getRuleType())) continue;
-                totalIssues += visibleIssues(ruleRegistry.dispatch(record.getId(), rule)).size();
-            }
+            totalIssues = DatasourceSubjectAccessService.platform(
+                    DatasourceSubjectAccessService.ANY_COMPUTE_SOURCE,
+                    () -> {
+                        int count = 0;
+                        for (InspectionRule rule : rules) {
+                            List<InspectionIssue> issues = ruleRegistry.dispatch(record.getId(), rule);
+                            count += issues.size();
+                        }
+                        return count;
+                    });
 
             // 更新巡检记录
             record.setStatus("completed");
@@ -109,7 +113,6 @@ public class InspectionService {
     /** 获取巡检记录列表 */
     public List<InspectionRecord> getInspectionRecords(Integer limit) {
         LambdaQueryWrapper<InspectionRecord> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(InspectionRecord::getSpaceId, spaces.current());
         wrapper.orderByDesc(InspectionRecord::getInspectionTime);
         if (limit != null && limit > 0) {
             wrapper.last("LIMIT " + limit);
@@ -134,7 +137,6 @@ public class InspectionService {
             String dbName,
             String tableName) {
         LambdaQueryWrapper<InspectionIssue> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(InspectionIssue::getSpaceId, spaces.current());
         if (recordId != null) {
             wrapper.eq(InspectionIssue::getRecordId, recordId);
         }
@@ -172,15 +174,21 @@ public class InspectionService {
     }
 
     private boolean visibleIssue(InspectionIssue issue) {
-        if ("service".equals(issue.getResourceType())) return true;
-        return "table".equals(issue.getResourceType()) && (issue.getClusterId() != null
-                && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
-                        TableVisibility.name(issue.getDbName(), issue.getResourceName())));
+        if ("table".equals(issue.getResourceType())) {
+            return issue.getClusterId() != null
+                    && datasourceAccess.isVisible(issue.getClusterId(), issue.getDbName(),
+                            TableVisibility.name(issue.getDbName(), issue.getResourceName()));
+        }
+        if (issue.getClusterId() != null) {
+            return datasourceAccess.usesCluster(issue.getClusterId());
+        }
+        return "service".equals(issue.getResourceType())
+                || ("doris_node".equals(issue.getResourceType()) && datasourceAccess.usesAnyDoris());
     }
 
     private InspectionIssue requireVisibleIssue(Long id) {
         InspectionIssue issue = inspectionIssueMapper.selectById(id);
-        if (issue == null || !spaces.current().equals(issue.getSpaceId()) || visibleIssues(List.of(issue)).isEmpty()) throw new ForbiddenException("无权查看");
+        if (issue == null || visibleIssues(List.of(issue)).isEmpty()) throw new ForbiddenException("无权查看");
         return issue;
     }
 

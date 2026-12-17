@@ -3,13 +3,18 @@
     <div class="source-heading">
         <div class="card-header">
           <div>
-            <span v-if="spaceId" class="sub-title">按空间角色配置三个账号。保存时逐个连接并核验身份。</span>
-            <span v-else class="sub-title">统一配置数据源，维护平台连接与结构备份</span>
+            <template v-if="spaceId">
+              <span class="sub-title">按空间角色配置三个账号。保存时逐个连接并核验身份。</span>
+            </template>
+            <template v-else>
+              <h3 class="page-title">计算源</h3>
+              <span class="sub-title">平台账号只用于元数据采集、巡检、审计、备份等后台作业</span>
+            </template>
           </div>
           <div v-if="canManage" class="actions">
-            <el-button type="primary" :disabled="!typeDefinitions.length" @click="openCreate">
+            <el-button type="primary" :disabled="!availableTypes.length" @click="openCreate">
               <el-icon><Plus /></el-icon>
-              新增数据源
+              {{ spaceId ? '新增数据源' : '新增计算源' }}
             </el-button>
           </div>
         </div>
@@ -23,7 +28,7 @@
             <el-text v-else type="info">{{ capabilityReason(row.typeDefinition, 'backup') }}</el-text>
           </template>
         </el-table-column>
-        <el-table-column prop="clusterName" label="数据源名称" min-width="160" />
+        <el-table-column prop="clusterName" :label="spaceId ? '数据源名称' : '计算源名称'" min-width="160" />
         <el-table-column label="类型" min-width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="getSourceTypeTag(row.sourceType)">
@@ -31,9 +36,12 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="连接信息" min-width="220">
+        <el-table-column :label="spaceId ? '计算源 / 连接信息' : '连接信息'" min-width="220">
           <template #default="{ row }">
-            <div class="host-info">
+            <div v-if="spaceId && row.sourceType === 'DORIS'" class="host-info">
+              <el-tag size="small" type="info">{{ row.computeSourceName || '-' }}</el-tag>
+            </div>
+            <div v-else class="host-info">
               <el-tag size="small" type="info">{{ row.feHost }}</el-tag>
               <span class="divider">:</span>
               <span>{{ row.fePort }}</span>
@@ -47,7 +55,7 @@
             <el-tag v-if="!row.roIsolated" type="warning" size="small">只读未隔离</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-else prop="username" label="用户名" min-width="100" />
+        <el-table-column v-else prop="username" label="平台账号" min-width="120" />
         <el-table-column label="状态" min-width="120">
           <template #default="{ row }">
             <el-tag type="success" v-if="row.status === 'active'">启用</el-tag>
@@ -86,12 +94,22 @@
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(660px, 94vw)" destroy-on-close>
       <!-- 规则随类型描述变化，切换类型时不应把尚未填写的字段立即标红 -->
       <el-form ref="formRef" :model="form" :rules="rules" :validate-on-rule-change="false" label-width="120px">
-        <el-form-item label="数据源名称" prop="clusterName">
-          <el-input v-model="form.clusterName" placeholder="例如：生产 Doris / 本地 PostgreSQL" />
+        <el-form-item v-if="spaceId" label="类型" prop="sourceType">
+          <el-select v-model="form.sourceType" @change="handleTypeChange" data-testid="engine-select">
+            <el-option v-for="definition in availableTypes" :key="definition.type" :label="definition.label" :value="definition.type" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="类型" prop="sourceType">
-          <el-select v-model="form.sourceType" @change="handleTypeChange">
-            <el-option v-for="definition in typeDefinitions" :key="definition.type" :label="definition.label" :value="definition.type" />
+        <el-form-item :label="spaceId ? '数据源名称' : '计算源名称'" prop="clusterName">
+          <el-input v-model="form.clusterName" :placeholder="spaceId ? '例如：生产 Doris / 本地 PostgreSQL' : '例如：生产 Doris 计算源'" />
+        </el-form-item>
+        <el-form-item v-if="!spaceId" label="类型" prop="sourceType">
+          <el-select v-model="form.sourceType" disabled>
+            <el-option v-for="definition in availableTypes" :key="definition.type" :label="definition.label" :value="definition.type" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="isSpaceDoris" label="计算源" prop="clusterId">
+          <el-select v-model="form.clusterId" placeholder="请选择已登记的 Doris 计算源" data-testid="compute-source-select">
+            <el-option v-for="opt in computeOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :prop="field.key">
@@ -106,7 +124,7 @@
             <el-option v-for="option in field.options || []" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
           <el-switch v-else-if="field.control === 'switch'" v-model="form[field.key]" />
-          <el-input v-else v-model="form[field.key]" :type="field.control === 'password' ? 'password' : 'text'" :show-password="field.control === 'password'" />
+          <el-input v-else v-model="form[field.key]" :type="field.control === 'password' ? 'password' : 'text'" :show-password="field.control === 'password'" :data-testid="`field-${field.key}`" />
           <div v-if="field.help" class="cron-tip">{{ field.help }}</div>
         </el-form-item>
         <el-form-item v-if="supportsBatchSync" label="同步密码变量" data-testid="sync-password-template">
@@ -122,7 +140,7 @@
             </div>
           </div>
           <div v-else class="cron-tip">
-            保存数据源后，可在此获取可复制的 <code>export ODW_DS_&lt;clusterId&gt;_SYNC_PWD=...</code> 变量模板。
+            保存后，可在此获取可复制的 <code>export ODW_DS_&lt;clusterId&gt;_SYNC_PWD=...</code> 变量模板。
           </div>
         </el-form-item>
         <template v-if="spaceId">
@@ -140,11 +158,11 @@
                         :aria-label="label + '密码'" :placeholder="isEdit ? '留空沿用原密码' : '密码'" />
             </div>
           </el-form-item>
-          <p class="account-tip">允许使用同一登录。更换地址须重填全部密码，变更用户名须重填对应密码。</p>
+          <p class="account-tip">允许使用同一登录。更换计算源或地址须重填全部密码，变更用户名须重填对应密码。</p>
         </template>
-        <p v-else class="account-tip">连接账号用于平台元数据采集与后台检查。</p>
+        <p v-else class="account-tip">平台账号只用于元数据采集、巡检、审计、备份等后台作业，不给任何用户查询数据。</p>
         <el-alert v-if="selectedDefinition && selectedDefinition.driverStatus !== 'AVAILABLE'" title="所需 JDBC 驱动不可用，请联系管理员" type="error" :closable="false" />
-        <el-form-item label="默认数据源" prop="isDefault">
+        <el-form-item :label="spaceId ? '默认数据源' : '默认计算源'" prop="isDefault">
           <el-switch v-model="form.isDefault" :active-value="1" :inactive-value="0" />
         </el-form-item>
         <el-form-item label="状态" prop="status">
@@ -175,7 +193,7 @@ import { useAuthStore } from '@/stores/auth'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
-import { dorisClusterApi, spaceDatasourceApi } from '@/api/doris'
+import { computeSourceApi, dorisClusterApi, spaceDatasourceApi } from '@/api/doris'
 import { notifyError } from '@/utils/errorNotification'
 import SchemaBackupManager from '@/views/settings/components/SchemaBackupManager.vue'
 
@@ -184,13 +202,15 @@ const router = useRouter()
 const authStore = getActivePinia() ? useAuthStore() : { isAdmin: false }
 // The parent keys this editor by space. A pending dialog always uses its original API.
 const { spaceId } = defineProps({ spaceId: Number })
-const api = spaceId ? spaceDatasourceApi(spaceId) : dorisClusterApi
+const api = spaceId ? spaceDatasourceApi(spaceId) : computeSourceApi
 const platformAdmin = computed(() => !spaceId && authStore.isAdmin)
 const canManage = computed(() => !!spaceId || platformAdmin.value)
 const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读' }
 const slots = reactive({})
 const sql = ref('')
 const generating = ref(false)
+const computeOptions = ref([])
+
 function clearAccounts() {
   sql.value = ''
   generating.value = false
@@ -228,6 +248,7 @@ const isEdit = ref(false)
 const currentId = ref(null)
 const formRef = ref(null)
 const form = reactive({
+  clusterId: null,
   clusterName: '',
   sourceType: '',
   databaseName: '',
@@ -241,9 +262,17 @@ const form = reactive({
 
 const typeDefinitions = ref([])
 const typeError = ref('')
-const selectedDefinition = computed(() => typeDefinitions.value.find(d => d.type === form.sourceType))
-const fields = computed(() => (selectedDefinition.value?.connectionFields || []).filter(field =>
-  !spaceId || !['username', 'password'].includes(field.key)))
+const availableTypes = computed(() => (spaceId
+  ? typeDefinitions.value
+  : typeDefinitions.value.filter(d => d.type === 'DORIS')))
+const selectedDefinition = computed(() => availableTypes.value.find(d => d.type === form.sourceType))
+const isSpaceDoris = computed(() => Boolean(spaceId) && form.sourceType === 'DORIS')
+const spaceDorisHiddenKeys = new Set(['feHost', 'fePort', 'feHttpPort', 'databaseName', 'username', 'password'])
+const fields = computed(() => (selectedDefinition.value?.connectionFields || []).filter(field => {
+  if (!spaceId) return true
+  if (form.sourceType === 'DORIS') return !spaceDorisHiddenKeys.has(field.key)
+  return !['username', 'password'].includes(field.key)
+}))
 const supportsBatchSync = computed(() => !spaceId && selectedDefinition.value?.capabilities?.batchSync?.supported === true)
 const syncPasswordEnvTemplate = computed(() => (
   supportsBatchSync.value && isEdit.value && currentId.value
@@ -280,21 +309,27 @@ async function copySyncPasswordTemplate() {
 
 const rules = computed(() => {
   const dynamicRules = connectionRules({ connectionFields: fields.value })
-  const portFields = (selectedDefinition.value?.connectionFields || []).filter(field => field.key === 'feHttpPort')
+  const portFields = fields.value.filter(field => field.key === 'feHttpPort')
   for (const field of portFields) {
     dynamicRules[field.key] = [
       ...(dynamicRules[field.key] || []),
       { validator: validateOptionalPort(field.label || 'FE HTTP 端口'), trigger: ['change', 'blur'] }
     ]
   }
-  return {
-    clusterName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }],
+  const baseRules = {
+    clusterName: [{ required: true, message: spaceId ? '请输入数据源名称' : '请输入计算源名称', trigger: 'blur' }],
     sourceType: [{ required: true, message: '请选择类型', trigger: 'change' }],
     ...dynamicRules
   }
+  if (isSpaceDoris.value) {
+    baseRules.clusterId = [{ required: true, message: '请选择计算源', trigger: 'change' }]
+  }
+  return baseRules
 })
 
-const dialogTitle = computed(() => (isEdit.value ? '编辑数据源' : '新增数据源'))
+const dialogTitle = computed(() => (spaceId
+  ? (isEdit.value ? '编辑数据源' : '新增数据源')
+  : (isEdit.value ? '编辑计算源' : '新增计算源')))
 
 const formatDateTime = value => {
   if (!value) return '-'
@@ -315,8 +350,9 @@ function resetForm() {
   for (const definition of typeDefinitions.value) {
     for (const field of definition.connectionFields || []) delete form[field.key]
   }
+  form.clusterId = null
   form.clusterName = ''
-  form.sourceType = typeDefinitions.value[0]?.type || ''
+  form.sourceType = availableTypes.value[0]?.type || ''
   previousSourceType = form.sourceType
   form.databaseName = ''
   form.feHost = ''
@@ -334,14 +370,23 @@ const getSourceTypeTag = () => 'info'
 function handleTypeChange(val) {
   editRequestSeq++
   if (spaceId) clearAccounts()
-  const previous = typeDefinitions.value.find(d => d.type === previousSourceType)
-  const current = typeDefinitions.value.find(d => d.type === val)
-  if (form.fePort === previous?.defaultPort) form.fePort = current?.defaultPort
+  const previous = availableTypes.value.find(d => d.type === previousSourceType)
+  const current = availableTypes.value.find(d => d.type === val)
+  if (val === 'DORIS' && spaceId) {
+    form.feHost = ''
+    form.fePort = null
+    form.databaseName = ''
+  } else {
+    form.clusterId = null
+    if (form.fePort === previous?.defaultPort || form.fePort == null) form.fePort = current?.defaultPort
+  }
   for (const field of previous?.connectionFields || []) {
     if (!baseConnectionKeys.has(field.key)) delete form[field.key]
   }
   for (const field of current?.connectionFields || []) {
-    if (!baseConnectionKeys.has(field.key)) form[field.key] = field.defaultValue
+    if (!baseConnectionKeys.has(field.key) && (!spaceId || val !== 'DORIS' || !spaceDorisHiddenKeys.has(field.key))) {
+      form[field.key] = field.defaultValue
+    }
   }
   previousSourceType = val
 }
@@ -374,13 +419,14 @@ async function openEdit(id) {
     resetForm()
     isEdit.value = true
     currentId.value = data?.id ?? id
+    form.clusterId = data.clusterId ?? null
     form.clusterName = data.clusterName
-    form.sourceType = data.sourceType || ''
+    form.sourceType = data.sourceType || (spaceId ? '' : 'DORIS')
     previousSourceType = form.sourceType
     form.databaseName = data.databaseName || ''
-    form.feHost = data.feHost
-    form.fePort = data.fePort
-    form.username = data.username
+    form.feHost = data.feHost || ''
+    form.fePort = data.fePort ?? null
+    form.username = data.username || ''
     form.isDefault = data.isDefault
     form.status = data.status || 'active'
     form.password = ''
@@ -405,7 +451,7 @@ async function handleSubmit() {
   }
 
   saving.value = true
-  const connectionOptions = Object.fromEntries((selectedDefinition.value?.connectionFields || [])
+  const connectionOptions = Object.fromEntries(fields.value
     .filter(field => !baseConnectionKeys.has(field.key))
     .map(field => {
       const value = form[field.key]
@@ -419,11 +465,19 @@ async function handleSubmit() {
     connectionOptions,
     clusterName: form.clusterName,
     sourceType: form.sourceType,
-    ...Object.fromEntries(fields.value.filter(f => baseConnectionKeys.has(f.key) && f.key !== 'password').map(f => [f.key, typeof form[f.key] === 'string' ? form[f.key].trim() : form[f.key]])),
-    feHost: form.feHost,
-    fePort: form.fePort,
     isDefault: form.isDefault,
     status: form.status
+  }
+  if (isSpaceDoris.value) {
+    payload.clusterId = form.clusterId
+  } else {
+    Object.assign(
+      payload,
+      Object.fromEntries(fields.value
+        .filter(f => baseConnectionKeys.has(f.key) && f.key !== 'password')
+        .map(f => [f.key, typeof form[f.key] === 'string' ? form[f.key].trim() : form[f.key]])),
+      { feHost: form.feHost, fePort: form.fePort }
+    )
   }
   const editing = isEdit.value && currentId.value != null
   if (spaceId) {
@@ -453,8 +507,9 @@ async function handleSubmit() {
 }
 
 async function handleDelete(row) {
+  const kind = spaceId ? '数据源' : '计算源'
   try {
-    await ElMessageBox.confirm(`确认删除数据源「${row.clusterName}」吗？该操作不可恢复。`, '删除确认', {
+    await ElMessageBox.confirm(`确认删除${kind}「${row.clusterName}」吗？该操作不可恢复。`, '删除确认', {
       type: 'warning',
       confirmButtonText: '确认删除',
       cancelButtonText: '取消'
@@ -475,17 +530,17 @@ async function handleDelete(row) {
 
 async function handleSetDefault(id) {
   await api.setDefault(id)
-  ElMessage.success('已设为默认数据源')
+  ElMessage.success(spaceId ? '已设为默认数据源' : '已设为默认计算源')
   loadClusters()
 }
 
 async function handleTestConnection(id) {
   try {
-    const connected = await dorisClusterApi.testConnection(id)
+    const connected = await computeSourceApi.testConnection(id)
     if (connected) {
       ElMessage.success('连接成功')
     } else {
-      notifyError('连接失败，请检查数据源地址、端口、数据库及凭据')
+      notifyError('连接失败，请检查计算源地址、端口及平台账号凭据')
     }
   } catch (error) {
     console.error(error)
@@ -495,15 +550,20 @@ async function handleTestConnection(id) {
 async function initialize() {
   try { typeDefinitions.value = validateDefinitions(await dorisClusterApi.types()) }
   catch (error) { typeError.value = error.message || '数据源类型描述加载失败' }
+  if (spaceId) {
+    try { computeOptions.value = await computeSourceApi.options() }
+    catch { computeOptions.value = [] }
+  }
   await loadClusters()
   if (!spaceId && route?.query?.sourceId) await openEdit(route.query.sourceId)
 }
-watch(() => route?.query?.sourceId, id => { if (!spaceId && id && typeDefinitions.value.length) openEdit(id) })
+watch(() => route?.query?.sourceId, id => { if (!spaceId && id && availableTypes.value.length) openEdit(id) })
 initialize()
 </script>
 
 <style scoped>
 .source-heading { margin-bottom: 16px; }
+.page-title { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
 .account-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
 .account-tip { color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.6; margin: 12px 0; }
 
