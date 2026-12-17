@@ -1,0 +1,35 @@
+import sys
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from studio import *
+def admin_members(page, space):
+    page.goto(BASE + "/settings?tab=members"); page.wait_for_load_state("networkidle"); time.sleep(1.5)
+    page.locator("[data-testid=settings-space-select]").click(); time.sleep(0.5)
+    page.locator(".el-select-dropdown__item:visible", has_text=space).first.click(); time.sleep(1.5)
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    actx, apage = login(b, "admin")
+    admin_members(apage, "财务")
+    sel = apage.locator(".settings-content .el-select")
+    if apage.locator(".settings-content .el-table__body", has_text="所有用户").count() == 0:
+      sel.nth(1).click(); time.sleep(0.5)
+      apage.locator(".el-select-dropdown__item:visible", has_text="所有用户").first.click(); time.sleep(0.3)
+      apage.get_by_role("button", name="添加").click(); time.sleep(2)
+    shot(apage, "24-all-users-added")
+    print("财务 members:", apage.locator(".settings-content .el-table__body").inner_text().replace("\n", " ")[:300])
+    ctx, page = login(b, "carol")
+    page.goto(BASE + "/datastudio"); page.wait_for_load_state("networkidle"); time.sleep(2)
+    page.locator("[data-testid=space-switcher]").click(); time.sleep(0.5)
+    print("carol spaces:", [t for t in page.locator(".el-select-dropdown__item:visible").all_inner_texts()])
+    page.keyboard.press("Escape")
+    switch_space(page, "财务")
+    r = run_sql(page, "SELECT * FROM odw_acc_sp_fin.ledger")
+    print("carol SELECT fin ->", r[-1][1]["data"]["resultSets"][0]["status"] if r else None)
+    shot(page, "25-carol-fin-select")
+    ctx.close()
+    # remove 所有用户
+    admin_members(apage, "财务")
+    apage.locator("tr", has_text="所有用户").get_by_role("button", name="移除").click(); time.sleep(1)
+    c = apage.locator(".el-message-box:visible")
+    if c.count(): c.get_by_role("button", name=re.compile("确定|移除|确认")).first.click(); time.sleep(1.5)
+    print("after remove:", apage.locator(".settings-content .el-table__body").inner_text().replace("\n", " ")[:200])
+    print("carol spaces after:", [s["name"] for s in Api("carol").call("GET", "/v1/spaces")[1]["data"]])
