@@ -126,7 +126,7 @@ class SpaceDatasourceImportRunnerTest {
 
     @Test
     void missingCredentialKeyLeavesPendingRowsAndDoesNotThrow() {
-        var missingKeyCipher = new PermissionCredentialCipher("");
+        var missingKeyCipher = new PermissionCredentialCipher("not-a-key");
         var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx);
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L, 11L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());

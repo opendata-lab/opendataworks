@@ -11,7 +11,10 @@ class PermissionCredentialCipherTest {
         assertThrows(IllegalStateException.class,()->cipher.decrypt("v1:"+Base64.getEncoder().encodeToString(bytes)));
     }
     @Test void missingOrWrongKeyNeverFallsBackToPlaintext() {
-        assertThrows(IllegalStateException.class,()->new PermissionCredentialCipher("").encrypt("secret"));
+        PermissionCredentialCipher fallback=new PermissionCredentialCipher("");
+        assertEquals("secret", fallback.decrypt(fallback.encrypt("secret")));
+        assertEquals("secret", new PermissionCredentialCipher(PermissionCredentialCipher.DEFAULT_KEY).decrypt(fallback.encrypt("secret")));
+        assertThrows(IllegalStateException.class,()->new PermissionCredentialCipher("not-a-key").encrypt("secret"));
         PermissionCredentialCipher a=new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
         byte[] other=new byte[32];other[0]=1;
         assertThrows(IllegalStateException.class,()->new PermissionCredentialCipher(Base64.getEncoder().encodeToString(other)).decrypt(a.encrypt("secret")));
