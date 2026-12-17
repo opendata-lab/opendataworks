@@ -23,6 +23,7 @@ class McpContractTest {
     private final DataQueryService queries = mock(DataQueryService.class);
     private final TableCreateService createTable = mock(TableCreateService.class);
     private final DataTableQueryService tables = mock(DataTableQueryService.class);
+    private final com.onedata.portal.service.permission.SubjectAccessService access = mock(com.onedata.portal.service.permission.SubjectAccessService.class);
     private final WorkflowService workflows = mock(WorkflowService.class);
 
     @BeforeEach
@@ -41,8 +42,18 @@ class McpContractTest {
                         tasks,
                         workflows,
                         publish,
-                        mock(WorkflowScheduleService.class), mock(SpaceAccessService.class));
+                        mock(WorkflowScheduleService.class), mock(SpaceAccessService.class), access);
         PrincipalContextHolder.setContext(CurrentPrincipal.service(7L, "agent_x", "local:admin"));
+    }
+
+    @Test
+    void listMySpacesNeedsNoSpaceAndReturnsOnlyTheCallersSpaces() {
+        when(access.spaces(7L)).thenReturn(List.of(
+                new com.onedata.portal.service.permission.SubjectAccessService.Access(19L, "销售分析", "DEVELOPER", "MEMBER")));
+        var result = handlers.call("odw_list_my_spaces", Map.of());
+        assertFalse(result.isError());
+        assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) result.content().get(0)).text().contains("销售分析"));
+        verify(access).spaces(7L);
     }
 
     @AfterEach
@@ -59,7 +70,7 @@ class McpContractTest {
     }
 
     @Test
-    void registersExactly23TitledFlatSchemasWithCamelCaseInputs() {
+    void registersExactly24TitledFlatSchemasWithCamelCaseInputs() {
         Set<String> names = new HashSet<>();
         Set<String> titles = new HashSet<>();
         for (JsonNode tool : schemas.tools()) {
@@ -67,9 +78,13 @@ class McpContractTest {
             String title = tool.path("title").asText();
             assertTrue(names.add(name));
             var schema = tool.path("inputSchema");
-            assertTrue(schema.path("required").toString().contains("spaceId"));
-            assertEquals("integer", schema.at("/properties/spaceId/type").asText());
-            assertEquals(1, schema.at("/properties/spaceId/minimum").asInt());
+            if (name.equals("odw_list_my_spaces")) {
+                assertFalse(schema.path("properties").has("spaceId"));
+            } else {
+                assertTrue(schema.path("required").toString().contains("spaceId"));
+                assertEquals("integer", schema.at("/properties/spaceId/type").asText());
+                assertEquals(1, schema.at("/properties/spaceId/minimum").asInt());
+            }
             assertTrue(title.matches("\\p{IsHan}{2,6}"), name);
             assertTrue(titles.add(title), name);
             assertFalse(tool.path("description").asText().isBlank());
@@ -83,7 +98,7 @@ class McpContractTest {
                     .fieldNames()
                     .forEachRemaining(key -> assertFalse(key.contains("_"), key));
         }
-        assertEquals(23, names.size());
+        assertEquals(24, names.size());
     }
 
     @Test

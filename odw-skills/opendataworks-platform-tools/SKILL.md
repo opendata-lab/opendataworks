@@ -20,5 +20,5 @@ tools: [Read]
 
 ## 当前 MCP 契约
 
-连接后端 `/api/mcp/`（`/api/mcp` 同样支持），使用平台服务账号 Bearer Token。全部 23 个工具的 arguments 顶层必须传正整数 `spaceId`。服务账号必须显式加入指定空间。数据库操作使用该角色的账号位，受数据库原生权限约束。
+连接后端 `/api/mcp/`（`/api/mcp` 同样支持），使用平台服务账号 Bearer Token。先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。其余 23 个工具的 arguments 顶层必须传正整数 `spaceId`。服务账号必须显式加入指定空间。数据库操作使用该角色的账号位，受数据库原生权限约束。
 参数直接放在工具 arguments 顶层；固定参数及嵌套字段统一 camelCase，不添加 params 包装或旧参数别名。展示意图仅使用可选 description。发布时重新执行领域预检，confirmDiff 缺省 false，仅在接受当前差异时显式设为 true；预览不签发凭据。

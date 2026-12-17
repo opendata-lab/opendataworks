@@ -1,5 +1,22 @@
 [
   {
+    "name": "odw_list_my_spaces",
+    "title": "列出我的空间",
+    "description": "List the spaces the caller can use, with the caller's role in each (MEMBER = explicit member, ALL = via the built-in 所有用户 member). Call this first; pass one of these spaceId values to the other tools. If there is exactly one space use it; if there are several and the user has not said which, ask.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "本次工具调用的简短中文意图，仅用于展示"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "odw_search_tables",
     "title": "搜索数据表",
     "description": "Search OpenDataWorks tables by database, table name, or comment keyword.",

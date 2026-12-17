@@ -31,8 +31,12 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
     record LegacyLogin(String sourceType, String feHost, int fePort, String databaseName,
                        String username, String host, String status) {}
 
-    @Select("SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login")
-    List<LegacyLogin> legacyLogins();
+    @Select("SELECT source_type, fe_host, fe_port, database_name, username, host, status "
+            + "FROM legacy_managed_login WHERE reported = 0")
+    List<LegacyLogin> unreportedLegacyLogins();
+
+    @org.apache.ibatis.annotations.Update("UPDATE legacy_managed_login SET reported = 1 WHERE reported = 0")
+    int markLegacyLoginsReported();
 
     record TaskReference(Long taskId, String taskName, String workflowName) {}
 

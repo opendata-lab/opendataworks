@@ -40,7 +40,7 @@ class McpSpaceHttpTest {
         var mapper = new ObjectMapper();
         var registry = new McpToolSchemaRegistry(mapper);
         var handlers = new McpToolHandlers(registry, mapper, null, null, null, null, null, null,
-                tasks, workflows, publish, null, access);
+                tasks, workflows, publish, null, access, null);
         var mvc = MockMvcBuilders.routerFunctions(new McpServerConfiguration().mcpRoutes(registry, handlers))
                 .addFilters(auth).build();
         org.springframework.test.web.servlet.request.RequestPostProcessor servlet = req -> {

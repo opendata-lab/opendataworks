@@ -51,7 +51,7 @@
 
 1. 停写并备份门户库和密钥，建议配置 `ODW_CREDENTIAL_KEY`（未配置时使用内置默认密钥，配置新密钥重启后自动重加密）。V72 将默认空间原成员降为只读并加入「所有用户」。其他空间保留原角色。按需补配管理员和开发成员。
 2. V73 暂存未导入的旧连接配置到 `space_datasource_import_pending`，清空 MySQL / PostgreSQL 行的全局账号，保留 Doris 行作为计算源及其平台账号和同步配置（启动时自动将旧明文密码加密）。限制对暂存表的访问，启动导入后确认队列为空。导入源的三个位均为原账号，**开放使用前先核实只读位权限**。
-3. 平台管理员通过 `GET /v1/legacy-logins` 取得旧受管个人账号的无密码清单。清单可能含建号失败的记录，仅供 DBA 核对回收。旧操作记录仍保留。
+3. 升级后首次启动时，后端日志以 WARN 打印一次旧受管个人账号的无密码清单（「旧个人账号清单」），也可在门户库执行 `SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;` 查看。清单可能含建号失败的记录，仅供 DBA 核对回收。旧操作记录仍保留。
 4. 升级完成后在「管理中心 → 计算源」核对已有 Doris 计算源及平台账号连通状态，确认元数据采集、巡检、审计采集、自动备份、到期表清理和新鲜度探测正常运行。
 
 详见[空间数据源账号设计](../../design/2026-12-16-space-db-accounts-design.md)和[升级与回退步骤](../../plans/2026-12-16-space-db-accounts-plan.md)。
