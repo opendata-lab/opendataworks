@@ -31,6 +31,7 @@ public class McpToolHandlers {
     private final WorkflowPublishService publish;
     private final WorkflowScheduleService schedules;
     private final SpaceAccessService spaces;
+    private final com.onedata.portal.service.permission.SubjectAccessService access;
 
     // The SDK converts handler exceptions to JSON-RPC tool errors. Check the same
     // persisted parents here while the HTTP status is still under our control.
@@ -80,12 +81,22 @@ public class McpToolHandlers {
             Map<String, Object> safeInput = input == null ? Map.of() : input;
             var tree = mapper.valueToTree(safeInput);
             schemas.validate(name, tree);
+            if ("odw_list_my_spaces".equals(name))
+                return ok(Map.of("spaces", access.spaces(Long.valueOf(principal.getUserId()))));
             if (!tree.path("spaceId").isIntegralNumber() || !tree.path("spaceId").canConvertToLong())
                 throw new IllegalArgumentException("请指定正整数 spaceId");
             spaces.bind(tree.path("spaceId").longValue());
             Map<String, Object> args = new LinkedHashMap<>(safeInput);
             args.remove("description");
-            Object result = dispatch(name, args, principal.getUserId());
+            return ok(dispatch(name, args, principal.getUserId()));
+        } catch (ForbiddenException e) {
+            return error("403 " + e.getMessage());
+        } catch (Exception e) {
+            return failure(e);
+        }
+    }
+
+    private McpSchema.CallToolResult ok(Object result) throws java.io.IOException {
             String json = mapper.writeValueAsString(result);
             Object structured = mapper.convertValue(result, Object.class);
             var response =
@@ -100,9 +111,9 @@ public class McpToolHandlers {
             if (mapper.writeValueAsBytes(response).length > 524288)
                 return error("操作可能已经执行，但结果超过512KiB返回限制；请缩小范围或通过门户查看，不要自动重试。");
             return response;
-        } catch (ForbiddenException e) {
-            return error("403 " + e.getMessage());
-        } catch (Exception e) {
+    }
+
+    private McpSchema.CallToolResult failure(Exception e) {
             return error(
                     "工具调用失败："
                             + (e.getMessage() == null
@@ -115,7 +126,6 @@ public class McpToolHandlers {
                                                     e.getMessage() == null
                                                             ? e.getClass().getSimpleName().length()
                                                             : e.getMessage().length())));
-        }
     }
 
     private McpSchema.CallToolResult error(String message) {
