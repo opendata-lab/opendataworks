@@ -181,9 +181,7 @@ public class InspectionService {
         }
         if ("query".equals(issue.getResourceType())) {
             // Slow-query issues carry SQL text: show them only in the space whose access account ran the query.
-            String name = issue.getResourceName();
-            int at = name == null ? -1 : name.lastIndexOf('@');
-            return at > 0 && datasourceAccess.ownsLogin(issue.getClusterId(), name.substring(0, at));
+            return datasourceAccess.ownsLogin(issue.getClusterId(), issue.getExecutionUser());
         }
         if (issue.getClusterId() != null) {
             return datasourceAccess.usesCluster(issue.getClusterId());

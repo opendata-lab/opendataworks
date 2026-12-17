@@ -144,6 +144,7 @@ import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
 import GlobalTableSearch from '@/components/GlobalTableSearch.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { spaceRoles, useSpaceStore } from '@/stores/spaces'
+import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import DevelopmentScope from './spaces/DevelopmentScope.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
@@ -161,9 +162,12 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const spaces = useSpaceStore()
-const space = computed(() => route.meta?.space && !isDemoMode && spaces.find(route.query?.spaceId))
+const space = computed(() => route.meta?.space && !isDemoMode &&
+  typeof route.query?.spaceId === 'string' && spaces.find(route.query.spaceId))
 const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
-const currentSpaceId = computed(() => (space.value ? String(space.value.id) : spaces.currentSpaceId))
+const currentSpaceId = computed(() => route.meta?.space ? String(space.value?.id ?? '') : spaces.currentSpaceId)
+registerSpaceIdGetter(() => currentSpaceId.value)
+onBeforeUnmount(() => registerSpaceIdGetter(null))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
   space.value.dolphinConfigId, space.value.projectCode].join('/'))
 const formatSpaceOption = item => `${item.name} · ${spaceRoles[item.role] || item.role}`

@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import request from '@/utils/request'
+import { dataQueryApi } from '@/api/query'
 import appRouter from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore, checkSpaces } from '@/stores/spaces'
@@ -77,6 +78,33 @@ async function click(text) {
   await wrapper.findAll('button').find(b => b.text() === text).trigger('click')
   await flushPromises()
 }
+
+it('pins requests to the validated route across tab refresh and keeps one run in its original space', async () => {
+  localStorage.setItem('odw.space.12', '2')
+  await start('/datastudio')
+  expect(router.currentRoute.value.query.spaceId).toBe('2')
+  localStorage.setItem('odw.space.12', '1')
+  await spaces.refresh()
+  expect(spaces.currentSpaceId).toBe('2')
+  spaces.remember(1) // switch requested, navigation has not committed
+  await request.get('/v1/tables')
+  expect(requests.at(-1).params.spaceId).toBe('2')
+  const normal = respond
+  respond = c => c.url.endsWith('/execute') ? { resultSets: [{}] } : normal(c)
+  const run = { clientQueryId: 't1' }
+  await dataQueryApi.analyze(run)
+  await router.push('/datastudio?spaceId=1')
+  const result = await dataQueryApi.execute(run)
+  await dataQueryApi.stop(run)
+  await dataQueryApi.exportFile({}, { params: { spaceId: result.resultSets[0].executedSpaceId } })
+  expect(requests.filter(c => c.url.startsWith('/v1/data-query/')).map(c => c.params.spaceId))
+    .toEqual(['2', '2', '2', '2'])
+  dataQueryApi.releaseTab('t1')
+  rows = [B]
+  await spaces.refresh()
+  await request.get('/v1/tables')
+  expect(requests.at(-1).params?.spaceId).toBeUndefined()
+})
 
 it('switches via top-bar switcher, aborts old monitoring and hides writes in a viewer space', async () => {
   await start('/workflows?spaceId=1')

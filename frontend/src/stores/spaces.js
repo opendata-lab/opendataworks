@@ -1,7 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { defineStore, getActivePinia } from 'pinia'
+import { defineStore } from 'pinia'
 import request from '@/utils/request'
-import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import { useAuthStore } from './auth'
 
 export const spaceRoles = { VIEWER: '只读', DEVELOPER: '开发', ADMIN: '空间管理员' }
@@ -58,9 +57,10 @@ export const useSpaceStore = defineStore('spaces', () => {
       const rows = await request.get('/v1/spaces', { skipAuthRefresh: true })
       if (seq !== generation) return false
       items.value = rows
+      // A different browser tab may have changed the saved preference.
+      if (!loaded.value) lastId.value = String(find(localStorage.getItem(key()))?.id ?? '')
       loaded.value = true
       failed.value = false
-      remember(find(localStorage.getItem(key()))?.id)
     } catch {
       if (seq !== generation) return false
       items.value = []
@@ -86,11 +86,6 @@ export const useSpaceStore = defineStore('spaces', () => {
     canDevelop, canAdmin, canWriteTables,
     find, remember, refresh, manageable, createTask
   }
-})
-
-registerSpaceIdGetter(() => {
-  if (!getActivePinia()) return ''
-  return useSpaceStore().currentSpaceId
 })
 
 export function destination(space, query = {}) {
@@ -119,7 +114,7 @@ export async function checkSpaces(to, from) {
   if (!await spaces.refresh()) return false
   const requested = to.query.spaceId
   if (requested) {
-    if (spaces.find(requested)) spaces.remember(requested)
+    if (typeof requested === 'string' && spaces.find(requested)) spaces.remember(requested)
     return
   }
   const id = (spaces.lastId && spaces.find(spaces.lastId) ? spaces.lastId : spaces.items[0]?.id)

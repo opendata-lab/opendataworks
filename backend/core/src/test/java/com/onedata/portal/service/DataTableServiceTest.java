@@ -251,11 +251,29 @@ class DataTableServiceTest {
         DataTable update = new DataTable();
         update.setLayer("ADS");
         update.setOwner("alice");
+        update.setStatus("deprecated");
+        update.setPurgeAt(java.time.LocalDateTime.now());
+        update.setDeprecatedAt(java.time.LocalDateTime.now().minusDays(30));
+        update.setOriginTableName("original");
+        update.setDeleted(1);
+        update.setIsSynced(1);
+        update.setClusterId(9L);
+        update.setDbName("other");
 
         DataTable result = service.updateTable(10L, update, null);
 
-        assertSame(update, result);
-        verify(dataTableMapper).updateById(update);
+        assertEquals(10L, result.getId());
+        assertEquals("alice", result.getOwner());
+        assertEquals("ADS", result.getLayer());
+        assertNull(result.getStatus());
+        assertNull(result.getPurgeAt());
+        assertNull(result.getDeprecatedAt());
+        assertNull(result.getOriginTableName());
+        assertNull(result.getDeleted());
+        assertNull(result.getIsSynced());
+        assertNull(result.getClusterId());
+        assertNull(result.getDbName());
+        verify(dataTableMapper).updateById(result);
         verifyNoInteractions(dorisClusterMapper);
         verifyNoInteractions(tableEngineHandlerRegistry);
     }
@@ -276,9 +294,9 @@ class DataTableServiceTest {
 
         DataTable result = service.updateTable(10L, update, null);
 
-        assertSame(update, result);
+        assertEquals(10L, result.getId());
         verify(mysqlHandler).alterTableComment(8L, "dw", "fact_orders", "new comment");
-        verify(dataTableMapper).updateById(update);
+        verify(dataTableMapper).updateById(result);
     }
 
     private DataTable table(Long id, Long clusterId, Integer isSynced) {
@@ -296,6 +314,30 @@ class DataTableServiceTest {
         field.setFieldName(name);
         field.setFieldType(type);
         return field;
+    }
+
+    @Test
+    void scheduledPurgeRechecksLockedRowAndDropsOnlyTheRenamedTable() {
+        var now = java.time.LocalDateTime.of(2026, 12, 17, 3, 15);
+        var row = table(5L, 8L, 1);
+        row.setDbName("dw");
+        row.setOriginTableName("orders");
+        row.setDeprecatedAt(now.minusDays(30));
+        row.setPurgeAt(now);
+        row.setStatus("active");
+        when(dataTableMapper.selectOne(any())).thenReturn(row);
+        assertEquals(false, service.purgeIfDue(5L, now));
+        row.setStatus("deprecated");
+        assertEquals(false, service.purgeIfDue(5L, now));
+        row.setTableName("orders_deprecated_20261117031500");
+        assertEquals(false, service.purgeIfDue(5L, now.minusSeconds(1)));
+        verifyNoInteractions(access, taskLineageWriteService);
+        when(dorisClusterMapper.selectById(8L)).thenReturn(cluster(8L, "DORIS"));
+        when(tableEngineHandlerRegistry.require("DORIS")).thenReturn(dorisHandler);
+        when(dorisHandler.sourceType()).thenReturn("DORIS");
+        assertEquals(true, service.purgeIfDue(5L, now));
+        verify(access).executeAsSystem(8L, "dw", "DROP TABLE IF EXISTS `dw`.`orders_deprecated_20261117031500`");
+        verify(dataTableMapper).deleteById(5L);
     }
 
     @Test

@@ -240,7 +240,8 @@ class FreshnessCheckServiceTest {
 
         TableFreshnessConfig cfg = new TableFreshnessConfig();
         cfg.setTableId(1L);
-        cfg.setMode("metadata");
+        cfg.setMode("partition");
+        cfg.setPartitionFormat("yyyyMMdd");
         cfg.setWarnAfterCount(2);
         cfg.setWarnAfterPeriod("hour");
         cfg.setErrorAfterCount(4);
@@ -248,9 +249,10 @@ class FreshnessCheckServiceTest {
         cfg.setEnabled(true);
         when(configMapper.selectList(any())).thenReturn(Collections.singletonList(cfg));
 
-        LocalDateTime snap = LocalDateTime.now();
-        when(doris.probeMetadataUpdateTime(any(), any(), any(), anyInt()))
-            .thenReturn(new FreshnessProbe(snap.minusHours(1), snap));
+        when(doris.listPartitionsAsSystem(10L, "dwd", "dwd_order_di")).thenAnswer(call -> {
+            assertTrue(com.onedata.portal.service.DatasourceSubjectAccessService.inPlatformScope());
+            return List.of(partition("p20260806"));
+        });
 
         List<FreshnessCheckResult> results = service.checkBatch(
             Arrays.asList(configured, unconfigured), "workflow", "system");
@@ -258,6 +260,24 @@ class FreshnessCheckServiceTest {
         // 只有 configured 被检查；unconfigured 无契约，跳过、不落结果
         assertEquals(1, results.size());
         assertEquals(1L, results.get(0).getTableId());
+        assertEquals(LocalDateTime.of(2026, 8, 6, 0, 0), results.get(0).getMaxLoadedAt());
+    }
+
+    @Test
+    void workflowSkipsNonPartitionContractsWithoutRunningOrRecordingThem() {
+        var cfg = new TableFreshnessConfig();
+        cfg.setTableId(1L);
+        cfg.setWarnAfterCount(1);
+        cfg.setWarnAfterPeriod("hour");
+        cfg.setLoadedAtQuery("select max(ts) from another_table");
+        cfg.setLoadedAtField("ts");
+        cfg.setFilterExpr("exists (select 1 from another_table)");
+        when(configMapper.selectList(any())).thenReturn(List.of(cfg));
+        for (String mode : List.of("custom_sql", "column", "metadata")) {
+            cfg.setMode(mode);
+            assertTrue(service.checkBatch(List.of(table()), "workflow", "system").isEmpty());
+        }
+        org.mockito.Mockito.verifyNoInteractions(doris, resultMapper, dataTableMapper);
     }
 
     private TablePartitionInfo partition(String name) {

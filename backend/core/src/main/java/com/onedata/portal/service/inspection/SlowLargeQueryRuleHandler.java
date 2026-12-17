@@ -81,7 +81,8 @@ public class SlowLargeQueryRuleHandler implements InspectionRuleHandler {
                 issue.setIssueType(rule.getRuleType());
                 issue.setSeverity(StringUtils.hasText(rule.getSeverity()) ? rule.getSeverity() : "high");
                 issue.setResourceType("query");
-                issue.setResourceName(truncate(buildResourceName(record), 200));
+                issue.setResourceName(truncate(record.getQueryId(), 200));
+                issue.setExecutionUser(auditLogin(record.getUserName()));
                 issue.setStatus("open");
                 issue.setIssueDescription(buildDescription(record, slow, largeRows, largeBytes));
                 issue.setCurrentValue(truncate(buildCurrentValue(record), 500));
@@ -143,13 +144,12 @@ public class SlowLargeQueryRuleHandler implements InspectionRuleHandler {
         return null;
     }
 
-    private String buildResourceName(DorisAuditQueryRecord record) {
-        if (StringUtils.hasText(record.getQueryId())) {
-            return record.getQueryId().trim();
-        }
-        String user = StringUtils.hasText(record.getUserName()) ? record.getUserName().trim() : "unknown";
-        String db = StringUtils.hasText(record.getDatabaseName()) ? record.getDatabaseName().trim() : "default";
-        return user + "@" + db;
+    private static String auditLogin(String value) {
+        if (!StringUtils.hasText(value)) return null;
+        String login = value.trim();
+        if (login.matches("'[^']+'@'[^']+'")) login = login.substring(1, login.indexOf("'@'"));
+        if (login.startsWith("default_cluster:")) login = login.substring("default_cluster:".length());
+        return login.length() <= 255 ? login : null;
     }
 
     private String buildDescription(DorisAuditQueryRecord record, boolean slow, boolean largeRows, boolean largeBytes) {

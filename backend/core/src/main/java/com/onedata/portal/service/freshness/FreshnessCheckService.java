@@ -92,6 +92,9 @@ public class FreshnessCheckService {
         List<TableWithContract> pending = new ArrayList<>();
         for (DataTable table : tables) {
             contractResolver.resolve(table, configByTable.get(table.getId()))
+                // Workflow workers have no user principal. Only probe the recorded table's partitions.
+                .filter(c -> !"workflow".equals(triggerType)
+                        || (c.getMode() == FreshnessMode.PARTITION && table.getClusterId() != null))
                 .ifPresent(c -> pending.add(new TableWithContract(table, c)));
         }
         if (pending.isEmpty()) {

@@ -53,6 +53,11 @@ public class DatasourceSubjectAccessService {
         return open(source(clusterId), spaces.currentRole(), database, readOnly);
     }
 
+    // Saved freshness expressions must never inherit a platform scope or a writer account.
+    Connection openFreshnessConnection(Long clusterId, String database) throws SQLException {
+        return open(source(clusterId), "VIEWER", database, true);
+    }
+
     // Only collection jobs may supply an explicit persisted source without a principal.
     private static final ThreadLocal<SpaceDatasource> COLLECTION = new ThreadLocal<>();
 
@@ -101,14 +106,11 @@ public class DatasourceSubjectAccessService {
         return stored;
     }
 
-    /** Whether a database login is one of the current space's access accounts on that cluster. */
+    /** Count all bindings, including inactive sources, but only allow an active current source. */
     public boolean ownsLogin(Long clusterId, String username) {
-        var source = clusterId == null || username == null ? null : active().get(clusterId);
-        if (source == null) return false;
-        String bare = username.contains("'") ? username.replaceAll("^'|'@.*$", "") : username;
-        return accounts.selectList(com.baomidou.mybatisplus.core.toolkit.Wrappers.<com.onedata.portal.entity.SpaceDatasourceAccount>lambdaQuery()
-                        .eq(com.onedata.portal.entity.SpaceDatasourceAccount::getSpaceDatasourceId, source.getId()))
-                .stream().anyMatch(a -> bare.equals(a.getUsername()));
+        if (clusterId == null || !StringUtils.hasText(username)) return false;
+        var source = active().get(clusterId);
+        return source != null && source.getSpaceId().equals(accounts.uniqueLoginSpace(clusterId, username));
     }
 
     public boolean usesCluster(Long clusterId) {

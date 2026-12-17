@@ -355,9 +355,7 @@ public class DataTableService {
         TableEngineHandler.clearDorisPhysicalMetadata(dataTable);
     }
 
-    /** 更新表 */
-    @Transactional
-    public DataTable update(DataTable dataTable) {
+    private DataTable update(DataTable dataTable) {
         DataTable exists = dataTableMapper.selectById(dataTable.getId());
         if (exists == null) {
             throw new RuntimeException("表不存在");
@@ -369,7 +367,7 @@ public class DataTableService {
 
         // 检查表名是否发生变化且是否重复
         String newTableName = dataTable.getTableName();
-        String newDbName = dataTable.getDbName();
+        String newDbName = exists.getDbName();
         Long targetClusterId =
                 dataTable.getClusterId() != null ? dataTable.getClusterId() : exists.getClusterId();
         if (StringUtils.hasText(newTableName)) {
@@ -525,8 +523,29 @@ public class DataTableService {
         engine.handler.dropTable(engine.clusterId, tableRef.database, tableRef.tableName);
     }
 
+    @Transactional
+    public boolean purgeIfDue(Long id, LocalDateTime now) {
+        DataTable table = dataTableMapper.selectOne(new LambdaQueryWrapper<DataTable>()
+                .eq(DataTable::getId, id).last("FOR UPDATE"));
+        if (table == null || !"deprecated".equals(table.getStatus())
+                || table.getDeprecatedAt() == null || table.getPurgeAt() == null
+                || table.getPurgeAt().isAfter(now)
+                || table.getPurgeAt().isBefore(table.getDeprecatedAt().plusDays(30))
+                || !StringUtils.hasText(table.getOriginTableName())
+                || !deprecatedName(table.getOriginTableName(), table.getDeprecatedAt()).equals(table.getTableName())) {
+            return false;
+        }
+        dropPhysicalTableAsPlatform(table);
+        purgeTableMetadata(id);
+        return true;
+    }
+
+    private static String deprecatedName(String original, LocalDateTime when) {
+        return original + "_deprecated_" + when.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+    }
+
     /** 平台到期清理任务使用计算源平台账号删除 Doris 物理表；非 Doris 数据源无平台账号，仅跳过物理清理。 */
-    public void dropPhysicalTableAsPlatform(DataTable table) {
+    private void dropPhysicalTableAsPlatform(DataTable table) {
         ResolvedTableEngine engine = resolveSyncedPhysicalEngine(table, null);
         if (engine == null) {
             return;
@@ -540,7 +559,8 @@ public class DataTableService {
         if (tableRef == null) {
             throw new RuntimeException("缺少数据库名或表名");
         }
-        String sql = String.format("DROP TABLE IF EXISTS `%s`.`%s`", tableRef.database, tableRef.tableName);
+        String sql = String.format("DROP TABLE IF EXISTS `%s`.`%s`",
+                tableRef.database.replace("`", "``"), tableRef.tableName.replace("`", "``"));
         DatasourceSubjectAccessService.platform(engine.clusterId,
                 () -> datasourceAccess.executeAsSystem(engine.clusterId, tableRef.database, sql));
         log.info("Auto dropped Doris physical table {}.{} on compute source {}",
@@ -569,16 +589,23 @@ public class DataTableService {
 
     /** 更新表（含 Doris 改名/注释/分桶/副本同步）。 */
     @Transactional
-    public DataTable updateTable(Long id, DataTable dataTable, Long clusterId) {
+    public DataTable updateTable(Long id, DataTable request, Long clusterId) {
         DataTable existing = getById(id);
         if (existing == null) {
             throw new RuntimeException("表不存在");
         }
-        if (!StringUtils.hasText(dataTable.getLayer())) {
-            throw new RuntimeException("数据分层不能为空");
+        if ("deprecated".equalsIgnoreCase(existing.getStatus())) {
+            throw new IllegalArgumentException("待删除表不能编辑");
         }
-        dataTable.setLayer(normalizeLayer(dataTable.getLayer(), true));
-        dataTable.setId(id);
+        DataTable dataTable = new DataTable();
+        dataTable.setLayer(normalizeLayer(request.getLayer(), true));
+        dataTable.setTableName(request.getTableName());
+        dataTable.setTableComment(request.getTableComment());
+        dataTable.setBusinessDomain(request.getBusinessDomain());
+        dataTable.setDataDomain(request.getDataDomain());
+        dataTable.setOwner(request.getOwner());
+        dataTable.setBucketNum(request.getBucketNum());
+        dataTable.setReplicaNum(request.getReplicaNum());
         String newTableName =
                 StringUtils.hasText(dataTable.getTableName())
                         ? dataTable.getTableName()
@@ -722,9 +749,8 @@ public class DataTableService {
 
         try {
             // 生成新表名
-            LocalDateTime now = LocalDateTime.now();
-            String timestamp = now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-            String newTableName = actualTableName + "_deprecated_" + timestamp;
+            LocalDateTime now = LocalDateTime.now().withNano(0);
+            String newTableName = deprecatedName(actualTableName, now);
 
             if (engine != null) {
                 engine.handler.renameTable(
