@@ -7,16 +7,29 @@ import java.util.Base64;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 
-/** Encrypt management credentials and platform-created member login passwords. */
+/**
+ * Encrypt stored database credentials (space datasource account slots).
+ * Without ODW_CREDENTIAL_KEY a built-in default key is used so upgrades work out of the box;
+ * it is the same for every installation, so deployments should set their own key.
+ */
+@Slf4j
 @Component
 public class PermissionCredentialCipher {
+    /** Built-in fallback (32 bytes, Base64). Changing it would make existing ciphertexts unreadable. */
+    static final String DEFAULT_KEY = "b2R3LWRlZmF1bHQtY3JlZGVudGlhbC1rZXktdjEhISE=";
     private final String configuredKey;
     public PermissionCredentialCipher(@Value("${odw.credentials.key:${ODW_CREDENTIAL_KEY:}}") String configuredKey) {
-        this.configuredKey = configuredKey;
+        if (configuredKey == null || configuredKey.isBlank()) {
+            log.warn("ODW_CREDENTIAL_KEY 未配置，数据库凭据使用内置默认密钥加密；建议配置自有密钥（更换密钥后需重新填写数据源账号密码）");
+            this.configuredKey = DEFAULT_KEY;
+        } else {
+            this.configuredKey = configuredKey;
+        }
     }
     private SecretKeySpec key() {
         try {
@@ -24,7 +37,7 @@ public class PermissionCredentialCipher {
             if (key.length != 32) throw new IllegalArgumentException();
             return new SecretKeySpec(key, "AES");
         } catch (RuntimeException e) {
-            throw new IllegalStateException("请配置ODW_CREDENTIAL_KEY（32字节随机密钥的Base64），不能保存或读取数据库凭据");
+            throw new IllegalStateException("ODW_CREDENTIAL_KEY 无效（须为32字节随机密钥的Base64），不能保存或读取数据库凭据");
         }
     }
     public String encrypt(String value) {

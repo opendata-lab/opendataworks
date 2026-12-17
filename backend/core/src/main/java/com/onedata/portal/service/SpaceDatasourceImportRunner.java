@@ -51,7 +51,7 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
                 transactionTemplate.executeWithoutResult(status -> importOne(defaultSpace.getId(), clusterId));
             } catch (IllegalStateException e) {
                 log.error(
-                        "ODW_CREDENTIAL_KEY is not configured; existing datasources will be imported into the default space once the key is set ({})",
+                        "ODW_CREDENTIAL_KEY is invalid; existing datasources will be imported into the default space once a valid key is set ({})",
                         e.getMessage());
                 return;
             }
