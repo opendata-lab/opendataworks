@@ -1461,7 +1461,9 @@ public class DataQueryService {
         history.setClusterName(datasource.getClusterName());
         history.setDatabaseName(database);
         history.setSqlText(sql);
-        history.setAgentId(PrincipalContextHolder.getCurrentUserId());
+        // agent_id records the authenticated service account; executed_by the effective user (PR 3).
+        Long caller = PrincipalContextHolder.require().getCallerServiceAccountId();
+        history.setAgentId(caller != null ? String.valueOf(caller) : PrincipalContextHolder.getCurrentUserId());
         history.setReportedAgentId(PrincipalContextHolder.require().getReportedAgentId());
         history.setReportedUserId(PrincipalContextHolder.require().getReportedUserId());
         history.setExecutedBy(PrincipalContextHolder.getCurrentUserId());
