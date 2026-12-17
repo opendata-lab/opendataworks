@@ -24,6 +24,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="sourceType" label="类型" min-width="100" />
+        <el-table-column label="所在空间" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatSourceSpace(row) }}</template>
+        </el-table-column>
         <el-table-column prop="username" label="采集账号" min-width="160" show-overflow-tooltip />
         <el-table-column label="采集计划" min-width="200">
           <template #default="{ row }">
@@ -58,11 +61,12 @@
           <section aria-labelledby="source-title" class="collection-section">
             <div class="section-heading">
               <h3 id="source-title">数据源信息</h3>
-              <router-link :to="{ path: '/settings', query: { tab: 'datasource', sourceId: source.id } }">修改数据源</router-link>
+              <router-link :to="editSourceLink">修改数据源</router-link>
             </div>
             <el-descriptions :column="2" class="source-summary">
               <el-descriptions-item label="数据源名称">{{ source.clusterName }}</el-descriptions-item>
               <el-descriptions-item label="数据源类型">{{ source.sourceType }}</el-descriptions-item>
+              <el-descriptions-item label="所在空间">{{ formatSourceSpace(source) }}</el-descriptions-item>
               <el-descriptions-item label="连接地址">{{ source.feHost }}:{{ source.fePort }}</el-descriptions-item>
               <el-descriptions-item label="采集账号">{{ source.username }}</el-descriptions-item>
             </el-descriptions>
@@ -348,12 +352,14 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { dorisClusterApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
+import { useSpaceStore } from '@/stores/spaces'
 import { useMetadataCollection } from './composables/useMetadataCollection'
 
 const route = useRoute()
@@ -367,6 +373,19 @@ const activeTab = computed({
 const searchKeyword = ref('')
 const sourceTypeFilter = ref('')
 const clusters = ref([])
+const manageableSpaces = ref([])
+const spaceNameMap = computed(() => Object.fromEntries(manageableSpaces.value.map(s => [String(s.id), s.name])))
+const formatSourceSpace = row => {
+  if (!row) return '—'
+  if (row.spaceName) return row.spaceName
+  if (row.spaceId != null && row.spaceId !== '') return spaceNameMap.value[String(row.spaceId)] || `空间 #${row.spaceId}`
+  return '平台计算源'
+}
+const editSourceLink = computed(() => (
+  source.value?.spaceId != null && source.value?.spaceId !== ''
+    ? { path: '/settings', query: { tab: 'datasource', spaceId: String(source.value.spaceId) } }
+    : { path: '/settings', query: { tab: 'compute' } }
+))
 const sourceTypes = computed(() => [...new Set(clusters.value.map(item => item.sourceType).filter(Boolean))])
 const filteredSources = computed(() => clusters.value.filter(item => {
   const keyword = searchKeyword.value.trim().toLowerCase()
@@ -680,7 +699,16 @@ watch([() => route.query.sourceId, () => route.query.database, () => route.query
 async function initialize() {
   loading.value = true
   sourceLoadError.value = ''
-  try { clusters.value = await dorisClusterApi.list(); await applyRoute() }
+  try {
+    const pinia = getActivePinia()
+    const spacesPromise = pinia
+      ? useSpaceStore(pinia).manageable().catch(() => [])
+      : Promise.resolve([])
+    const [sourceRows, spaceRows] = await Promise.all([dorisClusterApi.list(), spacesPromise])
+    clusters.value = sourceRows
+    manageableSpaces.value = Array.isArray(spaceRows) ? spaceRows : []
+    await applyRoute()
+  }
   catch (error) { sourceLoadError.value = `加载数据源失败：${error.message || '请稍后重试'}` }
   finally { loading.value = false }
 }

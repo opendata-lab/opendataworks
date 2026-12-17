@@ -74,7 +74,6 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="setDefault" :disabled="row.isDefault === 1">设为默认</el-dropdown-item>
-                  <el-dropdown-item v-if="!spaceId" command="metadataSync">元数据采集</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -215,7 +214,6 @@ async function generate() {
 
 function handleMoreCommand(command, row) {
   if (command === 'setDefault') handleSetDefault(row.id)
-  else if (command === 'metadataSync') router?.push({ path: '/metadata-sync', query: { sourceId: row.id } })
   else if (command === 'delete') handleDelete(row)
 }
 

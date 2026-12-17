@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ElementPlus from 'element-plus'
 
 vi.mock('@/api/doris', () => ({ dorisClusterApi: { list: vi.fn(), metadataScope: vi.fn(), getSyncHistory: vi.fn(), getSyncHistoryDetail: vi.fn(), saveMetadataSyncConfig: vi.fn() } }))
 vi.mock('@/api/table', () => ({ tableApi: { listPendingDeletion: vi.fn() } }))
 import { dorisClusterApi } from '@/api/doris'
+import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import MetadataSync from '../MetadataSync.vue'
 
 const sources = [
@@ -96,5 +99,25 @@ describe('元数据采集列表与详情交互', () => {
     await flushPromises()
     expect(wrapper.find('#pane-history').text()).toContain('warehouse.events')
     expect(wrapper.find('#pane-history').text()).not.toContain('retail.orders')
+  })
+
+  it('列表展示所在空间列：平台计算源与空间数据源分别显示对应归属', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().currentUser = { userId: '1', role: 'admin' }
+    vi.spyOn(useSpaceStore(), 'manageable').mockResolvedValue([{ id: 7, name: '营销空间' }])
+    dorisClusterApi.list.mockResolvedValueOnce([
+      { id: 1, clusterName: '生产 Doris', sourceType: 'DORIS', username: 'platform_sync', feHost: 'doris', fePort: 9030, status: 'active', autoSync: 1, syncCron: '0 0 2 * * ?' },
+      { id: 2, clusterName: '订单 MySQL', sourceType: 'MYSQL', spaceId: 7, username: 'ro_user', feHost: 'mysql', fePort: 3306, status: 'active', autoSync: 1, syncCron: '0 0 2 * * ?' }
+    ])
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/metadata-sync', component: MetadataSync }, { path: '/settings', component: { template: '<div />' } }] })
+    await router.push('/metadata-sync')
+    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [pinia, router, ElementPlus] } })
+    mounted.push(wrapper)
+    await flushPromises()
+    expect(wrapper.find('.collection-source-table').text()).toContain('所在空间')
+    expect(wrapper.find('.collection-source-table').text()).toContain('平台计算源')
+    expect(wrapper.find('.collection-source-table').text()).toContain('营销空间')
+    setActivePinia(undefined)
   })
 })

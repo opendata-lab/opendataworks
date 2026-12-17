@@ -17,11 +17,12 @@ export const useSpaceStore = defineStore('spaces', () => {
   const failed = ref(false)
   const draft = ref(null)
   const canDevelop = computed(() => items.value.some(canWriteSpace))
+  const canAdmin = computed(() => items.value.some(space => space.role === 'ADMIN'))
   const canWriteTables = computed(() => canDevelop.value)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const currentSpaceId = computed(() => {
     if (lastId.value && find(lastId.value)) return String(lastId.value)
-    if (items.value.length === 1) return String(items.value[0].id)
+    if (items.value.length) return String(items.value[0].id)
     return ''
   })
   const current = computed(() => find(currentSpaceId.value) || null)
@@ -72,13 +73,17 @@ export const useSpaceStore = defineStore('spaces', () => {
   // Keep SQL and table selections in memory for one trip from Studio or lineage.
   function createTask(router, initialData) {
     draft.value = initialData
-    router.push({ path: '/spaces', query: { createTask: '1' } })
+    const target = (current.value && canWriteSpace(current.value) ? current.value : items.value.find(canWriteSpace)) || current.value
+    const query = target
+      ? { spaceId: String(target.id), tab: 'tasks', createTask: '1' }
+      : { tab: 'tasks', createTask: '1' }
+    router.push({ path: '/workflows', query })
   }
 
   return {
     items, lastId, loaded, failed, draft,
     currentSpaceId, current,
-    canDevelop, canWriteTables,
+    canDevelop, canAdmin, canWriteTables,
     find, remember, refresh, manageable, createTask
   }
 })
@@ -101,32 +106,24 @@ export function destination(space, query = {}) {
       // Fall back to default destination if redirect URL is malformed.
     }
   }
-  return { path: '/workflows', query: { spaceId } }
+  return { path: '/datastudio', query: { spaceId } }
 }
 
 export async function checkSpaces(to, from) {
   const spaces = useSpaceStore()
   if (!to.query.createTask) spaces.draft = null
-  if (!to.meta.space && to.name !== 'Spaces') {
+  if (!to.meta.space) {
     if (!spaces.loaded) await spaces.refresh()
     return
   }
   if (!await spaces.refresh()) return false
-  if (to.name === 'Spaces') {
-    const [only] = spaces.items
-    if (!to.query.switch && !useAuthStore().isAdmin && spaces.items.length === 1 && (!to.query.createTask || spaces.canDevelop))
-      return destination(only, to.query)
+  const requested = to.query.spaceId
+  if (requested) {
+    if (spaces.find(requested)) spaces.remember(requested)
+    return
   }
-  if (!to.meta.space) return
-  const id = to.query.spaceId ?? (spaces.lastId || (spaces.items.length === 1 && spaces.items[0].id))
-  if (!spaces.find(id)) {
-    const query = to.name === 'Integration'
-      ? { integration: '1' }
-      : to.name === 'Workflows'
-        ? {}
-        : { redirect: to.fullPath }
-    return { path: '/spaces', query }
-  }
+  const id = (spaces.lastId && spaces.find(spaces.lastId) ? spaces.lastId : spaces.items[0]?.id)
+  if (!id) return
   spaces.remember(id)
-  if (!to.query.spaceId) return { path: to.path, query: { ...to.query, spaceId: String(id) } }
+  return { path: to.path, query: { ...to.query, spaceId: String(id) } }
 }
