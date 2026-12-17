@@ -16,7 +16,7 @@
 ## PR 2　连接、目录、Studio、空间切换与旧权限清退（约 1,300–1,700 行）
 
 1. 数据请求入口绑定 spaceId。改 DatasourceSubjectAccessService、DorisConnectionService、DorisClusterController、DataQueryController、DataQueryService、DataQueryHistory、DataExportService：按「空间 + 有效角色」取账号位，历史记录写 space_id 与实际登录；查询记录和草稿保持个人跨空间。表过滤沿用 TableVisibility，在 DataTableService、DataTableQueryService、DataTableController、TableCreateService、DataTableMetadataSyncService 和血缘读取处约束本空间。DorisMetadataSyncService 按空间源用只读位采集，受限扫描不据缺失删除共享表。SQL 节点与批同步中「门户数据源」选项限定为当前空间的空间源（Dolphin 数据源选择不变）。
-2. V73 暂存未导入配置，清空全局连接，按外键顺序删旧表，采集与巡检记录、巡检问题增加空间列。移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；新增「旧个人账号清单」只读页（`GET /v1/legacy-logins`）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
+2. 计算源（设计「定位」一节）：`doris_cluster` 的 Doris 行即计算源，`/v1/compute-sources` 由平台管理员管理（空间管理员只取 id、名称），平台账号密码改存密文并在启动时加密旧明文，被空间源引用时不能删；平台后台作业（元数据采集、健康探测、巡检、审计采集、表结构备份、到期表清理、新鲜度探测）恢复为按计算源用平台账号运行，与现状一致；带用户主体的请求不得取到平台账号。空间源：Doris 必须选已登记计算源，MySQL/PG 填地址并复用内部端点；MySQL/PG 按空间源只读位采集。管理中心菜单分「计算源」（平台管理员）和「数据源」（按空间切换）。V73 暂存未导入配置，清空 MySQL/PG 全局账号（Doris 保留为平台账号），按外键顺序删旧表；采集与巡检记录不加空间列，按可见性过滤。移除 DatasourcePermissionController、DatasourcePermissionService、DatasourceAccessPermissionMapper、DatasourceSubjectAccount 及其 mapper、旧角色写入与管理连接执行代码；SubjectAccessService、PlatformUserManagementController、MyAccessController 改为显示所在空间和角色；新增「旧个人账号清单」只读页（`GET /v1/legacy-logins`）。调整[演示脚本](../../scripts/setup-readme-demo.sql)。
 3. Vue：`views/Layout.vue` 顶部空间切换器；`views/datastudio/DataStudioNew.vue`、`views/TableDetail.vue`、`views/lineage/`、数据质量与智能问数页、`api/query.js`、`api/table.js` 和路由按当前空间请求与重置；历史列表显示空间列。更新 `views/settings/UserManagement.vue`（按[原型](https://claude.ai/artifact/773vczHjbrUzdbgRVihi44)：所在空间列、来源列、空间抽屉、按空间筛选）、`views/MyAccessView.vue` 和 `api/users.js`；去掉 `api/permissions.js`、DatasourcePermissionCenter、授权弹窗、逐源回收及其测试。
 
 **验证 2、3、4、5、6、7、8、9 和迁移。** DataQueryServiceTest、DataQueryControllerTest、DataExportServiceTest、DataTableServiceTest、DorisMetadataSyncServiceTest 覆盖目录、详情、血缘、历史（跨空间一份）、重查和撤权。按 SpaceSqlTest 的做法对生产 mapper SQL 用 DuckDB 验证先过滤再分页。组件测试覆盖切换空间清空结果与目录、过期响应丢弃、草稿不随空间变化、空态和账号列表。用升级样本核对凭据已清、表 ID 不变、清单只含 managed=1。
@@ -51,7 +51,7 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 1. 在 V71 隔离库准备默认空间（含 ADMIN、开发、只读、停用者、SERVICE）和另一空间，含 managed=1/0 的个人映射、管理连接、旧历史、共享元数据和线上流程。另测空库全量迁移。
 2. 停写，备份门户库与密钥。跑 Flyway，再跑一次应无变更。核对默认空间成员全只读且有「所有用户」，其他空间角色不变，原数据源已导入默认空间、三位为原账号并标「只读未隔离」，旧历史无空间，表 ID 不变，`legacy_managed_login` 只含 managed=1。Dolphin 调度不用暂停，线上流程不受影响。
-3. 部署后端、前端和技能。确认已配置 ODW_CREDENTIAL_KEY，启动导入后 space_datasource_import_pending 为空。按[手册](../handbook/features/users-and-data-permissions.md)核对停用的后台作业。管理员按锚点 1 为各空间建源，按需授开发或管理员。导出旧个人账号清单交 DBA 核对回收。完成九项验收。
+3. 部署后端、前端和技能。启动导入后 space_datasource_import_pending 为空，计算源页可见原 Doris 源且后台作业照常运行。管理员按锚点 1 为各空间建源，按需授开发或管理员。导出旧个人账号清单交 DBA 核对回收。完成九项验收。
 4. 回退：停写，恢复升级前门户库与旧版。Dolphin 定义未被修改，无需处理。旧个人登录在 DBA 回收前仍可用。
 
 实施时先跑上述相关 JUnit 与组件测试，最后运行 `backend/mvnw -B -ntp -f backend/pom.xml test -DexcludedGroups=integration -Djava.awt.headless=true`；PR 3 另在已核对依赖的 Python ≥3.10 虚拟环境运行 `python -m pytest odw-skills/tests/test_mcp_contract.py`。前端先在仓库根目录执行 `export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use`，成功后运行 `npm --prefix frontend run test -- --cache=false` 和 `npm --prefix frontend run build`。
