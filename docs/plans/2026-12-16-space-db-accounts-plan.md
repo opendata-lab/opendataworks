@@ -27,7 +27,7 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 1. app 的 HttpAuthenticationFilter 先验证令牌，再按 X-Agent-User-Id 选主体；core 的 CurrentPrincipal 区分调用服务与操作人。OAuthUserProvisioner 抽取共享规则自动建号（来源标 mcp，不建 OAuth 绑定），拒绝停用、已删、与服务账号同名。DataQueryService 的 MCP 历史记执行人和服务账号。
 2. 改[工具定义](../../backend/mcp-server/src/main/resources/mcp/tools.json)、McpToolHandlers 和 McpServerConfiguration；同步[平台工具技能](../../odw-skills/opendataworks-platform-tools/SKILL.md)、[数据开发技能](../../odw-skills/opendataworks-data-dev/SKILL.md)、示例与[契约测试](../../odw-skills/tests/test_mcp_contract.py)。（spaceId 必填部分在 PR 2 随数据入口一起落地。）
-3. 新增 MCP 工具 `odw_list_my_spaces`（不带 spaceId，返回本人可进空间、角色、来源 MEMBER/ALL，与 `GET /v1/me/spaces` 同源），技能说明「先列空间，单空间直接用，多空间未说明先问」；不带空间的工具按平台角色检查。约 +100 行。
+3. 新增 MCP 工具 `odw_list_my_spaces`（不带 spaceId，返回本人可进空间、角色、来源 MEMBER/ALL，与 `GET /v1/me/spaces` 同源），技能说明「先列空间，单空间直接用，多空间未说明先问」；工具权限与门户对应页面一致（个人类任何用户可用，平台管理类要求平台管理员）。约 +100 行。
 4. 重写[账号与数据源权限](../handbook/features/users-and-data-permissions.md)全文，尤其「智能问数」：用户头、缺头、非成员和可信边界；同步[认证手册](../handbook/authentication.md)与部署文档。
 
 **验证 6、8、9（MCP 部分）。** HttpAuthenticationFilterTest、OAuthUserProvisionerTest、McpSpaceHttpTest、McpContractTest：无效令牌不建号、带头不依赖服务账号成员、缺头按服务账号、显示名不参与身份、停用与同名被拒、并发首调只建一人、SSO 同名绑定、非成员 403 带提示、`odw_list_my_spaces` 只返回本人空间。
