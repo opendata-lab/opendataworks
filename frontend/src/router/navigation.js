@@ -11,7 +11,8 @@ export const moduleMenus = {
     { key: 'studio', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
     { key: 'integration', label: '数据集成', icon: 'Link', target: '/integration', demo: false },
     { key: 'modeling', label: '数据建模', icon: 'Collection', target: '/domains' },
-    { key: 'scheduling', label: '任务调度', icon: 'Share', target: '/workflows' }
+    { key: 'scheduling', label: '任务调度', icon: 'Share', target: '/workflows' },
+    { key: 'recycle', label: '回收站', icon: 'Delete', target: '/recycle-bin', demo: false }
   ],
   governance: [
     { key: 'map', label: '数据地图', icon: 'Connection', children: [
@@ -58,6 +59,7 @@ export function resolveNavigation(route) {
   let moduleKey = '', key = ''
   if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
+  else if (path === '/recycle-bin') { moduleKey = 'development'; key = 'recycle' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
   else if (/^\/(workflows|tasks|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'scheduling' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
