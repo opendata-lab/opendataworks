@@ -137,6 +137,18 @@ public class DataSourceMetadataAutoSyncTask {
         return true;
     }
 
+    /** Manual trigger by a space admin: collect now even when auto-sync is off. */
+    @Async
+    @org.springframework.context.event.EventListener
+    public void collectRequested(com.onedata.portal.service.SpaceSourceCollectionService.CollectRequested request) {
+        SpaceDatasource source = sources.selectById(request.spaceDatasourceId());
+        if (source == null || !"active".equals(source.getStatus())) return;
+        DorisCluster endpoint = endpoints.selectById(source.getClusterId());
+        if (endpoint == null || ComputeSourceService.isDoris(endpoint.getSourceType())) return;
+        MetadataRefresh event = new MetadataRefresh(source.getClusterId(), null, null, false, source.getSpaceId());
+        DatasourceSubjectAccessService.collect(source, () -> collectSpaceSource(source, endpoint, event));
+    }
+
     @Async
     @TransactionalEventListener(fallbackExecution = true)
     public void refresh(MetadataRefresh event) {

@@ -82,7 +82,7 @@ class DorisClusterControllerTest {
         when(sources.selectById(8L)).thenReturn(foreign);
         doThrow(new ForbiddenException("无权管理")).when(access).requireManager(2L);
         var service = new SpaceDatasourceService(access, sources, null, null, null, null, null, null);
-        var mvc = MockMvcBuilders.standaloneSetup(new SpaceDatasourceController(service))
+        var mvc = MockMvcBuilders.standaloneSetup(new SpaceDatasourceController(service, org.mockito.Mockito.mock(com.onedata.portal.service.SpaceSourceCollectionService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         String base = "/v1/spaces/1/datasources";
         for (var call : List.of(get("/v1/spaces/2/datasources"), get(base + "/8"), delete(base + "/8"),
