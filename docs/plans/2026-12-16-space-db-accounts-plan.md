@@ -67,6 +67,6 @@ PR 1–2 期间 MCP 已强制 spaceId，并按服务账号在该空间的显式�
 
 1. App 根组件配置中文，McpToolHandlers 在 schema 检查前处理非法空间。用真实组件、McpContractTest 和两条 HTTP 路由验证。
 2. DataTableService 统一清理截止日与恢复校验，增加平台设置接口、管理页和回收站提示。验证改名、拒绝非法名、取消、权限及过期边界。
-3. V77 增列与索引，采集任务写入源 ID，SpaceSourceCollectionService 按源读取。验证同端点两空间、历史空值与并列时间。
+3. V76 增列与索引，采集任务写入源 ID，SpaceSourceCollectionService 按源读取。验证同端点两空间、历史空值与并列时间。
 4. DashboardController 返回去重源，Layout、GlobalTableSearch 和控制台组件验证请求、链接和无空间情形。跑后端非集成套件、前端全测与构建。
 5. 备份门户库后先迁移再更新前后端，冒烟验证上述四个场景。回退时恢复旧应用及备份，已物理清理的数据需从业务库备份恢复。
