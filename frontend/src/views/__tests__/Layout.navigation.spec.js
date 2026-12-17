@@ -67,6 +67,21 @@ afterEach(() => {
 })
 
 describe('Layout 导航与空间切换器可见性', () => {
+  it('无空间时控制台显示加入提示，不挂载统计与搜索，仍可访问全局管理页面', async () => {
+    const { wrapper, router, spaces } = await mountLayout({ role: 'admin', initialPath: '/dashboard' })
+    expect(wrapper.text()).toContain('你还没有加入任何空间')
+    expect(wrapper.find('global-table-search-stub').exists()).toBe(false)
+    expect(wrapper.get('.portal-page-content').text()).not.toContain('content')
+    await router.push('/settings?tab=spaces')
+    await flushPromises()
+    expect(wrapper.get('.portal-page-content').text()).toContain('content')
+    spaces.items = [{ id: 3, name: '研发' }, { id: 5, name: '财务' }]
+    spaces.remember(5)
+    await router.push('/dashboard')
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'GlobalTableSearch' }).props('space').id).toBe(5)
+  })
+
   it('普通成员看不到管理中心模块，点击数据开发进入 /datastudio', async () => {
     const { wrapper, router } = await mountLayout({
       role: 'user',
@@ -116,7 +131,7 @@ describe('Layout 导航与空间切换器可见性', () => {
     const groupTitles = wrapper.findAll('.module-menu .el-menu-item-group__title').map(n => n.text().trim())
     expect(groupTitles).toEqual(['空间设置', '平台设置'])
     const leafLabels = wrapper.findAll('.module-menu .el-menu-item').map(n => n.text().trim())
-    expect(leafLabels).toEqual(['成员', '数据源', '空间', '计算源', '账号管理', '调度引擎', 'MinIO', '智能助手'])
+    expect(leafLabels).toEqual(['成员', '数据源', '空间', '计算源', '账号管理', '调度引擎', 'MinIO', '回收站设置', '智能助手'])
 
     await router.push('/settings?tab=minio')
     await flushPromises()

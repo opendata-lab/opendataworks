@@ -1,6 +1,5 @@
 package com.onedata.portal.controller;
 
-import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.onedata.portal.dto.DashboardExecutionStatistics;
 import com.onedata.portal.dto.DashboardIssueStatistics;
@@ -15,7 +14,9 @@ import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.InspectionIssueMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.service.DataTableService;
+import com.onedata.portal.service.DatasourceSubjectAccessService;
 import com.onedata.portal.service.DorisTableAccessService;
+import com.onedata.portal.service.SpaceAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -24,6 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * 控制台统计 Controller
@@ -35,6 +39,7 @@ public class DashboardController {
 
     private final SpaceAccessService spaces;
 
+    private final DatasourceSubjectAccessService access;
     private final DataTableService tables;
     private final DataTableMapper dataTableMapper;
     private final DataTaskMapper dataTaskMapper;
@@ -59,10 +64,18 @@ public class DashboardController {
             tableWrapper.select("id", "cluster_id", "db_name", "table_name");
             var candidates = dataTableMapper.selectList(tableWrapper);
             var visibleIds = new java.util.HashSet<Long>();
+            // Source aliases can differ by space. Statistics and filters both use endpoint IDs.
+            var names = new TreeMap<Long, Set<String>>();
             for (Long id : allowed) {
-                visibleIds.addAll(spaces.inSpace(id, () -> candidates.stream()
-                        .filter(tables::isVisible).map(DataTable::getId).toList()));
+                visibleIds.addAll(spaces.inSpace(id, () -> {
+                    access.activeSourceNames().forEach((endpoint, name) ->
+                            names.computeIfAbsent(endpoint, ignored -> new TreeSet<>()).add(name));
+                    return candidates.stream().filter(tables::isVisible).map(DataTable::getId).toList();
+                }));
             }
+            var sources = names.entrySet().stream()
+                    .map(e -> new DashboardStatistics.Source(e.getKey(), String.join(" / ", e.getValue())))
+                    .toList();
             long totalTables = visibleIds.size();
 
             // 2. 统计任务数量
@@ -120,6 +133,7 @@ public class DashboardController {
             DashboardTableAccessSummary accessSummary = dorisTableAccessService.getDashboardAccessSummary(
                     clusterId, 30, 10, 90, 10);
             DashboardStatistics statistics = DashboardStatistics.builder()
+                    .sources(sources)
                     .totalTables(totalTables)
                     .totalTasks(totalTasks)
                     .totalDomains(totalDomains)

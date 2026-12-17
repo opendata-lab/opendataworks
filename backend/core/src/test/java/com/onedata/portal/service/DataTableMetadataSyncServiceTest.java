@@ -97,6 +97,21 @@ class DataTableMetadataSyncServiceTest {
     }
 
     @Test
+    void manualPostgresRefreshRecordsTheSelectedSpaceSource() {
+        var cluster = new DorisCluster();
+        cluster.setId(9L);
+        cluster.setSourceType("POSTGRESQL");
+        cluster.setStatus("active");
+        var selected = new com.onedata.portal.entity.SpaceDatasource();
+        selected.setId(23L);
+        when(access.source(9L)).thenReturn(selected);
+        when(dorisClusterService.getById(9L)).thenReturn(cluster);
+        when(dorisMetadataSyncService.syncAllMetadata(9L)).thenReturn(new DorisMetadataSyncService.SyncResult());
+        service.syncAll(9L);
+        verify(metadataSyncHistoryService).record(eq(cluster), eq(23L), eq("manual"), eq("all"), any(), any(), any());
+    }
+
+    @Test
     void syncTableByNameRequiresClusterId() {
         RuntimeException ex =
                 assertThrows(

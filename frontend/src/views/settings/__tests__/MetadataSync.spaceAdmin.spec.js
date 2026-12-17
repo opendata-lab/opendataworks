@@ -54,6 +54,20 @@ describe('元数据采集 · 空间管理员', () => {
     expect(collect).toHaveBeenCalledWith(1, 11)
   })
 
+  it('同一端点在两个空间分别显示自己的最近结果', async () => {
+    const [source] = await collection(1)
+    computeSourceApi.list.mockResolvedValue([])
+    computeSourceApi.spaceDatasources.mockResolvedValue([source, {
+      ...source, id: 12, spaceId: 2, spaceName: '财务', lastSync: { status: 'FAILED', errorSummary: '读取失败' }
+    }])
+    const wrapper = await mountAs({ admin: true, spaces: [] })
+    const rows = wrapper.findAll('[data-testid="space-source-table"] tbody tr')
+    expect(rows[0].text()).toMatch(/销售分析.*采集成功/)
+    expect(rows[0].text()).not.toContain('读取失败')
+    expect(rows[1].text()).toMatch(/财务.*采集失败.*读取失败/)
+    wrapper.unmount()
+  })
+
   it('普通成员没有访问权限', async () => {
     const wrapper = await mountAs({ admin: false, spaces: [{ id: 2, name: '财务', role: 'VIEWER' }] })
     expect(wrapper.text()).toContain('没有元数据采集的访问权限')

@@ -17,6 +17,7 @@
     <UserManagement v-else-if="activeTab === 'users'" />
     <DolphinConfig v-else-if="activeTab === 'dolphin'" />
     <MinioConfigManagement v-else-if="activeTab === 'minio'" />
+    <RecycleBinSettings v-else-if="activeTab === 'retention'" />
     <AgentSettings v-else-if="activeTab === 'agent'" :readonly="!isPlatformAdmin" />
   </section>
 </template>
@@ -31,6 +32,7 @@ import DataSourceManagement from './DataSourceManagement.vue'
 import UserManagement from './UserManagement.vue'
 import DolphinConfig from './DolphinConfig.vue'
 import MinioConfigManagement from './MinioConfigManagement.vue'
+import RecycleBinSettings from './RecycleBinSettings.vue'
 import AgentSettings from './AgentSettings.vue'
 import SpaceList from '@/views/spaces/SpaceList.vue'
 import SpaceAdmin from '@/views/spaces/SpaceAdmin.vue'

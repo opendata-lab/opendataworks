@@ -42,6 +42,11 @@ public class DatasourceSubjectAccessService {
                                 (a, b) -> a, LinkedHashMap::new)));
     }
 
+    public Map<Long, String> activeSourceNames() {
+        return active().values().stream().collect(Collectors.toMap(
+                SpaceDatasource::getClusterId, SpaceDatasource::getName));
+    }
+
     public SpaceDatasource source(Long clusterId) {
         var source = active().get(clusterId);
         if (source == null) throw new ForbiddenException("当前空间无权访问该数据源或数据源已停用");

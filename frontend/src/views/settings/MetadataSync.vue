@@ -406,6 +406,7 @@ import dayjs from 'dayjs'
 import { computeSourceApi, spaceDatasourceApi } from '@/api/doris'
 import { getActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { restoreTable } from '@/views/recycle/restoreTable'
 import { useSpaceStore } from '@/stores/spaces'
 import { tableApi } from '@/api/table'
 import { useMetadataCollection } from './composables/useMetadataCollection'
@@ -689,7 +690,7 @@ const handleRestoreTable = async row => {
   }
 
   try {
-    await tableApi.restore(row.id, pendingDeletionCluster.value.id)
+    if (!await restoreTable(row, pendingDeletionCluster.value.id)) return
     ElMessage.success('恢复成功')
     await loadPendingDeletion()
   } catch (error) {

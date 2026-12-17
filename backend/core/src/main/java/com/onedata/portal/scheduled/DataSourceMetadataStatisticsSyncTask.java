@@ -115,7 +115,7 @@ public class DataSourceMetadataStatisticsSyncTask {
                 recordCluster.setId(endpoint.getId());
                 recordCluster.setClusterName(source.getName());
                 recordCluster.setSourceType(endpoint.getSourceType());
-                metadataSyncHistoryService.record(recordCluster, "auto", "all", "inventory", startedAt, result);
+                metadataSyncHistoryService.record(recordCluster, source.getId(), "auto", "all", "inventory", startedAt, result);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata statistics sync history, datasource id={}, name={}",
                         source.getId(), source.getName(), historyEx);

@@ -75,7 +75,7 @@ describe('ConfigurationManagement', () => {
     spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
     spaces.loaded = true
 
-    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'agent']) {
+    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent']) {
       const wrapper = mountView({ tab }, pinia)
       await flushPromises()
       expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)
