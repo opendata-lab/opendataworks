@@ -3,9 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ElementPlus from 'element-plus'
 
-vi.mock('@/api/doris', () => ({ dorisClusterApi: { list: vi.fn(), metadataScope: vi.fn(), getSyncHistory: vi.fn(), getSyncHistoryDetail: vi.fn(), saveMetadataSyncConfig: vi.fn() } }))
+vi.mock('@/api/doris', () => ({ spaceDatasourceApi: () => ({ collection: vi.fn(async () => []), collect: vi.fn() }), computeSourceApi: { spaceDatasources: vi.fn(async () => []), list: vi.fn(), metadataScope: vi.fn(), getSyncHistory: vi.fn(), getSyncHistoryDetail: vi.fn(), saveMetadataSyncConfig: vi.fn(), auditMetadata: vi.fn(), syncMetadata: vi.fn(), syncDatabaseMetadata: vi.fn(), syncTableMetadataByName: vi.fn() } }))
 vi.mock('@/api/table', () => ({ tableApi: { listPendingDeletion: vi.fn() } }))
-import { dorisClusterApi } from '@/api/doris'
+import { computeSourceApi as dorisClusterApi } from '@/api/doris'
 import MetadataSync from '../MetadataSync.vue'
 
 const sources = [

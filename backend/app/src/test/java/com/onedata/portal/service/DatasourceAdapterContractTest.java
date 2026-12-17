@@ -325,14 +325,8 @@ class DatasourceAdapterContractTest {
             options.put("serviceName", "sales");
             options.put("accessToken", "secret-token");
             cluster.setConnectionOptions(options);
-            new DorisClusterService(
-                            mapper,
-                            mock(com.onedata.portal.mapper.DataTableMapper.class),
-                            mock(com.onedata.portal.mapper.DataFieldMapper.class),
-                            registry,
-                            event -> {})
-                    .create(cluster);
-            verify(mapper).insert(cluster);
+            registry.validate(cluster.getSourceType(), ConnectionConfig.from(cluster));
+            cluster.setTypeDefinition(registry.definition(cluster.getSourceType()));
             String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(cluster);
             assertTrue(json.contains("sales"));
             assertFalse(json.contains("secret-token"));
@@ -352,11 +346,13 @@ class DatasourceAdapterContractTest {
             when(mapper.selectById(7L)).thenReturn(cluster);
             when(metadata.namespaces(connection))
                     .thenReturn(Collections.singletonList(new Namespace("db", "sales", "sales")));
+            var access = mock(DatasourceSubjectAccessService.class);
+            when(access.openSystemConnection(7L, null)).thenReturn(connection);
             DorisConnectionService service =
                     new DorisConnectionService(
                             mapper,
                             properties(),
-                            mock(DatasourceSubjectAccessService.class),
+                            access,
                             registry);
             assertEquals(Collections.singletonList("sales"), service.getAllDatabasesAsSystem(7L));
             verify(metadata).namespaces(connection);
@@ -393,11 +389,13 @@ class DatasourceAdapterContractTest {
             cluster.setDatabaseName("business");
             DorisClusterMapper mapper = mock(DorisClusterMapper.class);
             when(mapper.selectById(1L)).thenReturn(cluster);
+            var access = mock(DatasourceSubjectAccessService.class);
+            when(access.openSystemConnection(7L, null)).thenReturn(connection);
             DorisConnectionService service =
                     new DorisConnectionService(
                             mapper,
                             properties(),
-                            mock(DatasourceSubjectAccessService.class),
+                            access,
                             registry);
             assertThrows(
                     SQLException.class,

@@ -1,15 +1,15 @@
 # 工具配方（调用顺序与参数）
 
-示例中的 `spaceId: 7` 请替换为管理员提供的数字空间 ID。列表可用 `odw_list_workflows { spaceId: 7 }` 或 `odw_list_tasks { spaceId: 7 }` 限定空间，省略则返回可读并集。
+示例中的 `spaceId: 7` 请替换为管理员提供的数字空间 ID。列表可用 `odw_list_workflows { spaceId: 7 }` 或 `odw_list_tasks { spaceId: 7 }` 限定空间。全部工具均须传入正整数 `spaceId`。
 
 全部为 ODW MCP 工具。`default` 权限模式下所有写工具都会触发对话内确认；`acceptEdits` 下草稿写操作自动执行，高危工具（`odw_create_table`、`odw_publish_workflow`、`odw_workflow_schedule_online`）仍触发确认；`bypassPermissions` 下写工具自动执行；deploy/online/schedule-online 执行时重新预检，无后端预览令牌。
 
 ## 1. 探查表与 SQL
 
 ```
-odw_search_tables {database?, table?, keyword?, tableLimit?}
-odw_get_table_ddl {database, table}   # 或 {tableId}
-odw_analyze_sql   {sql, database?, clusterId?}
+odw_search_tables { spaceId: 7, database?, table?, keyword?, tableLimit?}
+odw_get_table_ddl { spaceId: 7, database, table}   # 或 {spaceId: 7, tableId}
+odw_analyze_sql   { spaceId: 7, sql, database?, clusterId?}
   -> 返回输入/输出表、操作类型、风险告警
 ```
 
@@ -19,7 +19,7 @@ odw_analyze_sql   {sql, database?, clusterId?}
 
 ```
 # 需要目标 Doris 集群/数据源时，用 odw_resolve_datasource 得到 clusterId
-odw_preview_create_table {
+odw_preview_create_table { spaceId: 7,
   dbName, layer, businessDomain?, dataDomain?, customIdentifier?,
   statisticsCycle?, updateType?, tableComment?,
   tableModel?:"DUPLICATE",            # 明细=DUPLICATE(默认)/去重=UNIQUE/聚合=AGGREGATE
@@ -31,7 +31,7 @@ odw_preview_create_table {
   -> 返回生成的表名 + 规范化 DDL；把表名/DDL 展示给用户核对
 
 # 用户确认后执行(高危,批准即建表)。执行必须带 dorisClusterId。
-odw_create_table {
+odw_create_table { spaceId: 7,
   <同上字段>, dorisClusterId,
   description?:"新建表 <层>_<主题>：<DDL 摘要/字段概览>"
 }
@@ -55,17 +55,17 @@ odw_create_task {
 ```
 非 `SEATUNNEL` 任务创建时两个血缘字段都必须显式给出；无输入表就传 `[]`，输出表至少一个。
 
-更新：`odw_update_task {taskId, task, inputTableIds?, outputTableIds?}`（仅 draft）。
+更新：`odw_update_task { spaceId: 7, taskId, task, inputTableIds?, outputTableIds?}`（仅 draft）。
 
 血缘字段是**全量列表**：省略表示保留原值，传数组表示整体替换该侧。只改一侧时省略另一侧，
 不要回传不完整的列表——漏掉的表 ID 会被删除。
 
 ```
 # 只改 SQL，不动血缘
-odw_update_task { taskId, task: {...} }
+odw_update_task { spaceId: 7, taskId, task: {...} }
 
 # 只重写输入表，输出保持不变
-odw_update_task { taskId, task: {...}, inputTableIds: [<全部输入>] }
+odw_update_task { spaceId: 7, taskId, task: {...}, inputTableIds: [<全部输入>] }
 ```
 
 SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL 中已明确解析出的表
@@ -175,10 +175,10 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 
 ```
 # 更新批同步定义（省略血缘数组时也会自动按新 syncConfig 刷新血缘）
-odw_update_task { taskId, task: { syncConfig: {...} } }
+odw_update_task { spaceId: 7, taskId, task: { syncConfig: {...} } }
 
 # 仅改任务描述等元数据（省略 syncConfig 时沿用已有定义）
-odw_update_task { taskId, task: { taskDesc: "..." } }
+odw_update_task { spaceId: 7, taskId, task: { taskDesc: "..." } }
 ```
 
 > 注：Doris 目标支持 `UNIQUE` 表 `append` / `overwrite`（`overwrite` 切片列须在 Unique Key 列中）与 `DUPLICATE` 表 `overwrite`（分区表切片列须等于单分区列；不支持 `upsert` 及 `AGGREGATE` 表）；MySQL / PostgreSQL 目标支持 `append`、`upsert`（必填 `target.primaryKeys`，且主键列须在目标映射列中）与 `overwrite`；`columns` 省略时按源/目标同名列交集映射。
@@ -187,7 +187,7 @@ odw_update_task { taskId, task: { taskDesc: "..." } }
 
 ```
 odw_create_workflow { spaceId: 7, workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
-odw_update_workflow { workflowId, workflow: {...} }
+odw_update_workflow { spaceId: 7, workflowId, workflow: {...} }
 ```
 含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `workflow.globalParams` 中定义 `biz_date`。注意：MCP schema 中 `workflow.globalParams` 的类型是 **JSON 字符串**（序列化后的 Dolphin 3.2.2 Property 数组字符串，而非 JSON 数组）：
 
@@ -212,26 +212,26 @@ odw_update_workflow { workflowId, workflow: {...} }
 ## 5. 发布与上线（强制顺序）
 
 ```
-odw_preview_publish { workflowId }
+odw_preview_publish { spaceId: 7, workflowId }
   -> 展示 diffSummary / errors / warnings；有 error 则停止
   -> 接受差异后明确传 confirmDiff:true；缺省 false
 
 # 把操作目标与差异摘要放进 description，便于确认卡片展示
-odw_publish_workflow {
+odw_publish_workflow { spaceId: 7,
   workflowId, operation:"deploy", confirmDiff:true,
   description?:"发布工作流 #<id>：<diff 摘要>"
 }
 # 成功后
-odw_publish_workflow { workflowId, operation:"online" }
+odw_publish_workflow { spaceId: 7, workflowId, operation:"online" }
 ```
-下线：`odw_publish_workflow { workflowId, operation:"offline" }`。
+下线：`odw_publish_workflow { spaceId: 7, workflowId, operation:"offline" }`。
 
 ## 6. 调度
 
 ```
-odw_upsert_schedule { workflowId, schedule: { scheduleCron, scheduleTimezone, ... } }
-odw_workflow_schedule_online  { workflowId }   # 高危
-odw_workflow_schedule_offline { workflowId }
+odw_upsert_schedule { spaceId: 7, workflowId, schedule: { scheduleCron, scheduleTimezone, ... } }
+odw_workflow_schedule_online  { spaceId: 7, workflowId }   # 高危
+odw_workflow_schedule_offline { spaceId: 7, workflowId }
 ```
 
 ## 7. 完善已有表的元数据（批量扫描 + 逐个完善）
@@ -241,16 +241,16 @@ odw_workflow_schedule_offline { workflowId }
 批量扫描找缺口（复用读工具，无专门扫描接口）：
 
 ```
-odw_search_tables  { database, tableLimit }          # 或 odw_export_metadata { kind:"tables", database }
+odw_search_tables  { spaceId: 7, database, tableLimit }          # 或 odw_export_metadata { spaceId: 7, kind:"tables", database }
   -> 据「表注释为空 / 与表名相同、字段注释缺失」挑出元数据薄弱的表，排出待完善清单
 ```
 
 逐表完善：
 
 ```
-odw_get_table_ddl { database, table }   # 或 { tableId }  -> 字段清单、现有注释、DDL
+odw_get_table_ddl { spaceId: 7, database, table }   # 或 { spaceId: 7, tableId }  -> 字段清单、现有注释、DDL
 # 基于 DDL/字段/血缘提案。受控值只能取平台清单内编码；时间列必须是真实字段
-odw_update_table_metadata {
+odw_update_table_metadata { spaceId: 7,
   tableId,                                                  # 或 database + table
   tableComment?,
   attributes?: { layer?, businessDomain?, dataDomain? },   # 清单外的编码服务端一律丢弃

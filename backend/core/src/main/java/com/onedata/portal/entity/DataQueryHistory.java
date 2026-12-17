@@ -20,6 +20,10 @@ public class DataQueryHistory {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private Long spaceId;
+    @TableField(exist = false)
+    private String spaceName;
+
     private Long clusterId;
 
     private String clusterName;

@@ -464,7 +464,9 @@ public class DorisMetadataSyncService {
                             .collect(Collectors.toList());
             log.info("Found {} databases to audit (filtered)", databases.size());
 
-            appendInaccessibleDatabaseWarnings(clusterId, databases, result);
+            if (DatasourceSubjectAccessService.inPlatformScope()) {
+                appendInaccessibleDatabaseWarnings(clusterId, databases, result);
+            }
 
             for (String database : databases) {
                 try {
@@ -544,14 +546,16 @@ public class DorisMetadataSyncService {
             }
         }
 
-        // 检查平台有但 Doris 没有的表（冗余表）
-        for (DataTable localTable : localTables) {
-            if (!dorisTableNames.contains(localTable.getTableName())) {
-                TableDifference diff =
-                        new TableDifference(
-                                database, localTable.getTableName(), DifferenceType.REMOVED);
-                diff.addChange("表在平台中存在，但 Doris 中已删除");
-                result.addTableDifference(diff);
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 检查平台有但 Doris 没有的表（冗余表）
+            for (DataTable localTable : localTables) {
+                if (!dorisTableNames.contains(localTable.getTableName())) {
+                    TableDifference diff =
+                            new TableDifference(
+                                    database, localTable.getTableName(), DifferenceType.REMOVED);
+                    diff.addChange("表在平台中存在，但 Doris 中已删除");
+                    result.addTableDifference(diff);
+                }
             }
         }
 
@@ -788,13 +792,15 @@ public class DorisMetadataSyncService {
             }
         }
 
-        // 检查冗余字段
-        for (DataField localField : localFields) {
-            if (!dorisFieldNames.contains(localField.getFieldName())) {
-                FieldDifference fieldDiff =
-                        new FieldDifference(localField.getFieldName(), DifferenceType.REMOVED);
-                fieldDiff.addChange("status", "存在", "已删除");
-                tableDiff.addFieldDifference(fieldDiff);
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 检查冗余字段
+            for (DataField localField : localFields) {
+                if (!dorisFieldNames.contains(localField.getFieldName())) {
+                    FieldDifference fieldDiff =
+                            new FieldDifference(localField.getFieldName(), DifferenceType.REMOVED);
+                    fieldDiff.addChange("status", "存在", "已删除");
+                    tableDiff.addFieldDifference(fieldDiff);
+                }
             }
         }
     }
@@ -904,6 +910,23 @@ public class DorisMetadataSyncService {
         return result;
     }
 
+    public SyncResult syncDatabase(Long clusterId, String database, SyncResult result) {
+        Assert.hasText(database, "请指定数据库");
+        return runWithClusterLock(
+                clusterId,
+                () -> reconcile(clusterId, database, false, result == null ? new SyncResult() : result));
+    }
+
+    private List<DataTable> localTables(Long clusterId) {
+        return dataTableMapper.selectList(
+                new LambdaQueryWrapper<DataTable>().eq(DataTable::getClusterId, clusterId));
+    }
+
+    private boolean collected(DataTable table) {
+        return Integer.valueOf(1).equals(table.getIsSynced())
+                && !"deprecated".equalsIgnoreCase(table.getStatus());
+    }
+
     private void appendInaccessibleDatabaseWarnings(
             Long clusterId, List<String> visibleDatabases, AuditResult result) {
         Set<String> visible =
@@ -927,23 +950,6 @@ public class DorisMetadataSyncService {
                             + String.join(", ", hiddenDatabases)
                             + "。可能是权限收缩导致的历史元数据残留。");
         }
-    }
-
-    public SyncResult syncDatabase(Long clusterId, String database, SyncResult result) {
-        Assert.hasText(database, "请指定数据库");
-        return runWithClusterLock(
-                clusterId,
-                () -> reconcile(clusterId, database, false, result == null ? new SyncResult() : result));
-    }
-
-    private List<DataTable> localTables(Long clusterId) {
-        return dataTableMapper.selectList(
-                new LambdaQueryWrapper<DataTable>().eq(DataTable::getClusterId, clusterId));
-    }
-
-    private boolean collected(DataTable table) {
-        return Integer.valueOf(1).equals(table.getIsSynced())
-                && !"deprecated".equalsIgnoreCase(table.getStatus());
     }
 
     private SyncResult reconcile(Long clusterId, String scope, boolean inventory, SyncResult result) {
@@ -985,13 +991,18 @@ public class DorisMetadataSyncService {
                 }
             }
         }
-        List<DataTable> missing = remaining.values().stream()
-                .flatMap(db -> db.values().stream()).filter(this::collected).toList();
-        deleteMissing(previous, missing, result);
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            List<DataTable> missing = remaining.values().stream()
+                    .flatMap(db -> db.values().stream()).filter(this::collected).toList();
+            deleteMissing(previous, missing, result);
+        }
         return result;
     }
 
     private void deleteMissing(long previous, List<DataTable> missing, SyncResult result) {
+        if (missing.isEmpty()) {
+            return;
+        }
         if (missing.size() > previous / 2) {
             missing.forEach(table -> result.addBlockedDeletedTable());
             result.addError("数据源消失表超过一半（" + missing.size() + "/" + previous
@@ -1530,18 +1541,19 @@ public class DorisMetadataSyncService {
             }
         }
 
-        // 处理冗余字段（在本地存在但在 Doris 中不存在的字段）
-        for (DataField localField : localFields) {
-            if (!dorisFieldNames.contains(localField.getFieldName())) {
-                // 逻辑删除
-                dataFieldMapper.deleteById(localField.getId());
-                changes.markDeleted();
-                result.addDeletedField();
-                result.addDeletedFieldDetail(database, tableName, localField.getFieldName());
-                log.info(
-                        "Logically deleted field: {} from table {}",
-                        localField.getFieldName(),
-                        tableId);
+        if (DatasourceSubjectAccessService.inPlatformScope()) {
+            // 处理冗余字段（在本地存在但在 Doris 中不存在的字段）
+            for (DataField localField : localFields) {
+                if (!dorisFieldNames.contains(localField.getFieldName())) {
+                    dataFieldMapper.deleteById(localField.getId());
+                    changes.markDeleted();
+                    result.addDeletedField();
+                    result.addDeletedFieldDetail(database, tableName, localField.getFieldName());
+                    log.info(
+                            "Logically deleted field: {} from table {}",
+                            localField.getFieldName(),
+                            tableId);
+                }
             }
         }
 
@@ -1614,10 +1626,12 @@ public class DorisMetadataSyncService {
                         .findFirst()
                         .orElse(null);
         if (dorisTable == null && dropped) {
-            List<DataTable> previous = localTables(clusterId).stream().filter(this::collected).toList();
-            deleteMissing(previous.size(), previous.stream()
-                    .filter(t -> database.equals(t.getDbName()) && tableName.equals(t.getTableName()))
-                    .toList(), result);
+            if (DatasourceSubjectAccessService.inPlatformScope()) {
+                List<DataTable> previous = localTables(clusterId).stream().filter(this::collected).toList();
+                deleteMissing(previous.size(), previous.stream()
+                        .filter(t -> database.equals(t.getDbName()) && tableName.equals(t.getTableName()))
+                        .toList(), result);
+            }
             return result;
         }
         if (dorisTable == null) {

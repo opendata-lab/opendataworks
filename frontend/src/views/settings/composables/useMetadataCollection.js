@@ -1,8 +1,8 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { dorisClusterApi } from '@/api/doris'
+import { computeSourceApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
 
-// 预览只走平台账号接口；请求序号防止切换数据源后旧结果覆盖当前范围。
+// 预览与采集走平台计算源账号接口；请求序号防止切换计算源后旧结果覆盖当前范围。
 export function useMetadataCollection() {
   const source = ref(null)
   const database = ref('')
@@ -38,11 +38,11 @@ export function useMetadataCollection() {
     if (!current || current.status !== 'active') { scopeLoading.value = false; return }
     scopeLoading.value = true
     try {
-      const preview = await dorisClusterApi.metadataScope(current.id)
+      const preview = await computeSourceApi.metadataScope(current.id)
       if (seq !== scopeRequest) return
       databases.value = preview.databases || []
       if (database.value && databases.value.includes(database.value)) {
-        const detail = await dorisClusterApi.metadataScope(current.id, database.value)
+        const detail = await computeSourceApi.metadataScope(current.id, database.value)
         if (seq !== scopeRequest) return
         tables.value = detail.tables || []
       }
@@ -70,7 +70,7 @@ export function useMetadataCollection() {
     if (!source.value || saving.value) return
     saving.value = true
     try {
-      const updated = await dorisClusterApi.saveMetadataSyncConfig(source.value.id, { ...config })
+      const updated = await computeSourceApi.saveMetadataSyncConfig(source.value.id, { ...config })
       Object.assign(source.value, updated)
       return updated
     } finally { saving.value = false }
@@ -85,10 +85,10 @@ export function useMetadataCollection() {
     result.value = null
     try {
       const response = scope === 'table'
-        ? await tableApi.syncTableMetadataByName(db, table, current.id)
+        ? await computeSourceApi.syncTableMetadataByName(current.id, db, table)
         : scope === 'database'
-          ? await tableApi.syncDatabaseMetadata(db, current.id)
-          : await tableApi.syncMetadata(current.id)
+          ? await computeSourceApi.syncDatabaseMetadata(current.id, db)
+          : await computeSourceApi.syncMetadata(current.id)
       const status = String(response?.status || '').toUpperCase()
       const message = response?.errors?.join('；') || ''
       result.value = { ...response, status: ['SUCCESS', 'PARTIAL', 'FAILED'].includes(status) ? status : 'UNKNOWN', message }

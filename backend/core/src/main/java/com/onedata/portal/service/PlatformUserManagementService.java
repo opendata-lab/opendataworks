@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Platform membership only; datasource roles are managed separately. */
+/** Platform accounts. Space memberships determine data access. */
 @Service
 @RequiredArgsConstructor
 public class PlatformUserManagementService {
@@ -152,9 +152,7 @@ public class PlatformUserManagementService {
         SysUser user = require(id);
         protectAdministrator(user, user.getRole(), false);
         users.softDeleteAndInvalidateSession(id);
-        // Native role memberships are not changed here; the admin UI revokes datasource access per
-        // source before deleting when the admin keeps that option checked.
-        audit(id, "DELETE", "停用并软删除；数据源权限由删除前的逐源回收处理，未勾选时保持不变");
+        audit(id, "DELETE", "停用并软删除");
     }
 
     private SysUser require(Long id) {

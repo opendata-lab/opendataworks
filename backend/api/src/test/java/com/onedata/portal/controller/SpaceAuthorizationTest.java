@@ -219,13 +219,13 @@ class SpaceAuthorizationTest {
     }
 
     @Test
-    void visibleTableRequiresDevelopmentBeforeConfirmationAndManualRefresh() throws Exception {
+    void visibleTableRequiresSpaceAdminBeforeConfirmationAndManualRefresh() throws Exception {
         var tables = mock(DataTableService.class);
         var db = mock(DatasourceSubjectAccessService.class);
         var collector = mock(DorisMetadataSyncService.class);
         var sync = new DataTableMetadataSyncService(access, collector, null, null, tables, db);
         var mvc = MockMvcBuilders.standaloneSetup(new DataTableController(access, tables, null, sync, null))
-                .setControllerAdvice(new GlobalExceptionHandler()).build();
+                .setControllerAdvice(new GlobalExceptionHandler(), new DataSpaceAdvice(access)).build();
         var role = new SpaceMember();
         role.setSpaceId(1L);
         role.setRole("VIEWER");
@@ -236,14 +236,18 @@ class SpaceAuthorizationTest {
         when(members.selectList(any())).thenReturn(List.of(), List.of(role), List.of(role));
         for (int i = 0; i < 2; i++) {
             PrincipalContextHolder.setContext(user);
-            mvc.perform(delete("/v1/tables/5?confirmTableName=wrong")).andExpect(status().isForbidden());
-            mvc.perform(post("/v1/tables/refresh?clusterId=2&database=dw&tableName=orders"))
+            mvc.perform(delete("/v1/tables/5?spaceId=1&confirmTableName=wrong")).andExpect(status().isForbidden());
+            mvc.perform(post("/v1/tables/refresh?spaceId=1&clusterId=2&database=dw&tableName=orders"))
                     .andExpect(status().isForbidden());
         }
         verifyNoInteractions(tables, collector);
         role.setRole("DEVELOPER");
         PrincipalContextHolder.setContext(user);
-        mvc.perform(put("/v1/tables/5").contentType("application/json").content("{\"layer\":\"DWD\"}"))
+        mvc.perform(put("/v1/tables/5?spaceId=1").contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        role.setRole("ADMIN");
+        PrincipalContextHolder.setContext(user);
+        mvc.perform(put("/v1/tables/5?spaceId=1").contentType("application/json").content("{\"layer\":\"DWD\"}"))
                 .andExpect(status().isOk());
         verify(tables).updateTable(eq(5L), any(), isNull());
     }

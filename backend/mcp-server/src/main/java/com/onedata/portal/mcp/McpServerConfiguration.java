@@ -79,7 +79,7 @@ public class McpServerConfiguration {
             try {
                 handlers.checkSpace(body);
             } catch (com.onedata.auth.exception.ForbiddenException denied) {
-                return ServerResponse.status(403).build();
+                return ServerResponse.status(403).body(Map.of("message", denied.getMessage()));
             }
             return next.handle(ServerRequest.from(request).body(body).build());
         });

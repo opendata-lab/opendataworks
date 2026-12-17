@@ -143,6 +143,7 @@ public class WorkflowVersionOperationService {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_NOT_FOUND, "工作流不存在: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), true);
+        spaces.bind(workflow.getSpaceId());
         if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
 
         WorkflowVersion targetVersion = requireVersion(workflowId, targetVersionId);
@@ -195,6 +196,7 @@ public class WorkflowVersionOperationService {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_NOT_FOUND, "工作流不存在: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), true);
+        spaces.bind(workflow.getSpaceId());
 
         WorkflowVersion targetVersion = requireVersion(workflowId, versionId);
         Long lastSuccessfulPublishedVersionId = resolveLastSuccessfulPublishedVersionId(workflowId);

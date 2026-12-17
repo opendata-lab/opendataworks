@@ -40,7 +40,7 @@ class McpSpaceHttpTest {
         var mapper = new ObjectMapper();
         var registry = new McpToolSchemaRegistry(mapper);
         var handlers = new McpToolHandlers(registry, mapper, null, null, null, null, null, null,
-                tasks, workflows, publish, null, access);
+                tasks, workflows, publish, null, access, null);
         var mvc = MockMvcBuilders.routerFunctions(new McpServerConfiguration().mcpRoutes(registry, handlers))
                 .addFilters(auth).build();
         org.springframework.test.web.servlet.request.RequestPostProcessor servlet = req -> {
@@ -53,11 +53,16 @@ class McpSpaceHttpTest {
         mvc.perform(post(path).with(servlet).header("Authorization", "Bearer bad")
                 .contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
         for (String tool : List.of("get_workflow", "publish_workflow")) {
-            String args = tool.equals("get_workflow") ? "{\"workflowId\":42}" : "{\"workflowId\":42,\"operation\":\"deploy\"}";
+            String args = tool.equals("get_workflow") ? "{\"spaceId\":1,\"workflowId\":42}" : "{\"spaceId\":1,\"workflowId\":42,\"operation\":\"deploy\"}";
             mvc.perform(post(path).with(servlet).header("Authorization", "Bearer valid")
                     .header("X-Agent-User-Id", "local:admin").contentType("application/json")
                     .content(call.formatted(tool, args))).andExpect(status().isForbidden());
         }
+        mvc.perform(post(path).with(servlet).header("Authorization", "Bearer valid")
+                .header("X-Agent-User-Id", "admin").contentType("application/json")
+                .content(call.formatted("search_tables", "{\"spaceId\":2}")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("你还不是空间 2 的成员，请联系空间管理员"));
         verifyNoInteractions(publish, workflows);
         mvc.perform(post(path).with(servlet).header("Authorization", "Bearer valid")
                 .contentType("application/json").accept("application/json", "text/event-stream")

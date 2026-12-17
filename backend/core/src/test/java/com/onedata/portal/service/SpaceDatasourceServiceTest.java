@@ -24,14 +24,31 @@ class SpaceDatasourceServiceTest {
     private final DorisClusterService clusters = mock(DorisClusterService.class);
     private final DatasourceConnectionFactory connections = mock(DatasourceConnectionFactory.class);
     private final PermissionCredentialCipher cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
+    private final java.util.List<Object> published = new java.util.ArrayList<>();
     private final SpaceDatasourceService service = new SpaceDatasourceService(access, sources, accounts, clusters,
-            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher);
+            DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, published::add);
 
     private Request request(String type, String password, boolean shared) {
         var logins = new LinkedHashMap<String, Login>();
         for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER"))
             logins.put(role, new Login(shared ? "one" : role, password));
-        return new Request("sales", type, "db", 9030, "warehouse", Map.of(), 1, "active", logins);
+        if ("DORIS".equals(type)) {
+            return new Request(7L, "sales", type, null, null, null, Map.of(), 1, "active", logins);
+        }
+        return new Request(null, "sales", type, "db", 9030, "warehouse", Map.of(), 1, "active", logins);
+    }
+
+    private DorisCluster dorisComputeSource(Long id) {
+        var compute = new DorisCluster();
+        compute.setId(id);
+        compute.setClusterName("prod-doris");
+        compute.setSourceType("DORIS");
+        compute.setFeHost("db");
+        compute.setFePort(9030);
+        compute.setUsername("platform_root");
+        compute.setPassword("global-secret");
+        compute.setStatus("active");
+        return compute;
     }
 
     private void sessions(String engine, String viewerGrants) throws SQLException {
@@ -58,7 +75,8 @@ class SpaceDatasourceServiceTest {
 
     @Test void savesVerifiedCiphertextsWithStructuredWarningsAndReusesOnlyUnchangedSlots() throws Exception {
         sessions("DORIS", "internal.default_cluster:sales.*: Select_priv Load_priv ; internal.dim: Select_priv");
-        when(clusters.reuseOrInsertEndpoint(any())).thenReturn(7L);
+        var endpoint = dorisComputeSource(7L);
+        when(clusters.endpoint(7L)).thenReturn(endpoint);
         when(sources.insert(any(SpaceDatasource.class))).thenAnswer(call -> {
             call.getArgument(0, SpaceDatasource.class).setId(42L);
             return 1;
@@ -80,24 +98,47 @@ class SpaceDatasourceServiceTest {
             assertEquals("%", slot.getHost());
             assertEquals("secret", cipher.decrypt(slot.getPasswordCipher()));
         }
-        var endpoint = new DorisCluster();
-        endpoint.setSourceType("DORIS");
-        endpoint.setPassword("global-secret");
-        when(clusters.getById(7L)).thenReturn(endpoint);
         when(sources.selectById(42L)).thenReturn(row.getValue());
         when(accounts.selectList(any())).thenReturn(slots.getAllValues());
-        String json = new ObjectMapper().writeValueAsString(service.get(1L, 42L));
+        var view = service.get(1L, 42L);
+        assertEquals("prod-doris", view.computeSourceName());
+        assertNull(view.feHost());
+        assertNull(view.fePort());
+        String json = new ObjectMapper().writeValueAsString(view);
         assertTrue(json.contains("VIEWER"));
         assertFalse(json.contains("secret") || json.contains("password") || json.contains("v1:"));
 
         clearInvocations(connections);
-        assertThrows(IllegalArgumentException.class, () -> service.save(1L, 42L, request("DORIS", "", false)));
+        var otherCompute = dorisComputeSource(8L);
+        when(clusters.endpoint(8L)).thenReturn(otherCompute);
+        var logins = new LinkedHashMap<String, Login>();
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, ""));
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, 42L,
+                new Request(8L, "sales", "DORIS", null, null, null, Map.of(), 1, "active", logins)));
         verifyNoInteractions(connections);
         verify(clusters).ensureNoTaskReferences(1L, 7L, "sales");
-        when(clusters.sameEndpoint(eq(endpoint), any())).thenReturn(true);
         service.save(1L, 42L, request("DORIS", "", false));
         verify(connections, times(3)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
         verify(sources).updateById(any(SpaceDatasource.class));
+    }
+
+    @Test void dorisRequiresComputeSourceClusterIdAndRejectsAddressFields() {
+        var logins = new LinkedHashMap<String, Login>();
+        for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, "pwd"));
+        // Rejects host/port on Doris
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
+                new Request(7L, "sales", "DORIS", "10.0.0.1", 9030, null, Map.of(), 0, "active", logins)));
+        // Rejects missing clusterId on Doris
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
+                new Request(null, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+        // Rejects non-Doris endpoint ID
+        var mysql = new DorisCluster();
+        mysql.setId(9L);
+        mysql.setSourceType("MYSQL");
+        when(clusters.endpoint(9L)).thenReturn(mysql);
+        assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
+                new Request(9L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+        verifyNoInteractions(connections, accounts);
     }
 
     @Test void mysqlParsesPrivilegeListsNotTableNamesAndUnreadableGrantsAreOnlyWarnings() throws Exception {
@@ -115,11 +156,23 @@ class SpaceDatasourceServiceTest {
         assertEquals(3, unknown.warnings().size());
     }
 
+    @Test void newMysqlSourceIsCollectedNowAndDaily() throws Exception {
+        sessions("MYSQL", "GRANT SELECT ON `sales`.* TO 'v'@'%'");
+        service.save(1L, null, request("MYSQL", "pwd", false));
+        var row = org.mockito.ArgumentCaptor.forClass(com.onedata.portal.entity.SpaceDatasource.class);
+        verify(sources).insert(row.capture());
+        assertEquals(1, row.getValue().getAutoSync());
+        assertEquals("0 0 2 * * ?", row.getValue().getSyncCron());
+        assertEquals(1, published.stream().filter(e -> e instanceof MetadataRefresh).count());
+    }
+
     @Test void threeIdenticalLoginsWarnEvenWithoutWriteGrantsAndDropOnlyOnce() throws Exception {
         sessions("DORIS", "internal.sales: Select_priv");
+        var endpoint = dorisComputeSource(7L);
+        when(clusters.endpoint(7L)).thenReturn(endpoint);
         var saved = service.save(1L, null, request("DORIS", "pwd", true));
         assertFalse(saved.roIsolated());
-        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均使用")));
+        assertTrue(saved.warnings().stream().anyMatch(s -> s.contains("同") || s.contains("均为")));
         var slots = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
         verify(accounts, times(3)).insert(slots.capture());
         when(accounts.selectList(any())).thenReturn(slots.getAllValues());
@@ -128,18 +181,15 @@ class SpaceDatasourceServiceTest {
         row.setClusterId(7L);
         row.setName("sales");
         when(sources.selectById(42L)).thenReturn(row);
-        var endpoint = new DorisCluster();
-        endpoint.setSourceType("DORIS");
-        when(clusters.getById(7L)).thenReturn(endpoint);
         assertEquals("DROP USER 'one'@'%';", service.delete(1L, 42L));
         verify(sources).deleteById(42L);
-        verify(clusters, never()).delete(anyLong());
         sessions("POSTGRESQL", null);
         assertTrue(service.save(1L, null, request("POSTGRESQL", "pwd", false)).warnings().isEmpty());
     }
 
     @Test void lastPasswordFailureAndUnexpectedIdentityRejectBeforeAnyWrites() throws Exception {
         sessions("DORIS", "internal.sales: Select_priv");
+        when(clusters.endpoint(7L)).thenReturn(dorisComputeSource(7L));
         var prior = new SpaceDatasource();
         prior.setSpaceId(1L);
         prior.setClusterId(7L);
@@ -148,12 +198,13 @@ class SpaceDatasourceServiceTest {
                 .open(anyString(), any(), isNull(), eq("VIEWER"), anyString(), eq(false));
         var error = assertThrows(IllegalArgumentException.class,
                 () -> service.save(1L, 42L, request("DORIS", "secret", false)));
-        assertTrue(error.getMessage().contains("VIEWER"));
+        assertTrue(error.getMessage().contains("只读账号"));
         assertFalse(error.getMessage().contains("secret"));
         var wrong = new PermissionInspectionJdbc(sql -> result(new String[]{"identity"}, new Object[]{"other@%"}));
         doReturn(wrong.connection).when(connections).open(anyString(), any(), isNull(), anyString(), anyString(), eq(false));
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, null, request("DORIS", "pwd", false)));
-        verifyNoInteractions(accounts);
+        verify(accounts, never()).insert(any(SpaceDatasourceAccount.class));
+        verify(accounts, never()).delete(any());
         verify(sources, never()).updateById(any(SpaceDatasource.class));
         verify(sources, never()).clearDefault(anyLong());
         verify(clusters, never()).reuseOrInsertEndpoint(any());

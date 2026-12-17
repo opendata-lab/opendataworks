@@ -7,7 +7,6 @@ import com.onedata.portal.dto.TableStatistics;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
-import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
 import com.onedata.portal.service.datasource.model.*;
 import com.onedata.portal.service.datasource.spi.*;
 import com.onedata.portal.util.DorisCreateTableUtils;
@@ -37,7 +36,6 @@ public class DorisConnectionService {
     private final DatasourceSubjectAccessService subjectAccounts;
 
     private final DatasourceAdapterRegistry adapterRegistry;
-    private final DatasourceConnectionFactory connectionFactory;
 
     public DorisConnectionService(
             DorisClusterMapper mapper,
@@ -48,7 +46,6 @@ public class DorisConnectionService {
         this.dorisJdbcProperties = properties;
         this.subjectAccounts = mappings;
         this.adapterRegistry = registry;
-        this.connectionFactory = new DatasourceConnectionFactory(registry);
     }
 
     private static final Pattern NUMERIC_PATTERN = Pattern.compile("^-?\\d+(\\.\\d+)?$");
@@ -86,17 +83,10 @@ public class DorisConnectionService {
         }
     }
 
-    /** 测试连接 */
+    /** 测试连接（仅在平台计算源作用域或主体作用域下执行） */
     public boolean testConnection(Long clusterId) {
         DorisCluster cluster = resolveCluster(clusterId);
-        try (Connection ignored =
-                connectionFactory.open(
-                        cluster.getSourceType(),
-                        ConnectionConfig.from(cluster),
-                        null,
-                        cluster.getUsername(),
-                        cluster.getPassword(),
-                        false)) {
+        try (Connection ignored = getSystemConnection(cluster, null)) {
             return true;
         } catch (SQLException e) {
             log.warn("Doris connection test failed for cluster {}", cluster.getClusterName(), e);
@@ -116,7 +106,7 @@ public class DorisConnectionService {
         return getConnection(cluster, database);
     }
 
-    /** 获取系统连接（后台同步/运维显式使用源账号；人工请求永不回退到该账号） */
+    /** 采集任务使用指定空间源的只读账号，交互请求使用成员角色账号 */
     public Connection getSystemConnection(Long clusterId) throws SQLException {
         DorisCluster cluster = resolveCluster(clusterId);
         return getSystemConnection(cluster, null);
@@ -125,13 +115,7 @@ public class DorisConnectionService {
     /** 系统同步/运维显式使用源账号；人工请求永不回退到该账号。 */
     private Connection getSystemConnection(DorisCluster cluster, String database)
             throws SQLException {
-        return connectionFactory.open(
-                cluster.getSourceType(),
-                ConnectionConfig.from(cluster),
-                database,
-                cluster.getUsername(),
-                cluster.getPassword(),
-                false);
+        return subjectAccounts.openSystemConnection(cluster.getId(), database);
     }
 
     private Connection getConnection(DorisCluster cluster, String database) throws SQLException {
@@ -146,6 +130,7 @@ public class DorisConnectionService {
     }
 
     public String defaultQuery(Long clusterId, String database, String tableName) {
+        subjectAccounts.source(clusterId);
         return adapterRegistry
                 .require(resolveCluster(clusterId).getSourceType())
                 .dialect()
@@ -775,12 +760,22 @@ public class DorisConnectionService {
      */
     public List<TablePartitionInfo> listPartitions(
             Long clusterId, String database, String tableName) {
+        return listPartitions(clusterId, database, tableName, false);
+    }
+
+    public List<TablePartitionInfo> listPartitionsAsSystem(
+            Long clusterId, String database, String tableName) {
+        return listPartitions(clusterId, database, tableName, true);
+    }
+
+    private List<TablePartitionInfo> listPartitions(
+            Long clusterId, String database, String tableName, boolean asSystem) {
         DorisCluster cluster = resolveCluster(clusterId);
         adapterRegistry.requireCapability(cluster.getSourceType(), "partitions");
         String sql = "SHOW PARTITIONS FROM `" + database + "`.`" + tableName + "`";
         List<TablePartitionInfo> partitions = new ArrayList<>();
 
-        try (Connection connection = getConnection(cluster, null);
+        try (Connection connection = asSystem ? getSystemConnection(cluster, null) : getConnection(cluster, null);
                 Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(sql)) {
 

@@ -35,6 +35,7 @@ class DataTableMetadataSyncServiceTest {
     @Mock private DorisClusterService dorisClusterService;
 
     @Mock private DataTableService dataTableService;
+    @Mock private DatasourceSubjectAccessService access;
 
     @Spy
     private DatasourceAdapterRegistry adapterRegistry =
@@ -62,6 +63,7 @@ class DataTableMetadataSyncServiceTest {
         syncedTable.setDbName("dw");
         syncedTable.setTableName("fact_orders");
 
+        when(access.isVisible(1L, "dw", "fact_orders")).thenReturn(true);
         when(dorisClusterService.getById(1L)).thenReturn(cluster);
         when(dorisMetadataSyncService.syncTable(1L, "dw", "fact_orders")).thenReturn(syncResult);
         when(metadataSyncHistoryService.record(

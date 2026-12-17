@@ -119,6 +119,11 @@ public class FreshnessCheckService {
             List<Callable<FreshnessCheckResult>> tasks = group.stream()
                 .map(t -> (Callable<FreshnessCheckResult>) () -> {
                     try {
+                        if ("workflow".equals(triggerType) && t.table.getClusterId() != null) {
+                            return com.onedata.portal.service.DatasourceSubjectAccessService.platform(
+                                t.table.getClusterId(),
+                                () -> check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId));
+                        }
                         return check(t.table, t.contract, triggerType, operator, workflowId, workflowInstanceId);
                     } catch (Exception e) {
                         log.error("Freshness check failed for table id={}", t.table.getId(), e);
@@ -210,7 +215,10 @@ public class FreshnessCheckService {
                 return new Probe(p.getMaxLoadedAt(), p.getSnapshottedAt());
             }
             case PARTITION: {
-                List<TablePartitionInfo> partitions = dorisConnectionService.listPartitions(clusterId, db, tableName);
+                List<TablePartitionInfo> partitions =
+                    com.onedata.portal.service.DatasourceSubjectAccessService.inPlatformScope()
+                        ? dorisConnectionService.listPartitionsAsSystem(clusterId, db, tableName)
+                        : dorisConnectionService.listPartitions(clusterId, db, tableName);
                 LocalDateTime latest = parseLatestPartitionDate(partitions, contract.getPartitionFormat())
                     .orElseThrow(() -> new IllegalStateException(
                         "无法从分区名按格式 " + contract.getPartitionFormat() + " 解析业务日期"));

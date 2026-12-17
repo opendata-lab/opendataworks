@@ -6,6 +6,7 @@
           <el-select
             v-model="filters.clusterId"
             placeholder="全部"
+            no-data-text="请空间管理员添加数据源"
             clearable
             filterable
             style="width: 180px"
@@ -113,7 +114,7 @@
         />
       </div>
       <div class="empty" v-if="!loading && (!graphData || graphData.nodes.length === 0)">
-        <el-empty description="暂无血缘数据，请调整筛选条件" />
+        <el-empty :description="!isDemoMode && clustersLoaded && !clusterOptions.length ? '请空间管理员添加数据源' : '暂无血缘数据，请调整筛选条件'" />
       </div>
     </el-card>
 
@@ -200,7 +201,7 @@
           <el-button @click="dialogVisible = false">关闭</el-button>
           <el-button @click="goToDataStudio">在数据开发中打开</el-button>
           <el-button v-if="!isDemoMode && currentNode?.tableId" type="primary"
-                     @click="router.push(`/tables/${currentNode.tableId}`)">
+                     @click="router.push(route.query.spaceId ? { path: `/tables/${currentNode.tableId}`, query: { spaceId: route.query.spaceId } } : `/tables/${currentNode.tableId}`)">
             查看表详情
           </el-button>
         </span>
@@ -234,6 +235,7 @@ const graphData = ref(null)
 const businessDomains = ref([])
 const dataDomains = ref([])
 const clusterOptions = ref([])
+const clustersLoaded = ref(false)
 const schemaOptions = ref([])
 const tableOptions = ref([])
 const tableSearchLoading = ref(false)
@@ -248,6 +250,7 @@ const tasksLoading = ref(false)
 const spaces = useSpaceStore()
 const lineageFlowRef = ref(null)
 let tableSearchTimer = null
+let spaceSessionSeq = 0
 
 const filters = reactive({
   clusterId: '',
@@ -309,20 +312,28 @@ const rememberTableOptions = (items = []) => {
 }
 
 const loadClusters = async () => {
+  const seq = spaceSessionSeq
   try {
     const list = await dorisClusterApi.list()
+    if (seq !== spaceSessionSeq) return
     clusterOptions.value = Array.isArray(list) ? list : []
+    clustersLoaded.value = true
   } catch (error) {
+    if (seq !== spaceSessionSeq) return
     console.error('加载数据源失败:', error)
     clusterOptions.value = []
+    clustersLoaded.value = true
   }
 }
 
 const loadSchemas = async () => {
+  const seq = spaceSessionSeq
   try {
     const list = await tableApi.listDatabases(filters.clusterId || null)
+    if (seq !== spaceSessionSeq) return
     schemaOptions.value = Array.isArray(list) ? list : []
   } catch (error) {
+    if (seq !== spaceSessionSeq) return
     console.error('加载 Schema 失败:', error)
     schemaOptions.value = []
   }
@@ -483,7 +494,7 @@ const handleReset = async () => {
   currentLayout.value = 'dagre'
   await loadDataDomains()
   await loadSchemas()
-  await router.replace({ query: {} })
+  await router.replace({ query: route.query.spaceId ? { spaceId: route.query.spaceId } : {} })
   await loadData()
 }
 
@@ -492,9 +503,11 @@ const handleLayoutChange = (val) => {
 }
 
 const loadData = async () => {
+  const seq = spaceSessionSeq
   loading.value = true
   try {
     const res = await lineageApi.getLineageGraph(buildParams())
+    if (seq !== spaceSessionSeq) return
     if (!res || !res.nodes || res.nodes.length === 0) {
       graphData.value = null
     } else {
@@ -518,9 +531,12 @@ const loadData = async () => {
 
     await nextTick()
   } catch (error) {
+    if (seq !== spaceSessionSeq) return
     console.error('加载血缘数据失败:', error)
   } finally {
-    loading.value = false
+    if (seq === spaceSessionSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -559,7 +575,12 @@ const goToDataStudio = async () => {
     }
     router.push({
       path: '/datastudio',
-      query: { clusterId: String(clusterId), database: String(database), tableId: String(tableId) }
+      query: {
+        clusterId: String(clusterId),
+        database: String(database),
+        tableId: String(tableId),
+        ...(route.query.spaceId ? { spaceId: route.query.spaceId } : {})
+      }
     })
     dialogVisible.value = false
   } catch (error) {
@@ -608,6 +629,40 @@ watch(
   (focus) => {
     if (route.query.tableId) return
     focusTable.value = focus ? String(focus) : ''
+  }
+)
+
+const reloadForSpace = async () => {
+  const seq = ++spaceSessionSeq
+  dialogVisible.value = false
+  currentNode.value = null
+  relatedTasks.value = { writeTasks: [], readTasks: [] }
+  graphData.value = null
+  clusterOptions.value = []
+  clustersLoaded.value = false
+  schemaOptions.value = []
+  tableOptions.value = []
+  Object.keys(tableOptionCache).forEach(k => delete tableOptionCache[k])
+  filters.clusterId = ''
+  filters.dbName = ''
+  filters.tableId = null
+  focusTable.value = resolveRouteFocus()
+  await Promise.all([loadBusinessDomains(), loadDataDomains(), loadClusters()])
+  if (seq !== spaceSessionSeq) return
+  await loadSchemas()
+  if (seq !== spaceSessionSeq) return
+  if (route.query.tableId) {
+    await ensureCenterTableSelected(route.query.tableId)
+    if (seq !== spaceSessionSeq) return
+  }
+  await loadData()
+}
+
+watch(
+  () => route.query.spaceId,
+  (nextId, prevId) => {
+    if (nextId === prevId) return
+    void reloadForSpace()
   }
 )
 

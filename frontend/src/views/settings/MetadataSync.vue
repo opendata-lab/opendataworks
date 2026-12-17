@@ -2,12 +2,14 @@
   <div class="metadata-sync">
     <el-alert v-if="sourceLoadError" :title="sourceLoadError" type="error" :closable="false"><el-button text @click="initialize">重新加载数据源</el-button></el-alert>
     <template v-if="!showDetail">
+      <el-empty v-if="!isAdmin && !manageableSpaceIds.length && !loading" description="没有元数据采集的访问权限" />
+      <template v-if="isAdmin">
       <div class="collection-list-heading">
         <div>
-          <h2>采集管理</h2>
-          <p class="section-description">管理各数据源的采集计划、可见范围与运行记录。</p>
+          <h2>计算源</h2>
+          <p class="section-description">Doris 计算源用平台账号采集，管理采集计划、可见范围与运行记录。</p>
         </div>
-        <span class="list-count">共 {{ clusters.length }} 个数据源</span>
+        <span class="list-count">共 {{ clusters.length }} 个计算源</span>
       </div>
       <div class="collection-toolbar">
         <el-input v-model="searchKeyword" clearable placeholder="搜索数据源名称 / 采集账号" aria-label="搜索采集数据源" />
@@ -41,6 +43,49 @@
           </template>
         </el-table-column>
       </el-table>
+      </template>
+      <section v-if="isAdmin || manageableSpaceIds.length" class="space-source-section" aria-labelledby="space-source-title">
+        <div class="collection-list-heading">
+          <div>
+            <h2 id="space-source-title">空间数据源</h2>
+            <p class="section-description">空间接入的 MySQL / PostgreSQL 用只读账号采集：保存后自动采集一次，之后每天采集。</p>
+          </div>
+          <el-select v-model="spaceFilter" clearable placeholder="全部空间" aria-label="按空间筛选" style="width: 200px">
+            <el-option v-for="space in spaceOptions" :key="space.id" :label="space.name" :value="space.id" />
+          </el-select>
+        </div>
+        <el-table v-loading="spaceSourcesLoading" :data="filteredSpaceSources" empty-text="暂无空间数据源" data-testid="space-source-table">
+          <el-table-column prop="name" label="数据源" min-width="180">
+            <template #default="{ row }">
+              <span>{{ row.name }}</span>
+              <div class="source-address">{{ row.feHost }}:{{ row.fePort }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="sourceType" label="类型" width="110" />
+          <el-table-column prop="spaceName" label="所在空间" min-width="140" />
+          <el-table-column label="采集计划" min-width="160">
+            <template #default="{ row }">
+              <span>{{ row.autoSync === 1 ? '每天采集' : '按需执行' }}</span>
+              <div v-if="row.autoSync === 1" class="source-address">{{ row.syncCron }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="最近采集" min-width="200">
+            <template #default="{ row }">
+              <template v-if="row.lastSync">
+                <el-tag :type="row.lastSync.status === 'SUCCESS' ? 'success' : row.lastSync.status === 'PARTIAL' ? 'warning' : 'danger'" size="small">{{ syncStatusText(row.lastSync.status) }}</el-tag>
+                <span class="source-address">{{ formatTime(row.lastSync.finishedAt) }}</span>
+                <div v-if="row.lastSync.errorSummary" class="source-address" :title="row.lastSync.errorSummary">{{ row.lastSync.errorSummary }}</div>
+              </template>
+              <span v-else class="source-address">尚未采集</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" :loading="collectingId === row.id" @click="collectSpaceSource(row)">立即采集</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
     </template>
     <template v-else>
       <div class="collection-detail-heading">
@@ -57,8 +102,8 @@
         <el-tab-pane label="基本信息" name="basic" :disabled="busy">
           <section aria-labelledby="source-title" class="collection-section">
             <div class="section-heading">
-              <h3 id="source-title">数据源信息</h3>
-              <router-link :to="{ path: '/settings', query: { tab: 'datasource', sourceId: source.id } }">修改数据源</router-link>
+              <h3 id="source-title">计算源信息</h3>
+              <router-link :to="{ path: '/settings', query: { tab: 'compute', sourceId: source.id } }">修改计算源</router-link>
             </div>
             <el-descriptions :column="2" class="source-summary">
               <el-descriptions-item label="数据源名称">{{ source.clusterName }}</el-descriptions-item>
@@ -352,7 +397,10 @@ import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { dorisClusterApi } from '@/api/doris'
+import { computeSourceApi, spaceDatasourceApi } from '@/api/doris'
+import { getActivePinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import { tableApi } from '@/api/table'
 import { useMetadataCollection } from './composables/useMetadataCollection'
 
@@ -417,7 +465,7 @@ async function submitConfig() {
 async function auditMetadata() {
   if (unavailable.value || busy.value || scopeType.value !== 'all') return
   auditLoading.value = true
-  try { auditResult.value = { ...await tableApi.auditMetadata(source.value.id), time: new Date().toLocaleString() } }
+  try { auditResult.value = { ...await computeSourceApi.auditMetadata(source.value.id), time: new Date().toLocaleString() } }
   catch { /* request interceptor reports error */ }
   finally { auditLoading.value = false }
 }
@@ -559,7 +607,7 @@ async function loadSyncHistory() {
   syncHistoryLoading.value = true
   syncHistoryError.value = ''
   try {
-    const data = await dorisClusterApi.getSyncHistory(sourceId, {
+    const data = await computeSourceApi.getSyncHistory(sourceId, {
       pageNum: syncHistoryPager.pageNum,
       pageSize: syncHistoryPager.pageSize
     })
@@ -592,7 +640,7 @@ async function viewSyncHistoryDetail(row) {
   if (!sourceId || !row?.id) return
   const request = historyRequest
   try {
-    const detail = await dorisClusterApi.getSyncHistoryDetail(sourceId, row.id)
+    const detail = await computeSourceApi.getSyncHistoryDetail(sourceId, row.id)
     if (request !== historyRequest) return
     syncHistoryDetail.value = detail
     syncHistoryDetailVisible.value = true
@@ -677,16 +725,57 @@ async function applyRoute() {
   await changeSource(id, { database: route.query.database, tableName: route.query.tableName })
 }
 watch([() => route.query.sourceId, () => route.query.database, () => route.query.tableName], applyRoute)
+const pinia = getActivePinia()
+const authStore = pinia ? useAuthStore(pinia) : null
+const spaceStore = pinia ? useSpaceStore(pinia) : null
+const isAdmin = computed(() => !authStore || !authStore.initialized || authStore.isAdmin)
+const manageableSpaceIds = computed(() => isAdmin.value ? [] :
+  (spaceStore?.items || []).filter(space => space.role === 'ADMIN').map(space => space.id))
+const spaceSources = ref([])
+const spaceSourcesLoading = ref(false)
+const spaceFilter = ref(null)
+const collectingId = ref(null)
+const spaceOptions = computed(() => {
+  const seen = new Map()
+  for (const row of spaceSources.value) if (!seen.has(row.spaceId)) seen.set(row.spaceId, { id: row.spaceId, name: row.spaceName })
+  return [...seen.values()]
+})
+const filteredSpaceSources = computed(() => spaceFilter.value == null || spaceFilter.value === ''
+  ? spaceSources.value
+  : spaceSources.value.filter(row => String(row.spaceId) === String(spaceFilter.value)))
+const syncStatusText = status => statusLabels[status] || status || '未知'
+const formatTime = value => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
+async function loadSpaceSources() {
+  spaceSourcesLoading.value = true
+  try {
+    const rows = isAdmin.value
+      ? await computeSourceApi.spaceDatasources()
+      : (await Promise.all(manageableSpaceIds.value.map(id => spaceDatasourceApi(id).collection()))).flat()
+    spaceSources.value = Array.isArray(rows) ? rows.filter(Boolean) : []
+  } catch (error) {
+    spaceSources.value = []
+  } finally { spaceSourcesLoading.value = false }
+}
+async function collectSpaceSource(row) {
+  collectingId.value = row.id
+  try {
+    await spaceDatasourceApi(row.spaceId).collect(row.id)
+    ElMessage.success('已开始采集，稍后刷新查看结果')
+  } finally { collectingId.value = null }
+}
 async function initialize() {
   loading.value = true
   sourceLoadError.value = ''
-  try { clusters.value = await dorisClusterApi.list(); await applyRoute() }
+  loadSpaceSources()
+  if (!isAdmin.value) { loading.value = false; return }
+  try { clusters.value = await computeSourceApi.list(); await applyRoute() }
   catch (error) { sourceLoadError.value = `加载数据源失败：${error.message || '请稍后重试'}` }
   finally { loading.value = false }
 }
 initialize()
 </script>
 <style scoped>
+.space-source-section { margin-top: 28px; }
 .metadata-sync { background: var(--odw-bg-card); padding: 20px 24px; overflow: auto; height: 100%; box-sizing: border-box; container-type: inline-size; }
 .collection-list-heading, .collection-detail-heading, .collection-toolbar, .collection-actions, .section-heading, .scope-toolbar, .history-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .collection-list-heading { justify-content: space-between; margin-bottom: 20px; }

@@ -29,7 +29,7 @@ const routes = [
         path: '/datastudio',
         name: 'DataStudio',
         component: lazyView(() => import('@/views/datastudio/DataStudioNew.vue')),
-        meta: { title: '数据开发' }
+        meta: { title: '数据开发', space: true }
       },
       {
         path: '/datastudio-new',
@@ -43,9 +43,14 @@ const routes = [
       },
       {
         path: '/spaces',
-        name: 'Spaces',
-        component: lazyView(() => import('@/views/spaces/SpaceList.vue')),
-        meta: { title: '项目空间' }
+        redirect: (to) => {
+          if (to.query?.createTask) return { path: '/workflows', query: { tab: 'tasks', createTask: '1' } }
+          if (to.query?.integration) return { path: '/integration' }
+          if (typeof to.query?.redirect === 'string' && to.query.redirect.startsWith('/') && !to.query.redirect.startsWith('//')) {
+            return to.query.redirect
+          }
+          return { path: '/datastudio' }
+        }
       },
       {
         path: '/workflows',
@@ -68,13 +73,13 @@ const routes = [
         path: '/metadata-sync',
         name: 'MetadataSync',
         component: lazyView(() => import('@/views/settings/MetadataSync.vue')),
-        meta: { title: '元数据采集', admin: true }
+        meta: { title: '元数据采集', refreshAuth: true }
       },
       {
         path: '/tables/:id(\\d+)',
         name: 'TableDetail',
         component: lazyView(() => import('@/views/TableDetail.vue')),
-        meta: { title: '表详情' }
+        meta: { title: '表详情', space: true }
       },
       {
         path: '/my-access',
@@ -86,7 +91,7 @@ const routes = [
         path: '/lineage',
         name: 'Lineage',
         component: lazyView(() => import('@/views/lineage/LineageView.vue')),
-        meta: { title: '数据血缘' }
+        meta: { title: '数据血缘', space: true }
       },
       {
         path: '/monitor',
@@ -96,7 +101,7 @@ const routes = [
         path: '/inspection',
         name: 'Inspection',
         component: lazyView(() => import('@/views/inspection/InspectionView.vue')),
-        meta: { title: '数据质量' }
+        meta: { title: '数据质量', space: true }
       },
       {
         path: '/integration',

@@ -3,11 +3,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import request from '@/utils/request'
+import appRouter from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore, checkSpaces } from '@/stores/spaces'
 import Layout from '../../Layout.vue'
 import SpaceAdmin from '../SpaceAdmin.vue'
 import SpaceList from '../SpaceList.vue'
+import ConfigurationManagement from '../../settings/ConfigurationManagement.vue'
 import WorkflowManagement from '../../workflows/WorkflowManagement.vue'
 import ExecutionMonitor from '../../executions/ExecutionMonitor.vue'
 import WorkflowDetail from '../../workflows/WorkflowDetail.vue'
@@ -30,6 +32,7 @@ beforeEach(() => {
   pinia = createPinia()
   setActivePinia(pinia)
   auth = useAuthStore()
+  auth.initialized = true
   auth.currentUser = { userId: '12', role: 'user' }
   spaces = useSpaceStore()
   rows = [A, B]
@@ -48,10 +51,11 @@ beforeEach(() => {
   }
   router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/dashboard', component: { template: '<div />' } },
-    { path: '/spaces', name: 'Spaces', component: SpaceList },
+    { path: '/spaces', redirect: '/datastudio' },
+    { path: '/settings', name: 'Settings', component: ConfigurationManagement },
     { path: '/workflows/:id', name: 'WorkflowDetail', component: WorkflowDetail, meta: { space: true } },
     { path: '/workflows', name: 'Workflows', component: WorkflowManagement, meta: { space: true } },
-    { path: '/datastudio', name: 'DataStudio', component: { template: '<p>SQL</p>' } }
+    { path: '/datastudio', name: 'DataStudio', component: { template: '<p>SQL</p>' }, meta: { space: true } }
   ] })
   router.beforeResolve(checkSpaces)
 })
@@ -74,13 +78,11 @@ async function click(text) {
   await flushPromises()
 }
 
-it('lists roles and counts, resets paging, aborts old monitoring and hides writes in a viewer space', async () => {
-  await start('/spaces')
-  expect(wrapper.text()).toContain('研发开发10')
-  expect(wrapper.text()).toContain('财务只读8')
-  expect(wrapper.text()).not.toContain('新建空间')
-  await click('研发')
-  expect(wrapper.text()).toContain('当前空间：研发')
+it('switches via top-bar switcher, aborts old monitoring and hides writes in a viewer space', async () => {
+  await start('/workflows?spaceId=1')
+  expect(router.currentRoute.value.query.spaceId).toBe('1')
+  expect(wrapper.find('[data-testid="space-switcher"]').exists()).toBe(true)
+  expect(wrapper.vm.currentSpaceId).toBe('1')
   expect(wrapper.text()).toContain('新建工作流')
   const monitor = wrapper.getComponent(ExecutionMonitor).vm
   monitor.queryParams.pageNum = 3
@@ -92,14 +94,16 @@ it('lists roles and counts, resets paging, aborts old monitoring and hides write
   await flushPromises()
   const old = requests.find(c => c.params?.pageNum === 3)
   expect(old.params.spaceId).toBe(1)
-  await click('切换')
+  wrapper.vm.handleSpaceSwitch('2')
+  await flushPromises()
   expect(old.signal.aborted).toBe(true)
-  await click('财务')
+  expect(router.currentRoute.value.query.spaceId).toBe('2')
+  expect(spaces.lastId).toBe('2')
   finish({ records: [{ workflowName: '过期任务' }], total: 15 })
   await flushPromises()
   expect(wrapper.getComponent(ExecutionMonitor).vm.queryParams.pageNum).toBe(1)
   expect(wrapper.getComponent(ExecutionMonitor).vm.total).toBe(0)
-  expect(wrapper.text()).toContain('当前空间：财务')
+  expect(wrapper.vm.currentSpaceId).toBe('2')
   expect(wrapper.text()).not.toContain('新建工作流')
   expect(wrapper.text()).not.toContain('新建任务')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
@@ -112,12 +116,25 @@ it('lists roles and counts, resets paging, aborts old monitoring and hides write
   rows = []
   await spaces.refresh()
   expect(wrapper.findComponent(WorkflowManagement).exists()).toBe(false)
-  expect(wrapper.text()).not.toContain('财务')
+  expect(wrapper.text()).toContain('你还没有加入任何空间，请联系空间管理员')
+})
+
+it('marks data routes space-scoped, leaves platform and intelligent-query routes unscoped, and keeps /spaces as a redirect', () => {
+  const byName = Object.fromEntries(appRouter.getRoutes().filter(r => r.name).map(r => [r.name, r]))
+  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Inspection', 'Workflows', 'WorkflowDetail', 'Integration']) {
+    expect(byName[name]?.meta?.space, name).toBe(true)
+  }
+  for (const name of ['Settings', 'MetadataSync', 'Dashboard', 'Domains', 'IntelligentQuery']) {
+    expect(byName[name]?.meta?.space, name).toBeFalsy()
+  }
+  const spacesRecord = appRouter.getRoutes().find(r => r.path === '/spaces')
+  expect(spacesRecord?.redirect).toBeTruthy()
 })
 
 it('opens the only space, scopes task and workflow bodies, and never puts the Studio draft in the URL', async () => {
   rows = [A]
-  await start('/spaces')
+  await start('/workflows')
+  expect(router.currentRoute.value.query.spaceId).toBe('1')
   const { workflowApi, taskApi } = wrapper.getComponent(WorkflowList).vm
   await workflowApi.create({ workflowName: 'daily' })
   await workflowApi.previewImportDefinition({ dolphinConfigId: 7 })
@@ -126,7 +143,8 @@ it('opens the only space, scopes task and workflow bodies, and never puts the St
   for (const req of requests.filter(c => c.method === 'post')) expect(JSON.parse(req.data).spaceId).toBe(1)
   expect(requests.at(-1).params).toMatchObject({ spaceId: 1, taskName: 'load' })
   await router.push('/datastudio')
-  expect(wrapper.text()).not.toContain('当前空间')
+  await flushPromises()
+  expect(wrapper.vm.currentSpaceId).toBe('1')
   spaces.createTask(router, { taskSql: 'select 42' })
   await flushPromises()
   expect(wrapper.getComponent({ name: 'TaskEditDrawer' }).vm.form.task.taskSql).toBe('select 42')
@@ -144,21 +162,16 @@ it('revalidates each login independently and drops a previous identity’s late 
   auth.currentUser = { userId: '13', role: 'user' }
   rows = []
   respond = normal
-  await router.push('/spaces')
+  await router.push('/datastudio')
   finish([A, B])
   await late
   await flushPromises()
   expect(wrapper.text()).toContain('你还没有加入任何空间，请联系空间管理员')
   expect(spaces.lastId).toBe('')
-  await router.push('/datastudio')
-  expect(wrapper.text()).toContain('SQL')
   auth.currentUser = { userId: '12', role: 'user' }
   rows = [A, B]
   await router.push('/workflows')
   expect(router.currentRoute.value.query.spaceId).toBe('2')
-  rows = [A]
-  await router.push('/spaces?switch=1')
-  expect(spaces.lastId).toBe('')
 })
 
 it('links a readable task to the correct viewer space and redacts the link on revocation', async () => {
@@ -197,7 +210,7 @@ it('reads the workflow binding without admin settings and clears the detail on a
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
 })
 
-it('creates a project in an enabled environment and manages user and service memberships', async () => {
+it('creates a project in 平台设置 → 空间 and manages user and service memberships in 空间设置 → 成员', async () => {
   auth.currentUser.role = 'admin'
   const normal = respond
   respond = c => {
@@ -208,7 +221,8 @@ it('creates a project in an enabled environment and manages user and service mem
     if (c.url.endsWith('/members')) return []
     return normal(c)
   }
-  await start('/spaces')
+  await start('/settings?tab=spaces')
+  expect(wrapper.findComponent(SpaceList).exists()).toBe(true)
   expect(wrapper.text()).toContain('运营未加入')
   expect(spaces.find(3)).toBeUndefined()
   await click('新建空间')
@@ -222,7 +236,8 @@ it('creates a project in an enabled environment and manages user and service mem
   expect(JSON.parse(requests.find(c => c.method === 'post').data)).toEqual({
     name: '新空间', dolphinConfigId: 7, allUsersReadOnly: true, adminSubjectType: 'USER', adminSubjectId: 5
   })
-  await click('成员管理')
+  await click('成员')
+  expect(router.currentRoute.value.query).toEqual({ tab: 'members', spaceId: '1' })
   const members = wrapper.getComponent(SpaceAdmin).vm
   expect(members.available.map(u => u.accountType)).toEqual(['USER', 'SERVICE', 'ALL'])
   for (const user of members.available) {
@@ -238,7 +253,7 @@ it('creates a project in an enabled environment and manages user and service mem
   expect(requests.at(-2)).toMatchObject({ url: '/v1/spaces/1/members/SERVICE/9', method: 'delete' })
 })
 
-it('limits member management to my admin space and closes it after self-demotion', async () => {
+it('limits member management to my admin space in 空间设置 → 成员 and revokes it after self-demotion', async () => {
   rows = [{ ...A, role: 'ADMIN' }, B]
   const normal = respond
   const me = { subjectType: 'USER', subjectId: 12, role: 'ADMIN' }
@@ -247,25 +262,17 @@ it('limits member management to my admin space and closes it after self-demotion
     if (c.url === '/v1/spaces/1/members') return [me]
     return normal(c)
   }
-  await start('/spaces')
-  expect(wrapper.text()).toContain('研发空间管理员10')
-  expect(wrapper.text()).not.toContain('新建空间')
-  expect(wrapper.findAll('button').filter(b => b.text() === '成员管理')).toHaveLength(1)
-  expect(spaces.canWriteTables).toBe(true)
-  await click('研发')
-  expect(wrapper.text()).toContain('新建工作流')
-  await click('切换')
-  await click('成员管理')
-  const dialog = wrapper.getComponent(SpaceAdmin).vm
+  await start('/settings?tab=members')
+  const panel = wrapper.getComponent(SpaceAdmin).vm
   expect(requests.some(c => c.url === '/v1/users')).toBe(false)
-  dialog.subject = dialog.available[0]
-  dialog.role = 'ADMIN'
-  await dialog.add()
+  panel.subject = panel.available[0]
+  panel.role = 'ADMIN'
+  await panel.add()
   expect(JSON.parse(requests.at(-2).data)).toEqual({ subjectType: 'USER', subjectId: 5, role: 'ADMIN' })
   rows = [A, B]
-  await dialog.change(me, 'DEVELOPER')
+  await panel.change(me, 'DEVELOPER')
   await flushPromises()
   expect(wrapper.findComponent(SpaceAdmin).exists()).toBe(false)
-  expect(wrapper.text()).not.toContain('成员管理')
+  expect(wrapper.text()).toContain('没有管理中心访问权限')
   expect(requests.at(-1).url).toBe('/v1/spaces')
 })

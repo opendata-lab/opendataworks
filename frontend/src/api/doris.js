@@ -9,8 +9,40 @@ export function spaceDatasourceApi(spaceId) {
     update: (id, data) => request.put(`${base}/${id}`, data),
     remove: id => request.delete(`${base}/${id}`),
     setDefault: id => request.post(`${base}/${id}/default`),
-    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } })
+    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } }),
+    collection: () => request.get(`${base}/collection`),
+    collect: id => request.post(`${base}/${id}/collect`)
   }
+}
+
+export const computeSourceApi = {
+  spaceDatasources: () => request.get('/v1/compute-sources/space-datasources'),
+  options: () => request.get('/v1/compute-sources/options'),
+  list: () => request.get('/v1/compute-sources'),
+  getById: id => request.get(`/v1/compute-sources/${id}`),
+  create: data => request.post('/v1/compute-sources', data),
+  update: (id, data) => request.put(`/v1/compute-sources/${id}`, data),
+  remove: id => request.delete(`/v1/compute-sources/${id}`),
+  setDefault: id => request.post(`/v1/compute-sources/${id}/default`),
+  testConnection: id => request.post(`/v1/compute-sources/${id}/test`),
+  metadataScope: (id, database) => request.get(`/v1/compute-sources/${id}/metadata-scope`, {
+    params: database ? { database } : {}, errorNotification: 'silent'
+  }),
+  saveMetadataSyncConfig: (id, data) => request.put(`/v1/compute-sources/${id}/metadata-sync-config`, data),
+  getSyncHistory: (id, params = {}) => request.get(`/v1/compute-sources/${id}/sync-history`, { params }),
+  getSyncHistoryDetail: (id, runId) => request.get(`/v1/compute-sources/${id}/sync-history/${runId}`),
+  auditMetadata: id => request.post(`/v1/compute-sources/${id}/audit-metadata`),
+  syncMetadata: id => request.post(`/v1/compute-sources/${id}/sync-metadata`),
+  syncDatabaseMetadata: (id, db) => request.post(`/v1/compute-sources/${id}/sync-metadata/database/${encodeURIComponent(db)}`),
+  syncTableMetadataByName: (id, db, table) => request.post(
+    `/v1/compute-sources/${id}/sync-metadata/database/${encodeURIComponent(db)}/table/${encodeURIComponent(table)}`
+  ),
+  listSchemaBackups: id => request.get(`/v1/compute-sources/${id}/schema-backups`),
+  getSchemaBackup: (id, schema) => request.get(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}`),
+  saveSchemaBackup: (id, schema, data) => request.put(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}`, data),
+  triggerSchemaBackup: (id, schema) => request.post(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/backup`),
+  listSchemaSnapshots: (id, schema) => request.get(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/snapshots`),
+  restoreSchemaSnapshot: (id, schema, data) => request.post(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/restore`, data)
 }
 
 export const dorisClusterApi = {
@@ -21,9 +53,6 @@ export const dorisClusterApi = {
   },
   list() {
     return request.get('/v1/doris-clusters')
-  },
-  permissionSummary() {
-    return request.get('/v1/doris-clusters/permission-summary')
   },
 
   getById(id) {

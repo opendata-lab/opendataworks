@@ -1,0 +1,364 @@
+package com.onedata.portal.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.dto.MetadataSyncConfigRequest;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.exception.BusinessException;
+import com.onedata.portal.mapper.DataFieldMapper;
+import com.onedata.portal.mapper.DataTableMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
+import com.onedata.portal.service.datasource.model.ConnectionConfig;
+import com.onedata.portal.service.datasource.model.DatasourceDescriptor;
+import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import com.onedata.portal.util.JdbcUrlParts;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.scheduling.support.CronExpression;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+/**
+ * 平台级 Doris 计算源管理服务。
+ * 计算源（doris_cluster 中 source_type='DORIS' 的行）只由平台管理员维护，
+ * 其平台账号仅用于平台后台作业与计算源管理操作，永不暴露给任何空间数据请求。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ComputeSourceService {
+
+    private static final String DORIS_FILTER = "UPPER(TRIM(COALESCE(source_type, 'DORIS'))) = 'DORIS'";
+
+    private final DorisClusterMapper dorisClusterMapper;
+    private final DataTableMapper dataTableMapper;
+    private final DataFieldMapper dataFieldMapper;
+    private final DatasourceAdapterRegistry adapterRegistry;
+    private final DatasourceConnectionFactory connectionFactory;
+    private final PermissionCredentialCipher cipher;
+    private final DorisClusterService dorisClusterService;
+    private final DorisConnectionService dorisConnectionService;
+    private final DatasourceSubjectAccessService access;
+    private final SpaceAccessService spaces;
+    private final ApplicationEventPublisher events;
+
+    public record Option(Long id, String name) {}
+
+    public List<DorisCluster> list() {
+        List<DorisCluster> rows = dorisClusterMapper.selectList(
+                new LambdaQueryWrapper<DorisCluster>()
+                        .apply(DORIS_FILTER)
+                        .orderByDesc(DorisCluster::getIsDefault)
+                        .orderByAsc(DorisCluster::getClusterName));
+        rows.forEach(this::describe);
+        return rows;
+    }
+
+    /** 空间管理员（管理至少一个空间）与平台管理员可读取精简计算源下拉选项（不含地址和凭据）。 */
+    public List<Option> options() {
+        boolean platformAdmin = PrincipalContextHolder.require().isAdmin();
+        if (!platformAdmin && spaces.manageable().isEmpty()) {
+            throw new ForbiddenException("需要空间管理员或平台管理员权限");
+        }
+        return dorisClusterMapper.selectList(
+                        new LambdaQueryWrapper<DorisCluster>()
+                                .apply(DORIS_FILTER)
+                                .eq(DorisCluster::getStatus, "active")
+                                .orderByDesc(DorisCluster::getIsDefault)
+                                .orderByAsc(DorisCluster::getClusterName))
+                .stream()
+                .map(c -> new Option(c.getId(), c.getClusterName()))
+                .toList();
+    }
+
+    public DorisCluster get(Long id) {
+        return describe(requireComputeSource(id));
+    }
+
+    public DorisCluster requireComputeSource(Long id) {
+        if (id == null) {
+            throw new IllegalArgumentException("请指定计算源");
+        }
+        DorisCluster cluster = dorisClusterMapper.selectById(id);
+        if (cluster == null || !isDoris(cluster.getSourceType())) {
+            throw new IllegalArgumentException("计算源不存在: " + id);
+        }
+        return cluster;
+    }
+
+    @Transactional
+    public DorisCluster create(DorisCluster cluster) {
+        validate(cluster);
+        String plainPassword = cluster.getPassword() == null ? "" : cluster.getPassword();
+        verifyPlatformConnection(cluster, plainPassword);
+        ensureUniqueActiveEndpoint(cluster, null);
+        handleDefaultFlag(cluster, null);
+        cluster.setPassword(cipher.encrypt(plainPassword));
+        if (cluster.getAutoSync() != null && cluster.getAutoSync() == 1) {
+            cluster.setLastSyncTime(LocalDateTime.now());
+        }
+        try {
+            dorisClusterMapper.insert(cluster);
+        } catch (DuplicateKeyException e) {
+            throw translateDuplicateEndpoint(cluster, null, e);
+        }
+        if (Integer.valueOf(1).equals(cluster.getAutoSync()) && "active".equals(cluster.getStatus())) {
+            events.publishEvent(new MetadataRefresh(cluster.getId(), null, null, false, null));
+        }
+        log.info("Created Doris compute source: {}", cluster.getClusterName());
+        return describe(dorisClusterMapper.selectById(cluster.getId()));
+    }
+
+    @Transactional
+    public DorisCluster update(Long id, DorisCluster cluster) {
+        DorisCluster exists = requireComputeSource(id);
+        if (!StringUtils.hasText(cluster.getSourceType())) {
+            cluster.setSourceType("DORIS");
+        }
+        if (cluster.getDatabaseName() == null) {
+            cluster.setDatabaseName(exists.getDatabaseName());
+        }
+        Map<String, Object> options = cluster.getConnectionOptions() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(cluster.getConnectionOptions());
+        if (exists.getConnectionOptions() != null) {
+            for (DatasourceDescriptor.ConnectionField field
+                    : adapterRegistry.require("DORIS").descriptor().getConnectionFields()) {
+                if ("password".equals(field.getControl())
+                        && (!options.containsKey(field.getKey()) || "".equals(options.get(field.getKey())))) {
+                    if (exists.getConnectionOptions().containsKey(field.getKey())) {
+                        options.put(field.getKey(), exists.getConnectionOptions().get(field.getKey()));
+                    }
+                }
+            }
+        }
+        if (cluster.getConnectionOptions() == null && exists.getConnectionOptions() != null) {
+            options.putAll(exists.getConnectionOptions());
+        }
+        cluster.setConnectionOptions(options);
+        // 连接编辑不能覆盖采集页独立保存的配置。
+        cluster.setAutoSync(exists.getAutoSync());
+        cluster.setSyncCron(exists.getSyncCron());
+        cluster.setLastSyncTime(exists.getLastSyncTime());
+
+        boolean keepPassword = !StringUtils.hasText(cluster.getPassword());
+        String plainPassword = keepPassword
+                ? access.decryptPlatformPassword(exists.getPassword())
+                : cluster.getPassword();
+        cluster.setPassword(plainPassword);
+        validate(cluster);
+        if (dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(exists, cluster)) {
+            throw new BusinessException("已有空间引用该计算源，不能修改地址");
+        }
+        verifyPlatformConnection(cluster, plainPassword);
+        ensureUniqueActiveEndpoint(cluster, id);
+        cluster.setId(id);
+        handleDefaultFlag(cluster, id);
+        cluster.setPassword(keepPassword && exists.getPassword() != null && exists.getPassword().startsWith("v1:")
+                ? exists.getPassword()
+                : cipher.encrypt(plainPassword));
+        cluster.setAutoSync(null);
+        cluster.setSyncCron(null);
+        cluster.setLastSyncTime(null);
+        try {
+            dorisClusterMapper.updateById(cluster);
+        } catch (DuplicateKeyException e) {
+            throw translateDuplicateEndpoint(cluster, id, e);
+        }
+        log.info("Updated Doris compute source: {}", cluster.getClusterName());
+        return describe(dorisClusterMapper.selectById(id));
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        DorisCluster cluster = requireComputeSource(id);
+        if (dorisClusterMapper.countSpaceBindings(id) > 0) {
+            throw new BusinessException("已有空间引用该计算源，不能删除");
+        }
+        dorisClusterService.ensureNoTaskReferences(null, id, cluster.getClusterName());
+        int deletedFields = dataFieldMapper.softDeleteByClusterId(id);
+        int deletedTables = dataTableMapper.softDeleteByClusterId(id);
+        dorisClusterMapper.deleteById(id);
+        log.info("Deleted Doris compute source: {}, soft-deleted tables={}, fields={}",
+                id, deletedTables, deletedFields);
+    }
+
+    @Transactional
+    public void setDefault(Long id) {
+        DorisCluster exists = requireComputeSource(id);
+        resetDefaultFlag(id);
+        exists.setIsDefault(1);
+        dorisClusterMapper.updateById(exists);
+        log.info("Set default Doris compute source: {}", id);
+    }
+
+    public boolean testConnection(Long id) {
+        requireComputeSource(id);
+        return DatasourceSubjectAccessService.platform(id, () -> dorisConnectionService.testConnection(id));
+    }
+
+    public Map<String, Object> previewScope(Long id, String database) {
+        DorisCluster cluster = requireComputeSource(id);
+        if (!"active".equals(cluster.getStatus())) {
+            throw new IllegalArgumentException("计算源已停用");
+        }
+        return DatasourceSubjectAccessService.platform(id, () -> {
+            Map<String, Object> scope = new LinkedHashMap<>();
+            scope.put("accountUsername", cluster.getUsername());
+            scope.put("database", database);
+            boolean detail = StringUtils.hasText(database);
+            scope.put("databases", detail ? Collections.emptyList()
+                    : dorisConnectionService.getAllDatabasesAsSystem(id));
+            scope.put("tables", detail ? dorisConnectionService.getTablesInDatabaseAsSystem(id, database)
+                    : Collections.emptyList());
+            return scope;
+        });
+    }
+
+    @Transactional
+    public DorisCluster updateMetadataSyncConfig(Long id, MetadataSyncConfigRequest request) {
+        DorisCluster existing = requireComputeSource(id);
+        Integer enabled = request.getAutoSync();
+        if (enabled == null || (enabled != 0 && enabled != 1)) {
+            throw new IllegalArgumentException("自动采集开关必须为 0 或 1");
+        }
+        String cron = request.getSyncCron() == null ? "" : request.getSyncCron().trim();
+        if (enabled == 1 && !StringUtils.hasText(cron)) {
+            throw new IllegalArgumentException("开启自动采集时必须配置 Cron");
+        }
+        if (StringUtils.hasText(cron)) {
+            CronExpression.parse(cron);
+        }
+        LambdaUpdateWrapper<DorisCluster> update = new LambdaUpdateWrapper<DorisCluster>()
+                .eq(DorisCluster::getId, id)
+                .set(DorisCluster::getAutoSync, enabled)
+                .set(DorisCluster::getSyncCron, cron);
+        if (enabled == 1 && !Integer.valueOf(1).equals(existing.getAutoSync())) {
+            update.set(DorisCluster::getLastSyncTime, LocalDateTime.now());
+        }
+        dorisClusterMapper.update(null, update);
+        return describe(dorisClusterMapper.selectById(id));
+    }
+
+    private void verifyPlatformConnection(DorisCluster cluster, String plainPassword) {
+        try (Connection ignored = connectionFactory.open(
+                "DORIS",
+                ConnectionConfig.from(cluster),
+                null,
+                cluster.getUsername(),
+                plainPassword,
+                false)) {
+            // connected
+        } catch (SQLException | RuntimeException e) {
+            throw new IllegalArgumentException("无法连接到 Doris 计算源，请核对地址、端口和平台账号");
+        }
+    }
+
+    private void validate(DorisCluster cluster) {
+        if (cluster == null) {
+            throw new IllegalArgumentException("计算源不能为空");
+        }
+        if (!StringUtils.hasText(cluster.getClusterName())) {
+            throw new IllegalArgumentException("计算源名称不能为空");
+        }
+        String type = StringUtils.hasText(cluster.getSourceType())
+                ? cluster.getSourceType().trim().toUpperCase(Locale.ROOT)
+                : "DORIS";
+        if (!"DORIS".equals(type)) {
+            throw new IllegalArgumentException("计算源仅支持 DORIS");
+        }
+        cluster.setSourceType("DORIS");
+        cluster.setClusterName(cluster.getClusterName().trim());
+        cluster.setDatabaseName(null);
+        adapterRegistry.validate("DORIS", ConnectionConfig.from(cluster));
+        cluster.setFeHost(JdbcUrlParts.requireHost(cluster.getFeHost()));
+        if (!StringUtils.hasText(cluster.getUsername())) {
+            throw new IllegalArgumentException("平台账号用户名不能为空");
+        }
+        cluster.setUsername(cluster.getUsername().trim());
+        if (cluster.getPassword() == null) {
+            cluster.setPassword("");
+        }
+        if (cluster.getIsDefault() == null) {
+            cluster.setIsDefault(0);
+        }
+        if (!StringUtils.hasText(cluster.getStatus())) {
+            cluster.setStatus("active");
+        }
+        if (cluster.getAutoSync() == null) {
+            cluster.setAutoSync(1);
+        }
+        if (cluster.getAutoSync() == 1) {
+            if (!StringUtils.hasText(cluster.getSyncCron())) {
+                cluster.setSyncCron("0 0 2 * * ?");
+            }
+            try {
+                CronExpression.parse(cluster.getSyncCron().trim());
+            } catch (Exception e) {
+                throw new IllegalArgumentException("同步 Cron 表达式不合法: " + e.getMessage());
+            }
+            cluster.setSyncCron(cluster.getSyncCron().trim());
+        } else if (StringUtils.hasText(cluster.getSyncCron())) {
+            cluster.setSyncCron(cluster.getSyncCron().trim());
+        }
+    }
+
+    private void handleDefaultFlag(DorisCluster cluster, Long currentId) {
+        if (cluster.getIsDefault() != null && cluster.getIsDefault() == 1) {
+            resetDefaultFlag(currentId);
+        }
+    }
+
+    private void resetDefaultFlag(Long excludeId) {
+        LambdaUpdateWrapper<DorisCluster> wrapper = new LambdaUpdateWrapper<DorisCluster>()
+                .apply(DORIS_FILTER)
+                .set(DorisCluster::getIsDefault, 0);
+        if (excludeId != null) {
+            wrapper.ne(DorisCluster::getId, excludeId);
+        }
+        dorisClusterMapper.update(null, wrapper);
+    }
+
+    private void ensureUniqueActiveEndpoint(DorisCluster cluster, Long excludeId) {
+        DorisCluster conflict = dorisClusterMapper.findActiveEndpointConflict(
+                "DORIS", cluster.getFeHost(), cluster.getFePort(), "", excludeId);
+        if (conflict != null) {
+            throw translateDuplicateEndpoint(conflict, excludeId, null);
+        }
+    }
+
+    private BusinessException translateDuplicateEndpoint(DorisCluster conflict, Long excludeId, Throwable cause) {
+        DorisCluster existing = cause == null ? conflict : dorisClusterMapper.findActiveEndpointConflict(
+                "DORIS", conflict.getFeHost(), conflict.getFePort(), "", excludeId);
+        String name = existing != null ? existing.getClusterName() : null;
+        String message = StringUtils.hasText(name)
+                ? "已存在相同地址的计算源：" + name.trim()
+                : "已存在相同地址的计算源";
+        return cause == null ? new BusinessException(message) : new BusinessException(message, cause);
+    }
+
+    private DorisCluster describe(DorisCluster cluster) {
+        if (cluster != null) {
+            cluster.setTypeDefinition(adapterRegistry.definition(cluster.getSourceType()));
+        }
+        return cluster;
+    }
+
+    public static boolean isDoris(String sourceType) {
+        return "DORIS".equalsIgnoreCase(DatasourceAdapterRegistry.normalize(sourceType));
+    }
+}

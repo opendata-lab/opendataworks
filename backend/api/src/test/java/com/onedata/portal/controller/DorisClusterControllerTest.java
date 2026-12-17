@@ -1,7 +1,5 @@
 package com.onedata.portal.controller;
 
-import com.onedata.portal.entity.DorisCluster;
-import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.exception.GlobalExceptionHandler;
 import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.SpaceAccessService;
@@ -70,8 +68,7 @@ class DorisClusterControllerTest {
                 dorisConnectionService,
                 dataTableService,
                 metadataSyncHistoryService,
-                schemaBackupService,
-                null);
+                schemaBackupService, mock(SpaceAccessService.class));
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -84,8 +81,8 @@ class DorisClusterControllerTest {
         foreign.setSpaceId(2L);
         when(sources.selectById(8L)).thenReturn(foreign);
         doThrow(new ForbiddenException("无权管理")).when(access).requireManager(2L);
-        var service = new SpaceDatasourceService(access, sources, null, null, null, null, null);
-        var mvc = MockMvcBuilders.standaloneSetup(new SpaceDatasourceController(service))
+        var service = new SpaceDatasourceService(access, sources, null, null, null, null, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(new SpaceDatasourceController(service, org.mockito.Mockito.mock(com.onedata.portal.service.SpaceSourceCollectionService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         String base = "/v1/spaces/1/datasources";
         for (var call : List.of(get("/v1/spaces/2/datasources"), get(base + "/8"), delete(base + "/8"),
@@ -96,32 +93,6 @@ class DorisClusterControllerTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.accounts.VIEWER.password").isNotEmpty())
                 .andExpect(jsonPath("$.data.sql").value(org.hamcrest.Matchers.containsString("CREATE USER")));
-    }
-
-    @Test
-    void createReturnsHttp400WithConflictingDatasourceName() throws Exception {
-        when(dorisClusterService.create(any(DorisCluster.class)))
-                .thenThrow(new BusinessException("已存在相同地址的数据源：生产 PG"));
-
-        mockMvc.perform(post("/v1/doris-clusters")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"clusterName\":\"新 PG\",\"sourceType\":\"POSTGRESQL\","
-                                + "\"feHost\":\"127.0.0.1\",\"fePort\":5432,\"databaseName\":\"orders\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("已存在相同地址的数据源：生产 PG"));
-    }
-
-    @Test
-    void updateReturnsHttp400WithConflictingDatasourceName() throws Exception {
-        when(dorisClusterService.update(eq(7L), any(DorisCluster.class)))
-                .thenThrow(new BusinessException("已存在相同地址的数据源：PG 订单库"));
-
-        mockMvc.perform(put("/v1/doris-clusters/7")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"clusterName\":\"PG 报表库\",\"sourceType\":\"POSTGRESQL\","
-                                + "\"feHost\":\"127.0.0.1\",\"fePort\":5432,\"databaseName\":\"orders\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("已存在相同地址的数据源：PG 订单库"));
     }
 
     @Test

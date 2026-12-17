@@ -21,11 +21,16 @@ import { useSpaceStore } from '@/stores/spaces'
 import ConfigurationManagement from '../ConfigurationManagement.vue'
 
 const stubs = {
-  DataSourceManagement: { template: '<div>数据源管理内容</div>' },
+  DataSourceManagement: { props: ['spaceId'], template: '<div data-testid="ds-view" :data-space-id="spaceId">数据源管理内容</div>' },
+  SpaceAdmin: { props: { space: Object, inline: Boolean }, template: '<div data-testid="members-view" :data-space-id="space?.id" :data-inline="inline">成员管理内容</div>' },
+  SpaceList: { template: '<div data-testid="spaces-view">空间列表内容</div>' },
   UserManagement: { template: '<div>用户管理内容</div>' },
   DolphinConfig: { template: '<div>Dolphin 配置内容</div>' },
   MinioConfigManagement: { template: '<div>MinIO 环境内容</div>' },
-  AgentSettings: { template: '<div>智能助手设置内容</div>' }
+  AgentSettings: { template: '<div>智能助手设置内容</div>' },
+  'el-empty': { props: ['description'], template: '<div data-testid="empty">{{ description }}</div>' },
+  'el-select': { props: ['modelValue'], template: '<div data-testid="space-select" :data-value="modelValue"><slot /></div>' },
+  'el-option': { props: ['label', 'value'], template: '<span class="opt" :data-value="value">{{ label }}</span>' }
 }
 
 const mountView = (query = {}, pinia = null) => {
@@ -45,24 +50,69 @@ describe('ConfigurationManagement', () => {
     setActivePinia(undefined)
   })
 
-  it('renders datasource, dolphin, minio, and agent tabs under settings', () => {
-    expect(mountView().text()).toContain('数据源管理内容')
-    expect(mountView({ tab: 'dolphin' }).text()).toContain('Dolphin 配置内容')
-    expect(mountView({ tab: 'minio' }).text()).toContain('MinIO 环境内容')
-    expect(mountView({ tab: 'agent' }).text()).toContain('智能助手设置内容')
-  })
-
-  it('renders users tab for admin and falls back to datasource for non-admin', () => {
+  it('平台管理员可访问空间列表、计算源、账号管理、调度引擎、MinIO 与智能助手', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const authStore = useAuthStore()
     authStore.initialized = true
-    authStore.currentUser = { id: 1, username: 'admin', role: 'admin' }
+    authStore.currentUser = { userId: '1', username: 'admin', role: 'admin' }
 
+    expect(mountView({ tab: 'spaces' }, pinia).text()).toContain('空间列表内容')
+    expect(mountView({ tab: 'compute' }, pinia).find('[data-testid="ds-view"]').attributes('data-space-id')).toBe('0')
     expect(mountView({ tab: 'users' }, pinia).text()).toContain('用户管理内容')
+    expect(mountView({ tab: 'dolphin' }, pinia).text()).toContain('Dolphin 配置内容')
+    expect(mountView({ tab: 'minio' }, pinia).text()).toContain('MinIO 环境内容')
+    expect(mountView({ tab: 'agent' }, pinia).text()).toContain('智能助手设置内容')
+  })
 
-    authStore.currentUser = { id: 2, username: 'viewer', role: 'user' }
-    expect(mountView({ tab: 'users' }, pinia).text()).toContain('数据源管理内容')
+  it('非平台管理员访问平台设置页签时回退到空间设置（成员）', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.initialized = true
+    authStore.currentUser = { userId: '2', username: 'spaceadmin', role: 'user' }
+    const spaces = useSpaceStore()
+    spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
+    spaces.loaded = true
+
+    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'agent']) {
+      const wrapper = mountView({ tab }, pinia)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)
+      wrapper.unmount()
+    }
+  })
+
+  it('空间设置下拉只列可管理空间（不含平台数据源），默认选中当前可管理空间', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.initialized = true
+    authStore.currentUser = { userId: '7', role: 'user' }
+    const spaces = useSpaceStore()
+    spaces.items = [
+      { id: 1, name: '财务', role: 'VIEWER' },
+      { id: 2, name: '研发', role: 'ADMIN' },
+      { id: 3, name: '数仓', role: 'ADMIN' }
+    ]
+    spaces.loaded = true
+    spaces.remember('3')
+
+    const membersWrapper = mountView({ tab: 'members' }, pinia)
+    await flushPromises()
+    const options = membersWrapper.findAll('.opt').map(o => o.text())
+    expect(options).toEqual(['研发', '数仓'])
+    expect(options).not.toContain('平台数据源')
+    expect(membersWrapper.get('[data-testid="members-view"]').attributes('data-space-id')).toBe('3')
+    expect(membersWrapper.get('[data-testid="members-view"]').attributes('data-inline')).toBe('true')
+    membersWrapper.unmount()
+
+    // 当前空间为只读不可管理时，默认回退到第一个可管理空间
+    spaces.remember('1')
+    const dsWrapper = mountView({ tab: 'datasource' }, pinia)
+    await flushPromises()
+    expect(dsWrapper.get('[data-testid="ds-view"]').attributes('data-space-id')).toBe('2')
+    dsWrapper.unmount()
   })
 
   it('binds the editor only to an authorized management space, including for a non-platform admin', async () => {
@@ -71,12 +121,29 @@ describe('ConfigurationManagement', () => {
     vi.spyOn(useSpaceStore(pinia), 'manageable').mockResolvedValue([{ id: 2, name: '研发' }])
     const own = mountView({ tab: 'datasource', spaceId: '2' }, pinia)
     await flushPromises()
-    expect(own.get('[space-id]').attributes('space-id')).toBe('2')
+    expect(own.get('[data-testid="ds-view"]').attributes('data-space-id')).toBe('2')
     own.unmount()
     const other = mountView({ tab: 'datasource', spaceId: '3' }, pinia)
     await flushPromises()
     expect(other.text()).not.toContain('数据源管理内容')
+    expect(other.text()).toContain('没有该空间的管理权限')
     other.unmount()
+  })
+
+  it('普通成员无可管理空间时提示无管理中心访问权限', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.initialized = true
+    authStore.currentUser = { userId: '9', role: 'user' }
+    const spaces = useSpaceStore()
+    spaces.items = [{ id: 1, name: '研发', role: 'VIEWER' }]
+    spaces.loaded = true
+
+    const wrapper = mountView({ tab: 'members' }, pinia)
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有管理中心访问权限')
+    wrapper.unmount()
   })
 
   it('redirects legacy Skill and model query tabs to intelligent query', () => {

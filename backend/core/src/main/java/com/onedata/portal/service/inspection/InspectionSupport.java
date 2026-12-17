@@ -9,8 +9,8 @@ import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.InspectionRule;
 import com.onedata.portal.mapper.DataLineageMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.InspectionIssueMapper;
-import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -44,7 +44,7 @@ public class InspectionSupport {
     private final DatasourceAdapterRegistry adapterRegistry;
     private final InspectionIssueMapper inspectionIssueMapper;
     private final DataLineageMapper dataLineageMapper;
-    private final DorisClusterService dorisClusterService;
+    private final DorisClusterMapper dorisClusterMapper;
     private final ObjectMapper objectMapper;
 
     private static final Pattern CREATE_VIEW_DDL_PATTERN = Pattern.compile(
@@ -112,7 +112,10 @@ public class InspectionSupport {
                 if (!StringUtils.hasText(name)) {
                     continue;
                 }
-                DorisCluster cluster = dorisClusterService.getByName(name.trim());
+                DorisCluster cluster = dorisClusterMapper.selectOne(
+                        new LambdaQueryWrapper<DorisCluster>()
+                                .eq(DorisCluster::getClusterName, name.trim())
+                                .last("LIMIT 1"));
                 if (cluster != null && cluster.getId() != null) {
                     clusterIds.add(cluster.getId());
                 }
@@ -245,7 +248,8 @@ public class InspectionSupport {
     }
 
     public Set<Long> resolveDorisClusterIds() {
-        List<DorisCluster> clusters = dorisClusterService.listAll();
+        List<DorisCluster> clusters = dorisClusterMapper.selectList(
+                new LambdaQueryWrapper<DorisCluster>().eq(DorisCluster::getStatus, "active"));
         Set<Long> dorisClusterIds = new HashSet<>();
         for (DorisCluster cluster : clusters) {
             if (cluster == null || cluster.getId() == null) {

@@ -7,10 +7,6 @@ import com.onedata.portal.service.permission.PermissionModels.Identity;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-
 /** Permission SQL shared by engines on the MySQL protocol: user@host accounts and logins. */
 public abstract class MysqlProtocolPermissionAdapter extends NativePermissionAdapter {
 
@@ -19,17 +15,14 @@ public abstract class MysqlProtocolPermissionAdapter extends NativePermissionAda
         return "`";
     }
 
-    @Override
     public String account(Identity identity) {
         return literal(identity.getUser()) + "@" + literal(identity.getHost());
     }
 
-    @Override
     public String createLogin(Identity identity, String password) {
         return "CREATE USER " + account(identity) + " IDENTIFIED BY " + literal(password);
     }
 
-    @Override
     public String dropLogin(Identity identity) {
         return "DROP USER " + account(identity);
     }
@@ -61,15 +54,5 @@ public abstract class MysqlProtocolPermissionAdapter extends NativePermissionAda
         return value.length() > 1 && value.startsWith("'") && value.endsWith("'")
                 ? value.substring(1, value.length() - 1)
                 : value;
-    }
-
-    /** SHOW GRANTS rows as text, without password hashes. */
-    protected List<String> grantText(Connection c, String sql) throws SQLException {
-        List<String> result = new ArrayList<>();
-        for (Map<String, Object> r : rows(c, sql)) {
-            r.remove("password");
-            result.add(reported(r.toString()));
-        }
-        return result;
     }
 }

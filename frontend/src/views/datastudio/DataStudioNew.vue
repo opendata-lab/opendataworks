@@ -63,8 +63,8 @@
               </template>
               <template #empty>
                 <div class="catalog-empty">
-                  <span>{{ searchKeyword.trim() ? '未找到匹配的表' : '暂无可见数据表' }}</span>
-                  <span v-if="!isDemoMode" class="catalog-empty-hint">
+                  <span>{{ catalogEmptyText }}</span>
+                  <span v-if="!isDemoMode && dataSources.length" class="catalog-empty-hint">
                     <router-link to="/my-access">查看我的权限</router-link> / 联系管理员
                   </span>
                 </div>
@@ -141,8 +141,8 @@
 
           <div v-else class="empty-state">
             <el-icon class="empty-workspace-icon"><Document /></el-icon>
-            <h2>开始探索数据</h2>
-            <p>展开左侧数据源，选择一张表查看数据与结构</p>
+            <h2>{{ !isDemoMode && !dbLoading && !dataSources.length ? '当前空间暂无数据源' : '开始探索数据' }}</h2>
+            <p>{{ !isDemoMode && !dbLoading && !dataSources.length ? '请空间管理员添加数据源' : '展开左侧数据源，选择一张表查看数据与结构' }}</p>
             <el-button type="primary" size="small" @click="handleTabAdd"><el-icon><Plus /></el-icon>新建 SQL 查询</el-button>
             <span class="empty-workspace-hint">查询结果在下方显示 · 对象详情在右侧查看</span>
           </div>
@@ -911,6 +911,98 @@ const resetStudioState = () => {
   }
 }
 
+const activeSpaceId = computed(() => String(route.query?.spaceId || spaces.currentSpaceId || ''))
+const catalogEmptyText = computed(() => {
+  if (searchKeyword.value.trim()) return '未找到匹配的表'
+  if (!isDemoMode && !dbLoading.value && !dataSources.value.length) return '请空间管理员添加数据源'
+  return '暂无可见数据表'
+})
+
+const clearUnavailableTabSources = () => {
+  const validIds = new Set((dataSources.value || []).map((item) => String(item.id)))
+  const prevRestoring = isRestoringTabs.value
+  isRestoringTabs.value = true
+  try {
+    openTabs.value.forEach((tab) => {
+      const id = String(tab?.id || '')
+      const state = id ? tabStates[id] : null
+      if (!state) return
+      const querySource = state.query?.sourceId
+      if (querySource && !validIds.has(String(querySource))) {
+        state.query.sourceId = ''
+        state.query.dbName = ''
+      }
+      if (tab.kind === 'query') {
+        const tabSource = tab.sourceId || state.table?.sourceId
+        if (tabSource && !validIds.has(String(tabSource))) {
+          tab.sourceId = ''
+          tab.dbName = ''
+          state.table.sourceId = ''
+          state.table.dbName = ''
+        }
+      }
+    })
+  } finally {
+    isRestoringTabs.value = prevRestoring
+  }
+}
+
+const resetForSpaceSwitch = async () => {
+  const seq = ++workspaceLoadSeq
+  const prevSuppressRouteSync = suppressRouteSync.value
+  const prevRestoring = isRestoringTabs.value
+  suppressRouteSync.value = true
+  isRestoringTabs.value = true
+  try {
+    cancelRefreshes()
+    resetQueryExecutionState({ clearResults: true })
+    Object.keys(tabStates).forEach((tabId) => {
+      disposeChart(tabId)
+      const state = tabStates[tabId]
+      if (!state) return
+      state.query.sourceId = ''
+      state.query.dbName = ''
+      state.metaEditing = false
+      state.fieldsEditing = false
+      state.dataLoaded = false
+      state.dataLoading = false
+      state.fields = []
+      state.ddl = ''
+      state.accessStats = null
+      state.accessError = ''
+      state.lineage = { upstreamTables: [], downstreamTables: [] }
+      state.tasks = { writeTasks: [], readTasks: [] }
+      state.partitionList = null
+      state.metaSuggestion = null
+    })
+    openTabs.value.forEach((tab) => {
+      if (tab.kind === 'query') {
+        tab.sourceId = ''
+        tab.dbName = ''
+        const state = tabStates[String(tab.id)]
+        if (state?.table) {
+          state.table.sourceId = ''
+          state.table.dbName = ''
+        }
+      }
+    })
+    clusterId.value = null
+    createDrawerVisible.value = false
+    clearRecord(lineageCache)
+    resetCatalogState()
+    metadataDialogVisible.value = false
+    metadataResult.value = null
+  } finally {
+    isRestoringTabs.value = prevRestoring
+    suppressRouteSync.value = prevSuppressRouteSync
+  }
+
+  if (!isMounted || (!isDemoMode && !authStore.isLoggedIn)) return
+  await loadClusters()
+  if (seq !== workspaceLoadSeq) return
+  fetchHistory()
+}
+
 const initializeWorkspaceForCurrentUser = async () => {
   const seq = ++workspaceLoadSeq
   // 缓存激活项不得在异步连接加载期间覆盖传入的目标 URL。
@@ -927,6 +1019,9 @@ const initializeWorkspaceForCurrentUser = async () => {
     loadBusinessDomains()
     await loadClusters()
     if (seq !== workspaceLoadSeq) return
+    if (activeSpaceId.value) {
+      clearUnavailableTabSources()
+    }
     fetchHistory()
     await syncFromRoute()
     if (seq !== workspaceLoadSeq) return
@@ -953,6 +1048,15 @@ const initializeWorkspaceForCurrentUser = async () => {
   if (seq !== workspaceLoadSeq) return
   normalizePaneRatios()
 }
+
+watch(
+  activeSpaceId,
+  (nextSpaceId, prevSpaceId) => {
+    if (!isMounted || nextSpaceId === prevSpaceId || !prevSpaceId) return
+    void resetForSpaceSwitch()
+  },
+  { flush: 'sync' }
+)
 
 watch(
   workspaceStorageKey,
@@ -986,6 +1090,7 @@ onBeforeUnmount(() => {
   } else {
     cancelPendingPersist()
   }
+  resetQueryExecutionState()
   if (tableObserver.value) {
     tableObserver.value.disconnect()
   }

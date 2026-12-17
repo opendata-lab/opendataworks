@@ -174,7 +174,7 @@ describe('Layout', () => {
     ['/dashboard', {}, '控制台', '帮我汇总平台数据资产概况'],
     ['/inspection', {}, '数据质量', '帮我分析数据质量问题'],
     ['/integration', {}, '数据集成', '帮我梳理数据同步任务配置'],
-    ['/settings', {}, '数据源', '帮我了解平台配置项']
+    ['/settings', {}, '成员', '帮我了解平台配置项']
   ])('shows the shared page heading and scoped assistant for %s', (path, query, title, prompt) => {
     routeState.path = path
     routeState.query = query

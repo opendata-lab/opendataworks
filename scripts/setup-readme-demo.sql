@@ -2,17 +2,9 @@ SET NAMES utf8mb4;
 
 USE opendataworks;
 
--- Use a narrow demo datasource config so Data Studio screenshots stay focused.
-UPDATE doris_cluster
-SET cluster_name = 'README 演示集群',
-    source_type = 'DORIS',
-    fe_host = 'localhost',
-    fe_port = 3306,
-    username = 'opendataworks',
-    password = 'opendataworks123',
-    is_default = 1,
-    status = 'active'
-WHERE id = 1;
+-- Configure the demo endpoint and its three logins in space management first.
+UPDATE space_datasource d JOIN space s ON s.id=d.space_id
+SET d.name='README 演示集群' WHERE s.is_default=1 AND d.cluster_id=1;
 
 -- Normalize legacy sample comments that previously appeared as mojibake.
 UPDATE data_table
