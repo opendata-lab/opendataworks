@@ -191,7 +191,7 @@ public class SpaceDatasourceService {
         String sql = "";
         if ("DORIS".equals(clusters.getById(row.getClusterId()).getSourceType())) {
             var doris = new DorisPermissionAdapter();
-            sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost())) + ";")
+            sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost() == null ? "%" : a.getHost())) + ";")
                     .distinct().sorted().collect(Collectors.joining("\n"));
         }
         sources.deleteById(id); // FK removes this source's three accounts only.
