@@ -540,7 +540,7 @@ onBeforeUnmount(() => {
 }
 
 .space-switcher {
-  width: 176px;
+  width: 160px;
 }
 
 .space-switcher :deep(.el-select__wrapper) {
@@ -636,6 +636,14 @@ onBeforeUnmount(() => {
 @container (max-width: 1300px) {
   .header-wrapper { display: flex; }
   .menu { width: 0; flex: 1 1 auto; }
+}
+
+@container (max-width: 1400px) {
+  .topbar-assistant :deep(.ai-assistant-label) { display: none; }
+  .user-name { display: none; }
+  .user-area :deep(.odw-search--topbar) { width: 160px; }
+  .space-switcher { width: 128px; }
+  .user-area { gap: 10px; }
 }
 
 @container (max-width: 650px) {
