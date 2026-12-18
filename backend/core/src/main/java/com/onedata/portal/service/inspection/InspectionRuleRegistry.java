@@ -62,6 +62,6 @@ public class InspectionRuleRegistry {
             log.warn("Unknown rule type: {}", rule.getRuleType());
             return Collections.emptyList();
         }
-        return handler.check(recordId, rule);
+        return InspectionSupport.withRule(rule, () -> handler.check(recordId, rule));
     }
 }

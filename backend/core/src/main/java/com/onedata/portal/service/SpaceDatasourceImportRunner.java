@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.Space;
 import com.onedata.portal.entity.SpaceDatasource;
@@ -10,14 +11,17 @@ import com.onedata.portal.mapper.SpaceDatasourceAccountMapper;
 import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,7 +30,6 @@ import org.springframework.util.StringUtils;
 @Slf4j
 @Component
 @Order(20)
-@RequiredArgsConstructor
 public class SpaceDatasourceImportRunner implements ApplicationRunner {
     private static final List<String> ROLES = List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER");
 
@@ -36,6 +39,20 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
     private final SpaceDatasourceAccountMapper accounts;
     private final PermissionCredentialCipher cipher;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher events;
+
+    public SpaceDatasourceImportRunner(SpaceMapper spaces, DorisClusterMapper clusters, SpaceDatasourceMapper sources,
+            SpaceDatasourceAccountMapper accounts, PermissionCredentialCipher cipher, TransactionTemplate transactionTemplate) {
+        this(spaces, clusters, sources, accounts, cipher, transactionTemplate, null);
+    }
+
+    @Autowired
+    public SpaceDatasourceImportRunner(SpaceMapper spaces, DorisClusterMapper clusters, SpaceDatasourceMapper sources,
+            SpaceDatasourceAccountMapper accounts, PermissionCredentialCipher cipher, TransactionTemplate transactionTemplate,
+            @Autowired(required = false) ApplicationEventPublisher events) {
+        this.spaces = spaces; this.clusters = clusters; this.sources = sources; this.accounts = accounts;
+        this.cipher = cipher; this.transactionTemplate = transactionTemplate; this.events = events;
+    }
 
     @Override
     public void run(ApplicationArguments args) {
@@ -84,7 +101,9 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
         row.setAutoSync(cluster.getAutoSync() == null ? 1 : cluster.getAutoSync());
         row.setSyncCron(cluster.getSyncCron());
         row.setLastSyncTime(cluster.getLastSyncTime());
+        LocalDateTime unisolatedSince = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         row.setRoIsolated(Boolean.FALSE);
+        row.setRoUnisolatedSince(unisolatedSince);
         sources.insert(row);
 
         String username = cluster.getUsername().trim();
@@ -98,6 +117,9 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
             accounts.insert(account);
         }
         sources.deletePendingImport(clusterId);
+        if (events != null && row.getId() != null) {
+            events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+        }
         log.info("Imported legacy datasource clusterId={} into default spaceId={} as spaceDatasourceId={} (ro_isolated=false)",
                 clusterId, spaceId, row.getId());
     }

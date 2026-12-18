@@ -57,6 +57,17 @@ public class InspectionRule {
     private String createdBy;
 
     /**
+     * 责任人用户ID
+     */
+    private Long ownerUserId;
+
+    /**
+     * 责任人展示名（非持久化）
+     */
+    @TableField(exist = false)
+    private String ownerName;
+
+    /**
      * 创建时间
      */
     @TableField(fill = FieldFill.INSERT)

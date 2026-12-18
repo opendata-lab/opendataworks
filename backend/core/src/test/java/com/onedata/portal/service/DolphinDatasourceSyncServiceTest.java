@@ -322,4 +322,36 @@ class DolphinDatasourceSyncServiceTest {
         acct.setPasswordCipher(cipher.encrypt(pwd));
         when(accounts.selectOne(any())).thenReturn(acct);
     }
+
+    @Test
+    void publishesSyncFailedEventPreservesSinceOnRepeatedFailureAndIgnoresUnbound() {
+        var published = new java.util.ArrayList<Object>();
+        var svc = new DolphinDatasourceSyncService(
+                sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher, null, published::add);
+
+        SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "sales_mysql", null);
+        setupCommonMocks(sd, "MYSQL", "10.0.0.8", 3306, "sales", "sched", "pwd");
+        when(openApiClient.findDatasourceByName(any(), any())).thenThrow(new RuntimeException("boom"));
+
+        // First failure publishes event
+        assertFalse(svc.sync(10L));
+        assertEquals(1, published.size());
+        var ev1 = assertInstanceOf(com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceSyncFailedEvent.class, published.get(0));
+        assertEquals(2L, ev1.spaceId());
+        assertEquals(10L, ev1.spaceDatasourceId());
+
+        // Second consecutive failure with existing syncFailedSince keeps original timestamp
+        sd.setSyncFailedSince(ev1.since());
+        assertFalse(svc.sync(10L));
+        var ev2 = assertInstanceOf(com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceSyncFailedEvent.class, published.get(1));
+        assertEquals(ev1.since(), ev2.since());
+
+        // UNBOUND does not publish failure event
+        published.clear();
+        Space unbound = new Space();
+        unbound.setId(2L); unbound.setDolphinConfigId(null);
+        when(spaces.selectById(2L)).thenReturn(unbound);
+        assertFalse(svc.sync(10L));
+        assertTrue(published.isEmpty());
+    }
 }

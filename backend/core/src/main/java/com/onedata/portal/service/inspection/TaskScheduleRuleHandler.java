@@ -64,6 +64,7 @@ public class TaskScheduleRuleHandler implements InspectionRuleHandler {
             if (isOverdue) {
                 InspectionIssue issue = new InspectionIssue();
                 issue.setRecordId(recordId);
+                issue.setRuleId(rule.getId());
                 issue.setIssueType(rule.getRuleType());
                 issue.setSeverity("medium");
                 issue.setResourceType("task");

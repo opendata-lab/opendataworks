@@ -44,6 +44,27 @@ export function getInspectionIssues(params) {
 }
 
 /**
+ * 按 ID 获取获准查看的单条巡检问题
+ */
+export function getInspectionIssue(issueId, config = {}) {
+  return request({
+    url: `/v1/inspections/issues/${issueId}`,
+    method: 'get',
+    ...config
+  })
+}
+
+/**
+ * 获取巡检规则可选责任人
+ */
+export function getInspectionRuleOwnerOptions() {
+  return request({
+    url: '/v1/inspections/rules/owner-options',
+    method: 'get'
+  })
+}
+
+/**
  * 更新问题状态
  */
 export function updateIssueStatus(issueId, data) {

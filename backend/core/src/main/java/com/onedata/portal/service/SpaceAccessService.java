@@ -6,15 +6,16 @@ import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import java.util.*;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 @Service
-@RequiredArgsConstructor
 public class SpaceAccessService {
     private final SpaceMapper spaces;
     private final SpaceMemberMapper members;
@@ -22,6 +23,20 @@ public class SpaceAccessService {
     private final DataWorkflowMapper workflows;
     private final DataTaskMapper tasks;
     private final DolphinConfigMapper configs;
+    private final ApplicationEventPublisher events;
+
+    public SpaceAccessService(SpaceMapper spaces, SpaceMemberMapper members, SysUserMapper users,
+                              DataWorkflowMapper workflows, DataTaskMapper tasks, DolphinConfigMapper configs) {
+        this(spaces, members, users, workflows, tasks, configs, null);
+    }
+
+    @Autowired
+    public SpaceAccessService(SpaceMapper spaces, SpaceMemberMapper members, SysUserMapper users,
+                              DataWorkflowMapper workflows, DataTaskMapper tasks, DolphinConfigMapper configs,
+                              @Autowired(required = false) ApplicationEventPublisher events) {
+        this.spaces = spaces; this.members = members; this.users = users;
+        this.workflows = workflows; this.tasks = tasks; this.configs = configs; this.events = events;
+    }
 
     private record Access(List<Space> all, Map<Long, String> roles) {}
 
@@ -58,6 +73,18 @@ public class SpaceAccessService {
         if (spaceId == null) return access().roles.keySet();
         require(spaceId, false);
         return Set.of(spaceId);
+    }
+
+    public Map<Long, String> currentUserRoles() {
+        return Collections.unmodifiableMap(access().roles);
+    }
+
+    public Map<Long, String> spaceNames() {
+        Map<Long, String> map = new LinkedHashMap<>();
+        for (Space s : access().all) {
+            if (s != null && s.getId() != null) map.put(s.getId(), s.getName());
+        }
+        return map;
     }
 
     private static boolean canDevelop(String role) {
@@ -218,6 +245,24 @@ public class SpaceAccessService {
             throw new IllegalArgumentException("责任人必须是当前空间的开发成员或空间管理员");
     }
 
+    public void requireValidPlatformUser(Long userId) {
+        if (userId == null) return;
+        if (userId <= 0 || users == null) throw new IllegalArgumentException("责任人无效");
+        SysUser user = users.selectById(userId);
+        if (user == null || !Boolean.TRUE.equals(user.getEnabled()) || !"USER".equals(user.getAccountType()))
+            throw new IllegalArgumentException("责任人不存在、已停用或不是普通用户账号");
+    }
+
+    public List<OwnerOption> allEnabledHumanUsers() {
+        if (users == null) return List.of();
+        return users.selectList(Wrappers.<SysUser>lambdaQuery()
+                        .select(SysUser::getId, SysUser::getUsername, SysUser::getNickname)
+                        .eq(SysUser::getAccountType, "USER")
+                        .eq(SysUser::getEnabled, true)
+                        .orderByAsc(SysUser::getId))
+                .stream().map(u -> new OwnerOption(u.getId(), displayName(u))).toList();
+    }
+
     public Long defaultOwnerForCurrentUser(Long spaceId) {
         var principal = PrincipalContextHolder.getContext();
         if (principal == null || principal.getAccountType() != com.onedata.auth.context.CurrentPrincipal.AccountType.USER)
@@ -263,6 +308,7 @@ public class SpaceAccessService {
         member.setSubjectId(id);
         member.setRole(role);
         members.insert(member);
+        publishMembershipEvent(spaceId, type, id, "ADDED:" + role);
     }
 
     public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
@@ -277,16 +323,33 @@ public class SpaceAccessService {
             insertMember(spaceId, type, id, role);
             return;
         }
+        SpaceMember existing = members.selectOne(memberKey(spaceId, type, id));
+        if (existing == null) {
+            throw new IllegalArgumentException("成员不存在");
+        }
+        if (Objects.equals(existing.getRole(), role)) {
+            return;
+        }
         SpaceMember member = new SpaceMember();
         member.setRole(role);
         if (members.update(member, memberKey(spaceId, type, id)) == 0) {
             throw new IllegalArgumentException("成员不存在");
         }
+        publishMembershipEvent(spaceId, type, id, "ROLE_CHANGED:" + existing.getRole() + ":" + role);
     }
 
     public void removeMember(Long spaceId, String type, Long id) {
         requireManager(spaceId);
-        members.delete(memberKey(spaceId, type, id));
+        int deleted = members.delete(memberKey(spaceId, type, id));
+        if (deleted > 0 && "USER".equals(type)) {
+            boolean hasAllViewer = members.selectOne(memberKey(spaceId, SpaceMember.ALL, 0L)) != null;
+            publishMembershipEvent(spaceId, type, id, hasAllViewer ? "REMOVED_ALL_VIEWER" : "REMOVED");
+        }
+    }
+
+    private void publishMembershipEvent(Long spaceId, String type, Long id, String detailCode) {
+        if (events == null || !"USER".equals(type) || id == null || id <= 0) return;
+        events.publishEvent(new MembershipChangedEvent(UUID.randomUUID().toString(), spaceId, id, detailCode));
     }
 
     private LambdaQueryWrapper<SpaceMember> memberKey(Long spaceId, String type, Long id) {

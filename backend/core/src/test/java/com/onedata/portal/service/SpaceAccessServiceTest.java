@@ -299,4 +299,54 @@ class SpaceAccessServiceTest {
         PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
         assertNull(access.defaultOwnerForCurrentUser(1L));
     }
+
+    @Test
+    void membershipChangesEmitOnlyForActualHumanUserTransitionsNeverAllServiceOrNoOp() {
+        var published = new java.util.ArrayList<Object>();
+        var svc = new SpaceAccessService(catalog, members, users, workflows, tasks, null, published::add);
+        PrincipalContextHolder.setContext(admin);
+        when(catalog.selectList(any())).thenReturn(List.of(space(1)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN")));
+
+        SysUser human = new SysUser();
+        human.setId(5L); human.setAccountType("USER"); human.setEnabled(true);
+        SysUser serviceAcct = new SysUser();
+        serviceAcct.setId(9L); serviceAcct.setAccountType("SERVICE"); serviceAcct.setEnabled(true);
+        when(users.selectById(5L)).thenReturn(human);
+        when(users.selectById(9L)).thenReturn(serviceAcct);
+
+        // ALL and SERVICE never emit
+        svc.saveMember(1L, SpaceMember.ALL, 0L, "VIEWER", true);
+        svc.saveMember(1L, "SERVICE", 9L, "VIEWER", true);
+        assertTrue(published.isEmpty());
+
+        // USER add emits ADDED:DEVELOPER
+        svc.saveMember(1L, "USER", 5L, "DEVELOPER", true);
+        assertEquals(1, published.size());
+        var added = assertInstanceOf(com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent.class, published.get(0));
+        assertEquals("ADDED:DEVELOPER", added.detailCode());
+
+        // No-op role save does NOT emit
+        SpaceMember existing = role(1, "DEVELOPER");
+        existing.setSubjectType("USER"); existing.setSubjectId(5L);
+        when(members.selectOne(any())).thenReturn(existing);
+        svc.saveMember(1L, "USER", 5L, "DEVELOPER", false);
+        assertEquals(1, published.size());
+
+        // Role demotion emits ROLE_CHANGED:DEVELOPER:VIEWER
+        when(members.update(any(), any())).thenReturn(1);
+        svc.saveMember(1L, "USER", 5L, "VIEWER", false);
+        assertEquals(2, published.size());
+        assertEquals("ROLE_CHANGED:DEVELOPER:VIEWER",
+                ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(1)).detailCode());
+
+        // Remove when ALL exists emits REMOVED_ALL_VIEWER; remove when absent emits nothing
+        when(members.delete(any())).thenReturn(1, 0);
+        when(members.selectOne(any())).thenReturn(role(1, "VIEWER"));
+        svc.removeMember(1L, "USER", 5L);
+        svc.removeMember(1L, "USER", 5L);
+        assertEquals(3, published.size());
+        assertEquals("REMOVED_ALL_VIEWER",
+                ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(2)).detailCode());
+    }
 }

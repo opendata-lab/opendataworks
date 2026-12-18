@@ -41,7 +41,7 @@
       >
         <el-button text type="primary" @click="loadClusters">重试</el-button>
       </el-alert>
-      <el-table v-else v-loading="loading" :data="clusters" :empty-text="emptyTableText" border style="width: 100%">
+      <el-table v-else v-loading="loading" :data="clusters" :row-class-name="sourceRowClass" :empty-text="emptyTableText" border style="width: 100%">
         <el-table-column v-if="platformAdmin" type="expand" width="42">
           <template #default="{ row }">
             <SchemaBackupManager v-if="!capabilityReason(row.typeDefinition, 'backup')" :cluster="row" />
@@ -331,6 +331,10 @@ const loading = ref(false)
 const loadError = ref(false)
 const saving = ref(false)
 const clusters = ref([])
+const highlightedSourceId = ref(null)
+const sourceRowClass = ({ row }) => (
+  highlightedSourceId.value && String(row?.id) === String(highlightedSourceId.value) ? 'is-target-row' : ''
+)
 
 const dialogVisible = ref(false)
 const isEdit = ref(false)
@@ -521,6 +525,16 @@ watch(dialogVisible, visible => {
 }, { flush: 'sync' })
 onBeforeUnmount(() => {
   editRequestSeq++
+  highlightedSourceId.value = null
+  dialogVisible.value = false
+  clearAccounts()
+})
+
+watch(() => authStore?.currentUser?.userId, () => {
+  editRequestSeq++
+  highlightedSourceId.value = null
+  dialogVisible.value = false
+  clusters.value = []
   clearAccounts()
 })
 
@@ -677,6 +691,22 @@ async function handleTestConnection(id) {
   }
 }
 
+async function applySourceTarget() {
+  highlightedSourceId.value = null
+  const id = route?.query?.sourceId
+  if (!id) return
+  if (!spaceId) {
+    if (availableTypes.value.length) await openEdit(id)
+    return
+  }
+  const querySpaceId = route?.query?.spaceId
+  if (querySpaceId && String(querySpaceId) !== String(spaceId)) return
+  const match = clusters.value.find(row => String(row.id) === String(id))
+  if (!match) return
+  highlightedSourceId.value = String(match.id)
+  if (availableTypes.value.length) await openEdit(match.id)
+}
+
 async function initialize() {
   try { typeDefinitions.value = validateDefinitions(await dorisClusterApi.types()) }
   catch (error) { typeError.value = error.message || '数据源类型描述加载失败' }
@@ -684,9 +714,9 @@ async function initialize() {
     await loadComputeOptions()
   }
   await loadClusters()
-  if (!spaceId && route?.query?.sourceId) await openEdit(route.query.sourceId)
+  await applySourceTarget()
 }
-watch(() => route?.query?.sourceId, id => { if (!spaceId && id && availableTypes.value.length) openEdit(id) })
+watch([() => route?.query?.sourceId, () => route?.query?.spaceId], () => { void applySourceTarget() })
 initialize()
 </script>
 
@@ -797,5 +827,6 @@ initialize()
   color: var(--el-text-color-primary);
   word-break: break-all;
 }
+:deep(.is-target-row > td) { background-color: #ecf5ff !important; }
 
 </style>
