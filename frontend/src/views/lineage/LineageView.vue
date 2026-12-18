@@ -1,7 +1,6 @@
 <template>
   <div class="lineage-view">
-    <el-card shadow="never" class="filter-card">
-      <el-form :model="filters" inline label-width="80px">
+    <el-form :model="filters" inline label-width="80px" class="lineage-filter-bar">
         <el-form-item label="数据源">
           <el-select
             v-model="filters.clusterId"
@@ -86,21 +85,15 @@
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
       </el-form>
-    </el-card>
 
-    <el-card shadow="never" class="chart-card">
-      <template #header>
-        <div class="card-header">
-          <span>数据血缘图</span>
-          <div class="graph-controls">
-            <el-radio-group v-model="currentLayout" size="small" @change="handleLayoutChange">
-              <el-radio-button value="dagre">层级图 (Dagre)</el-radio-button>
-              <el-radio-button value="force" disabled>网状图 (Force)</el-radio-button>
-              <el-radio-button value="indented">树状图 (Vertical)</el-radio-button>
-            </el-radio-group>
-          </div>
-        </div>
-      </template>
+    <div class="chart-surface">
+      <div class="graph-toolbar">
+        <el-radio-group v-model="currentLayout" size="small" @change="handleLayoutChange">
+          <el-radio-button value="dagre">层级图 (Dagre)</el-radio-button>
+          <el-radio-button value="force" disabled>网状图 (Force)</el-radio-button>
+          <el-radio-button value="indented">树状图 (Vertical)</el-radio-button>
+        </el-radio-group>
+      </div>
       <div class="chart-container" v-loading="loading">
         <LineageFlow
           v-if="graphData && graphData.nodes && graphData.nodes.length"
@@ -116,7 +109,7 @@
       <div class="empty" v-if="!loading && (!graphData || graphData.nodes.length === 0)">
         <el-empty :description="!isDemoMode && clustersLoaded && !clusterOptions.length ? '请空间管理员添加数据源' : '暂无血缘数据，请调整筛选条件'" />
       </div>
-    </el-card>
+    </div>
 
     <el-dialog v-model="dialogVisible" title="表详情" width="500px">
       <el-descriptions :column="1" border>
@@ -762,6 +755,24 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.lineage-filter-bar {
+  margin-bottom: 10px;
+}
+
+.chart-surface {
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--odw-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.graph-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
 }
 
 .task-entry-meta {

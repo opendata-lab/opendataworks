@@ -40,4 +40,19 @@ describe('execution monitor demo endpoints', () => {
       })
     ]))
   })
+
+  it('serves portal runs and both overviews in demo mode with pre-filter status counts', async () => {
+    const runs = await request('/v1/portal/runs', { scope: 'current', status: 'failed', page: 1, size: 10 })
+    expect(runs.counts.all).toBeGreaterThanOrEqual(runs.counts.failed)
+    expect(runs.records.every((r) => r.status === 'failed')).toBe(true)
+
+    const data = await request('/v1/portal/overview/data')
+    expect(data.totalTables).toBeGreaterThan(0)
+    expect(data.storage).toBeTruthy()
+    expect(data.completeness).toBeTruthy()
+
+    const ops = await request('/v1/portal/overview/ops', { scope: 'all' })
+    expect(ops.totalTasks).toBeGreaterThan(0)
+    expect(ops.completionTrend).toHaveLength(24)
+  })
 })

@@ -4,9 +4,6 @@
       <template #header>
         <div class="header">
           <div class="title">
-            <el-button link @click="$router.push({ path: '/workflows', query: { spaceId: space.id } })">
-              <el-icon><ArrowLeft /></el-icon>
-            </el-button>
             <span class="name">{{ workflow?.workflow?.workflowName || '工作流详情' }}</span>
             <el-tag v-if="workflow?.workflow?.status" :type="getWorkflowStatusType(workflow.workflow.status)" size="small">
               {{ getWorkflowStatusText(workflow.workflow.status) }}
@@ -463,25 +460,12 @@
               </el-form>
             </div>
           </el-tab-pane>
-          <el-tab-pane label="执行历史" name="executions">
-            <!-- 与执行监控同一组件、同一组列，只省掉「工作流」——整屏都是当前工作流，那一列是噪音。 -->
-            <WorkflowInstanceTable
-              :instances="executionInstances"
-              @refresh="loadExecutionInstances"
-              :loading="executionInstancesLoading"
-              expandable
-              show-source
-              show-error-message
-            />
-            <el-pagination
-              v-model:current-page="executionQuery.pageNum"
-              v-model:page-size="executionQuery.pageSize"
-              :total="executionTotal"
-              :page-sizes="[10, 20, 50]"
-              layout="total, sizes, prev, pager, next, jumper"
-              class="execution-pagination"
-              @size-change="loadExecutionInstances"
-              @current-change="loadExecutionInstances"
+          <el-tab-pane label="运行记录" name="executions">
+            <RunsPanel
+              v-if="activeTab === 'executions' && workflow?.workflow?.id"
+              mode="workflow"
+              :fixed-workflow-id="workflow.workflow.id"
+              :fixed-space-id="space.id"
             />
           </el-tab-pane>
           <el-tab-pane label="数据新鲜度" name="freshness">
@@ -853,7 +837,7 @@ import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, onMounted, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
+import { Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import WorkflowTaskManager from './WorkflowTaskManager.vue'
@@ -871,7 +855,7 @@ import {
   shouldPromptOnlineAfterDeploy
 } from './publishPreviewHelper'
 import QuartzCronBuilder from '@/components/QuartzCronBuilder.vue'
-import WorkflowInstanceTable from '@/components/WorkflowInstanceTable.vue'
+import RunsPanel from '@/views/executions/RunsPanel.vue'
 import {
   getWorkflowStatusType,
   getWorkflowStatusText,
@@ -898,21 +882,18 @@ import { useScheduleForm } from './composables/useScheduleForm'
 import { useVersionCompare } from './composables/useVersionCompare'
 import { useVersionMutations } from './composables/useVersionMutations'
 
-const { workflowApi, taskApi, execution: { getWorkflowExecutionInstances }, space, canWrite, signal } = useDevelopment()
+const { workflowApi, taskApi, space, canWrite, signal } = useDevelopment()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const workflow = ref(null)
-const activeTab = ref('tasks')
+const validDetailTabs = ['tasks', 'schedule', 'executions', 'freshness', 'changes', 'globals']
+const initialTab = typeof route.query?.tab === 'string' && validDetailTabs.includes(route.query.tab) ? route.query.tab : 'tasks'
+const activeTab = ref(initialTab)
 const dolphinWebuiUrl = ref('')
 const actionLoading = reactive({})
 const backfillDialogVisible = ref(false)
 const backfillTarget = ref(null)
-// 执行历史：作用域恒定为当前工作流，workflowId 来自路由、不暴露给用户修改。
-const executionInstances = ref([])
-const executionInstancesLoading = ref(false)
-const executionInstancesLoaded = ref(false)
-const executionTotal = ref(0)
 
 // 数据新鲜度页签
 const freshness = ref(null)
@@ -971,10 +952,6 @@ const loadWorkflowFreshness = async () => {
     freshnessLoading.value = false
   }
 }
-const executionQuery = reactive({
-  pageNum: 1,
-  pageSize: 10
-})
 const changeMode = ref('list')
 const currentDolphinConfigId = computed(() => workflow.value?.workflow?.dolphinConfigId || space.dolphinConfigId)
 const currentDolphinConfigName = computed(() => {
@@ -1847,33 +1824,7 @@ const consumePublishHint = () => {
   router.replace({ path: route.path, query: nextQuery })
 }
 
-const loadExecutionInstances = async () => {
-  const workflowId = workflow.value?.workflow?.id
-  if (!workflowId) {
-    return
-  }
-  executionInstancesLoading.value = true
-  try {
-    const response = await getWorkflowExecutionInstances({
-      workflowId,
-      pageNum: executionQuery.pageNum,
-      pageSize: executionQuery.pageSize
-    })
-    executionInstances.value = response.records || []
-    executionTotal.value = response.total || 0
-    executionInstancesLoaded.value = true
-  } catch (error) {
-    console.error('加载执行历史失败', error)
-  } finally {
-    executionInstancesLoading.value = false
-  }
-}
-
-// 首次切到执行历史时才拉取，不跟着工作流详情一起打。
 watch(activeTab, (tab) => {
-  if (tab === 'executions' && !executionInstancesLoaded.value) {
-    loadExecutionInstances()
-  }
   if (tab === 'freshness' && !freshnessLoaded.value) {
     loadWorkflowFreshness()
   }

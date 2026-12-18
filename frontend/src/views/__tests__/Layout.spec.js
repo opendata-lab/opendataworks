@@ -167,22 +167,25 @@ describe('Layout', () => {
   })
 
   it.each([
-    ['/datastudio', {}, '数据开发', '帮我编写数据查询 SQL'],
-    ['/workflows', { tab: 'tasks' }, '任务调度', '帮我查询任务执行情况'],
-    ['/workflows', { tab: 'monitor' }, '任务调度', '帮我分析工作流执行失败原因'],
-    ['/lineage', {}, '数据血缘', '帮我分析表的上下游依赖'],
-    ['/dashboard', {}, '控制台', '帮我汇总平台数据资产概况'],
-    ['/inspection', {}, '数据质量', '帮我分析数据质量问题'],
-    ['/integration', {}, '数据集成', '帮我梳理数据同步任务配置'],
-    ['/settings', {}, '成员', '帮我了解平台配置项']
-  ])('shows the shared page heading and scoped assistant for %s', (path, query, title, prompt) => {
+    ['/datastudio', {}, '帮我编写数据查询 SQL'],
+    ['/workflows', {}, '帮我查看工作流发布趋势'],
+    ['/tasks', {}, '帮我查询任务执行情况'],
+    ['/runs', {}, '帮我分析工作流执行失败原因'],
+    ['/ops-overview', {}, '帮我分析近期失败最多的工作流'],
+    ['/data-overview', {}, '帮我汇总可见数据资产概况'],
+    ['/lineage', {}, '帮我分析表的上下游依赖'],
+    ['/dashboard', {}, '帮我汇总平台数据资产概况'],
+    ['/inspection', {}, '帮我分析数据质量问题'],
+    ['/integration', {}, '帮我梳理数据同步任务配置'],
+    ['/settings', {}, '帮我了解平台配置项']
+  ])('omits portal-page-header and places scoped assistant in topbar for %s', (path, query, prompt) => {
     routeState.path = path
     routeState.query = query
     const wrapper = mount(Layout, { global: { plugins: [createPinia()], stubs } })
-    expect(wrapper.find('.portal-page-header h1').text()).toBe(title)
-    const assistant = wrapper.find('.portal-page-header .ai-assistant-trigger')
-    expect(assistant.exists()).toBe(Boolean(prompt))
-    if (prompt) expect(assistant.attributes('aria-label')).toContain(prompt)
+    expect(wrapper.find('.portal-page-header').exists()).toBe(false)
+    const assistant = wrapper.find('.topbar-assistant .ai-assistant-trigger')
+    expect(assistant.exists()).toBe(true)
+    expect(assistant.attributes('aria-label')).toContain(prompt)
     wrapper.unmount()
   })
 

@@ -1,6 +1,6 @@
 <template>
   <span v-if="isDemoMode">{{ task.taskName }}</span>
-  <router-link v-else-if="owner" :to="{ path: '/workflows', query: { spaceId: owner.id, tab: 'tasks', taskId: task.id } }">
+  <router-link v-else-if="owner" :to="{ path: '/tasks', query: { spaceId: owner.id, taskId: task.id } }">
     {{ owner.name }} · {{ task.taskName }}
   </router-link>
   <span v-else>其他空间的任务</span>

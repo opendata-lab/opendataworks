@@ -85,7 +85,37 @@ public class DorisTableAccessService {
         String cacheKey = "cluster:" + token + ":dashboard:" + safeHotDays + ":" + safeHotLimit
                 + ":" + safeColdDays + ":" + safeColdLimit;
         return summaryCache.getOrLoad(cacheKey,
-                () -> loadDashboardSummary(clusterId, safeHotDays, safeHotLimit, safeColdDays, safeColdLimit));
+                () -> loadDashboardSummary(clusterId, null, safeHotDays, safeHotLimit, safeColdDays, safeColdLimit));
+    }
+
+    /**
+     * 按调用方当前可见表集合计算访问统计与冷热榜，不共用仅按 cluster 缓存的榜单结果。
+     */
+    public DashboardTableAccessSummary getDashboardAccessSummary(Long clusterId,
+            Collection<Long> visibleTableIds,
+            int hotDays,
+            int hotLimit,
+            int coldDays,
+            int coldLimit) {
+        if (visibleTableIds == null) {
+            return getDashboardAccessSummary(clusterId, hotDays, hotLimit, coldDays, coldLimit);
+        }
+        int safeHotDays = Math.max(1, Math.min(hotDays, 365));
+        int safeColdDays = Math.max(1, Math.min(coldDays, 365));
+        int safeHotLimit = Math.max(1, Math.min(hotLimit, 50));
+        int safeColdLimit = Math.max(1, Math.min(coldLimit, 50));
+        if (visibleTableIds.isEmpty()) {
+            DashboardTableAccessSummary empty = new DashboardTableAccessSummary();
+            empty.setHotWindowDays(safeHotDays);
+            empty.setColdWindowDays(safeColdDays);
+            empty.setDorisAuditEnabled(false);
+            empty.setTableAccessSyncStatus(properties.isEnabled() ? "UNAVAILABLE" : "DISABLED");
+            empty.setTableAccessCoverageComplete(false);
+            empty.setNote("暂无可统计的数据表。");
+            return empty;
+        }
+        Set<Long> visibleSet = new LinkedHashSet<>(visibleTableIds);
+        return loadDashboardSummary(clusterId, visibleSet, safeHotDays, safeHotLimit, safeColdDays, safeColdLimit);
     }
 
     public void evictCache(Long clusterId) {
@@ -164,6 +194,7 @@ public class DorisTableAccessService {
     }
 
     private DashboardTableAccessSummary loadDashboardSummary(Long clusterId,
+            Set<Long> visibleTableIds,
             int hotDays,
             int hotLimit,
             int coldDays,
@@ -189,7 +220,15 @@ public class DorisTableAccessService {
         if (clusterId != null) {
             tableQuery.eq(DataTable::getClusterId, clusterId);
         }
+        if (visibleTableIds != null) {
+            tableQuery.in(DataTable::getId, visibleTableIds);
+        }
         List<DataTable> tables = dataTableMapper.selectList(tableQuery);
+        if (visibleTableIds != null) {
+            tables = tables.stream()
+                    .filter(item -> item.getId() != null && visibleTableIds.contains(item.getId()))
+                    .collect(Collectors.toList());
+        }
         if (tables.isEmpty()) {
             summary.setDorisAuditEnabled(false);
             summary.setTableAccessSyncStatus(properties.isEnabled() ? "UNAVAILABLE" : "DISABLED");

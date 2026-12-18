@@ -495,7 +495,7 @@ public class WorkflowExecutionMonitorService {
      * 解析实例详情深链。Web UI 地址按 dolphinConfigId 记忆，同一配置下的工作流只读一次配置；
      * 读取失败时记为空串，后续同一配置不再重试。
      */
-    private String resolveInstanceUrl(DataWorkflow workflow,
+    String resolveInstanceUrl(DataWorkflow workflow,
             Long instanceId,
             Map<Long, String> webuiBaseUrlCache) {
         if (instanceId == null || workflow.getProjectCode() == null || workflow.getWorkflowCode() == null) {
@@ -586,7 +586,7 @@ public class WorkflowExecutionMonitorService {
         return right.getStartTime().isAfter(left.getStartTime()) ? right : left;
     }
 
-    private Integer resolveWorkflowDurationSeconds(LocalDateTime startTime,
+    Integer resolveWorkflowDurationSeconds(LocalDateTime startTime,
             LocalDateTime endTime,
             Long durationMs) {
         if (startTime != null && endTime != null) {

@@ -137,12 +137,14 @@ describe('DataSourceManagement', () => {
       auth.currentUser = { id: 2, username: 'reader', role: 'user' }
       const wrapper = mountView()
       await flushPromises()
-      expect(wrapper.text()).toContain('计算源')
+      expect(wrapper.find('.page-title').exists()).toBe(false)
+      expect(wrapper.find('.source-heading').exists()).toBe(false)
       expect(wrapper.text()).toContain('平台账号只用于元数据采集、巡检、审计、备份等后台作业')
       expect(wrapper.vm.availableTypes.map(t => t.type)).toEqual(['DORIS'])
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(false)
       auth.currentUser = { id: 1, username: 'admin', role: 'admin' }
       await flushPromises()
+      expect(wrapper.find('.source-heading').exists()).toBe(true)
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(true)
       wrapper.unmount()
     } finally {

@@ -11,16 +11,14 @@
 
     <el-row :gutter="20">
       <el-col :span="12">
-        <el-card shadow="never" class="card">
-          <template #header>
-            <div class="card-header">
-              业务域
-              <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openBusinessDialog()">
-                <el-icon><Plus /></el-icon>
-                新建
-              </el-button>
-            </div>
-          </template>
+        <section class="domain-section">
+          <div class="section-bar">
+            <h3 class="section-heading">业务域</h3>
+            <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openBusinessDialog()">
+              <el-icon><Plus /></el-icon>
+              新建
+            </el-button>
+          </div>
 
           <el-table :data="businessDomains" border>
             <el-table-column prop="domainCode" label="代码" width="140" />
@@ -37,36 +35,34 @@
               </template>
             </el-table-column>
           </el-table>
-        </el-card>
+        </section>
       </el-col>
 
       <el-col :span="12">
-        <el-card shadow="never" class="card">
-          <template #header>
-            <div class="card-header">
-              数据域
-              <div class="card-actions">
-                <el-select
-                  v-model="dataDomainFilter"
-                  placeholder="按业务域筛选"
-                  clearable
-                  size="small"
-                  @change="loadDataDomains"
-                >
-                  <el-option
-                    v-for="item in businessDomains"
-                    :key="item.domainCode"
-                    :label="item.domainName"
-                    :value="item.domainCode"
-                  />
-                </el-select>
-                <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openDataDialog()">
-                  <el-icon><Plus /></el-icon>
-                  新建
-                </el-button>
-              </div>
+        <section class="domain-section">
+          <div class="section-bar">
+            <h3 class="section-heading">数据域</h3>
+            <div class="card-actions">
+              <el-select
+                v-model="dataDomainFilter"
+                placeholder="按业务域筛选"
+                clearable
+                size="small"
+                @change="loadDataDomains"
+              >
+                <el-option
+                  v-for="item in businessDomains"
+                  :key="item.domainCode"
+                  :label="item.domainName"
+                  :value="item.domainCode"
+                />
+              </el-select>
+              <el-button v-if="auth.isAdmin || isDemoMode" type="primary" size="small" :disabled="isDemoMode" @click="openDataDialog()">
+                <el-icon><Plus /></el-icon>
+                新建
+              </el-button>
             </div>
-          </template>
+          </div>
 
           <el-table :data="dataDomains" border>
             <el-table-column prop="domainCode" label="代码" width="140" />
@@ -88,7 +84,7 @@
               </template>
             </el-table-column>
           </el-table>
-        </el-card>
+        </section>
       </el-col>
     </el-row>
 
@@ -363,21 +359,24 @@ onMounted(async () => {
   margin-bottom: 12px;
 }
 
-.card {
-  margin-bottom: 12px;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+.domain-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.card :deep(.el-card__body) {
-  padding: 16px;
-}
-
-.card-header {
+.section-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
+  color: var(--odw-text-primary, #1a202c);
 }
 
 .card-actions {

@@ -1,13 +1,28 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import { executeWorkflowInstance, getWorkflowExecutionTasks } from '@/api/execution'
+import { executeWorkflowInstance, getWorkflowExecutionTasks, createSpaceExecutionApi } from '@/api/execution'
 import WorkflowInstanceTable from '../WorkflowInstanceTable.vue'
 
-vi.mock('@/api/execution', () => ({ executeWorkflowInstance: vi.fn(), getWorkflowExecutionTasks: vi.fn() }))
+const spaceClients = {}
+vi.mock('@/api/execution', () => {
+  const executeWorkflowInstance = vi.fn()
+  const getWorkflowExecutionTasks = vi.fn()
+  const createSpaceExecutionApi = vi.fn((spaceId) => {
+    if (!spaceClients[spaceId]) {
+      spaceClients[spaceId] = {
+        executeWorkflowInstance: vi.fn(),
+        getWorkflowExecutionTasks: vi.fn()
+      }
+    }
+    return spaceClients[spaceId]
+  })
+  return { executeWorkflowInstance, getWorkflowExecutionTasks, createSpaceExecutionApi }
+})
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
+  Object.keys(spaceClients).forEach((k) => delete spaceClients[k])
 })
 
 const instance = { workflowId: 10, workflowName: '同步', instanceId: 456, expandable: true, workflowOnline: true }
@@ -102,4 +117,46 @@ it('folds superseded attempts and retains their logs without run buttons', async
   expect(buttons(wrapper).filter(label => label === '运行')).toHaveLength(1)
   await click(wrapper, '收起历史（1）')
   expect(wrapper.text()).not.toContain('旧记录')
+})
+
+it('uses per-row permissions and row spaceId client in cross-space mode instead of default canWrite', async () => {
+  createSpaceExecutionApi.mockImplementation((spaceId) => {
+    if (!spaceClients[spaceId]) {
+      spaceClients[spaceId] = {
+        executeWorkflowInstance: vi.fn(),
+        getWorkflowExecutionTasks: vi.fn().mockResolvedValue([task])
+      }
+    }
+    return spaceClients[spaceId]
+  })
+  const viewerRow = { ...instance, id: '1', spaceId: '2', spaceName: '只读空间', status: 'failed', canOperate: false }
+  const devRow = { ...instance, id: '2', workflowId: 20, instanceId: 456, spaceId: '1', spaceName: '开发空间', status: 'failed', canOperate: true }
+  const wrapper = mount(WorkflowInstanceTable, {
+    props: {
+      expandable: true,
+      rowScopedPermissions: true,
+      showSpace: true,
+      instances: [viewerRow, devRow]
+    },
+    global: {
+      stubs: {
+        RouterLink: { template: '<a><slot /></a>' },
+        ElDialog: { template: '<section><slot /><footer><slot name="footer" /></footer></section>' }
+      }
+    }
+  })
+  await flushPromises()
+  // Only devRow gets rerun actions; viewerRow gets NONE even without DevelopmentScope!
+  expect(buttons(wrapper)).toEqual(['重跑', '从失败处重跑'])
+  await click(wrapper, '从失败处重跑')
+  await click(wrapper, '确认从失败处重跑')
+  expect(createSpaceExecutionApi).toHaveBeenCalledWith('1', expect.anything())
+  expect(spaceClients['1'].executeWorkflowInstance).toHaveBeenCalledWith(20, 456, 'START_FAILURE_TASK_PROCESS', undefined)
+
+  // Expanding viewerRow still calls spaceId='2' client for tasks
+  spaceClients['2'] = { executeWorkflowInstance: vi.fn(), getWorkflowExecutionTasks: vi.fn().mockResolvedValue([task]) }
+  await wrapper.findAll('.el-table__expand-icon')[0].trigger('click')
+  await flushPromises()
+  expect(createSpaceExecutionApi).toHaveBeenCalledWith('2', expect.anything())
+  expect(spaceClients['2'].getWorkflowExecutionTasks).toHaveBeenCalledWith(10, 456)
 })

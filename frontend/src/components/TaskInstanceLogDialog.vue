@@ -23,13 +23,16 @@
 
 <script setup>
 import { useDevelopment } from '@/views/spaces/development'
+import { createSpaceExecutionApi } from '@/api/execution'
+import { isDemoMode } from '@/demo/runtime'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { getInstanceStatusText } from './workflowInstanceDisplay'
 
-const { execution: { getTaskInstanceLog } } = useDevelopment()
+const { execution: devExecution } = useDevelopment()
 const props = defineProps({
   instanceId: { type: [Number, String], required: true },
   workflowId: { type: [Number, String], required: true },
+  spaceId: { type: [Number, String], default: null },
   task: { type: Object, required: true }
 })
 const emit = defineEmits(['closed'])
@@ -42,13 +45,25 @@ const loading = ref(false)
 const error = ref('')
 const logEl = ref(null)
 
+const resolveLogApi = () => {
+  if (!isDemoMode && props.spaceId != null && props.spaceId !== '' && typeof createSpaceExecutionApi === 'function') {
+    return createSpaceExecutionApi(props.spaceId)
+  }
+  return devExecution
+}
+
 const loadNext = async () => {
   if (loading.value) return
   loading.value = true
   error.value = ''
   const skipLineNum = nextSkipLineNum.value
   try {
-    const chunk = await getTaskInstanceLog(props.workflowId, props.instanceId, props.task.taskInstanceId, { skipLineNum })
+    const chunk = await resolveLogApi().getTaskInstanceLog(
+      props.workflowId,
+      props.instanceId,
+      props.task.taskInstanceId,
+      { skipLineNum }
+    )
     content.value = skipLineNum === 0 ? chunk.content : content.value + chunk.content
     nextSkipLineNum.value = chunk.nextSkipLineNum
     hasMore.value = chunk.hasMore
