@@ -306,8 +306,9 @@ defineExpose({ focus, close, submitCurrent: () => submitTerm(query.value) })
 .odw-search-clear { width: 18px; height: 18px; border-radius: 50%; border: none; background: #cbd5e1; color: #fff; font-size: 12px; cursor: pointer; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .odw-search-clear:hover { background: #94a3b8; }
 .odw-search-submit { height: 32px; padding: 0 14px; border: none; border-radius: 5px; background: var(--odw-primary, #2c5282); color: #fff; font-size: 13px; cursor: pointer; flex: none; }
-.odw-search--topbar { width: 240px; flex: none; transition: width 0.2s ease; }
-.odw-search--topbar.is-focused, .odw-search--topbar.is-open { width: 400px; }
+.odw-search--topbar { width: 180px; flex: none; }
+/* The box keeps its width so it never pushes the menu; only the dropdown is wider. */
+.odw-search--topbar .sdd-panel { left: auto; right: 0; width: 400px; }
 .odw-search--topbar .odw-search-box { height: 32px; padding: 0 8px 0 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.26); color: rgba(255, 255, 255, 0.95); font-size: 13px; }
 .odw-search--topbar .odw-search-ico { color: rgba(255, 255, 255, 0.78); }
 .odw-search--topbar .odw-search-input::placeholder { color: rgba(255, 255, 255, 0.72); }
