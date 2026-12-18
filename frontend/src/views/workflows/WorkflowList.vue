@@ -241,7 +241,7 @@
 import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, h } from 'vue'
 import dayjs from 'dayjs'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Link, Plus } from '@element-plus/icons-vue'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
@@ -264,6 +264,7 @@ import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
 
 const { workflowApi, taskApi, space, canWrite } = useDevelopment()
 const router = useRouter()
+const route = useRoute()
 const loading = ref(false)
 const workflows = ref([])
 const pagination = reactive({
@@ -938,9 +939,24 @@ const prefetchDolphinWebuiUrls = async (rows) => {
   }))
 }
 
+const consumeCreateWorkflowQuery = () => {
+  if (!route?.query?.createWorkflow) return
+  if (canWrite && !isDemoMode) {
+    openCreateDrawer()
+  }
+  const nextQuery = { ...(route.query || {}) }
+  delete nextQuery.createWorkflow
+  router.replace({ path: route.path, query: nextQuery })
+}
+
+watch(() => route?.query?.createWorkflow, (val) => {
+  if (val) consumeCreateWorkflowQuery()
+})
+
 onMounted(() => {
   if (!space.id || space.projectCode) loadDolphinConfig()
   loadWorkflows()
+  consumeCreateWorkflowQuery()
 })
 </script>
 

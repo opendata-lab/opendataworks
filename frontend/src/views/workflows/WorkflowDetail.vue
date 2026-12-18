@@ -8,6 +8,7 @@
             <el-tag v-if="workflow?.workflow?.status" :type="getWorkflowStatusType(workflow.workflow.status)" size="small">
               {{ getWorkflowStatusText(workflow.workflow.status) }}
             </el-tag>
+            <FavoriteButton v-if="workflowRef && workflow?.workflow" :object-ref="workflowRef" v-model="workflowFavorite" />
           </div>
           <div class="actions">
             <el-button
@@ -834,12 +835,15 @@
 
 <script setup>
 import { useDevelopment } from '@/views/spaces/development'
-import { ref, reactive, computed, onMounted, nextTick, watch, h } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
 import { Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import FavoriteButton from '@/components/FavoriteButton.vue'
+import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
+import { normalizePositiveId, refKey } from '@/utils/objectLocation'
 import WorkflowTaskManager from './WorkflowTaskManager.vue'
 import WorkflowBackfillDialog from './WorkflowBackfillDialog.vue'
 import WorkflowVersionComparePanel from './WorkflowVersionComparePanel.vue'
@@ -887,6 +891,14 @@ const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const workflow = ref(null)
+const workflowFavorite = ref(false)
+const workflowRef = computed(() => {
+  const id = normalizePositiveId(workflow.value?.workflow?.id || route.params.id)
+  const spaceId = normalizePositiveId(route.query?.spaceId || space?.id)
+  return id && spaceId ? { type: 'WORKFLOW', id, spaceId } : null
+})
+let recordedWorkflowKey = ''
+let unsubWorkflowFav = null
 const validDetailTabs = ['tasks', 'schedule', 'executions', 'freshness', 'changes', 'globals']
 const initialTab = typeof route.query?.tab === 'string' && validDetailTabs.includes(route.query.tab) ? route.query.tab : 'tasks'
 const activeTab = ref(initialTab)
@@ -1303,6 +1315,19 @@ const loadWorkflowDetail = async () => {
 
     syncScheduleForm()
     clearVersionHistorySelection()
+    const refObj = workflowRef.value
+    if (refObj) {
+      const key = refKey(refObj)
+      if (key && key !== recordedWorkflowKey) {
+        recordedWorkflowKey = key
+        Promise.resolve().then(() => personalObjectsApi.recordVisit(refObj)).catch(() => {})
+      }
+      Promise.resolve().then(() => personalObjectsApi.getState(refObj)).then((state) => {
+        if (workflowRef.value && refKey(workflowRef.value) === key && state) {
+          workflowFavorite.value = Boolean(state.favorite)
+        }
+      }).catch(() => {})
+    }
   } catch (error) {
     console.error('加载工作流详情失败', error)
   } finally {
@@ -1831,11 +1856,18 @@ watch(activeTab, (tab) => {
 })
 
 onMounted(async () => {
+  unsubWorkflowFav = onFavoriteChanged(({ ref: changedRef, favorite: next }) => {
+    if (workflowRef.value && refKey(changedRef) === refKey(workflowRef.value)) {
+      workflowFavorite.value = Boolean(next)
+    }
+  })
   await loadWorkflowDetail()
   if (signal?.aborted || !workflow.value?.workflow?.id) return
   if (currentDolphinConfigId.value) await loadDolphinConfig()
   if (!signal?.aborted) consumePublishHint()
 })
+
+onBeforeUnmount(() => unsubWorkflowFav?.())
 
 watch(
   () => route.query.publishHint,

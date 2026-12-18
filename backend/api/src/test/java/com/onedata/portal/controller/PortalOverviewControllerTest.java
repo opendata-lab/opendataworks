@@ -1,12 +1,17 @@
 package com.onedata.portal.controller;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.onedata.auth.annotation.RequireRole;
+import com.onedata.portal.service.PlatformStatusService;
 import com.onedata.portal.service.PortalOverviewService;
+import java.lang.reflect.Method;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -24,11 +29,13 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 class PortalOverviewControllerTest {
 
     @Mock private PortalOverviewService portalOverviewService;
+    @Mock private PlatformStatusService platformStatusService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new PortalOverviewController(portalOverviewService)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                new PortalOverviewController(portalOverviewService, platformStatusService)).build();
     }
 
     @Test
@@ -94,5 +101,30 @@ class PortalOverviewControllerTest {
                 .andExpect(jsonPath("$.data.counts.failed").value(3));
 
         verify(portalOverviewService).listRuns("current", 1L, 10L, "failed", from, to, 5L, 77L, 2, 50);
+    }
+
+    @Test
+    void platformStatusEndpointRequiresAdminAndReturnsSummary() throws Exception {
+        Method method = PortalOverviewController.class.getMethod("getPlatformStatus");
+        RequireRole role = method.getAnnotation(RequireRole.class);
+        assertNotNull(role);
+        assertEquals("admin", role.value());
+
+        LocalDateTime now = LocalDateTime.of(2026, 12, 17, 10, 0);
+        PlatformStatusService.PlatformStatus payload = new PlatformStatusService.PlatformStatus(
+                now,
+                new PlatformStatusService.SectionStatus("OK", now, 2, 2, 0, 0),
+                new PlatformStatusService.SectionStatus("FAILED", now, 2, 1, 1, 0),
+                new PlatformStatusService.SectionStatus("UNTESTED", null, 1, 0, 0, 1),
+                new PlatformStatusService.BackupStatus("CONFIGURED", now, 3, 2, "1"));
+        when(platformStatusService.getPlatformStatus()).thenReturn(payload);
+
+        mockMvc.perform(get("/v1/portal/overview/platform"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.compute.state").value("OK"))
+                .andExpect(jsonPath("$.data.metadata.failedCount").value(1))
+                .andExpect(jsonPath("$.data.scheduler.state").value("UNTESTED"))
+                .andExpect(jsonPath("$.data.backup.state").value("CONFIGURED"))
+                .andExpect(jsonPath("$.data.backup.primaryClusterId").value("1"));
     }
 }

@@ -2,19 +2,25 @@ import { describe, it, expect } from 'vitest'
 import { navigationModules, getNavigationModules, getModuleMenus, resolveNavigation } from '../navigation'
 
 describe('门户导航', () => {
-  it('数据开发入口指向 /datastudio，保留顶部智能问数独立入口且没有空侧栏', () => {
-    expect(navigationModules.map(m => m.label)).toEqual(['数据开发', '数据治理', '智能问数', '管理中心'])
+  it('顶部按首页、数据开发、数据治理、智能问数、管理中心顺序排列，治理默认数据目录，首页与智能问数无侧栏', () => {
+    expect(navigationModules.map(m => m.label)).toEqual(['首页', '数据开发', '数据治理', '智能问数', '管理中心'])
+    expect(navigationModules.find(m => m.key === 'home').target).toBe('/home')
     expect(navigationModules.find(m => m.key === 'development').target).toBe('/datastudio')
+    expect(navigationModules.find(m => m.key === 'governance').target).toBe('/catalog')
     expect(navigationModules.find(m => m.key === 'management').target).toBe('/settings?tab=members')
+    expect(getModuleMenus('home')).toEqual([])
     expect(getModuleMenus('query')).toEqual([])
+    expect(resolveNavigation({ path: '/home' })).toMatchObject({ moduleKey: 'home', key: 'home', title: '首页' })
+    expect(resolveNavigation({ path: '/catalog' })).toMatchObject({ moduleKey: 'governance', key: 'catalog', title: '数据目录' })
+    expect(resolveNavigation({ path: '/tables/42' })).toMatchObject({ moduleKey: 'governance', key: 'catalog', title: '表详情' })
     expect(resolveNavigation({ path: '/intelligent-query' }).moduleKey).toBe('query')
   })
 
   it('顶部管理中心按角色显示：普通成员不可见，空间管理员和平台管理员可见', () => {
-    expect(getNavigationModules({ isAdmin: false, isSpaceAdmin: false }).map(m => m.key)).toEqual(['development', 'governance', 'query'])
-    expect(getNavigationModules({ isAdmin: false, isSpaceAdmin: true }).map(m => m.key)).toEqual(['development', 'governance', 'query', 'management'])
-    expect(getNavigationModules({ isAdmin: true, isSpaceAdmin: false }).map(m => m.key)).toEqual(['development', 'governance', 'query', 'management'])
-    expect(getNavigationModules({ isAdmin: true, isSpaceAdmin: true, demo: true }).map(m => m.key)).toEqual(['development', 'governance', 'query'])
+    expect(getNavigationModules({ isAdmin: false, isSpaceAdmin: false }).map(m => m.key)).toEqual(['home', 'development', 'governance', 'query'])
+    expect(getNavigationModules({ isAdmin: false, isSpaceAdmin: true }).map(m => m.key)).toEqual(['home', 'development', 'governance', 'query', 'management'])
+    expect(getNavigationModules({ isAdmin: true, isSpaceAdmin: false }).map(m => m.key)).toEqual(['home', 'development', 'governance', 'query', 'management'])
+    expect(getNavigationModules({ isAdmin: true, isSpaceAdmin: true, demo: true }).map(m => m.key)).toEqual(['home', 'development', 'governance', 'query'])
   })
 
   it('任务调度拆为可展开四子项，工作流详情归工作流，管理子页由 query 高亮', () => {
@@ -33,9 +39,9 @@ describe('门户导航', () => {
     expect(resolveNavigation({ path: '/settings', query: { tab: 'minio' } })).toMatchObject({ moduleKey: 'management', key: 'minio', title: 'MinIO' })
   })
 
-  it('采集只对管理员显示，数据地图包含数据总览与数据血缘', () => {
-    expect(getModuleMenus('governance')[0].children.map(n => n.key)).toEqual(['data-overview', 'lineage'])
-    expect(getModuleMenus('governance', { isAdmin: true })[0].children.map(n => n.key)).toEqual(['data-overview', 'metadata', 'lineage'])
+  it('采集只对管理员显示，数据地图依次包含数据目录、数据总览、元数据采集与数据血缘', () => {
+    expect(getModuleMenus('governance')[0].children.map(n => n.key)).toEqual(['catalog', 'data-overview', 'lineage'])
+    expect(getModuleMenus('governance', { isAdmin: true })[0].children.map(n => n.key)).toEqual(['catalog', 'data-overview', 'metadata', 'lineage'])
   })
 
   it('管理中心左侧按空间设置与平台设置分组并控制可见性', () => {
@@ -59,6 +65,6 @@ describe('门户导航', () => {
 
   it('演示模式不显示管理和采集', () => {
     expect(getModuleMenus('management', { demo: true, isAdmin: true, isSpaceAdmin: true })).toEqual([])
-    expect(getModuleMenus('governance', { demo: true, isAdmin: true })[0].children.map(n => n.key)).toEqual(['data-overview', 'lineage'])
+    expect(getModuleMenus('governance', { demo: true, isAdmin: true })[0].children.map(n => n.key)).toEqual(['catalog', 'data-overview', 'lineage'])
   })
 })

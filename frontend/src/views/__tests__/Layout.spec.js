@@ -53,6 +53,8 @@ const stubs = {
   'el-button': { template: '<button><slot /></button>' },
   'el-icon': { template: '<span><slot /></span>' },
   'el-tag': { template: '<span><slot /></span>' },
+  GlobalSearch: true,
+  NotificationBell: true,
   RouterView: { template: '<div />' }
 }
 
@@ -174,7 +176,8 @@ describe('Layout', () => {
     ['/ops-overview', {}, '帮我分析近期失败最多的工作流'],
     ['/data-overview', {}, '帮我汇总可见数据资产概况'],
     ['/lineage', {}, '帮我分析表的上下游依赖'],
-    ['/dashboard', {}, '帮我汇总平台数据资产概况'],
+    ['/home', {}, '帮我汇总平台数据资产概况'],
+    ['/catalog', {}, '帮我查找核心业务域的数据表'],
     ['/inspection', {}, '帮我分析数据质量问题'],
     ['/integration', {}, '帮我梳理数据同步任务配置'],
     ['/settings', {}, '帮我了解平台配置项']

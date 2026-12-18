@@ -8,6 +8,12 @@
     @closed="handleDrawerClosed"
     destroy-on-close
   >
+    <template #header>
+      <div class="task-drawer-header">
+        <span>{{ !canWrite ? '任务详情' : isEdit ? '编辑任务' : '创建任务' }}</span>
+        <FavoriteButton v-if="isEdit && taskObjectRef" :object-ref="taskObjectRef" v-model="taskFavorite" />
+      </div>
+    </template>
     <el-form
       v-if="visible"
       v-loading="drawerOpening"
@@ -737,6 +743,9 @@ import { dorisClusterApi } from '@/api/doris'
 import { tableApi } from '@/api/table'
 import { notifyError } from '@/utils/errorNotification'
 import TextCodeEditor from '@/components/TextCodeEditor.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
+import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
+import { normalizePositiveId, refKey } from '@/utils/objectLocation'
 import {
   BATCH_SYNC_NODE_TYPE,
   buildBatchSyncConfigFromForm,
@@ -788,6 +797,18 @@ const deletedReference = ref(false)
 const drawerOpening = ref(false)
 let drawerOpenSeq = 0
 const isEdit = ref(false)
+const taskFavorite = ref(false)
+const taskObjectRef = computed(() => {
+  const id = normalizePositiveId(form.task.id)
+  const spaceId = normalizePositiveId(space?.id)
+  return isEdit.value && id && spaceId ? { type: 'TASK', id, spaceId } : null
+})
+const unsubTaskFav = onFavoriteChanged(({ ref: changedRef, favorite: next }) => {
+  if (taskObjectRef.value && refKey(changedRef) === refKey(taskObjectRef.value)) {
+    taskFavorite.value = Boolean(next)
+  }
+})
+onBeforeUnmount(() => unsubTaskFav?.())
 const loading = ref(false)
 const formRef = ref(null)
 const sqlEditorRef = ref(null)
@@ -1978,6 +1999,7 @@ const open = async (id = null, initialData = {}) => {
     visible.value = true
     loading.value = false
     isEdit.value = !!id
+    taskFavorite.value = false
     contextDolphinConfigId.value = initialData.dolphinConfigId || null
 
     resetForm()
@@ -2010,6 +2032,15 @@ const open = async (id = null, initialData = {}) => {
         Object.assign(form.task, taskData)
         form.task.dolphinFlag = normalizeDolphinFlag(taskData.dolphinFlag)
         originalTaskName.value = form.task.taskName
+        const refObj = taskObjectRef.value
+        if (refObj) {
+          Promise.resolve().then(() => personalObjectsApi.recordVisit(refObj)).catch(() => {})
+          Promise.resolve().then(() => personalObjectsApi.getState(refObj)).then((state) => {
+            if (seq === drawerOpenSeq && visible.value && state) {
+              taskFavorite.value = Boolean(state.favorite)
+            }
+          }).catch(() => {})
+        }
 
         if (isBatchSyncNode.value) {
           applyBatchSyncFormState(toBatchSyncFormState(taskData.syncConfig))
@@ -2410,6 +2441,12 @@ defineExpose({
 </script>
 
 <style scoped>
+.task-drawer-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
 .query-target {
   display: flex;
   flex-direction: column;

@@ -150,7 +150,15 @@ public class DolphinSchedulerService {
 
     public boolean testConnectionAtTarget(DolphinConfig targetConfig, Long dolphinConfigId) {
         DolphinConfig config = dolphinConfigService.getEnabledConfig(dolphinConfigId);
-        return openApiClient.testConnection(config);
+        boolean ok = false;
+        try {
+            ok = openApiClient.testConnection(config);
+            return ok;
+        } finally {
+            if (config != null && config.getId() != null) {
+                dolphinConfigService.recordConnectionTest(config.getId(), ok);
+            }
+        }
     }
 
     private String configCacheKey(DolphinConfig config) {

@@ -183,14 +183,19 @@ class PortalSearchServiceTest {
         // 三个活跃源（101, 102, 103）各自成节点
         assertEquals(3, tree.sources().size());
         assertTrue(tree.layers().stream().anyMatch(n -> "DWD".equals(n.label()) && n.count() == 1));
-        assertTrue(tree.layers().stream().anyMatch(n -> PortalSearchService.UNCLASSIFIED.equals(n.label()) && n.count() == 1));
+        assertTrue(tree.layers().stream().anyMatch(n -> PortalSearchService.UNLAYERED.equals(n.label()) && n.count() == 1));
         assertTrue(tree.domains().stream().anyMatch(n -> "交易域".equals(n.label()) && n.count() == 1));
-        assertTrue(tree.domains().stream().anyMatch(n -> PortalSearchService.UNCLASSIFIED.equals(n.label()) && n.count() == 1));
+        assertTrue(tree.domains().stream().anyMatch(n -> PortalSearchService.UNCLASSIFIED_DOMAIN.equals(n.label()) && n.count() == 1));
 
         CatalogTablesResponse unclassified = service.catalogTables(
-                null, null, null, null, PortalSearchService.UNCLASSIFIED, null, null, null, 1, 20);
+                null, null, null, null, PortalSearchService.UNCLASSIFIED_DOMAIN, null, null, null, 1, 20);
         assertEquals(1, unclassified.total());
         assertEquals("2", unclassified.items().get(0).ref().id());
+
+        CatalogTablesResponse unlayered = service.catalogTables(
+                null, null, null, PortalSearchService.UNLAYERED, null, null, null, null, 1, 20);
+        assertEquals(1, unlayered.total());
+        assertEquals("2", unlayered.items().get(0).ref().id());
 
         // 核对 spaceId 与 sourceId 归属：sourceId=103 属于空间 2，传 spaceId=1 必须拒绝
         when(spaces.readable(1L)).thenReturn(Set.of(1L));

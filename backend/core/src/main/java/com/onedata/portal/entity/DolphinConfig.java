@@ -54,6 +54,12 @@ public class DolphinConfig {
 
     private Integer isDefault;
 
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private Boolean testOk;
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private LocalDateTime testedAt;
+
     @TableField(fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT)
     private LocalDateTime createdAt;
 

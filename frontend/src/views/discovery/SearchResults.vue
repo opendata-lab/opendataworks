@@ -12,7 +12,6 @@
           <GlobalSearch ref="searchBox" variant="results" :model-value="state.q" :scope="state.scope" :space-id="state.spaceId" :current-space-id="spaces.currentSpaceId" :navigate-on-submit="false" @submit="onSearchSubmit" />
           <select class="filter-select scope-select" aria-label="空间范围" :value="scopeSelectValue" @change="onScopeChange($event.target.value)">
             <option value="all">我的全部空间</option>
-            <option v-if="spaces.current" value="current">当前空间（{{ spaces.current.name }}）</option>
             <option v-for="sp in spaces.items" :key="sp.id" :value="`space:${sp.id}`">{{ sp.name }}</option>
           </select>
           <button type="button" class="search-btn" @click="searchBox?.submitCurrent?.()">搜索</button>
@@ -108,7 +107,7 @@ const state = computed(() => {
 })
 
 const noSpaces = computed(() => spaces.loaded && !spaces.failed && spaces.items.length === 0)
-const scopeSelectValue = computed(() => (state.value.scope === 'all' ? 'all' : state.value.scope === 'current' ? 'current' : state.value.spaceId ? `space:${state.value.spaceId}` : 'all'))
+const scopeSelectValue = computed(() => (state.value.scope === 'all' ? 'all' : state.value.spaceId ? `space:${state.value.spaceId}` : 'all'))
 const hasTableFilters = computed(() => Boolean(state.value.sourceId || state.value.layer || state.value.owner))
 const tabs = computed(() => [
   { key: 'all', label: '全部', count: counts.value.all || 0 },
@@ -132,7 +131,6 @@ const onSearchSubmit = ({ q }) => pushQuery({ q, page: 1 })
 function onScopeChange(val) {
   const clear = { sourceId: '', layer: '', owner: '', page: 1 }
   if (val === 'all') pushQuery({ scope: 'all', spaceId: '', ...clear })
-  else if (val === 'current') pushQuery({ scope: 'current', spaceId: spaces.currentSpaceId, ...clear })
   else if (val.startsWith('space:')) pushQuery({ scope: 'space', spaceId: val.slice(6), ...clear })
 }
 

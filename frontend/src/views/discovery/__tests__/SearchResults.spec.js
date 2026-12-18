@@ -57,6 +57,11 @@ describe('SearchResults', () => {
       expect.any(AbortSignal)
     )
     expect(wrapper.findAll('.result-card')).toHaveLength(2)
+    expect(wrapper.findAll('select[aria-label="空间范围"] option').map((o) => o.text())).toEqual([
+      '我的全部空间',
+      '空间A',
+      '空间B'
+    ])
 
     // 切到 space:2 前清除 layer 筛选
     await wrapper.get('select[aria-label="空间范围"]').setValue('space:2')

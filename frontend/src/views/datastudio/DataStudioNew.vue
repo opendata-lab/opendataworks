@@ -183,6 +183,7 @@ import DataStudioResultPanel from '@/views/datastudio/components/DataStudioResul
 import DataStudioQueryPanel from '@/views/datastudio/components/DataStudioQueryPanel.vue'
 import DataStudioCatalogNode from '@/views/datastudio/components/DataStudioCatalogNode.vue'
 import { isDemoMode } from '@/demo/runtime'
+import { personalObjectsApi } from '@/api/personalObjects'
 import {
   formatDuration,
   formatDateTime,
@@ -393,6 +394,7 @@ const {
   resetQuery,
   fetchHistory,
   applyHistory,
+  openRecoveredQueryTab,
   resetQueryExecutionState,
   parseResultTabIndex,
   getResultRowKeyPrefix,
@@ -414,6 +416,8 @@ const {
   disposeChart: (...args) => disposeChart(...args),
   applyDefaultChartSelection: (...args) => applyDefaultChartSelection(...args),
   syncResultPaneLayout: (...args) => syncResultPaneLayout(...args),
+  createTabState: (...args) => createTabState(...args),
+  getTabInsertIndex: (...args) => getTabInsertIndex(...args),
 })
 
 // 结果图表（P2-2 F10）：ECharts 实例、DOM ref、默认选列、渲染和清理从主组件抽离
@@ -596,6 +600,7 @@ const {
   handleCloseLeft,
   handleCloseRight,
   handleCloseAll,
+  getTabInsertIndex,
   handleTabAdd,
 } = useStudioTabs({
   clusterId,
@@ -744,6 +749,55 @@ watch(
     if (!value) return
     createDrawerVisible.value = canWriteTables.value
     clearCreateQuery()
+  }
+)
+
+let recoverQueryCtrl = null
+const abortRecoverQuery = () => {
+  if (recoverQueryCtrl) {
+    recoverQueryCtrl.abort()
+    recoverQueryCtrl = null
+  }
+}
+
+const consumeQueryEntryParams = async (expectedSeq = workspaceLoadSeq) => {
+  const newQuery = route.query?.newQuery
+  const historyId = route.query?.historyId
+  if (!newQuery && !historyId) return
+  const nextQuery = { ...(route.query || {}) }
+  delete nextQuery.newQuery
+  delete nextQuery.historyId
+  await router.replace({ path: route.path, query: nextQuery })
+  if (expectedSeq !== workspaceLoadSeq) return
+  if (newQuery) {
+    await handleTabAdd()
+    if (workspaceHydrated && workspaceStorageKey.value) flushPersistTabs(workspaceStorageKey.value)
+    return
+  }
+  if (historyId) {
+    abortRecoverQuery()
+    const ctrl = new AbortController()
+    recoverQueryCtrl = ctrl
+    try {
+      const recovered = await personalObjectsApi.recoverQuery(String(historyId), activeSpaceId.value, ctrl.signal)
+      if (expectedSeq !== workspaceLoadSeq || ctrl.signal.aborted) return
+      openRecoveredQueryTab(recovered)
+      if (workspaceHydrated && workspaceStorageKey.value) flushPersistTabs(workspaceStorageKey.value)
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') return
+      ElMessage.warning('无法恢复该历史查询，可能无权限或已被清理')
+    } finally {
+      if (recoverQueryCtrl === ctrl) recoverQueryCtrl = null
+    }
+  }
+}
+
+watch(
+  () => [route.query.newQuery, route.query.historyId],
+  ([newQuery, historyId]) => {
+    if (!newQuery && !historyId) return
+    if (suppressRouteSync.value || !workspaceHydrated) return
+    void consumeQueryEntryParams(workspaceLoadSeq)
   }
 )
 
@@ -1046,6 +1100,10 @@ const initializeWorkspaceForCurrentUser = async () => {
     createDrawerVisible.value = canWriteTables.value
     clearCreateQuery()
   }
+  if (route.query.newQuery || route.query.historyId) {
+    await consumeQueryEntryParams(seq)
+    if (seq !== workspaceLoadSeq) return
+  }
   await nextTick()
   if (seq !== workspaceLoadSeq) return
   normalizePaneRatios()
@@ -1084,6 +1142,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  abortRecoverQuery()
   cancelRefreshes()
   isMounted = false
   workspaceLoadSeq += 1

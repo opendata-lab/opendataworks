@@ -31,7 +31,13 @@ async function mountLayout({ role = 'user', spaceItems = [], initialPath = '/dat
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/dashboard', component: dummy },
+      { path: '/home', component: dummy },
+      { path: '/dashboard', redirect: '/home' },
+      { path: '/search', component: dummy },
+      { path: '/catalog', component: dummy },
+      { path: '/notifications', component: dummy },
+      { path: '/notifications/settings', component: dummy },
+      { path: '/me/pending', component: dummy },
       { path: '/data-overview', component: dummy },
       { path: '/ops-overview', component: dummy },
       { path: '/runs', component: dummy },
@@ -50,15 +56,25 @@ async function mountLayout({ role = 'user', spaceItems = [], initialPath = '/dat
     ]
   })
   await router.push(initialPath)
+  const focusSpy = vi.fn()
   const wrapper = mount(Layout, {
     global: {
       plugins: [pinia, router],
-      stubs: { AiAssistantTrigger: true, GlobalTableSearch: true }
+      stubs: {
+        AiAssistantTrigger: true,
+        NotificationBell: true,
+        GlobalSearch: {
+          name: 'GlobalSearch',
+          props: ['variant', 'modelValue', 'currentSpaceId'],
+          template: '<div class="global-search-stub" :data-variant="variant" :data-q="modelValue" />',
+          methods: { focus: focusSpy }
+        }
+      }
     }
   })
   mounted.push(wrapper)
   await flushPromises()
-  return { wrapper, router, auth, spaces }
+  return { wrapper, router, auth, spaces, focusSpy }
 }
 
 beforeEach(() => {
@@ -71,34 +87,41 @@ afterEach(() => {
 })
 
 describe('Layout 导航与空间切换器可见性', () => {
-  it('无空间时控制台显示加入提示，不挂载统计与搜索，仍可访问全局管理页面', async () => {
-    const { wrapper, router, spaces } = await mountLayout({ role: 'admin', initialPath: '/dashboard' })
-    expect(wrapper.text()).toContain('你还没有加入任何空间')
-    expect(wrapper.find('global-table-search-stub').exists()).toBe(false)
-    expect(wrapper.get('.portal-page-content').text()).not.toContain('content')
-    await router.push('/settings?tab=spaces')
-    await flushPromises()
+  it('首页隐藏顶栏搜索并展示铃铛，非首页展示顶栏搜索并支持 ⌘K 聚焦（含 0 空间用户与 /dashboard 重定向）', async () => {
+    const { wrapper, router, focusSpy } = await mountLayout({ role: 'user', initialPath: '/dashboard' })
+    expect(router.currentRoute.value.path).toBe('/home')
+    expect(wrapper.get('.logo').attributes('href')).toBe('/home')
+    expect(wrapper.find('.global-search-stub').exists()).toBe(false)
+    expect(wrapper.find('notification-bell-stub').exists()).toBe(true)
     expect(wrapper.get('.portal-page-content').text()).toContain('content')
-    spaces.items = [{ id: 3, name: '研发' }, { id: 5, name: '财务' }]
-    spaces.remember(5)
-    await router.push('/dashboard')
+
+    await router.push('/search?q=订单')
     await flushPromises()
-    expect(wrapper.getComponent({ name: 'GlobalTableSearch' }).props('space').id).toBe(5)
+    const topSearch = wrapper.find('.global-search-stub')
+    expect(topSearch.exists()).toBe(true)
+    expect(topSearch.attributes('data-q')).toBe('订单')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
+    expect(focusSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('普通成员看不到管理中心模块，点击数据开发进入 /datastudio', async () => {
+  it('普通成员看不到管理中心模块，点击数据开发进入 /datastudio、数据治理进入 /catalog', async () => {
     const { wrapper, router } = await mountLayout({
       role: 'user',
       spaceItems: [{ id: 1, name: '研发', role: 'DEVELOPER' }],
-      initialPath: '/dashboard'
+      initialPath: '/home'
     })
     const topLabels = wrapper.findAll('.menu > .el-menu-item').map(item => item.text().trim())
-    expect(topLabels).toEqual(['数据开发', '数据治理', '智能问数'])
+    expect(topLabels).toEqual(['首页', '数据开发', '数据治理', '智能问数'])
     expect(topLabels).not.toContain('管理中心')
 
     await wrapper.findAll('.menu > .el-menu-item').find(item => item.text().includes('数据开发')).trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/datastudio')
+
+    await wrapper.findAll('.menu > .el-menu-item').find(item => item.text().includes('数据治理')).trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/catalog')
   })
 
   it('空间管理员可见管理中心，左侧仅显示空间设置（成员、数据源）', async () => {
@@ -130,7 +153,7 @@ describe('Layout 导航与空间切换器可见性', () => {
       initialPath: '/settings?tab=members'
     })
     const topLabels = wrapper.findAll('.menu > .el-menu-item').map(item => item.text().trim())
-    expect(topLabels).toEqual(['数据开发', '数据治理', '智能问数', '管理中心'])
+    expect(topLabels).toEqual(['首页', '数据开发', '数据治理', '智能问数', '管理中心'])
 
     const groupTitles = wrapper.findAll('.module-menu .el-menu-item-group__title').map(n => n.text().trim())
     expect(groupTitles).toEqual(['空间设置', '平台设置'])
@@ -170,7 +193,7 @@ describe('Layout 导航与空间切换器可见性', () => {
       expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(true)
     }
 
-    for (const path of ['/intelligent-query', '/settings?tab=members', '/dashboard', '/data-overview', '/ops-overview', '/runs', '/domains', '/metadata-sync']) {
+    for (const path of ['/home', '/search', '/catalog', '/notifications', '/me/pending', '/intelligent-query', '/settings?tab=members', '/data-overview', '/ops-overview', '/runs', '/domains', '/metadata-sync']) {
       await router.push(path)
       await flushPromises()
       expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(false)

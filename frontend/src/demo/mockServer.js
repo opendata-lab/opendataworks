@@ -2528,6 +2528,114 @@ export const demoAdapter = async (config) => {
         }))
     })
   }
+  if (method === 'get' && pathname === '/v1/portal/overview/platform') {
+    const now = '2026-03-11T16:00:00'
+    return createResponse(config, {
+      asOf: now,
+      compute: { state: 'OK', asOf: now, totalCount: 1, okCount: 1, failedCount: 0, untestedCount: 0 },
+      metadata: { state: 'OK', asOf: now, totalCount: 1, okCount: 1, failedCount: 0, untestedCount: 0 },
+      scheduler: { state: 'OK', asOf: now, totalCount: 1, okCount: 1, failedCount: 0, untestedCount: 0 },
+      backup: { state: 'CONFIGURED', asOf: now, configuredCount: 1, enabledCount: 1, primaryClusterId: '1' }
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/search') {
+    const kw = String(params.q || '').trim().toLowerCase()
+    const tables = kw
+      ? getTables().filter((t) =>
+          `${t.dbName}.${t.tableName} ${t.tableComment || ''}`.toLowerCase().includes(kw)
+        ).map((t) => ({
+          ref: { type: 'TABLE', id: String(t.id), spaceId: '1' },
+          name: t.tableName,
+          comment: t.tableComment || '',
+          spaceName: '演示空间',
+          favorite: false,
+          db: t.dbName,
+          layer: t.layer || '',
+          businessDomain: t.businessDomain || '',
+          dataDomain: t.dataDomain || '',
+          owner: t.owner || '',
+          spaces: [{
+            ref: { type: 'TABLE', id: String(t.id), spaceId: '1' },
+            spaceId: '1', spaceName: '演示空间', sourceId: '1', sourceName: '演示数据源',
+            clusterId: String(t.clusterId || 1), favorite: false, hitTypes: ['TABLE_NAME'], matchedFields: []
+          }]
+        }))
+      : []
+    const workflows = kw
+      ? getWorkflows().filter((w) => String(w.workflowName || '').toLowerCase().includes(kw)).map((w) => ({
+          ref: { type: 'WORKFLOW', id: String(w.id), spaceId: '1' },
+          name: w.workflowName,
+          comment: w.description || '',
+          spaceName: '演示空间',
+          favorite: false,
+          owner: '演示用户'
+        }))
+      : []
+    const tasks = kw
+      ? getTasks().filter((t) => String(t.taskName || '').toLowerCase().includes(kw)).map((t) => ({
+          ref: { type: 'TASK', id: String(t.id), spaceId: '1' },
+          name: t.taskName,
+          comment: t.taskDesc || '',
+          spaceName: '演示空间',
+          favorite: false
+        }))
+      : []
+    const counts = { all: tables.length + workflows.length + tasks.length, table: tables.length, workflow: workflows.length, task: tasks.length }
+    const type = params.type || 'all'
+    const allItems = type === 'table' ? tables : type === 'workflow' ? workflows : type === 'task' ? tasks : [...tables, ...workflows, ...tasks]
+    return createResponse(config, {
+      items: params.mode === 'suggest' ? allItems.slice(0, 9) : allItems,
+      counts,
+      total: allItems.length,
+      page: Number(params.page || 1),
+      size: Number(params.size || 20),
+      facets: { sources: [{ id: '1', name: '演示数据源', spaceId: '1', spaceName: '演示空间' }], layers: ['ODS', 'DWD', 'DWS', 'ADS'], owners: [] }
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/catalog/tree') {
+    const tables = getTables()
+    const layerMap = new Map()
+    tables.forEach((t) => { const l = t.layer || '未分层'; layerMap.set(l, (layerMap.get(l) || 0) + 1) })
+    const domMap = new Map()
+    tables.forEach((t) => { const d = t.businessDomain || '未归类'; domMap.set(d, (domMap.get(d) || 0) + 1) })
+    return createResponse(config, {
+      totalTables: tables.length,
+      sources: [{ key: 'source:1', label: '演示数据源', count: tables.length, spaceId: '1', sourceId: '1', children: [] }],
+      layers: [...layerMap.entries()].map(([label, count]) => ({ key: `layer:${label}`, label, count, children: [] })),
+      domains: [...domMap.entries()].map(([label, count]) => ({ key: `bdom:${label}`, label, count, children: [] }))
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/catalog/tables') {
+    const tables = getTables().map((t) => ({
+      ref: { type: 'TABLE', id: String(t.id), spaceId: '1' },
+      name: t.tableName, comment: t.tableComment || '', spaceName: '演示空间', favorite: false,
+      db: t.dbName, layer: t.layer || '', businessDomain: t.businessDomain || '', dataDomain: t.dataDomain || '', owner: t.owner || '',
+      spaces: [{ ref: { type: 'TABLE', id: String(t.id), spaceId: '1' }, spaceId: '1', spaceName: '演示空间', sourceId: '1', sourceName: '演示数据源', clusterId: String(t.clusterId || 1), favorite: false, hitTypes: [], matchedFields: [] }]
+    }))
+    return createResponse(config, {
+      items: tables, total: tables.length, page: 1, size: 20,
+      facets: { sources: [{ id: '1', name: '演示数据源', spaceId: '1', spaceName: '演示空间' }], layers: ['ODS', 'DWD', 'DWS', 'ADS'], owners: [] }
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/me/objects') {
+    const tables = getTables().slice(0, 3).map((t) => ({
+      ref: { type: 'TABLE', id: String(t.id), spaceId: '1' },
+      name: t.tableName, db: t.dbName, spaceName: '演示空间', time: '2026-03-11T15:30:00', favorite: params.kind === 'favorite', sub: '数据表'
+    }))
+    return createResponse(config, tables)
+  }
+  if (method === 'get' && pathname === '/v1/portal/me/objects/state') {
+    return createResponse(config, { ref: { type: params.type, id: params.id, spaceId: params.spaceId }, favorite: false })
+  }
+  if ((method === 'post' && pathname === '/v1/portal/me/visits') || (method === 'put' && pathname === '/v1/portal/me/favorite')) {
+    return createResponse(config, { favorite: false })
+  }
+  if (method === 'get' && pathname === '/v1/portal/notifications') {
+    return createResponse(config, { items: [], total: 0, unreadCount: 0, page: 1, size: 5 })
+  }
+  if (method === 'get' && pathname === '/v1/portal/me/pending') {
+    return createResponse(config, { items: [], total: 0, bySpace: {}, page: 1, size: 5 })
+  }
   if (method === 'get' && pathname === '/v1/portal/runs') {
     let base = getDemoWorkflowExecutions().map((r) => ({
       ...r,
