@@ -107,6 +107,8 @@ describe('OpsOverview', () => {
     expect(wrapper.get('[data-testid="ops-kpi-critical"]').text()).toContain('严重 1')
     expect(wrapper.get('[data-testid="ops-cumulative-strip"]').text()).toContain('总执行次数 20')
     expect(wrapper.get('[data-testid="ops-cumulative-strip"]').text()).toContain('累计成功率 70%')
+    expect(wrapper.get('[data-testid="ops-freshness"]').text()).toContain('最近同步 2026-12-17 10:25:00')
+    expect(wrapper.get('[data-testid="ops-freshness"]').text()).toContain('查询于 2026-12-17 10:30:00')
     expect(wrapper.get('[data-testid="ops-freshness"]').text()).toContain('运行统计起自 2026-12-01')
     expect(wrapper.get('[data-testid="slowest-runs-section"]').text()).toContain('主订单加工')
     expect(wrapper.get('[data-testid="top-failed-section"]').text()).toContain('3 次')
@@ -140,6 +142,37 @@ describe('OpsOverview', () => {
     expect(wrapper.vm.spacePicker.visible).toBe(true)
     expect(wrapper.vm.spacePicker.items).toHaveLength(2)
 
+    wrapper.unmount()
+  })
+
+  it('shows run metrics as unavailable instead of fake zeros when hasRunData is false while preserving task and inspection stats', async () => {
+    getOpsOverview.mockResolvedValueOnce({
+      ...makeOps('current'),
+      hasRunData: false,
+      lastSyncedAt: null,
+      coverageStart: null,
+      todayExecutions: 0,
+      todaySuccessExecutions: 0,
+      todayFailedExecutions: 0,
+      runningExecutions: 0
+    })
+    const { wrapper, router } = await mountOps()
+    expect(wrapper.find('[data-testid="ops-runs-unavailable"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="ops-kpi-today-failed"]').text()).toContain('不可用')
+    expect(wrapper.get('[data-testid="ops-kpi-today-success"]').text()).not.toContain('0%')
+    expect(wrapper.find('[data-testid="ops-cumulative-strip"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="ops-kpi-tasks"]').text()).toContain('7')
+    expect(wrapper.get('[data-testid="ops-kpi-issues"]').text()).toContain('2')
+
+    // Clicking unavailable run KPI does not navigate; clicking critical issues still works
+    await wrapper.get('[data-testid="ops-kpi-today-failed"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/ops-overview')
+
+    await wrapper.get('[data-testid="ops-kpi-critical"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/inspection')
+    expect(router.currentRoute.value.query).toEqual({ spaceId: '1', status: 'open', severity: 'critical' })
     wrapper.unmount()
   })
 })

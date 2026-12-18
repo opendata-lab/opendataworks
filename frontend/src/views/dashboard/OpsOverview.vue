@@ -29,9 +29,14 @@
         </div>
 
         <span v-if="data" class="freshness-note" data-testid="ops-freshness">
-          更新时间 {{ formatDateTime(data.updatedAt) }}
-          <template v-if="data.coverageStart"> · 运行统计起自 {{ formatDate(data.coverageStart) }}</template>
-          <template v-else-if="!data.hasRunData"> · 尚无已同步运行记录</template>
+          <template v-if="data.hasRunData">
+            <template v-if="data.lastSyncedAt">最近同步 {{ formatDateTime(data.lastSyncedAt) }} · </template>
+            查询于 {{ formatDateTime(data.updatedAt) }}
+            <template v-if="data.coverageStart"> · 运行统计起自 {{ formatDate(data.coverageStart) }}</template>
+          </template>
+          <template v-else>
+            查询于 {{ formatDateTime(data.updatedAt) }} · 尚无已同步运行记录
+          </template>
           <template v-if="data.unlinkedLocalLogCount > 0"> · 另有 {{ data.unlinkedLocalLogCount }} 条未关联历史日志</template>
         </span>
       </div>
@@ -41,26 +46,57 @@
       </el-alert>
 
       <template v-else-if="data">
+        <el-alert
+          v-if="!data.hasRunData"
+          type="info"
+          :closable="false"
+          show-icon
+          data-testid="ops-runs-unavailable"
+          title="尚无已同步的运行数据，执行类统计暂不可用；数据任务与巡检统计仍可查看。"
+        />
+
         <div class="kpi-grid-6">
           <div class="stat-card stat-card--link" data-testid="ops-kpi-tasks" @click="openTasksTarget">
             <div class="stat-val">{{ data.totalTasks }}</div>
             <div class="stat-lbl">数据任务</div>
           </div>
-          <div class="stat-card stat-card--link" data-testid="ops-kpi-today-total" @click="goRuns('', 'today')">
-            <div class="stat-val">{{ data.todayExecutions }}</div>
+          <div
+            class="stat-card"
+            :class="{ 'stat-card--link': data.hasRunData, 'stat-card--muted': !data.hasRunData }"
+            data-testid="ops-kpi-today-total"
+            @click="data.hasRunData && goRuns('', 'today')"
+          >
+            <div class="stat-val">{{ data.hasRunData ? data.todayExecutions : '不可用' }}</div>
             <div class="stat-lbl">今日执行</div>
           </div>
-          <div class="stat-card stat-card--link" data-testid="ops-kpi-today-success" @click="goRuns('success', 'today')">
-            <div class="stat-val val-success">{{ data.todaySuccessExecutions }}</div>
+          <div
+            class="stat-card"
+            :class="{ 'stat-card--link': data.hasRunData, 'stat-card--muted': !data.hasRunData }"
+            data-testid="ops-kpi-today-success"
+            @click="data.hasRunData && goRuns('success', 'today')"
+          >
+            <div class="stat-val" :class="{ 'val-success': data.hasRunData }">{{ data.hasRunData ? data.todaySuccessExecutions : '不可用' }}</div>
             <div class="stat-lbl">今日成功</div>
-            <div class="stat-sub val-success">成功率 {{ data.todaySuccessRate }}%</div>
+            <div v-if="data.hasRunData" class="stat-sub val-success">成功率 {{ data.todaySuccessRate }}%</div>
           </div>
-          <div class="stat-card stat-card--link" data-testid="ops-kpi-today-failed" @click="goRuns('failed', 'today')">
-            <div class="stat-val" :class="{ 'val-danger': data.todayFailedExecutions > 0 }">{{ data.todayFailedExecutions }}</div>
+          <div
+            class="stat-card"
+            :class="{ 'stat-card--link': data.hasRunData, 'stat-card--muted': !data.hasRunData }"
+            data-testid="ops-kpi-today-failed"
+            @click="data.hasRunData && goRuns('failed', 'today')"
+          >
+            <div class="stat-val" :class="{ 'val-danger': data.hasRunData && data.todayFailedExecutions > 0 }">
+              {{ data.hasRunData ? data.todayFailedExecutions : '不可用' }}
+            </div>
             <div class="stat-lbl">今日失败</div>
           </div>
-          <div class="stat-card stat-card--link" data-testid="ops-kpi-running" @click="goRuns('running', 'all')">
-            <div class="stat-val val-primary">{{ data.runningExecutions }}</div>
+          <div
+            class="stat-card"
+            :class="{ 'stat-card--link': data.hasRunData, 'stat-card--muted': !data.hasRunData }"
+            data-testid="ops-kpi-running"
+            @click="data.hasRunData && goRuns('running', 'all')"
+          >
+            <div class="stat-val" :class="{ 'val-primary': data.hasRunData }">{{ data.hasRunData ? data.runningExecutions : '不可用' }}</div>
             <div class="stat-lbl">运行中</div>
           </div>
           <div class="stat-card stat-card--link" data-testid="ops-kpi-issues" @click="openIssuesTarget(false)">
@@ -77,6 +113,7 @@
           </div>
         </div>
 
+        <template v-if="data.hasRunData">
         <div class="cumulative-strip" data-testid="ops-cumulative-strip">
           <button type="button" class="cum-link" @click="goRuns('', 'all')">
             总执行次数 <b>{{ data.totalExecutions }}</b>
@@ -209,6 +246,7 @@
             </div>
           </section>
         </div>
+        </template>
       </template>
     </template>
 
@@ -503,6 +541,7 @@ onBeforeUnmount(() => controller?.abort())
 .stat-card { padding: 13px 14px; background: #fff; border: 1px solid var(--odw-border, #e2e8f0); border-radius: 8px; }
 .stat-card--link { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
 .stat-card--link:hover { border-color: #b3d8ff; background: #f8fbff; }
+.stat-card--muted .stat-val { font-size: 16px; color: #94a3b8; font-weight: 500; }
 .stat-val { font-size: 24px; font-weight: 700; color: #303133; line-height: 1.1; }
 .stat-lbl { font-size: 12.5px; color: #606266; margin-top: 4px; }
 .stat-sub { font-size: 11.5px; margin-top: 3px; }

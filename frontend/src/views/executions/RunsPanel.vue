@@ -155,12 +155,13 @@
       </template>
     </el-alert>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" :closable="false" show-icon>
+    <el-alert v-if="loadError" type="error" :title="loadError" :closable="false" show-icon data-testid="runs-load-error">
       <el-button link type="primary" size="small" @click="loadRuns">重试</el-button>
     </el-alert>
 
     <WorkflowInstanceTable
-      :instances="records"
+      v-if="!loadError"
+      :instances="hasValidResponse ? records : []"
       :loading="loading"
       empty-text="当前筛选下暂无运行记录"
       expandable
@@ -175,7 +176,7 @@
     />
 
     <el-pagination
-      v-if="total > 0"
+      v-if="!loadError && hasValidResponse && total > 0"
       v-model:current-page="filters.page"
       v-model:page-size="filters.size"
       :total="total"
@@ -208,15 +209,37 @@ const route = useRoute()
 const router = useRouter()
 const spaces = useSpaceStore()
 
+const zeroCounts = () => ({ all: 0, success: 0, failed: 0, running: 0, killed: 0, paused: 0, pending: 0 })
+
 const loading = ref(false)
 const loadError = ref('')
+const hasValidResponse = ref(false)
 const records = ref([])
 const total = ref(0)
-const counts = ref({ all: 0, success: 0, failed: 0, running: 0, killed: 0, paused: 0, pending: 0 })
+const counts = ref(zeroCounts())
 const workflowOptions = ref([])
 const ownerOptions = ref([])
 const coverageStart = ref(null)
 const unlinkedLocalLogCount = ref(0)
+let lastScopeKey = ''
+
+const clearScopeState = () => {
+  records.value = []
+  total.value = 0
+  counts.value = zeroCounts()
+  workflowOptions.value = []
+  ownerOptions.value = []
+  coverageStart.value = null
+  unlinkedLocalLogCount.value = 0
+  hasValidResponse.value = false
+}
+
+const currentFilterKey = () =>
+  JSON.stringify([
+    filters.scope, filters.spaceId, filters.workflowId, filters.ownerId,
+    filters.status, filters.timeRange, filters.from, filters.to,
+    filters.runId, filters.page, filters.size
+  ])
 
 const defaultSpaceId = () => (props.fixedSpaceId ? String(props.fixedSpaceId) : spaces.currentSpaceId)
 
@@ -249,18 +272,24 @@ let controller = null
 let requestSeq = 0
 
 const syncFromRoute = () => {
+  const prevScopeKey = lastScopeKey
   if (isWorkflowMode.value) {
     filters.scope = 'current'
     filters.spaceId = props.fixedSpaceId ? String(props.fixedSpaceId) : spaces.currentSpaceId
     filters.workflowId = props.fixedWorkflowId ? String(props.fixedWorkflowId) : ''
     filters.ownerId = ''
-    return
+  } else {
+    const parsed = parseRunsQuery(route.query, spaces.currentSpaceId)
+    Object.assign(filters, parsed)
+    if (filters.scope === 'current' && filters.spaceId && spaces.find(filters.spaceId)) {
+      spaces.remember(filters.spaceId)
+    }
   }
-  const parsed = parseRunsQuery(route.query, spaces.currentSpaceId)
-  Object.assign(filters, parsed)
-  if (filters.scope === 'current' && filters.spaceId && spaces.find(filters.spaceId)) {
-    spaces.remember(filters.spaceId)
+  const nextScopeKey = `${filters.scope}:${filters.spaceId}`
+  if (prevScopeKey && nextScopeKey !== prevScopeKey) {
+    clearScopeState()
   }
+  lastScopeKey = nextScopeKey
 }
 
 const pushRouteQuery = () => {
@@ -274,28 +303,33 @@ const pushRouteQuery = () => {
 
 const loadRuns = async () => {
   if (filters.scope === 'current' && !filters.spaceId && !isDemoMode) {
-    records.value = []
-    total.value = 0
+    clearScopeState()
     return
   }
   controller?.abort()
   controller = new AbortController()
   const seq = ++requestSeq
+  const expectedKey = currentFilterKey()
   loading.value = true
   loadError.value = ''
+  hasValidResponse.value = false
   try {
     const params = buildPortalRunParams(filters)
     const res = await getPortalRuns(params, { signal: controller.signal })
-    if (seq !== requestSeq) return
+    if (seq !== requestSeq || currentFilterKey() !== expectedKey) return
     records.value = res?.records || []
     total.value = Number(res?.total || 0)
-    counts.value = res?.counts || { all: 0, success: 0, failed: 0, running: 0, killed: 0 }
+    counts.value = res?.counts || zeroCounts()
     workflowOptions.value = res?.workflowOptions || []
     ownerOptions.value = res?.ownerOptions || []
-    coverageStart.value = res?.coverageStart || null
-    unlinkedLocalLogCount.value = Number(res?.unlinkedLocalLogCount || 0)
+    if (res?.coverageStart != null) coverageStart.value = res.coverageStart
+    if (res?.unlinkedLocalLogCount != null) unlinkedLocalLogCount.value = Number(res.unlinkedLocalLogCount)
+    hasValidResponse.value = true
   } catch (error) {
     if (seq !== requestSeq || controller.signal.aborted) return
+    records.value = []
+    total.value = 0
+    hasValidResponse.value = false
     loadError.value = error?.message || '运行记录加载失败'
   } finally {
     if (seq === requestSeq) loading.value = false
@@ -312,8 +346,10 @@ const applyFilters = () => {
 }
 
 const handleScopeChange = (nextScope) => {
+  clearScopeState()
   filters.scope = nextScope
   filters.spaceId = nextScope === 'all' ? '' : spaces.currentSpaceId
+  lastScopeKey = `${filters.scope}:${filters.spaceId}`
   filters.workflowId = ''
   filters.ownerId = ''
   filters.runId = ''

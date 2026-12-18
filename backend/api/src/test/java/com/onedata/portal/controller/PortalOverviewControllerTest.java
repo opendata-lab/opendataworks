@@ -45,7 +45,7 @@ class PortalOverviewControllerTest {
                 30, 90, List.of(), List.of(), true, "audit", "READY", now, true, now, null,
                 new PortalOverviewService.StorageSummary(1024L, 10L, List.of(), now),
                 new PortalOverviewService.StorageTrend(30, List.of(), now),
-                new PortalOverviewService.CompletenessSummary(12L, 10L, 83.33, 9L, 75.0, 12L, 100.0, List.of(), now));
+                new PortalOverviewService.CompletenessSummary(12L, 83.33, 75.0, 100.0, List.of(), now));
         when(portalOverviewService.getDataOverview()).thenReturn(payload);
 
         mockMvc.perform(get("/v1/portal/overview/data"))

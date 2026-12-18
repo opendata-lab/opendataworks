@@ -2455,11 +2455,8 @@ export const demoAdapter = async (config) => {
       },
       completeness: {
         totalTables: tables.length,
-        withCommentCount: tables.filter((t) => t.tableComment).length,
         withCommentRate: tables.length ? Math.round((tables.filter((t) => t.tableComment).length / tables.length) * 100) : 0,
-        withOwnerCount: tables.filter((t) => t.owner).length,
         withOwnerRate: tables.length ? Math.round((tables.filter((t) => t.owner).length / tables.length) * 100) : 0,
-        withLayerCount: tables.filter((t) => t.layer).length,
         withLayerRate: tables.length ? Math.round((tables.filter((t) => t.layer).length / tables.length) * 100) : 0,
         leastCompleteTables: [],
         asOf: now
@@ -2518,8 +2515,8 @@ export const demoAdapter = async (config) => {
         .slice(0, 10)
         .map((r, idx) => ({
           runId: String(r.instanceId || idx + 1), spaceId: '1', spaceName: '演示空间',
-          workflowId: String(r.workflowId), workflowName: r.workflowName, instanceId: r.instanceId,
-          status: r.status, durationMs: (r.durationSeconds || 0) * 1000, durationSeconds: r.durationSeconds,
+          workflowId: String(r.workflowId), workflowName: r.workflowName,
+          durationMs: (r.durationSeconds || 0) * 1000, durationSeconds: r.durationSeconds,
           startTime: r.startTime
         })),
       topFailedWorkflows: runs
@@ -2527,7 +2524,7 @@ export const demoAdapter = async (config) => {
         .slice(0, 5)
         .map((r) => ({
           workflowId: String(r.workflowId), workflowName: r.workflowName, spaceId: '1', spaceName: '演示空间',
-          failedCount: 1, latestFailedRunId: String(r.instanceId || ''), latestFailedAt: r.startTime
+          failedCount: 1
         }))
     })
   }

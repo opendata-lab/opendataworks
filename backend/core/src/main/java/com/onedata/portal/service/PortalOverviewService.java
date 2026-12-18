@@ -4,38 +4,27 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.DashboardTableAccessItem;
 import com.onedata.portal.dto.DashboardTableAccessSummary;
+import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.InspectionIssue;
-import com.onedata.portal.entity.WorkflowRun;
+import com.onedata.portal.entity.Space;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.PortalRunMapper;
+import com.onedata.portal.mapper.SpaceMapper;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-/**
- * 门户数据总览、运维概览与统一运行记录查询服务。
- */
+/** 门户数据总览、运维概览与统一运行记录查询服务。 */
 @Service
 public class PortalOverviewService {
 
@@ -43,6 +32,7 @@ public class PortalOverviewService {
     private static final List<String> STATUS_ORDER = List.of("success", "failed", "running", "killed", "paused", "pending");
 
     private final SpaceAccessService spaces;
+    private final SpaceMapper spaceMapper;
     private final DataTableService tables;
     private final DataTableMapper dataTableMapper;
     private final DataTaskMapper dataTaskMapper;
@@ -54,31 +44,23 @@ public class PortalOverviewService {
     private final Clock clock;
 
     @Autowired
-    public PortalOverviewService(SpaceAccessService spaces,
-                                 DataTableService tables,
-                                 DataTableMapper dataTableMapper,
-                                 DataTaskMapper dataTaskMapper,
-                                 DataWorkflowMapper dataWorkflowMapper,
-                                 InspectionService inspectionService,
-                                 DorisTableAccessService dorisTableAccessService,
-                                 PortalRunMapper portalRunMapper,
+    public PortalOverviewService(SpaceAccessService spaces, SpaceMapper spaceMapper, DataTableService tables,
+                                 DataTableMapper dataTableMapper, DataTaskMapper dataTaskMapper,
+                                 DataWorkflowMapper dataWorkflowMapper, InspectionService inspectionService,
+                                 DorisTableAccessService dorisTableAccessService, PortalRunMapper portalRunMapper,
                                  WorkflowExecutionMonitorService executionMonitorService) {
-        this(spaces, tables, dataTableMapper, dataTaskMapper, dataWorkflowMapper,
+        this(spaces, spaceMapper, tables, dataTableMapper, dataTaskMapper, dataWorkflowMapper,
                 inspectionService, dorisTableAccessService, portalRunMapper, executionMonitorService,
                 Clock.systemDefaultZone());
     }
 
-    PortalOverviewService(SpaceAccessService spaces,
-                          DataTableService tables,
-                          DataTableMapper dataTableMapper,
-                          DataTaskMapper dataTaskMapper,
-                          DataWorkflowMapper dataWorkflowMapper,
-                          InspectionService inspectionService,
-                          DorisTableAccessService dorisTableAccessService,
-                          PortalRunMapper portalRunMapper,
-                          WorkflowExecutionMonitorService executionMonitorService,
-                          Clock clock) {
+    PortalOverviewService(SpaceAccessService spaces, SpaceMapper spaceMapper, DataTableService tables,
+                          DataTableMapper dataTableMapper, DataTaskMapper dataTaskMapper,
+                          DataWorkflowMapper dataWorkflowMapper, InspectionService inspectionService,
+                          DorisTableAccessService dorisTableAccessService, PortalRunMapper portalRunMapper,
+                          WorkflowExecutionMonitorService executionMonitorService, Clock clock) {
         this.spaces = spaces;
+        this.spaceMapper = spaceMapper;
         this.tables = tables;
         this.dataTableMapper = dataTableMapper;
         this.dataTaskMapper = dataTaskMapper;
@@ -89,8 +71,6 @@ public class PortalOverviewService {
         this.executionMonitorService = executionMonitorService;
         this.clock = clock == null ? Clock.systemDefaultZone() : clock;
     }
-
-    // ---- Response Models ----
 
     public record NameCount(String name, long count) {}
     public record TableAccessEntry(String tableId, String spaceId, Long clusterId, String dbName, String tableName,
@@ -103,16 +83,15 @@ public class PortalOverviewService {
     public record StorageTrend(int windowDays, List<StorageTrendPoint> points, LocalDateTime asOf) {}
     public record IncompleteTableItem(String tableId, String spaceId, String dbName, String tableName,
                                       List<String> missingFields) {}
-    public record CompletenessSummary(long totalTables, long withCommentCount, double withCommentRate,
-                                      long withOwnerCount, double withOwnerRate, long withLayerCount, double withLayerRate,
-                                      List<IncompleteTableItem> leastCompleteTables, LocalDateTime asOf) {}
-
+    public record CompletenessSummary(long totalTables, double withCommentRate, double withOwnerRate,
+                                      double withLayerRate, List<IncompleteTableItem> leastCompleteTables,
+                                      LocalDateTime asOf) {}
     public record DataOverview(LocalDateTime asOf, String assetAsOfNote, int sourceCount, long totalTables,
                                int totalDomains, List<NameCount> layerDistribution,
-                               List<NameCount> businessDomainDistribution,
-                               Integer hotWindowDays, Integer coldWindowDays,
-                               List<TableAccessEntry> hotTables, List<TableAccessEntry> longUnusedTables,
-                               Boolean dorisAuditEnabled, String dorisAuditSource, String tableAccessSyncStatus,
+                               List<NameCount> businessDomainDistribution, Integer hotWindowDays,
+                               Integer coldWindowDays, List<TableAccessEntry> hotTables,
+                               List<TableAccessEntry> longUnusedTables, Boolean dorisAuditEnabled,
+                               String dorisAuditSource, String tableAccessSyncStatus,
                                LocalDateTime tableAccessCoverageStart, Boolean tableAccessCoverageComplete,
                                LocalDateTime tableAccessLastSyncedAt, String tableAccessNote,
                                StorageSummary storage, StorageTrend storageTrend, CompletenessSummary completeness) {}
@@ -120,12 +99,11 @@ public class PortalOverviewService {
     public record SpaceCount(String spaceId, String spaceName, long count) {}
     public record SpaceIssueCount(String spaceId, String spaceName, long openCount, long criticalCount) {}
     public record CompletionTrendPoint(int hour, Long todayCompleted, double avg7dCompleted) {}
-    public record SlowestRunItem(String runId, String spaceId, String spaceName, String workflowId, String workflowName,
-                                 Long instanceId, String status, long durationMs, Integer durationSeconds,
+    public record SlowestRunItem(String runId, String spaceId, String spaceName, String workflowId,
+                                 String workflowName, long durationMs, Integer durationSeconds,
                                  LocalDateTime startTime) {}
-    public record TopFailedWorkflowItem(String workflowId, String workflowName, String spaceId, String spaceName,
-                                        long failedCount, String latestFailedRunId, LocalDateTime latestFailedAt) {}
-
+    public record TopFailedWorkflowItem(String workflowId, String workflowName, String spaceId,
+                                        String spaceName, long failedCount) {}
     public record OpsOverview(String scope, String spaceId, LocalDateTime updatedAt, LocalDateTime lastSyncedAt,
                               LocalDateTime coverageStart, long unlinkedLocalLogCount, boolean hasRunData,
                               LocalDateTime todayFrom, LocalDateTime todayTo,
@@ -138,17 +116,14 @@ public class PortalOverviewService {
                               long todayRunningExecutions, long todayKilledExecutions, double todaySuccessRate,
                               long recent7dExecutions, long recent7dSuccessExecutions, long recent7dFailedExecutions,
                               long recent7dRunningExecutions, long recent7dKilledExecutions, double recent7dSuccessRate,
-                              List<CompletionTrendPoint> completionTrend,
-                              List<SlowestRunItem> slowestRuns,
+                              List<CompletionTrendPoint> completionTrend, List<SlowestRunItem> slowestRuns,
                               List<TopFailedWorkflowItem> topFailedWorkflows) {}
 
-    public record RunRef(String type, String id, String spaceId) {}
     public record WorkflowOption(String id, String name, String spaceId, String spaceName) {}
     public record OwnerOption(String id, String displayName) {}
-    public record PortalRunItem(String id, RunRef ref, String spaceId, String spaceName,
+    public record PortalRunItem(String id, ObjectRef ref, String spaceId, String spaceName,
                                 String workflowId, String workflowName, Long workflowCode, boolean workflowOnline,
-                                String ownerId, String ownerName,
-                                Long instanceId, Long localExecutionLogId,
+                                String ownerId, String ownerName, Long instanceId, Long localExecutionLogId,
                                 String status, String triggerType, String source, String executionSource,
                                 LocalDateTime scheduleTime, LocalDateTime startTime, LocalDateTime endTime,
                                 Long durationMs, Integer durationSeconds, String errorMessage,
@@ -156,10 +131,8 @@ public class PortalOverviewService {
                                 String dolphinInstanceUrl, LocalDateTime firstFailedAt, LocalDateTime recoveredAt,
                                 LocalDateTime observedAt) {}
     public record PortalRunPage(List<PortalRunItem> records, Map<String, Long> counts, long total, int page, int size,
-                                LocalDateTime updatedAt, LocalDateTime coverageStart, long unlinkedLocalLogCount,
+                                LocalDateTime updatedAt, LocalDateTime coverageStart, Long unlinkedLocalLogCount,
                                 List<WorkflowOption> workflowOptions, List<OwnerOption> ownerOptions) {}
-
-    // ---- 1. Data Overview ----
 
     public DataOverview getDataOverview() {
         LocalDateTime now = LocalDateTime.now(clock);
@@ -171,66 +144,49 @@ public class PortalOverviewService {
                     new QueryWrapper<DataTable>().select("id", "cluster_id", "db_name", "table_name",
                             "table_comment", "layer", "business_domain", "data_domain", "owner",
                             "storage_size", "row_count", "status"));
-            List<DataTable> activeCandidates = candidates.stream()
-                    .filter(t -> t != null && t.getId() != null && !"deprecated".equalsIgnoreCase(t.getStatus()))
-                    .toList();
+            List<DataTable> active = candidates.stream()
+                    .filter(t -> t != null && t.getId() != null && !"deprecated".equalsIgnoreCase(t.getStatus())).toList();
             for (Long sid : allowed) {
-                List<DataTable> inSpace = spaces.inSpace(sid,
-                        () -> activeCandidates.stream().filter(tables::isVisible).toList());
-                for (DataTable table : inSpace) {
+                for (DataTable table : spaces.inSpace(sid, () -> active.stream().filter(tables::isVisible).toList())) {
                     visibleById.putIfAbsent(table.getId(), table);
                     firstSpaceByTable.putIfAbsent(table.getId(), sid);
                 }
             }
         }
-
         Collection<DataTable> visibleTables = visibleById.values();
-        int sourceCount = (int) visibleTables.stream()
-                .map(DataTable::getClusterId).filter(Objects::nonNull).distinct().count();
-        int totalDomains = (int) visibleTables.stream()
-                .map(DataTable::getDataDomain).filter(StringUtils::hasText).map(String::trim).distinct().count();
-
-        List<NameCount> layerDist = buildLayerDistribution(visibleTables);
-        List<NameCount> bizDist = buildBusinessDomainDistribution(visibleTables);
-
+        int sourceCount = (int) visibleTables.stream().map(DataTable::getClusterId).filter(Objects::nonNull).distinct().count();
+        int totalDomains = (int) visibleTables.stream().map(DataTable::getDataDomain).filter(StringUtils::hasText)
+                .map(String::trim).distinct().count();
         DashboardTableAccessSummary access = dorisTableAccessService.getDashboardAccessSummary(
                 null, visibleById.keySet(), 30, 10, 90, 10);
-        List<TableAccessEntry> hotTables = mapAccessItems(access.getHotTables(), firstSpaceByTable);
-        List<TableAccessEntry> coldTables = mapAccessItems(access.getLongUnusedTables(), firstSpaceByTable);
-
-        StorageSummary storage = buildStorageSummary(visibleTables, firstSpaceByTable, now);
-        StorageTrend storageTrend = buildStorageTrend(visibleById.keySet(), now);
-        CompletenessSummary completeness = buildCompletenessSummary(visibleTables, firstSpaceByTable, now);
-
-        return new DataOverview(
-                now, "截至本次查询", sourceCount, visibleTables.size(), totalDomains,
-                layerDist, bizDist,
-                access.getHotWindowDays(), access.getColdWindowDays(), hotTables, coldTables,
+        return new DataOverview(now, "截至本次查询", sourceCount, visibleTables.size(), totalDomains,
+                buildLayerDistribution(visibleTables), buildBusinessDomainDistribution(visibleTables),
+                access.getHotWindowDays(), access.getColdWindowDays(),
+                mapAccessItems(access.getHotTables(), firstSpaceByTable),
+                mapAccessItems(access.getLongUnusedTables(), firstSpaceByTable),
                 access.getDorisAuditEnabled(), access.getDorisAuditSource(), access.getTableAccessSyncStatus(),
                 access.getTableAccessCoverageStart(), access.getTableAccessCoverageComplete(),
                 access.getTableAccessLastSyncedAt(), access.getNote(),
-                storage, storageTrend, completeness);
+                buildStorageSummary(visibleTables, firstSpaceByTable, now),
+                buildStorageTrend(visibleById.keySet(), now),
+                buildCompletenessSummary(visibleTables, firstSpaceByTable, now));
     }
 
-    // ---- 2. Ops Overview ----
-
     public OpsOverview getOpsOverview(String scope, Long spaceId) {
-        ScopeContext ctx = resolveScope(scope, spaceId);
+        ScopeContext ctx = resolveScope(scope, spaceId, false);
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
         LocalDateTime todayStart = today.atStartOfDay();
         LocalDateTime tomorrowStart = todayStart.plusDays(1);
         LocalDateTime recent7dStart = today.minusDays(6).atStartOfDay();
 
-        // Tasks per space
         long totalTasks = 0L;
         List<SpaceCount> tasksBySpace = new ArrayList<>();
         if (!ctx.allowed.isEmpty()) {
             List<DataTask> tasks = dataTaskMapper.selectList(
                     Wrappers.<DataTask>lambdaQuery().select(DataTask::getId, DataTask::getSpaceId)
                             .in(DataTask::getSpaceId, ctx.allowed));
-            Map<Long, Long> taskCounts = tasks.stream()
-                    .filter(t -> t.getSpaceId() != null)
+            Map<Long, Long> taskCounts = tasks.stream().filter(t -> t.getSpaceId() != null)
                     .collect(Collectors.groupingBy(DataTask::getSpaceId, Collectors.counting()));
             totalTasks = tasks.size();
             for (Long sid : ctx.allowed) {
@@ -238,270 +194,248 @@ public class PortalOverviewService {
             }
         }
 
-        // Open issues per space using existing InspectionService visibility
         Map<Long, InspectionIssue> dedupIssues = new LinkedHashMap<>();
         List<SpaceIssueCount> issuesBySpace = new ArrayList<>();
         for (Long sid : ctx.allowed) {
             List<InspectionIssue> spaceOpen = spaces.inSpace(sid,
                     () -> inspectionService.getInspectionIssues(null, "open", null));
-            long spaceOpenCount = 0L;
-            long spaceCriticalCount = 0L;
+            long open = 0L, critical = 0L;
             if (spaceOpen != null) {
                 for (InspectionIssue issue : spaceOpen) {
                     if (issue == null || issue.getId() == null) continue;
-                    spaceOpenCount++;
-                    if ("critical".equalsIgnoreCase(issue.getSeverity())) spaceCriticalCount++;
+                    open++;
+                    if ("critical".equalsIgnoreCase(issue.getSeverity())) critical++;
                     dedupIssues.putIfAbsent(issue.getId(), issue);
                 }
             }
-            issuesBySpace.add(new SpaceIssueCount(String.valueOf(sid), ctx.spaceName(sid), spaceOpenCount, spaceCriticalCount));
+            issuesBySpace.add(new SpaceIssueCount(String.valueOf(sid), ctx.spaceName(sid), open, critical));
         }
         long openIssues = dedupIssues.size();
-        long criticalIssues = dedupIssues.values().stream()
-                .filter(i -> "critical".equalsIgnoreCase(i.getSeverity())).count();
+        long criticalIssues = dedupIssues.values().stream().filter(i -> "critical".equalsIgnoreCase(i.getSeverity())).count();
 
-        // Runs from the exact same query set as GET /runs
-        RunQueryResult allRunsResult = queryUnifiedRuns(ctx, null, null, null, null, null, false);
-        List<PortalRunItem> allRuns = allRunsResult.items;
-        Map<String, Long> totalCounts = countByStatus(allRuns);
-        long totalExec = totalCounts.get("all");
-        long totalSuccess = totalCounts.get("success");
-        long totalFailed = totalCounts.get("failed");
-        long totalRunning = totalCounts.get("running");
-        long totalKilled = totalCounts.get("killed");
+        if (ctx.allowed.isEmpty()) {
+            return new OpsOverview(ctx.scope, str(ctx.singleSpaceId), now, null, null, 0L, false,
+                    todayStart, tomorrowStart, recent7dStart, tomorrowStart,
+                    0L, List.of(), 0L, 0L, List.of(),
+                    0L, 0L, 0L, 0L, 0L, 0.0, 0L, 0L, 0L, 0L, 0L, 0.0, 0L, 0L, 0L, 0L, 0L, 0.0,
+                    List.of(), List.of(), List.of());
+        }
 
-        List<PortalRunItem> todayRuns = filterByTime(allRuns, todayStart, tomorrowStart);
-        Map<String, Long> todayCounts = countByStatus(todayRuns);
-        List<PortalRunItem> recent7dRuns = filterByTime(allRuns, recent7dStart, tomorrowStart);
-        Map<String, Long> r7dCounts = countByStatus(recent7dRuns);
+        PortalRunMapper.OpsRunSummary s = portalRunMapper.selectOpsRunSummary(ctx.allowed, todayStart, tomorrowStart, recent7dStart);
+        PortalRunMapper.PreSubmitFailureSummary pf = portalRunMapper.selectPreSubmitFailureSummary(ctx.allowed, todayStart, tomorrowStart, recent7dStart);
+        long unlinked = nvl(portalRunMapper.countUnlinkedLocalLogs(ctx.allowed));
+        boolean hasRunData = s != null && nvl(s.getRunCount()) > 0;
 
-        List<CompletionTrendPoint> trend = buildCompletionTrend(allRuns, today, now.getHour());
-        List<SlowestRunItem> slowest = recent7dRuns.stream()
-                .filter(r -> r.id() != null && r.durationMs() != null && r.durationMs() > 0)
-                .sorted(Comparator.comparing(PortalRunItem::durationMs).reversed()
-                        .thenComparing(r -> parseLongSafe(r.id()), Comparator.reverseOrder()))
-                .limit(10)
-                .map(r -> new SlowestRunItem(r.id(), r.spaceId(), r.spaceName(), r.workflowId(), r.workflowName(),
-                        r.instanceId(), r.status(), r.durationMs(), r.durationSeconds(), r.startTime()))
-                .toList();
+        long pfTotal = pf == null ? 0L : nvl(pf.getTotalFailed());
+        long pfToday = pf == null ? 0L : nvl(pf.getTodayFailed());
+        long pf7d = pf == null ? 0L : nvl(pf.getRecent7dFailed());
 
-        List<TopFailedWorkflowItem> topFailed = buildTopFailedWorkflows(recent7dRuns);
+        long totalExec = (s == null ? 0L : nvl(s.getTotalExecutions())) + pfTotal;
+        long totalSuccess = s == null ? 0L : nvl(s.getSuccessExecutions());
+        long totalFailed = (s == null ? 0L : nvl(s.getFailedExecutions())) + pfTotal;
+        long totalRunning = s == null ? 0L : nvl(s.getRunningExecutions());
+        long totalKilled = s == null ? 0L : nvl(s.getKilledExecutions());
 
-        return new OpsOverview(
-                ctx.scope, ctx.singleSpaceId == null ? null : String.valueOf(ctx.singleSpaceId),
-                now, allRunsResult.maxObservedAt, allRunsResult.coverageStart,
-                allRunsResult.unlinkedLocalLogCount, allRunsResult.hasRunData,
-                todayStart, tomorrowStart, recent7dStart, tomorrowStart,
+        long todayExec = (s == null ? 0L : nvl(s.getTodayExecutions())) + pfToday;
+        long todaySuccess = s == null ? 0L : nvl(s.getTodaySuccessExecutions());
+        long todayFailed = (s == null ? 0L : nvl(s.getTodayFailedExecutions())) + pfToday;
+        long todayRunning = s == null ? 0L : nvl(s.getTodayRunningExecutions());
+        long todayKilled = s == null ? 0L : nvl(s.getTodayKilledExecutions());
+
+        long r7dExec = (s == null ? 0L : nvl(s.getRecent7dExecutions())) + pf7d;
+        long r7dSuccess = s == null ? 0L : nvl(s.getRecent7dSuccessExecutions());
+        long r7dFailed = (s == null ? 0L : nvl(s.getRecent7dFailedExecutions())) + pf7d;
+        long r7dRunning = s == null ? 0L : nvl(s.getRecent7dRunningExecutions());
+        long r7dKilled = s == null ? 0L : nvl(s.getRecent7dKilledExecutions());
+
+        List<CompletionTrendPoint> trend = hasRunData
+                ? buildCompletionTrend(portalRunMapper.selectCompletionWindow(ctx.allowed, today.minusDays(7).atStartOfDay(), tomorrowStart), today, now.getHour())
+                : List.of();
+        List<SlowestRunItem> slowest = hasRunData
+                ? safeList(portalRunMapper.selectSlowestRuns(ctx.allowed, recent7dStart, tomorrowStart, 10)).stream()
+                    .map(r -> new SlowestRunItem(str(r.getRunId()), str(r.getSpaceId()), ctx.spaceName(r.getSpaceId()),
+                            str(r.getWorkflowId()), r.getWorkflowName(), nvl(r.getDurationMs()),
+                            executionMonitorService.resolveWorkflowDurationSeconds(r.getStartTime(), r.getEndTime(), r.getDurationMs()),
+                            r.getStartTime()))
+                    .toList()
+                : List.of();
+        List<TopFailedWorkflowItem> topFailed = hasRunData
+                ? safeList(portalRunMapper.selectTopFailedWorkflows(ctx.allowed, recent7dStart, tomorrowStart, 5)).stream()
+                    .map(r -> new TopFailedWorkflowItem(str(r.getWorkflowId()), r.getWorkflowName(),
+                            str(r.getSpaceId()), ctx.spaceName(r.getSpaceId()), nvl(r.getFailedCount())))
+                    .toList()
+                : List.of();
+
+        return new OpsOverview(ctx.scope, str(ctx.singleSpaceId), now,
+                s == null ? null : s.getMaxObservedAt(), s == null ? null : s.getMinStartTime(),
+                unlinked, hasRunData, todayStart, tomorrowStart, recent7dStart, tomorrowStart,
                 totalTasks, tasksBySpace, openIssues, criticalIssues, issuesBySpace,
                 totalExec, totalRunning, totalSuccess, totalFailed, totalKilled, rate(totalSuccess, totalExec),
-                todayCounts.get("all"), todayCounts.get("success"), todayCounts.get("failed"),
-                todayCounts.get("running"), todayCounts.get("killed"), rate(todayCounts.get("success"), todayCounts.get("all")),
-                r7dCounts.get("all"), r7dCounts.get("success"), r7dCounts.get("failed"),
-                r7dCounts.get("running"), r7dCounts.get("killed"), rate(r7dCounts.get("success"), r7dCounts.get("all")),
+                todayExec, todaySuccess, todayFailed, todayRunning, todayKilled, rate(todaySuccess, todayExec),
+                r7dExec, r7dSuccess, r7dFailed, r7dRunning, r7dKilled, rate(r7dSuccess, r7dExec),
                 trend, slowest, topFailed);
     }
-
-    // ---- 3. Unified Runs List ----
 
     public PortalRunPage listRuns(String scope, Long spaceId, Long workflowId, String status,
                                   LocalDateTime from, LocalDateTime to, Long ownerId, Long runId,
                                   int page, int size) {
-        ScopeContext ctx = resolveScope(scope, spaceId);
+        ScopeContext ctx = resolveScope(scope, spaceId, true);
         int resolvedPage = Math.max(page, 1);
         int resolvedSize = Math.min(Math.max(size, 1), 100);
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime effectiveFrom = runId != null ? null : from;
-        LocalDateTime effectiveTo = runId != null ? null : to;
+        if (ctx.allowed.isEmpty()) {
+            return new PortalRunPage(List.of(), zeroCounts(), 0L, resolvedPage, resolvedSize, now, null, 0L, List.of(), List.of());
+        }
 
-        RunQueryResult result = queryUnifiedRuns(ctx, workflowId, ownerId, effectiveFrom, effectiveTo, runId, true);
-        Map<String, Long> counts = countByStatus(result.items);
+        LocalDateTime effFrom = runId != null ? null : from;
+        LocalDateTime effTo = runId != null ? null : to;
+        String normStatus = normalizeStatusFilter(status);
 
-        String normalizedStatus = normalizeStatusFilter(status);
-        List<PortalRunItem> filtered = normalizedStatus == null
-                ? result.items
-                : result.items.stream().filter(r -> normalizedStatus.equals(r.status())).toList();
+        // Lightweight workflow projection for filter options & display metadata (no definitionJson/globalParams)
+        List<DataWorkflow> workflows = dataWorkflowMapper.selectList(
+                Wrappers.<DataWorkflow>lambdaQuery()
+                        .select(DataWorkflow::getId, DataWorkflow::getSpaceId, DataWorkflow::getWorkflowName,
+                                DataWorkflow::getOwnerUserId, DataWorkflow::getWorkflowCode,
+                                DataWorkflow::getDolphinConfigId, DataWorkflow::getProjectCode, DataWorkflow::getStatus)
+                        .in(DataWorkflow::getSpaceId, ctx.allowed)
+                        .orderByAsc(DataWorkflow::getSpaceId).orderByAsc(DataWorkflow::getId));
+        Map<Long, DataWorkflow> wfById = workflows.stream().filter(w -> w != null && w.getId() != null)
+                .collect(Collectors.toMap(DataWorkflow::getId, w -> w, (a, b) -> a, LinkedHashMap::new));
+        Set<Long> ownerIds = workflows.stream().map(DataWorkflow::getOwnerUserId).filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<Long, String> ownerNames = ownerIds.isEmpty() ? Map.of() : spaces.resolveUserDisplayNames(ownerIds);
 
-        int fromIdx = Math.min((resolvedPage - 1) * resolvedSize, filtered.size());
-        int toIdx = Math.min(fromIdx + resolvedSize, filtered.size());
-        List<PortalRunItem> pageRecords = new ArrayList<>(filtered.subList(fromIdx, toIdx));
+        List<WorkflowOption> wfOptions = workflows.stream()
+                .map(w -> new WorkflowOption(str(w.getId()), w.getWorkflowName(), str(w.getSpaceId()), ctx.spaceName(w.getSpaceId())))
+                .toList();
+        List<OwnerOption> ownerOptions = ownerIds.stream()
+                .map(id -> new OwnerOption(str(id), ownerNames.getOrDefault(id, "用户 #" + id))).toList();
 
-        return new PortalRunPage(pageRecords, counts, filtered.size(), resolvedPage, resolvedSize,
-                now, result.coverageStart, result.unlinkedLocalLogCount,
-                result.workflowOptions, result.ownerOptions);
+        // Pre-status-filter counts pushed down to SQL
+        Map<String, Long> counts = zeroCounts();
+        for (PortalRunMapper.StatusCountRow row : safeList(portalRunMapper.selectRunStatusCounts(ctx.allowed, workflowId, ownerId, effFrom, effTo, runId))) {
+            String st = normalizeState(row.getStatus());
+            counts.merge(st, nvl(row.getCnt()), Long::sum);
+        }
+        if (runId == null) {
+            counts.merge("failed", nvl(portalRunMapper.countPreSubmitFailures(ctx.allowed, workflowId, ownerId, effFrom, effTo)), Long::sum);
+        }
+        long allCount = counts.entrySet().stream().filter(e -> !"all".equals(e.getKey())).mapToLong(Map.Entry::getValue).sum();
+        counts.put("all", allCount);
+        long total = normStatus == null ? allCount : counts.getOrDefault(normStatus, 0L);
+
+        // Point lookup (runId != null) and page turns (page > 1) skip coverage/unlinked scans
+        LocalDateTime coverageStart = null;
+        Long unlinkedCount = null;
+        if (runId == null && resolvedPage == 1) {
+            PortalRunMapper.RunCoverage cov = portalRunMapper.selectRunCoverage(ctx.allowed);
+            coverageStart = cov == null ? null : cov.getMinStartTime();
+            unlinkedCount = nvl(portalRunMapper.countUnlinkedLocalLogs(ctx.allowed));
+        }
+
+        // Paginated rows pushed down to SQL; enrich ONLY the current page
+        int offset = (resolvedPage - 1) * resolvedSize;
+        List<PortalRunMapper.UnifiedRunRow> pageRows = total == 0
+                ? List.of()
+                : safeList(portalRunMapper.selectRunPage(ctx.allowed, workflowId, ownerId, effFrom, effTo, runId, normStatus, resolvedSize, offset));
+
+        Map<String, PortalRunMapper.LocalRunRow> matchedLocal = loadPageMatchedLogs(pageRows);
+        Map<Long, String> webuiCache = new HashMap<>();
+        List<PortalRunItem> items = new ArrayList<>(pageRows.size());
+        for (PortalRunMapper.UnifiedRunRow row : pageRows) {
+            DataWorkflow wf = wfById.get(row.getWorkflowId());
+            if (wf == null) continue;
+            Long wfOwner = wf.getOwnerUserId();
+            if (row.getRunId() != null) {
+                PortalRunMapper.LocalRunRow local = row.getInstanceId() == null ? null
+                        : matchedLocal.get(row.getSpaceId() + ":" + row.getWorkflowId() + ":" + row.getInstanceId());
+                boolean expandable = row.getInstanceId() != null && wf.getWorkflowCode() != null && wf.getWorkflowCode() > 0;
+                String trigger = local != null && StringUtils.hasText(local.getTriggerType())
+                        ? DolphinExecutionMapper.mapTriggerType(local.getTriggerType())
+                        : (StringUtils.hasText(row.getTriggerType()) ? row.getTriggerType() : "api");
+                items.add(new PortalRunItem(
+                        str(row.getRunId()), ObjectRef.of(ObjectRef.RUN, row.getRunId(), row.getSpaceId()),
+                        str(row.getSpaceId()), ctx.spaceName(row.getSpaceId()),
+                        str(wf.getId()), wf.getWorkflowName(), wf.getWorkflowCode(), "online".equalsIgnoreCase(wf.getStatus()),
+                        str(wfOwner), wfOwner == null ? null : ownerNames.get(wfOwner),
+                        row.getInstanceId(), local == null ? null : local.getId(),
+                        normalizeState(row.getStatus()), trigger, local == null ? "dolphin" : "platform", "run",
+                        row.getScheduleTime(), row.getStartTime(), row.getEndTime(), row.getDurationMs(),
+                        executionMonitorService.resolveWorkflowDurationSeconds(row.getStartTime(), row.getEndTime(), row.getDurationMs()),
+                        local == null ? null : local.getErrorMessage(), false, expandable,
+                        expandable && ctx.canWrite(row.getSpaceId()),
+                        executionMonitorService.resolveInstanceUrl(wf, row.getInstanceId(), webuiCache),
+                        row.getFirstFailedAt(), row.getRecoveredAt(), row.getObservedAt()));
+            } else {
+                Long durMs = row.getDurationSeconds() == null ? null : row.getDurationSeconds() * 1000L;
+                items.add(new PortalRunItem(
+                        null, null, str(row.getSpaceId()), ctx.spaceName(row.getSpaceId()),
+                        str(wf.getId()), wf.getWorkflowName(), wf.getWorkflowCode(), "online".equalsIgnoreCase(wf.getStatus()),
+                        str(wfOwner), wfOwner == null ? null : ownerNames.get(wfOwner),
+                        null, row.getLocalLogId(), "failed", DolphinExecutionMapper.mapTriggerType(row.getTriggerType()),
+                        "platform", "local", null, row.getStartTime(), row.getEndTime(), durMs, row.getDurationSeconds(),
+                        StringUtils.hasText(row.getErrorMessage()) ? row.getErrorMessage() : "提交失败",
+                        true, false, false, null, null, null, null));
+            }
+        }
+        return new PortalRunPage(items, counts, total, resolvedPage, resolvedSize, now, coverageStart, unlinkedCount, wfOptions, ownerOptions);
     }
 
-    // ---- Internal Shared Logic ----
+    private Map<String, PortalRunMapper.LocalRunRow> loadPageMatchedLogs(List<PortalRunMapper.UnifiedRunRow> pageRows) {
+        Set<Long> pageSpaces = new LinkedHashSet<>();
+        Set<String> pageExecIds = new LinkedHashSet<>();
+        for (PortalRunMapper.UnifiedRunRow row : pageRows) {
+            if (row.getRunId() != null && row.getInstanceId() != null && row.getSpaceId() != null) {
+                pageSpaces.add(row.getSpaceId());
+                pageExecIds.add(String.valueOf(row.getInstanceId()));
+            }
+        }
+        if (pageExecIds.isEmpty()) return Map.of();
+        Map<String, PortalRunMapper.LocalRunRow> map = new HashMap<>();
+        for (PortalRunMapper.LocalRunRow row : safeList(portalRunMapper.selectMatchedLocalLogs(pageSpaces, pageExecIds))) {
+            if (row.getSpaceId() != null && row.getWorkflowId() != null && StringUtils.hasText(row.getExecutionId())) {
+                map.putIfAbsent(row.getSpaceId() + ":" + row.getWorkflowId() + ":" + row.getExecutionId(), row);
+            }
+        }
+        return map;
+    }
 
     private record ScopeContext(String scope, Long singleSpaceId, Set<Long> allowed,
                                 Map<Long, String> spaceNames, Map<Long, String> spaceRoles) {
-        String spaceName(Long id) {
-            return id == null ? "" : spaceNames.getOrDefault(id, "空间 #" + id);
-        }
-
+        String spaceName(Long id) { return id == null ? "" : spaceNames.getOrDefault(id, "空间 #" + id); }
         boolean canWrite(Long id) {
             String role = spaceRoles.get(id);
             return "DEVELOPER".equals(role) || "ADMIN".equals(role);
         }
     }
 
-    private ScopeContext resolveScope(String rawScope, Long spaceId) {
+    private ScopeContext resolveScope(String rawScope, Long spaceId, boolean needRoles) {
         String scope = StringUtils.hasText(rawScope) ? rawScope.trim().toLowerCase(Locale.ROOT) : "current";
-        if (!"current".equals(scope) && !"all".equals(scope)) {
-            throw new IllegalArgumentException("无效范围: " + rawScope);
-        }
+        if (!"current".equals(scope) && !"all".equals(scope)) throw new IllegalArgumentException("无效范围: " + rawScope);
         Set<Long> allowed;
         Long singleSpaceId = null;
         if ("all".equals(scope)) {
-            if (spaceId != null) {
-                throw new IllegalArgumentException("all 范围不能指定 spaceId");
-            }
+            if (spaceId != null) throw new IllegalArgumentException("all 范围不能指定 spaceId");
             allowed = spaces.readable(null);
         } else {
-            if (spaceId == null || spaceId <= 0) {
-                throw new IllegalArgumentException("current 范围必须指定正整数 spaceId");
-            }
+            if (spaceId == null || spaceId <= 0) throw new IllegalArgumentException("current 范围必须指定正整数 spaceId");
             allowed = spaces.readable(spaceId);
             singleSpaceId = spaceId;
         }
         Map<Long, String> names = new LinkedHashMap<>();
         Map<Long, String> roles = new LinkedHashMap<>();
-        List<SpaceAccessService.Summary> summaries = spaces.list();
-        if (summaries != null) {
-            for (SpaceAccessService.Summary s : summaries) {
-                if (s != null && s.id() != null) {
-                    names.put(s.id(), s.name());
-                    roles.put(s.id(), s.role());
+        if (!allowed.isEmpty()) {
+            for (Space s : safeList(spaceMapper.selectList(
+                    Wrappers.<Space>lambdaQuery().select(Space::getId, Space::getName).in(Space::getId, allowed)))) {
+                if (s != null && s.getId() != null) names.put(s.getId(), s.getName());
+            }
+            if (needRoles) {
+                for (Long sid : allowed) {
+                    roles.put(sid, spaces.inSpace(sid, spaces::currentRole));
                 }
             }
         }
         return new ScopeContext(scope, singleSpaceId, allowed, names, roles);
-    }
-
-    private record RunQueryResult(List<PortalRunItem> items, LocalDateTime coverageStart, LocalDateTime maxObservedAt,
-                                  long unlinkedLocalLogCount, boolean hasRunData,
-                                  List<WorkflowOption> workflowOptions, List<OwnerOption> ownerOptions) {}
-
-    private RunQueryResult queryUnifiedRuns(ScopeContext ctx, Long workflowId, Long ownerId,
-                                            LocalDateTime from, LocalDateTime to, Long runId,
-                                            boolean includeUrlAndOptions) {
-        if (ctx.allowed.isEmpty()) {
-            return new RunQueryResult(List.of(), null, null, 0L, false, List.of(), List.of());
-        }
-        List<DataWorkflow> workflows = dataWorkflowMapper.selectList(
-                Wrappers.<DataWorkflow>lambdaQuery().in(DataWorkflow::getSpaceId, ctx.allowed)
-                        .orderByAsc(DataWorkflow::getSpaceId).orderByAsc(DataWorkflow::getId));
-        Map<Long, DataWorkflow> workflowById = workflows.stream()
-                .filter(w -> w != null && w.getId() != null)
-                .collect(Collectors.toMap(DataWorkflow::getId, w -> w, (a, b) -> a, LinkedHashMap::new));
-
-        Set<Long> ownerIds = workflows.stream()
-                .map(DataWorkflow::getOwnerUserId).filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
-        Map<Long, String> ownerNames = ownerIds.isEmpty() ? Map.of() : spaces.resolveUserDisplayNames(ownerIds);
-
-        List<WorkflowOption> wfOptions = includeUrlAndOptions
-                ? workflows.stream().map(w -> new WorkflowOption(String.valueOf(w.getId()), w.getWorkflowName(),
-                        String.valueOf(w.getSpaceId()), ctx.spaceName(w.getSpaceId()))).toList()
-                : List.of();
-        List<OwnerOption> ownerOptions = includeUrlAndOptions
-                ? ownerIds.stream().map(id -> new OwnerOption(String.valueOf(id),
-                        ownerNames.getOrDefault(id, "用户 #" + id))).toList()
-                : List.of();
-
-        PortalRunMapper.RunCoverage coverage = portalRunMapper.selectRunCoverage(ctx.allowed);
-        LocalDateTime coverageStart = coverage == null ? null : coverage.getMinStartTime();
-        LocalDateTime maxObservedAt = coverage == null ? null : coverage.getMaxObservedAt();
-        Long unlinkedCountObj = portalRunMapper.countUnlinkedLocalLogs(ctx.allowed);
-        long unlinkedCount = unlinkedCountObj == null ? 0L : unlinkedCountObj;
-
-        List<WorkflowRun> syncedRuns = portalRunMapper.selectRuns(ctx.allowed, workflowId, ownerId, from, to, runId);
-        List<PortalRunMapper.LocalRunRow> preSubmitFailures = runId != null
-                ? List.of()
-                : portalRunMapper.selectPreSubmitFailures(ctx.allowed, workflowId, ownerId, from, to);
-
-        Map<String, PortalRunMapper.LocalRunRow> matchedLocalByKey = new HashMap<>();
-        if (includeUrlAndOptions && !syncedRuns.isEmpty()) {
-            Set<String> execIds = syncedRuns.stream()
-                    .map(WorkflowRun::getInstanceId).filter(Objects::nonNull).map(String::valueOf)
-                    .collect(Collectors.toCollection(LinkedHashSet::new));
-            if (!execIds.isEmpty()) {
-                List<PortalRunMapper.LocalRunRow> matched = portalRunMapper.selectMatchedLocalLogs(ctx.allowed, execIds);
-                if (matched != null) {
-                    for (PortalRunMapper.LocalRunRow row : matched) {
-                        if (row.getSpaceId() == null || row.getWorkflowId() == null || !StringUtils.hasText(row.getExecutionId())) {
-                            continue;
-                        }
-                        matchedLocalByKey.putIfAbsent(
-                                row.getSpaceId() + ":" + row.getWorkflowId() + ":" + row.getExecutionId(), row);
-                    }
-                }
-            }
-        }
-
-        Map<Long, String> webuiBaseUrlCache = new HashMap<>();
-        List<PortalRunItem> items = new ArrayList<>();
-        for (WorkflowRun run : syncedRuns) {
-            DataWorkflow wf = workflowById.get(run.getWorkflowId());
-            if (wf == null) continue;
-            PortalRunMapper.LocalRunRow local = run.getInstanceId() == null ? null
-                    : matchedLocalByKey.get(run.getSpaceId() + ":" + run.getWorkflowId() + ":" + run.getInstanceId());
-            boolean expandable = run.getInstanceId() != null && wf.getWorkflowCode() != null && wf.getWorkflowCode() > 0;
-            boolean canOperate = expandable && ctx.canWrite(run.getSpaceId());
-            String trigger = local != null && StringUtils.hasText(local.getTriggerType())
-                    ? DolphinExecutionMapper.mapTriggerType(local.getTriggerType())
-                    : (StringUtils.hasText(run.getTriggerType()) ? run.getTriggerType() : "api");
-            Integer durationSec = executionMonitorService.resolveWorkflowDurationSeconds(
-                    run.getStartTime(), run.getEndTime(), run.getDurationMs());
-            String url = includeUrlAndOptions
-                    ? executionMonitorService.resolveInstanceUrl(wf, run.getInstanceId(), webuiBaseUrlCache)
-                    : null;
-            Long wfOwnerId = wf.getOwnerUserId();
-            items.add(new PortalRunItem(
-                    String.valueOf(run.getId()),
-                    new RunRef("RUN", String.valueOf(run.getId()), String.valueOf(run.getSpaceId())),
-                    String.valueOf(run.getSpaceId()), ctx.spaceName(run.getSpaceId()),
-                    String.valueOf(wf.getId()), wf.getWorkflowName(), wf.getWorkflowCode(),
-                    "online".equalsIgnoreCase(wf.getStatus()),
-                    wfOwnerId == null ? null : String.valueOf(wfOwnerId),
-                    wfOwnerId == null ? null : ownerNames.get(wfOwnerId),
-                    run.getInstanceId(), local == null ? null : local.getId(),
-                    normalizeState(run.getState()), trigger,
-                    local == null ? "dolphin" : "platform", "run",
-                    run.getScheduleTime(), run.getStartTime(), run.getEndTime(),
-                    run.getDurationMs(), durationSec,
-                    local == null ? null : local.getErrorMessage(),
-                    false, expandable, canOperate, url,
-                    run.getFirstFailedAt(), run.getRecoveredAt(), run.getObservedAt()));
-        }
-
-        Set<Long> seenLocalIds = new LinkedHashSet<>();
-        for (PortalRunMapper.LocalRunRow fail : preSubmitFailures) {
-            if (fail.getId() == null || !seenLocalIds.add(fail.getId())) continue;
-            DataWorkflow wf = workflowById.get(fail.getWorkflowId());
-            if (wf == null) continue;
-            Long wfOwnerId = wf.getOwnerUserId();
-            Long durMs = fail.getDurationSeconds() == null ? null : fail.getDurationSeconds() * 1000L;
-            items.add(new PortalRunItem(
-                    null, null,
-                    String.valueOf(fail.getSpaceId()), ctx.spaceName(fail.getSpaceId()),
-                    String.valueOf(wf.getId()), wf.getWorkflowName(), wf.getWorkflowCode(),
-                    "online".equalsIgnoreCase(wf.getStatus()),
-                    wfOwnerId == null ? null : String.valueOf(wfOwnerId),
-                    wfOwnerId == null ? null : ownerNames.get(wfOwnerId),
-                    null, fail.getId(),
-                    "failed", DolphinExecutionMapper.mapTriggerType(fail.getTriggerType()),
-                    "platform", "local",
-                    null, fail.getStartTime(), fail.getEndTime(),
-                    durMs, fail.getDurationSeconds(),
-                    StringUtils.hasText(fail.getErrorMessage()) ? fail.getErrorMessage() : "提交失败",
-                    true, false, false, null, null, null, null));
-        }
-
-        items.sort(Comparator.comparing(PortalRunItem::startTime, Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(item -> item.id() != null ? parseLongSafe(item.id()) : (item.localExecutionLogId() == null ? 0L : item.localExecutionLogId()),
-                        Comparator.reverseOrder()));
-        boolean hasRunData = (coverage != null && coverage.getRunCount() != null && coverage.getRunCount() > 0)
-                || !preSubmitFailures.isEmpty();
-        return new RunQueryResult(items, coverageStart, maxObservedAt, unlinkedCount, hasRunData, wfOptions, ownerOptions);
     }
 
     private List<NameCount> buildLayerDistribution(Collection<DataTable> visibleTables) {
@@ -510,8 +444,7 @@ public class PortalOverviewService {
         counts.put("未分层", 0L);
         for (DataTable t : visibleTables) {
             String raw = StringUtils.hasText(t.getLayer()) ? t.getLayer().trim().toUpperCase(Locale.ROOT) : "未分层";
-            counts.merge(STANDARD_LAYERS.contains(raw) ? raw : (StringUtils.hasText(t.getLayer()) ? t.getLayer().trim() : "未分层"),
-                    1L, Long::sum);
+            counts.merge(STANDARD_LAYERS.contains(raw) ? raw : (StringUtils.hasText(t.getLayer()) ? t.getLayer().trim() : "未分层"), 1L, Long::sum);
         }
         return counts.entrySet().stream().map(e -> new NameCount(e.getKey(), e.getValue())).toList();
     }
@@ -519,54 +452,38 @@ public class PortalOverviewService {
     private List<NameCount> buildBusinessDomainDistribution(Collection<DataTable> visibleTables) {
         Map<String, Long> counts = new LinkedHashMap<>();
         for (DataTable t : visibleTables) {
-            String key = StringUtils.hasText(t.getBusinessDomain()) ? t.getBusinessDomain().trim() : "未归类";
-            counts.merge(key, 1L, Long::sum);
+            counts.merge(StringUtils.hasText(t.getBusinessDomain()) ? t.getBusinessDomain().trim() : "未归类", 1L, Long::sum);
         }
         return counts.entrySet().stream()
                 .sorted((a, b) -> {
-                    if ("未归类".equals(a.getKey()) && !"未归类".equals(b.getKey())) return 1;
-                    if (!"未归类".equals(a.getKey()) && "未归类".equals(b.getKey())) return -1;
+                    if ("未归类".equals(a.getKey()) != "未归类".equals(b.getKey())) return "未归类".equals(a.getKey()) ? 1 : -1;
                     int cmp = Long.compare(b.getValue(), a.getValue());
                     return cmp != 0 ? cmp : a.getKey().compareTo(b.getKey());
                 })
-                .map(e -> new NameCount(e.getKey(), e.getValue()))
-                .toList();
+                .map(e -> new NameCount(e.getKey(), e.getValue())).toList();
     }
 
-    private List<TableAccessEntry> mapAccessItems(List<DashboardTableAccessItem> items, Map<Long, Long> firstSpaceByTable) {
-        if (items == null || items.isEmpty()) return List.of();
-        return items.stream().map(item -> {
-            Long sid = firstSpaceByTable.get(item.getTableId());
-            return new TableAccessEntry(
-                    item.getTableId() == null ? null : String.valueOf(item.getTableId()),
-                    sid == null ? null : String.valueOf(sid),
-                    item.getClusterId(), item.getDbName(), item.getTableName(), item.getLayer(), item.getOwner(),
-                    item.getAccessCount() == null ? 0L : item.getAccessCount(),
-                    item.getLastAccessTime(), item.getDaysSinceLastAccess());
-        }).toList();
+    private List<TableAccessEntry> mapAccessItems(List<DashboardTableAccessItem> items, Map<Long, Long> firstSpace) {
+        return safeList(items).stream().map(i -> new TableAccessEntry(
+                str(i.getTableId()), str(firstSpace.get(i.getTableId())), i.getClusterId(),
+                i.getDbName(), i.getTableName(), i.getLayer(), i.getOwner(),
+                nvl(i.getAccessCount()), i.getLastAccessTime(), i.getDaysSinceLastAccess())).toList();
     }
 
-    private StorageSummary buildStorageSummary(Collection<DataTable> visibleTables,
-                                               Map<Long, Long> firstSpaceByTable,
-                                               LocalDateTime now) {
-        long totalBytes = 0L;
-        long totalRows = 0L;
+    private StorageSummary buildStorageSummary(Collection<DataTable> visibleTables, Map<Long, Long> firstSpace, LocalDateTime now) {
+        long totalBytes = 0L, totalRows = 0L;
         for (DataTable t : visibleTables) {
             if (t.getStorageSize() != null && t.getStorageSize() > 0) totalBytes += t.getStorageSize();
             if (t.getRowCount() != null && t.getRowCount() > 0) totalRows += t.getRowCount();
         }
-        List<StorageTableItem> topTables = visibleTables.stream()
+        List<StorageTableItem> top = visibleTables.stream()
                 .filter(t -> t.getStorageSize() != null && t.getStorageSize() > 0)
-                .sorted(Comparator.comparing(DataTable::getStorageSize, Comparator.reverseOrder())
-                        .thenComparing(DataTable::getId))
+                .sorted(Comparator.comparing(DataTable::getStorageSize, Comparator.reverseOrder()).thenComparing(DataTable::getId))
                 .limit(10)
-                .map(t -> new StorageTableItem(
-                        String.valueOf(t.getId()),
-                        firstSpaceByTable.get(t.getId()) == null ? null : String.valueOf(firstSpaceByTable.get(t.getId())),
-                        t.getDbName(), stripDbPrefix(t.getTableName()), t.getLayer(),
-                        t.getStorageSize(), t.getRowCount() == null ? 0L : t.getRowCount()))
+                .map(t -> new StorageTableItem(str(t.getId()), str(firstSpace.get(t.getId())), t.getDbName(),
+                        TableVisibility.name(t.getDbName(), t.getTableName()), t.getLayer(), t.getStorageSize(), nvl(t.getRowCount())))
                 .toList();
-        return new StorageSummary(totalBytes, totalRows, topTables, now);
+        return new StorageSummary(totalBytes, totalRows, top, now);
     }
 
     private StorageTrend buildStorageTrend(Set<Long> visibleTableIds, LocalDateTime now) {
@@ -574,48 +491,31 @@ public class PortalOverviewService {
         LocalDate today = now.toLocalDate();
         LocalDate startDay = today.minusDays(29);
         LocalDateTime windowStart = startDay.atStartOfDay();
-        LocalDateTime windowEnd = today.plusDays(1).atStartOfDay();
-
-        Map<Long, Long> latestByTable = new HashMap<>();
-        List<PortalRunMapper.StorageHistoryRow> beforeRows = portalRunMapper.selectLatestStorageBefore(visibleTableIds, windowStart);
-        if (beforeRows != null) {
-            for (PortalRunMapper.StorageHistoryRow row : beforeRows) {
-                if (row.getTableId() != null && row.getDataSize() != null) {
-                    latestByTable.put(row.getTableId(), row.getDataSize());
-                }
+        Map<Long, Long> latest = new HashMap<>();
+        for (PortalRunMapper.StorageHistoryRow r : safeList(portalRunMapper.selectLatestStorageBefore(visibleTableIds, windowStart))) {
+            if (r.getTableId() != null && r.getDataSize() != null) latest.put(r.getTableId(), r.getDataSize());
+        }
+        Map<LocalDate, Map<Long, Long>> daily = new HashMap<>();
+        for (PortalRunMapper.StorageHistoryRow r : safeList(portalRunMapper.selectTableStorageHistory(visibleTableIds, windowStart, today.plusDays(1).atStartOfDay()))) {
+            if (r.getTableId() != null && r.getDataSize() != null && r.getStatisticsTime() != null) {
+                daily.computeIfAbsent(r.getStatisticsTime().toLocalDate(), ignored -> new HashMap<>()).put(r.getTableId(), r.getDataSize());
             }
         }
-        Map<LocalDate, Map<Long, Long>> dailyLatest = new HashMap<>();
-        List<PortalRunMapper.StorageHistoryRow> windowRows = portalRunMapper.selectTableStorageHistory(visibleTableIds, windowStart, windowEnd);
-        if (windowRows != null) {
-            for (PortalRunMapper.StorageHistoryRow row : windowRows) {
-                if (row.getTableId() == null || row.getDataSize() == null || row.getStatisticsTime() == null) continue;
-                dailyLatest.computeIfAbsent(row.getStatisticsTime().toLocalDate(), ignored -> new HashMap<>())
-                        .put(row.getTableId(), row.getDataSize());
-            }
-        }
-
         List<StorageTrendPoint> points = new ArrayList<>();
         for (int i = 0; i < 30; i++) {
             LocalDate day = startDay.plusDays(i);
-            Map<Long, Long> updates = dailyLatest.get(day);
-            if (updates != null) latestByTable.putAll(updates);
-            if (!latestByTable.isEmpty()) {
-                long sum = 0L;
-                for (Long v : latestByTable.values()) sum += Math.max(0L, v);
+            Map<Long, Long> updates = daily.get(day);
+            if (updates != null) latest.putAll(updates);
+            if (!latest.isEmpty()) {
+                long sum = latest.values().stream().mapToLong(v -> Math.max(0L, v)).sum();
                 points.add(new StorageTrendPoint(day.toString(), sum));
             }
         }
         return new StorageTrend(30, points, now);
     }
 
-    private CompletenessSummary buildCompletenessSummary(Collection<DataTable> visibleTables,
-                                                         Map<Long, Long> firstSpaceByTable,
-                                                         LocalDateTime now) {
-        long total = visibleTables.size();
-        long withComment = 0L;
-        long withOwner = 0L;
-        long withLayer = 0L;
+    private CompletenessSummary buildCompletenessSummary(Collection<DataTable> visibleTables, Map<Long, Long> firstSpace, LocalDateTime now) {
+        long total = visibleTables.size(), withComment = 0L, withOwner = 0L, withLayer = 0L;
         List<IncompleteTableItem> incomplete = new ArrayList<>();
         for (DataTable t : visibleTables) {
             List<String> missing = new ArrayList<>(3);
@@ -623,35 +523,26 @@ public class PortalOverviewService {
             if (StringUtils.hasText(t.getOwner())) withOwner++; else missing.add("负责人");
             if (StringUtils.hasText(t.getLayer())) withLayer++; else missing.add("分层");
             if (!missing.isEmpty()) {
-                Long sid = firstSpaceByTable.get(t.getId());
-                incomplete.add(new IncompleteTableItem(String.valueOf(t.getId()),
-                        sid == null ? null : String.valueOf(sid),
-                        t.getDbName(), stripDbPrefix(t.getTableName()), missing));
+                incomplete.add(new IncompleteTableItem(str(t.getId()), str(firstSpace.get(t.getId())),
+                        t.getDbName(), TableVisibility.name(t.getDbName(), t.getTableName()), missing));
             }
         }
-        incomplete.sort(Comparator.comparingInt((IncompleteTableItem item) -> item.missingFields().size()).reversed()
-                .thenComparing(item -> parseLongSafe(item.tableId())));
-        List<IncompleteTableItem> topIncomplete = incomplete.size() > 10 ? incomplete.subList(0, 10) : incomplete;
-        return new CompletenessSummary(total, withComment, rate(withComment, total),
-                withOwner, rate(withOwner, total), withLayer, rate(withLayer, total), topIncomplete, now);
+        incomplete.sort(Comparator.comparingInt((IncompleteTableItem i) -> i.missingFields().size()).reversed()
+                .thenComparing(i -> Long.parseLong(i.tableId())));
+        return new CompletenessSummary(total, rate(withComment, total), rate(withOwner, total), rate(withLayer, total),
+                incomplete.size() > 10 ? incomplete.subList(0, 10) : incomplete, now);
     }
 
-    private List<CompletionTrendPoint> buildCompletionTrend(List<PortalRunItem> allRuns, LocalDate today, int currentHour) {
+    private List<CompletionTrendPoint> buildCompletionTrend(List<LocalDateTime> doneTimes, LocalDate today, int currentHour) {
         LocalDate histStart = today.minusDays(7);
         int[] todayByHour = new int[24];
         int[][] histByDayHour = new int[7][24];
-        for (PortalRunItem run : allRuns) {
-            if (!isCompleted(run.status())) continue;
-            LocalDateTime doneAt = run.endTime() != null ? run.endTime() : run.startTime();
+        for (LocalDateTime doneAt : safeList(doneTimes)) {
             if (doneAt == null) continue;
             LocalDate d = doneAt.toLocalDate();
-            int hour = doneAt.getHour();
-            if (d.equals(today)) {
-                todayByHour[hour]++;
-            } else if (!d.isBefore(histStart) && d.isBefore(today)) {
-                int dayIdx = (int) (d.toEpochDay() - histStart.toEpochDay());
-                if (dayIdx >= 0 && dayIdx < 7) histByDayHour[dayIdx][hour]++;
-            }
+            int h = doneAt.getHour();
+            if (d.equals(today)) todayByHour[h]++;
+            else if (!d.isBefore(histStart) && d.isBefore(today)) histByDayHour[(int) (d.toEpochDay() - histStart.toEpochDay())][h]++;
         }
         List<CompletionTrendPoint> points = new ArrayList<>(24);
         long todayCum = 0L;
@@ -659,54 +550,17 @@ public class PortalOverviewService {
         for (int h = 0; h < 24; h++) {
             todayCum += todayByHour[h];
             long histSum = 0L;
-            for (int d = 0; d < 7; d++) {
-                histCum[d] += histByDayHour[d][h];
-                histSum += histCum[d];
-            }
-            double avg = Math.round((histSum / 7.0) * 10.0) / 10.0;
-            points.add(new CompletionTrendPoint(h, h <= currentHour ? todayCum : null, avg));
+            for (int d = 0; d < 7; d++) { histCum[d] += histByDayHour[d][h]; histSum += histCum[d]; }
+            points.add(new CompletionTrendPoint(h, h <= currentHour ? todayCum : null, Math.round((histSum / 7.0) * 10.0) / 10.0));
         }
         return points;
     }
 
-    private List<TopFailedWorkflowItem> buildTopFailedWorkflows(List<PortalRunItem> recent7dRuns) {
-        Map<String, List<PortalRunItem>> failedByWf = new LinkedHashMap<>();
-        for (PortalRunItem r : recent7dRuns) {
-            if (!"failed".equals(r.status()) || r.workflowId() == null) continue;
-            failedByWf.computeIfAbsent(r.workflowId(), ignored -> new ArrayList<>()).add(r);
-        }
-        return failedByWf.entrySet().stream()
-                .map(e -> {
-                    List<PortalRunItem> list = e.getValue();
-                    PortalRunItem latest = list.get(0);
-                    return new TopFailedWorkflowItem(latest.workflowId(), latest.workflowName(),
-                            latest.spaceId(), latest.spaceName(), list.size(), latest.id(), latest.startTime());
-                })
-                .sorted(Comparator.comparingLong(TopFailedWorkflowItem::failedCount).reversed()
-                        .thenComparing(item -> parseLongSafe(item.workflowId())))
-                .limit(5)
-                .toList();
-    }
-
-    private static List<PortalRunItem> filterByTime(List<PortalRunItem> runs, LocalDateTime from, LocalDateTime to) {
-        return runs.stream()
-                .filter(r -> r.startTime() != null && !r.startTime().isBefore(from) && r.startTime().isBefore(to))
-                .toList();
-    }
-
-    private static Map<String, Long> countByStatus(List<PortalRunItem> runs) {
-        Map<String, Long> counts = new LinkedHashMap<>();
-        counts.put("all", (long) runs.size());
-        for (String st : STATUS_ORDER) counts.put(st, 0L);
-        for (PortalRunItem r : runs) {
-            String st = normalizeState(r.status());
-            counts.merge(st, 1L, Long::sum);
-        }
-        return counts;
-    }
-
-    private static boolean isCompleted(String status) {
-        return "success".equals(status) || "failed".equals(status) || "killed".equals(status);
+    private static Map<String, Long> zeroCounts() {
+        Map<String, Long> map = new LinkedHashMap<>();
+        map.put("all", 0L);
+        for (String st : STATUS_ORDER) map.put(st, 0L);
+        return map;
     }
 
     private static String normalizeState(String state) {
@@ -721,23 +575,8 @@ public class PortalOverviewService {
         return "all".equals(lower) ? null : lower;
     }
 
-    private static double rate(long part, long total) {
-        if (total <= 0) return 0.0;
-        return Math.round((part * 100.0 / total) * 100.0) / 100.0;
-    }
-
-    private static long parseLongSafe(String raw) {
-        if (!StringUtils.hasText(raw)) return 0L;
-        try {
-            return Long.parseLong(raw);
-        } catch (NumberFormatException ignored) {
-            return 0L;
-        }
-    }
-
-    private static String stripDbPrefix(String tableName) {
-        if (!StringUtils.hasText(tableName)) return tableName;
-        int idx = tableName.indexOf('.');
-        return idx >= 0 && idx < tableName.length() - 1 ? tableName.substring(idx + 1) : tableName;
-    }
+    private static double rate(long part, long total) { return total <= 0 ? 0.0 : Math.round((part * 100.0 / total) * 100.0) / 100.0; }
+    private static long nvl(Long v) { return v == null ? 0L : v; }
+    private static String str(Long v) { return v == null ? null : String.valueOf(v); }
+    private static <T> List<T> safeList(List<T> list) { return list == null ? List.of() : list; }
 }

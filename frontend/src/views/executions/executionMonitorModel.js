@@ -3,19 +3,6 @@ import dayjs from 'dayjs'
 export const VALID_TIME_RANGES = ['today', '7d', '30d', 'all']
 export const VALID_STATUSES = ['all', 'success', 'failed', 'running', 'killed', 'paused', 'pending']
 
-export const buildWorkflowExecutionParams = ({
-  workflowId,
-  pageNum,
-  pageSize,
-  status,
-  refresh = false
-}) => {
-  const params = { pageNum, pageSize, refresh }
-  if (workflowId) params.workflowId = Number(workflowId)
-  if (status) params.status = status
-  return params
-}
-
 export const resolveTimeRangeBounds = (timeRange, now = dayjs()) => {
   if (!timeRange || timeRange === 'all') return { from: undefined, to: undefined }
   const todayStart = now.startOf('day')

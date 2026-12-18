@@ -118,4 +118,41 @@ describe('RunsPanel', () => {
     )
     wrapper.unmount()
   })
+
+  it('clears old records, counts, and options on scope change and hides the table on failure until a matching success arrives', async () => {
+    const { wrapper, router } = await mountPanel({ initialPath: '/runs?scope=all' })
+    expect(wrapper.findComponent({ name: 'WorkflowInstanceTable' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'WorkflowInstanceTable' }).props('instances')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="status-pill-all"]').text()).toContain('全部 (5)')
+
+    // Switching from all -> current space fails: old records/counts/options must be cleared and table hidden
+    getPortalRuns.mockRejectedValueOnce(new Error('network error'))
+    await router.push('/runs?scope=current&spaceId=2')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="runs-load-error"]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'WorkflowInstanceTable' }).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="status-pill-all"]').text()).toContain('全部 (0)')
+    expect(wrapper.vm.workflowOptions).toEqual([])
+    expect(wrapper.vm.ownerOptions).toEqual([])
+
+    // Retry succeeds with matching space 2 response -> table and operations restore
+    getPortalRuns.mockResolvedValueOnce(makeResponse({
+      records: [{
+        id: '202', spaceId: '2', spaceName: '空间B', workflowId: '20', workflowName: '财务报表',
+        workflowOnline: true, status: 'success', expandable: true, canOperate: false
+      }],
+      counts: { all: 1, success: 1, failed: 0, running: 0, killed: 0, paused: 0, pending: 0 },
+      total: 1
+    }))
+    await wrapper.get('[data-testid="runs-load-error"] button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="runs-load-error"]').exists()).toBe(false)
+    const table = wrapper.findComponent({ name: 'WorkflowInstanceTable' })
+    expect(table.exists()).toBe(true)
+    expect(table.props('instances')).toHaveLength(1)
+    expect(table.props('instances')[0].id).toBe('202')
+    wrapper.unmount()
+  })
 })

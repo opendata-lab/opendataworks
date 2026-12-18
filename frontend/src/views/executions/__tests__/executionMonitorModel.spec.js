@@ -2,36 +2,11 @@ import dayjs from 'dayjs'
 import { describe, expect, it } from 'vitest'
 import {
   buildPortalRunParams,
-  buildWorkflowExecutionParams,
   parseRunsQuery,
   serializeRunsQuery
 } from '../executionMonitorModel'
 
 describe('execution monitor model', () => {
-  it('builds list and statistics parameters from one filter snapshot', () => {
-    expect(buildWorkflowExecutionParams({
-      workflowId: '12',
-      pageNum: 2,
-      pageSize: 20,
-      status: 'failed',
-      refresh: true
-    })).toEqual({
-      workflowId: 12,
-      pageNum: 2,
-      pageSize: 20,
-      status: 'failed',
-      refresh: true
-    })
-  })
-
-  it('omits empty workflow and status filters', () => {
-    expect(buildWorkflowExecutionParams({ pageNum: 1, pageSize: 10 })).toEqual({
-      pageNum: 1,
-      pageSize: 10,
-      refresh: false
-    })
-  })
-
   it('parses and serializes portal run query, drops spaceId in all scope, and clears time bounds on runId', () => {
     const parsedAll = parseRunsQuery({ scope: 'all', spaceId: '9', status: 'failed', page: '2' }, '1')
     expect(parsedAll.scope).toBe('all')
