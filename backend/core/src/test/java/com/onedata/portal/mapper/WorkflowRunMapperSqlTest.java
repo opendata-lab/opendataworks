@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.onedata.portal.entity.WorkflowRun;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -11,8 +13,11 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.ibatis.annotations.Select;
@@ -157,46 +162,127 @@ class WorkflowRunMapperSqlTest {
     }
 
     @Test
-    void updateObservationIfFresherRejectsStaleObservedAtAndAcceptsNewer() throws Exception {
-        String sql = toJdbcSql(updateSql(WorkflowRunMapper.class, "updateObservationIfFresher", WorkflowRun.class));
+    void updateObservationIfFresherRejectsStaleOrConcurrentMismatchAndAcceptsMatchingFresher() throws Exception {
+        String sql = toJdbcSql(updateSql(WorkflowRunMapper.class, "updateObservationIfFresher",
+                WorkflowRun.class, LocalDateTime.class, String.class));
 
-        // Stale observed_at (01:05 < 01:06) -> 0 rows updated
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, "success");
-            ps.setTimestamp(2, Timestamp.valueOf("2026-12-17 01:00:00"));
-            ps.setTimestamp(3, Timestamp.valueOf("2026-12-17 01:05:00"));
-            ps.setTimestamp(4, Timestamp.valueOf("2026-12-17 00:00:00"));
-            ps.setLong(5, 300000L);
-            ps.setString(6, "schedule");
-            ps.setTimestamp(7, Timestamp.valueOf("2026-12-17 01:05:00"));
-            ps.setTimestamp(8, Timestamp.valueOf("2026-12-17 01:06:00"));
-            ps.setTimestamp(9, Timestamp.valueOf("2026-12-17 01:05:00"));
-            ps.setLong(10, 1L);
-            ps.setTimestamp(11, Timestamp.valueOf("2026-12-17 01:05:00"));
-            assertEquals(0, ps.executeUpdate());
-        }
+        // 1. Stale observed_at (01:05 < 01:06) -> 0 rows updated
+        assertEquals(0, execObservationUpdate(sql, "success", "2026-12-17 01:05:00",
+                "2026-12-17 01:05:00", "2026-12-17 01:06:00", "2026-12-17 01:05:00",
+                1L, "2026-12-17 01:06:00", "failed"));
 
-        // Fresher observed_at (01:10 >= 01:06) -> 1 row updated
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, "success");
-            ps.setTimestamp(2, Timestamp.valueOf("2026-12-17 01:00:00"));
-            ps.setTimestamp(3, Timestamp.valueOf("2026-12-17 01:09:00"));
-            ps.setTimestamp(4, Timestamp.valueOf("2026-12-17 00:00:00"));
-            ps.setLong(5, 540000L);
-            ps.setString(6, "schedule");
-            ps.setTimestamp(7, Timestamp.valueOf("2026-12-17 01:10:00"));
-            ps.setTimestamp(8, Timestamp.valueOf("2026-12-17 01:06:00"));
-            ps.setTimestamp(9, Timestamp.valueOf("2026-12-17 01:10:00"));
-            ps.setLong(10, 1L);
-            ps.setTimestamp(11, Timestamp.valueOf("2026-12-17 01:10:00"));
-            assertEquals(1, ps.executeUpdate());
-        }
+        // 2. Mismatched expectedObservedAt (01:00 != 01:06) even when incoming observed_at (01:10) is fresher -> 0 rows
+        assertEquals(0, execObservationUpdate(sql, "success", "2026-12-17 01:09:00",
+                "2026-12-17 01:10:00", "2026-12-17 01:06:00", "2026-12-17 01:10:00",
+                1L, "2026-12-17 01:00:00", "failed"));
+
+        // 3. Mismatched expectedState (running != failed) even when expectedObservedAt matches -> 0 rows
+        assertEquals(0, execObservationUpdate(sql, "success", "2026-12-17 01:09:00",
+                "2026-12-17 01:10:00", "2026-12-17 01:06:00", "2026-12-17 01:10:00",
+                1L, "2026-12-17 01:06:00", "running"));
+
+        // 4. Matching expectedObservedAt (01:06), matching expectedState (failed), fresher observed_at (01:10) -> 1 row
+        assertEquals(1, execObservationUpdate(sql, "success", "2026-12-17 01:09:00",
+                "2026-12-17 01:10:00", "2026-12-17 01:06:00", "2026-12-17 01:10:00",
+                1L, "2026-12-17 01:06:00", "failed"));
 
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery("SELECT state, recovered_at FROM workflow_run WHERE id = 1")) {
             assertTrue(rs.next());
             assertEquals("success", rs.getString("state"));
             assertEquals(Timestamp.valueOf("2026-12-17 01:10:00"), rs.getTimestamp("recovered_at"));
+        }
+    }
+
+    private int execObservationUpdate(String sql, String state, String endTime, String observedAt,
+                                      String firstFailedAt, String recoveredAt,
+                                      long id, String expectedObservedAt, String expectedState) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, state);
+            ps.setTimestamp(2, Timestamp.valueOf("2026-12-17 01:00:00"));
+            ps.setTimestamp(3, Timestamp.valueOf(endTime));
+            ps.setTimestamp(4, Timestamp.valueOf("2026-12-17 00:00:00"));
+            ps.setLong(5, 540000L);
+            ps.setString(6, "schedule");
+            ps.setTimestamp(7, Timestamp.valueOf(observedAt));
+            ps.setTimestamp(8, Timestamp.valueOf(firstFailedAt));
+            ps.setTimestamp(9, Timestamp.valueOf(recoveredAt));
+            ps.setLong(10, id);
+            ps.setTimestamp(11, Timestamp.valueOf(expectedObservedAt));
+            ps.setString(12, expectedState);
+            ps.setTimestamp(13, Timestamp.valueOf(observedAt));
+            return ps.executeUpdate();
+        }
+    }
+
+    @Test
+    void v78OwnerBackfillExcludesPortalUiPlaceholderAndBlank() throws Exception {
+        Path migration = Path.of("../app/src/main/resources/db/migration/V78__portal_runs.sql");
+        if (!Files.exists(migration)) {
+            migration = Path.of("app/src/main/resources/db/migration/V78__portal_runs.sql");
+        }
+        String sqlText = Files.readString(migration);
+        Matcher updateMatcher = Pattern.compile(
+                "UPDATE\\s+data_workflow\\s+w\\s+(JOIN[\\s\\S]+?)\\s+SET[\\s\\S]+?WHERE\\s+([\\s\\S]+?);",
+                Pattern.CASE_INSENSITIVE).matcher(sqlText);
+        assertTrue(updateMatcher.find(), "V78 owner backfill UPDATE statement not found");
+        String selectSql = "SELECT w.id, u.id AS matched_owner FROM data_workflow w "
+                + updateMatcher.group(1) + " WHERE " + updateMatcher.group(2) + " ORDER BY w.id";
+
+        try (Statement st = conn.createStatement()) {
+            st.execute("ALTER TABLE data_workflow ADD COLUMN created_by VARCHAR");
+            st.execute("DELETE FROM data_workflow");
+            st.execute("""
+                    CREATE TABLE sys_user (
+                        id BIGINT,
+                        username VARCHAR,
+                        account_type VARCHAR,
+                        enabled INTEGER,
+                        deleted INTEGER
+                    )
+                    """);
+            st.execute("""
+                    CREATE TABLE space_member_rel (
+                        space_id BIGINT,
+                        subject_type VARCHAR,
+                        subject_id BIGINT,
+                        role VARCHAR
+                    )
+                    """);
+            st.execute("""
+                    INSERT INTO sys_user VALUES
+                        (101, 'alice', 'USER', 1, 0),
+                        (102, 'portal-ui', 'USER', 1, 0),
+                        (103, 'PORTAL-UI', 'USER', 1, 0),
+                        (104, 'viewer_u', 'USER', 1, 0)
+                    """);
+            st.execute("""
+                    INSERT INTO space_member_rel VALUES
+                        (1, 'USER', 101, 'DEVELOPER'),
+                        (1, 'USER', 102, 'DEVELOPER'),
+                        (1, 'USER', 103, 'ADMIN'),
+                        (1, 'USER', 104, 'VIEWER')
+                    """);
+            st.execute("""
+                    INSERT INTO data_workflow (id, space_id, workflow_name, owner_user_id, deleted, created_by) VALUES
+                        (1, 1, 'wf_alice', NULL, 0, 'alice'),
+                        (2, 1, 'wf_alice_trimmed', NULL, 0, '  alice  '),
+                        (3, 1, 'wf_placeholder_lower', NULL, 0, 'portal-ui'),
+                        (4, 1, 'wf_placeholder_trimmed', NULL, 0, '  portal-ui  '),
+                        (5, 1, 'wf_placeholder_upper', NULL, 0, 'PORTAL-UI'),
+                        (6, 1, 'wf_blank', NULL, 0, '   '),
+                        (7, 1, 'wf_null', NULL, 0, NULL),
+                        (8, 1, 'wf_viewer', NULL, 0, 'viewer_u'),
+                        (9, 1, 'wf_existing_owner', 999, 0, 'alice')
+                    """);
+
+            Map<Long, Long> matched = new LinkedHashMap<>();
+            try (ResultSet rs = st.executeQuery(selectSql)) {
+                while (rs.next()) {
+                    matched.put(rs.getLong("id"), rs.getLong("matched_owner"));
+                }
+            }
+            assertEquals(Map.of(1L, 101L, 2L, 101L), matched);
         }
     }
 
