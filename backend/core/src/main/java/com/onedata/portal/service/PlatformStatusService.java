@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.portal.NotificationModels;
+import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.dto.portal.NotificationModels.MetadataSyncKey;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
@@ -161,7 +162,7 @@ public class PlatformStatusService {
         for (MetadataSyncHistory h : sorted) {
             latest = maxTime(latest, historyTime(h));
             MetadataSyncKey key = MetadataSyncKey.from(h);
-            if (key == null || !NotificationModels.OBJ_COMPUTE_SOURCE.equals(key.sourceKind())) {
+            if (key == null || !ObjectRef.COMPUTE_SOURCE.equals(key.sourceKind())) {
                 continue;
             }
             byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(h);
