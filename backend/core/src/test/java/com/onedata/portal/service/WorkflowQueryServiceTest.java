@@ -7,14 +7,24 @@ import com.onedata.portal.dto.workflow.WorkflowDetailResponse;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.dto.workflow.WorkflowQueryRequest;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.entity.WorkflowPublishRecord;
+import com.onedata.portal.entity.WorkflowRun;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.entity.WorkflowVersion;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.WorkflowInstanceCacheMapper;
 import com.onedata.portal.mapper.WorkflowPublishRecordMapper;
+import com.onedata.portal.mapper.WorkflowRunMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowVersionMapper;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +42,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,6 +81,8 @@ class WorkflowQueryServiceTest {
 
     @BeforeEach
     void setUp() {
+        WorkflowRunService defaultRunService = mock(WorkflowRunService.class);
+        lenient().when(defaultRunService.now()).thenReturn(LocalDateTime.now());
         service = new WorkflowQueryService(spaces,
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
@@ -74,7 +90,8 @@ class WorkflowQueryServiceTest {
                 workflowVersionService,
                 workflowVersionMapper,
                 workflowInstanceCacheService,
-                dolphinSchedulerService);
+                dolphinSchedulerService,
+                defaultRunService);
     }
 
     @Test
@@ -167,8 +184,83 @@ class WorkflowQueryServiceTest {
         assertEquals(1, detail.getRecentInstances().size());
         assertEquals(88L, detail.getRecentInstances().get(0).getInstanceId());
         assertEquals("RUNNING", detail.getRecentInstances().get(0).getState());
-        verify(workflowInstanceCacheService).replaceCache(eq(workflow), eq(summaries));
+        verify(workflowInstanceCacheService).replaceCache(eq(workflow), isNull(), eq(summaries), any(LocalDateTime.class));
         verify(workflowInstanceCacheService, never()).listRecent(eq(workflow), anyInt());
+    }
+
+    @Test
+    void getDetailCapturesTargetAndObservedAtBeforeDolphinCallSoLateRunningCannotOverwriteNewerFailed() {
+        DataWorkflow workflow = new DataWorkflow();
+        workflow.setId(2L);
+        workflow.setSpaceId(1L);
+        workflow.setWorkflowName("published_wf");
+        workflow.setDolphinConfigId(3L);
+        workflow.setProjectCode(300L);
+        workflow.setWorkflowCode(1001L);
+        workflow.setCurrentVersionId(9L);
+
+        DolphinConfig target = new DolphinConfig();
+        target.setId(3L);
+        target.setProjectCode("300");
+
+        Map<String, WorkflowRun> store = new HashMap<>();
+        AtomicLong idSeq = new AtomicLong(1L);
+        WorkflowRunMapper runMapper = mock(WorkflowRunMapper.class);
+        when(runMapper.selectByIdentity(any(), any(), any(), any(), any())).thenAnswer(inv -> {
+            String key = WorkflowRunService.identityKey(
+                    inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                    inv.getArgument(3), inv.getArgument(4));
+            return store.get(key);
+        });
+        when(runMapper.insert(any(WorkflowRun.class))).thenAnswer(inv -> {
+            WorkflowRun run = inv.getArgument(0);
+            run.setId(idSeq.getAndIncrement());
+            store.put(WorkflowRunService.identityKey(
+                    run.getDolphinConfigId(), run.getProjectCode(), run.getWorkflowId(),
+                    run.getWorkflowCode(), run.getInstanceId()), run);
+            return 1;
+        });
+
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 10, 0, 0);
+        LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 10, 0, 5);
+        Clock t1Clock = Clock.fixed(t1.atZone(ZoneId.of("UTC")).toInstant(), ZoneId.of("UTC"));
+        WorkflowRunService runService = new WorkflowRunService(runMapper, dolphinSchedulerService, null, t1Clock);
+        WorkflowInstanceCacheMapper cacheMapper = mock(WorkflowInstanceCacheMapper.class);
+        WorkflowInstanceCacheService realCacheService = new WorkflowInstanceCacheService(cacheMapper, runService);
+
+        WorkflowQueryService queryWithRuns = new WorkflowQueryService(spaces,
+                dataWorkflowMapper, workflowTaskRelationMapper, workflowPublishRecordMapper,
+                workflowVersionService, workflowVersionMapper, realCacheService,
+                dolphinSchedulerService, runService);
+
+        when(dataWorkflowMapper.selectById(2L)).thenReturn(workflow);
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(workflowVersionService.listByWorkflow(2L)).thenReturn(Collections.emptyList());
+        when(workflowPublishRecordMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dolphinSchedulerService.target(workflow)).thenReturn(target);
+
+        WorkflowInstanceSummary lateRunning = WorkflowInstanceSummary.builder()
+                .instanceId(88L).workflowCode(1001L).state("RUNNING_EXECUTION")
+                .commandType("SCHEDULER").startTime("2026-12-17 09:59:00").endTime(null).build();
+        WorkflowInstanceSummary newerFailed = WorkflowInstanceSummary.builder()
+                .instanceId(88L).workflowCode(1001L).state("FAILURE")
+                .commandType("SCHEDULER").startTime("2026-12-17 09:59:00").endTime("2026-12-17 10:00:04").build();
+
+        // 在详情查询 Dolphin 返回之前，定时同步已写入更新的失败观测 t2
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(target, 1001L, 10)).thenAnswer(inv -> {
+            runService.recordObservation(workflow, target, newerFailed, t2);
+            return List.of(lateRunning);
+        });
+
+        queryWithRuns.getDetail(2L);
+
+        WorkflowRun stored = runMapper.selectByIdentity(3L, 300L, 2L, 1001L, 88L);
+        assertNotNull(stored);
+        assertEquals("failed", stored.getState());
+        assertEquals(t2, stored.getObservedAt());
+        assertEquals(t2, stored.getFirstFailedAt());
+        verify(dolphinSchedulerService, times(1)).target(workflow);
+        verify(runMapper, never()).updateObservationIfFresher(any(), any(), any());
     }
 
     @Test

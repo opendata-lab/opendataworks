@@ -25,6 +25,7 @@ public class WorkflowRunService {
 
     public static final String STATE_SUCCESS = "success";
     public static final String STATE_FAILED = "failed";
+    private static final int MAX_UPDATE_ATTEMPTS = 4;
 
     public record RunFailedEvent(Long runId, Long spaceId, Long workflowId, Long instanceId, LocalDateTime firstFailedAt) {}
 
@@ -114,27 +115,35 @@ public class WorkflowRunService {
             }
         }
 
-        if (isStale(existing, incoming)) return Optional.of(existing);
+        for (int attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
+            if (isStale(existing, incoming)) return Optional.of(existing);
 
-        boolean wasUnrecovered = existing.getFirstFailedAt() != null && existing.getRecoveredAt() == null;
-        LocalDateTime nextFirstFailedAt = existing.getFirstFailedAt();
-        LocalDateTime nextRecoveredAt = existing.getRecoveredAt();
-        boolean emitFailure = false;
-        if (STATE_FAILED.equals(incoming.getState()) && !wasUnrecovered) {
-            nextFirstFailedAt = existing.getFirstFailedAt() != null && !observedAt.isAfter(existing.getFirstFailedAt())
-                    ? existing.getFirstFailedAt().plusNanos(1000) : observedAt;
-            nextRecoveredAt = null;
-            emitFailure = true;
-        } else if (STATE_SUCCESS.equals(incoming.getState()) && wasUnrecovered) {
-            nextRecoveredAt = observedAt;
+            boolean wasUnrecovered = existing.getFirstFailedAt() != null && existing.getRecoveredAt() == null;
+            LocalDateTime nextFirstFailedAt = existing.getFirstFailedAt();
+            LocalDateTime nextRecoveredAt = existing.getRecoveredAt();
+            boolean emitFailure = false;
+            if (STATE_FAILED.equals(incoming.getState()) && !wasUnrecovered) {
+                nextFirstFailedAt = existing.getFirstFailedAt() != null && !observedAt.isAfter(existing.getFirstFailedAt())
+                        ? existing.getFirstFailedAt().plusNanos(1000) : observedAt;
+                nextRecoveredAt = null;
+                emitFailure = true;
+            } else if (STATE_SUCCESS.equals(incoming.getState()) && wasUnrecovered) {
+                nextRecoveredAt = observedAt;
+            }
+
+            incoming.setId(existing.getId());
+            incoming.setFirstFailedAt(nextFirstFailedAt);
+            incoming.setRecoveredAt(nextRecoveredAt);
+            if (workflowRunMapper.updateObservationIfFresher(incoming, existing.getObservedAt(), existing.getState()) > 0) {
+                if (emitFailure) publishFailureEvent(incoming);
+                return Optional.of(incoming);
+            }
+            WorkflowRun refreshed = workflowRunMapper.selectByIdentity(
+                    configId, projectCode, workflow.getId(), workflow.getWorkflowCode(), summary.getInstanceId());
+            if (refreshed == null) return Optional.of(existing);
+            existing = refreshed;
         }
-
-        incoming.setId(existing.getId());
-        incoming.setFirstFailedAt(nextFirstFailedAt);
-        incoming.setRecoveredAt(nextRecoveredAt);
-        if (workflowRunMapper.updateObservationIfFresher(incoming) == 0) return Optional.of(existing);
-        if (emitFailure) publishFailureEvent(incoming);
-        return Optional.of(incoming);
+        return Optional.of(existing);
     }
 
     private WorkflowRun toRun(DataWorkflow wf, Long configId, Long projectCode,

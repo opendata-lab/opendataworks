@@ -20,6 +20,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +46,7 @@ class WorkflowRunServiceTest {
     void setUp() {
         runMapper = mock(WorkflowRunMapper.class);
         dolphinSchedulerService = mock(DolphinSchedulerService.class);
-        publishedEvents = new ArrayList<>();
+        publishedEvents = new CopyOnWriteArrayList<>();
         store = new HashMap<>();
         idSeq = new AtomicLong(1L);
 
@@ -46,8 +54,10 @@ class WorkflowRunServiceTest {
             String key = WorkflowRunService.identityKey(
                     inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
                     inv.getArgument(3), inv.getArgument(4));
-            WorkflowRun found = store.get(key);
-            return found == null ? null : copyOf(found);
+            synchronized (store) {
+                WorkflowRun found = store.get(key);
+                return found == null ? null : copyOf(found);
+            }
         });
         when(runMapper.insert(any(WorkflowRun.class))).thenAnswer(inv -> {
             WorkflowRun run = inv.getArgument(0);
@@ -55,27 +65,36 @@ class WorkflowRunServiceTest {
             String key = WorkflowRunService.identityKey(
                     run.getDolphinConfigId(), run.getProjectCode(), run.getWorkflowId(),
                     run.getWorkflowCode(), run.getInstanceId());
-            store.put(key, copyOf(run));
+            synchronized (store) {
+                store.put(key, copyOf(run));
+            }
             return 1;
         });
-        when(runMapper.updateObservationIfFresher(any(WorkflowRun.class))).thenAnswer(inv -> {
+        when(runMapper.updateObservationIfFresher(any(WorkflowRun.class), any(), any())).thenAnswer(inv -> {
             WorkflowRun incoming = inv.getArgument(0);
-            WorkflowRun target = store.values().stream()
-                    .filter(r -> r.getId().equals(incoming.getId()))
-                    .findFirst().orElse(null);
-            if (target == null || target.getObservedAt().isAfter(incoming.getObservedAt())) {
-                return 0;
+            LocalDateTime expectedObservedAt = inv.getArgument(1);
+            String expectedState = inv.getArgument(2);
+            synchronized (store) {
+                WorkflowRun target = store.values().stream()
+                        .filter(r -> r.getId().equals(incoming.getId()))
+                        .findFirst().orElse(null);
+                if (target == null
+                        || !Objects.equals(target.getObservedAt(), expectedObservedAt)
+                        || !Objects.equals(target.getState(), expectedState)
+                        || target.getObservedAt().isAfter(incoming.getObservedAt())) {
+                    return 0;
+                }
+                target.setState(incoming.getState());
+                target.setStartTime(incoming.getStartTime());
+                target.setEndTime(incoming.getEndTime());
+                target.setScheduleTime(incoming.getScheduleTime());
+                target.setDurationMs(incoming.getDurationMs());
+                target.setTriggerType(incoming.getTriggerType());
+                target.setObservedAt(incoming.getObservedAt());
+                target.setFirstFailedAt(incoming.getFirstFailedAt());
+                target.setRecoveredAt(incoming.getRecoveredAt());
+                return 1;
             }
-            target.setState(incoming.getState());
-            target.setStartTime(incoming.getStartTime());
-            target.setEndTime(incoming.getEndTime());
-            target.setScheduleTime(incoming.getScheduleTime());
-            target.setDurationMs(incoming.getDurationMs());
-            target.setTriggerType(incoming.getTriggerType());
-            target.setObservedAt(incoming.getObservedAt());
-            target.setFirstFailedAt(incoming.getFirstFailedAt());
-            target.setRecoveredAt(incoming.getRecoveredAt());
-            return 1;
         });
 
         ApplicationEventPublisher publisher = event -> {
@@ -304,5 +323,90 @@ class WorkflowRunServiceTest {
         assertEquals("running", updated.getState());
         assertEquals(t1, updated.getFirstFailedAt());
         assertNull(updated.getRecoveredAt());
+    }
+
+    @Test
+    void concurrentInterleavedFailureObservationsEmitExactlyOneEvent() throws Exception {
+        DataWorkflow wf = workflow(10L, 1L, 1L, 100L, 3001L);
+        DolphinConfig cfg = target(1L, 100L);
+        LocalDateTime t0 = LocalDateTime.of(2026, 12, 17, 6, 0, 0);
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 6, 1, 0);
+        LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 6, 2, 0);
+
+        // 先写入 running 态
+        service.recordObservation(wf, cfg, summary(900L, 3001L, "RUNNING_EXECUTION", "2026-12-17 05:55:00", null), t0);
+        assertTrue(publishedEvents.isEmpty());
+
+        CountDownLatch bothReadRunning = new CountDownLatch(2);
+        CountDownLatch earlierCommitted = new CountDownLatch(1);
+        AtomicInteger concurrentReads = new AtomicInteger(0);
+
+        when(runMapper.selectByIdentity(1L, 100L, 10L, 3001L, 900L)).thenAnswer(inv -> {
+            WorkflowRun snapshot;
+            synchronized (store) {
+                WorkflowRun found = store.get(WorkflowRunService.identityKey(1L, 100L, 10L, 3001L, 900L));
+                snapshot = found == null ? null : copyOf(found);
+            }
+            if (concurrentReads.incrementAndGet() <= 2) {
+                bothReadRunning.countDown();
+                assertTrue(bothReadRunning.await(5, TimeUnit.SECONDS));
+            }
+            return snapshot;
+        });
+
+        when(runMapper.updateObservationIfFresher(any(WorkflowRun.class), any(), any())).thenAnswer(inv -> {
+            WorkflowRun incoming = inv.getArgument(0);
+            LocalDateTime expectedObservedAt = inv.getArgument(1);
+            String expectedState = inv.getArgument(2);
+            if (t2.equals(incoming.getObservedAt()) && t0.equals(expectedObservedAt)) {
+                assertTrue(earlierCommitted.await(5, TimeUnit.SECONDS));
+            }
+            int updated;
+            synchronized (store) {
+                WorkflowRun target = store.values().stream()
+                        .filter(r -> r.getId().equals(incoming.getId()))
+                        .findFirst().orElse(null);
+                if (target == null
+                        || !Objects.equals(target.getObservedAt(), expectedObservedAt)
+                        || !Objects.equals(target.getState(), expectedState)
+                        || target.getObservedAt().isAfter(incoming.getObservedAt())) {
+                    updated = 0;
+                } else {
+                    target.setState(incoming.getState());
+                    target.setStartTime(incoming.getStartTime());
+                    target.setEndTime(incoming.getEndTime());
+                    target.setScheduleTime(incoming.getScheduleTime());
+                    target.setDurationMs(incoming.getDurationMs());
+                    target.setTriggerType(incoming.getTriggerType());
+                    target.setObservedAt(incoming.getObservedAt());
+                    target.setFirstFailedAt(incoming.getFirstFailedAt());
+                    target.setRecoveredAt(incoming.getRecoveredAt());
+                    updated = 1;
+                }
+            }
+            if (t1.equals(incoming.getObservedAt()) && updated == 1) {
+                earlierCommitted.countDown();
+            }
+            return updated;
+        });
+
+        WorkflowInstanceSummary failure = summary(900L, 3001L, "FAILURE", "2026-12-17 05:55:00", "2026-12-17 06:00:30");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = pool.submit(() -> service.recordObservation(wf, cfg, failure, t1));
+            Future<?> second = pool.submit(() -> service.recordObservation(wf, cfg, failure, t2));
+            first.get(5, TimeUnit.SECONDS);
+            second.get(5, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(1, publishedEvents.size());
+        assertEquals(t1, publishedEvents.get(0).firstFailedAt());
+        WorkflowRun finalRow = runMapper.selectByIdentity(1L, 100L, 10L, 3001L, 900L);
+        assertEquals("failed", finalRow.getState());
+        assertEquals(t2, finalRow.getObservedAt());
+        assertEquals(t1, finalRow.getFirstFailedAt());
+        assertNull(finalRow.getRecoveredAt());
     }
 }

@@ -10,13 +10,21 @@ import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowInstanceCache;
+import com.onedata.portal.entity.WorkflowRun;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
+import com.onedata.portal.mapper.WorkflowInstanceCacheMapper;
+import com.onedata.portal.mapper.WorkflowRunMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -356,6 +364,72 @@ class WorkflowExecutionMonitorServiceTest {
                 .syncRecentInstances();
         verify(workflowInstanceCacheService).replaceCache(a, List.of(one));
         verify(workflowInstanceCacheService).replaceCache(b, List.of(two));
+    }
+
+    @Test
+    void singleWorkflowQueryCapturesTargetAndObservedAtBeforeDolphinCallSoLateRunningCannotOverwriteNewerFailed() {
+        DataWorkflow wf = workflow();
+        wf.setSpaceId(1L);
+        wf.setDolphinConfigId(20L);
+        wf.setProjectCode(777L);
+        DolphinConfig target = new DolphinConfig();
+        target.setId(20L);
+        target.setProjectCode("777");
+
+        Map<String, WorkflowRun> store = new HashMap<>();
+        AtomicLong idSeq = new AtomicLong(1L);
+        WorkflowRunMapper runMapper = org.mockito.Mockito.mock(WorkflowRunMapper.class);
+        when(runMapper.selectByIdentity(any(), any(), any(), any(), any())).thenAnswer(inv -> {
+            String key = WorkflowRunService.identityKey(
+                    inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                    inv.getArgument(3), inv.getArgument(4));
+            return store.get(key);
+        });
+        when(runMapper.insert(any(WorkflowRun.class))).thenAnswer(inv -> {
+            WorkflowRun run = inv.getArgument(0);
+            run.setId(idSeq.getAndIncrement());
+            store.put(WorkflowRunService.identityKey(
+                    run.getDolphinConfigId(), run.getProjectCode(), run.getWorkflowId(),
+                    run.getWorkflowCode(), run.getInstanceId()), run);
+            return 1;
+        });
+
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 11, 0, 0);
+        LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 11, 0, 5);
+        Clock t1Clock = Clock.fixed(t1.atZone(ZoneId.of("UTC")).toInstant(), ZoneId.of("UTC"));
+        WorkflowRunService runService = new WorkflowRunService(runMapper, dolphinSchedulerService, null, t1Clock);
+        WorkflowInstanceCacheMapper cacheMapper = org.mockito.Mockito.mock(WorkflowInstanceCacheMapper.class);
+        WorkflowInstanceCacheService realCacheService = org.mockito.Mockito.spy(
+                new WorkflowInstanceCacheService(cacheMapper, runService));
+
+        WorkflowExecutionMonitorService monitor = new WorkflowExecutionMonitorService(
+                dataWorkflowMapper, workflowTaskRelationMapper, dataTaskMapper, executionLogMapper,
+                dolphinSchedulerService, realCacheService, runService);
+
+        when(dataWorkflowMapper.selectList(any())).thenReturn(List.of(wf));
+        when(workflowTaskRelationMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dolphinSchedulerService.target(wf)).thenReturn(target);
+
+        WorkflowInstanceSummary lateRunning = WorkflowInstanceSummary.builder()
+                .instanceId(9001L).workflowCode(3001L).state("RUNNING_EXECUTION")
+                .commandType("SCHEDULER").startTime("2026-12-17 10:59:00").endTime(null).build();
+        WorkflowInstanceSummary newerFailed = WorkflowInstanceSummary.builder()
+                .instanceId(9001L).workflowCode(3001L).state("FAILURE")
+                .commandType("SCHEDULER").startTime("2026-12-17 10:59:00").endTime("2026-12-17 11:00:04").build();
+
+        when(dolphinSchedulerService.listWorkflowInstancesAtTarget(target, 3001L, 100)).thenAnswer(inv -> {
+            runService.recordObservation(wf, target, newerFailed, t2);
+            return List.of(lateRunning);
+        });
+
+        monitor.listWorkflowInstances(java.util.Set.of(1L), 10L, null, true, 1, 20);
+
+        WorkflowRun stored = runMapper.selectByIdentity(20L, 777L, 10L, 3001L, 9001L);
+        assertEquals("failed", stored.getState());
+        assertEquals(t2, stored.getObservedAt());
+        assertEquals(t2, stored.getFirstFailedAt());
+        verify(realCacheService).replaceCache(wf, target, List.of(lateRunning), t1);
+        verify(runMapper, never()).updateObservationIfFresher(any(), any(), any());
     }
 
     private DataWorkflow workflow() {
