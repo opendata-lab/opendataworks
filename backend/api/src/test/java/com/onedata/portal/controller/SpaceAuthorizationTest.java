@@ -38,7 +38,7 @@ class SpaceAuthorizationTest {
     private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
     private final SysUserMapper users = mock(SysUserMapper.class);
     private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, null,
-            mock(DolphinConfigMapper.class));
+            mock(DolphinConfigMapper.class), mock(org.springframework.context.ApplicationEventPublisher.class));
     private final CurrentPrincipal user = new CurrentPrincipal("9", "alice", "user", "local");
 
     @AfterEach void clear() { PrincipalContextHolder.clear(); }
@@ -187,6 +187,11 @@ class SpaceAuthorizationTest {
         verify(members, times(2)).insert(added.capture());
         assertEquals(List.of("DEVELOPER", "VIEWER"), added.getAllValues().stream().map(SpaceMember::getRole).toList());
         when(members.update(any(SpaceMember.class), any())).thenReturn(1);
+        var currentDev = new SpaceMember();
+        currentDev.setSpaceId(1L); currentDev.setSubjectType("USER"); currentDev.setSubjectId(10L); currentDev.setRole("DEVELOPER");
+        var currentViewer = new SpaceMember();
+        currentViewer.setSpaceId(1L); currentViewer.setSubjectType("USER"); currentViewer.setSubjectId(10L); currentViewer.setRole("VIEWER");
+        when(members.selectOne(any())).thenReturn(currentDev, currentViewer);
         for (String role : List.of("VIEWER", "ADMIN"))
             mvc.perform(put(path + "/USER/10").contentType("application/json").content("{\"role\":\"" + role + "\"}"))
                     .andExpect(status().isOk());

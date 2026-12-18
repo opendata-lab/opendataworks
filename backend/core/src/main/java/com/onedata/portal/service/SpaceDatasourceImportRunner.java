@@ -17,8 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.ApplicationEventPublisher;
@@ -30,6 +30,7 @@ import org.springframework.util.StringUtils;
 @Slf4j
 @Component
 @Order(20)
+@RequiredArgsConstructor
 public class SpaceDatasourceImportRunner implements ApplicationRunner {
     private static final List<String> ROLES = List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER");
 
@@ -40,19 +41,6 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
     private final PermissionCredentialCipher cipher;
     private final TransactionTemplate transactionTemplate;
     private final ApplicationEventPublisher events;
-
-    public SpaceDatasourceImportRunner(SpaceMapper spaces, DorisClusterMapper clusters, SpaceDatasourceMapper sources,
-            SpaceDatasourceAccountMapper accounts, PermissionCredentialCipher cipher, TransactionTemplate transactionTemplate) {
-        this(spaces, clusters, sources, accounts, cipher, transactionTemplate, null);
-    }
-
-    @Autowired
-    public SpaceDatasourceImportRunner(SpaceMapper spaces, DorisClusterMapper clusters, SpaceDatasourceMapper sources,
-            SpaceDatasourceAccountMapper accounts, PermissionCredentialCipher cipher, TransactionTemplate transactionTemplate,
-            @Autowired(required = false) ApplicationEventPublisher events) {
-        this.spaces = spaces; this.clusters = clusters; this.sources = sources; this.accounts = accounts;
-        this.cipher = cipher; this.transactionTemplate = transactionTemplate; this.events = events;
-    }
 
     @Override
     public void run(ApplicationArguments args) {
@@ -117,8 +105,13 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
             accounts.insert(account);
         }
         sources.deletePendingImport(clusterId);
-        if (events != null && row.getId() != null) {
-            events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+        if (row.getId() != null) {
+            try {
+                events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=RO_ISOLATION sourceId={}: {}",
+                        row.getId(), ex.getMessage());
+            }
         }
         log.info("Imported legacy datasource clusterId={} into default spaceId={} as spaceDatasourceId={} (ro_isolated=false)",
                 clusterId, spaceId, row.getId());

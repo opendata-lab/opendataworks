@@ -68,7 +68,8 @@ class PendingMapperSqlTest {
                     INSERT INTO space_datasource VALUES
                         (301, 1, 7, 'sales_mysql', 'active', 0, '2026-12-17 01:00:00', NULL, 'SYNCED', NULL, NULL),
                         (302, 1, 8, 'sales_pg', 'active', 1, NULL, NULL, 'FAILED', 'timeout', '2026-12-17 02:00:00'),
-                        (303, 1, 9, 'sales_unbound', 'active', 1, NULL, NULL, 'UNBOUND', '未绑定', NULL),
+                        (303, 1, 9, 'sales_unbound_clean', 'active', 1, NULL, NULL, 'UNBOUND', '未绑定', NULL),
+                        (305, 1, 10, 'sales_failed_then_unbound', 'active', 1, NULL, NULL, 'UNBOUND', '未绑定', '2026-12-17 01:30:00'),
                         (304, 2, 7, 'fin_mysql', 'active', 0, '2026-12-17 01:00:00', NULL, 'FAILED', 'err', '2026-12-17 02:00:00')
                     """);
             st.execute("""
@@ -105,7 +106,7 @@ class PendingMapperSqlTest {
     void spaceDatasourceProblemsAndMetadataHistoriesRespectSpaceFilterAndExcludeUnbound() throws Exception {
         String dsScript = selectSql("selectSpaceDatasourceProblems", Collection.class);
         assertTrue(queryLongs(dsScript, Map.of("adminSpaceIds", List.of()), "id").isEmpty());
-        assertEquals(List.of(302L, 301L), queryLongs(dsScript, Map.of("adminSpaceIds", List.of(1L)), "id"));
+        assertEquals(List.of(305L, 302L, 301L), queryLongs(dsScript, Map.of("adminSpaceIds", List.of(1L)), "id"));
 
         String metaScript = selectSql("selectSpaceMetadataHistories", Collection.class);
         assertTrue(queryLongs(metaScript, Map.of("adminSpaceIds", List.of()), "id").isEmpty());

@@ -15,13 +15,13 @@ public interface NotificationMapper extends BaseMapper<NotificationEvent> {
     @Data
     class InboxRow {
         private Long eventId, objectId, spaceId, historyId;
-        private String category, objectType, occurrenceKey, detailCode;
+        private String category, objectType, detailCode;
         private LocalDateTime occurredAt, readAt;
     }
 
     @Select("""
             SELECT e.id AS event_id, e.category, e.object_type, e.object_id, e.space_id,
-                   e.occurrence_key, e.occurred_at, e.detail_code, e.history_id, r.read_at
+                   e.occurred_at, e.detail_code, e.history_id, r.read_at
             FROM notification_recipient_rel r
             JOIN notification_event e ON e.id = r.event_id
             WHERE r.user_id = #{userId}
@@ -30,7 +30,7 @@ public interface NotificationMapper extends BaseMapper<NotificationEvent> {
 
     @Select("""
             SELECT e.id AS event_id, e.category, e.object_type, e.object_id, e.space_id,
-                   e.occurrence_key, e.occurred_at, e.detail_code, e.history_id, r.read_at
+                   e.occurred_at, e.detail_code, e.history_id, r.read_at
             FROM notification_recipient_rel r
             JOIN notification_event e ON e.id = r.event_id
             WHERE r.user_id = #{userId} AND e.id = #{eventId}""")
@@ -74,18 +74,6 @@ public interface NotificationMapper extends BaseMapper<NotificationEvent> {
 
     @Insert("INSERT INTO notification_preference (user_id, category, enabled) VALUES (#{userId}, #{category}, #{enabled})")
     int insertPreference(@Param("userId") Long userId, @Param("category") String category, @Param("enabled") int enabled);
-
-    @Delete("""
-            <script>
-            DELETE FROM notification_recipient_rel WHERE event_id IN (
-              SELECT id FROM notification_event WHERE category = 'METADATA'
-              <choose>
-                <when test="historyIds != null and historyIds.size() > 0">AND history_id IN <foreach collection="historyIds" item="hid" open="(" separator="," close=")">#{hid}</foreach></when>
-                <otherwise>AND 1 = 0</otherwise>
-              </choose>
-            )
-            </script>""")
-    int deleteRecipientsByMetadataHistoryIds(@Param("historyIds") Collection<Long> historyIds);
 
     @Delete("""
             <script>

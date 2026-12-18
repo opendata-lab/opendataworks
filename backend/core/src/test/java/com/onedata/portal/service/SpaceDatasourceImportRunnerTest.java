@@ -68,7 +68,8 @@ class SpaceDatasourceImportRunnerTest {
     @Test
     void importsPendingClusterWithThreeIdenticalEncryptedSlotsAndNotIsolated() {
         var cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
@@ -111,7 +112,8 @@ class SpaceDatasourceImportRunnerTest {
     @Test
     void skipsAlreadyBoundClusterAndDeletesPendingRow() {
         var cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(sources.exists(any())).thenReturn(true);
@@ -128,7 +130,8 @@ class SpaceDatasourceImportRunnerTest {
     void encryptionFailureStopsStartupAndLeavesPendingRows() {
         var missingKeyCipher = mock(PermissionCredentialCipher.class);
         when(missingKeyCipher.encrypt(any())).thenThrow(new IllegalStateException("encryption failed"));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L, 11L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
@@ -162,5 +165,11 @@ class SpaceDatasourceImportRunnerTest {
         assertEquals(1L, ev.spaceId());
         assertEquals(55L, ev.spaceDatasourceId());
         assertNotNull(ev.since());
+
+        // Publish failure must not fail or roll back import
+        var failingRunner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx, e -> {
+            throw new RuntimeException("publish boom");
+        });
+        assertDoesNotThrow(() -> failingRunner.run(new DefaultApplicationArguments()));
     }
 }

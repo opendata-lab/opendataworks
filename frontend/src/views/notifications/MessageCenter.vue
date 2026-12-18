@@ -48,7 +48,7 @@
         </div>
         <div class="msg-actions">
           <el-button v-if="!m.readAt" size="small" data-testid="mark-one-read" @click="handleMarkOneRead(m)">标为已读</el-button>
-          <el-button v-if="notificationLocation(m.ref, m.category)" size="small" type="primary" data-testid="open-msg-detail" @click="handleOpen(m)">查看详情</el-button>
+          <el-button v-if="objectLocation(m.ref, { category: m.category })" size="small" type="primary" data-testid="open-msg-detail" @click="handleOpen(m)">查看详情</el-button>
         </div>
       </div>
       <div v-if="!loading && !items.length" class="msg-empty" data-testid="msg-empty">当前筛选下暂无消息</div>
@@ -64,16 +64,25 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore } from '@/stores/spaces'
-import { NOTIFICATION_CATEGORY_LABELS, categoryLabel, formatNotificationMeta, notificationLocation, notificationsApi } from '@/api/notifications'
+import { objectLocation } from '@/utils/objectLocation'
+import {
+  NOTIFICATION_CATEGORY_LABELS,
+  categoryLabel,
+  formatNotificationMeta,
+  notificationState,
+  notificationsApi,
+  resetNotificationState,
+  syncNotificationUnread
+} from '@/api/notifications'
 
 const router = useRouter(), pinia = getActivePinia()
 const authStore = pinia ? useAuthStore(pinia) : null, spaceStore = pinia ? useSpaceStore(pinia) : null
 const isPlatformAdmin = computed(() => !!authStore?.isAdmin), spaceOptions = computed(() => spaceStore?.items || [])
 const unreadOnly = ref(false), spaceFilter = ref('all'), categoryFilter = ref('all'), page = ref(1), pageSize = 20
-const items = ref([]), total = ref(0), unreadCount = ref(0), loading = ref(false), markingAll = ref(false), loadError = ref('')
+const items = ref([]), total = ref(0), loading = ref(false), markingAll = ref(false), loadError = ref('')
+const unreadCount = notificationState.unreadCount
 let seq = 0, controller = null
 
 const abortInFlight = () => { if (controller) { controller.abort(); controller = null } }
@@ -90,7 +99,8 @@ async function loadMessages() {
     const data = await notificationsApi.list(params, { signal: controller.signal, errorNotification: 'silent' })
     if (mySeq !== seq) return
     items.value = Array.isArray(data?.items) ? data.items : []
-    total.value = Number(data?.total || 0); unreadCount.value = Number(data?.unreadCount || 0)
+    total.value = Number(data?.total || 0)
+    syncNotificationUnread(Number(data?.unreadCount || 0))
   } catch (err) {
     if (mySeq !== seq || err?.code === 'ERR_CANCELED' || err?.name === 'AbortError') return
     items.value = []; total.value = 0; loadError.value = err?.message || '加载消息失败，请重试'
@@ -103,35 +113,36 @@ const handleFilterChange = () => { page.value = 1; void loadMessages() }
 const handlePageChange = next => { page.value = next; void loadMessages() }
 async function handleMarkOneRead(m) {
   const res = await notificationsApi.markRead(m.eventId)
-  m.readAt = res?.readAt || new Date().toISOString()
-  if (typeof res?.unreadCount === 'number') unreadCount.value = res.unreadCount
-  ElMessage.success('已标记该消息为已读')
+  const readAt = res?.readAt || new Date().toISOString()
+  m.readAt = readAt
+  syncNotificationUnread(typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1), { readEventId: m.eventId, readAt })
   if (unreadOnly.value) void loadMessages()
 }
 async function handleOpen(m) {
   if (!m.readAt) {
     try {
       const res = await notificationsApi.markRead(m.eventId, { errorNotification: 'silent' })
-      m.readAt = res?.readAt || new Date().toISOString()
-      if (typeof res?.unreadCount === 'number') unreadCount.value = res.unreadCount
+      const readAt = res?.readAt || new Date().toISOString()
+      m.readAt = readAt
+      syncNotificationUnread(typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1), { readEventId: m.eventId, readAt })
     } catch { /* navigate anyway */ }
   }
-  const target = notificationLocation(m.ref, m.category)
+  const target = objectLocation(m.ref, { category: m.category })
   if (target) router.push(target)
 }
 async function handleMarkAllRead() {
   if (markingAll.value || unreadCount.value === 0) return
   markingAll.value = true
   try {
-    const res = await notificationsApi.markAllRead(), nowIso = new Date().toISOString()
-    items.value = items.value.map(i => (i.readAt ? i : { ...i, readAt: nowIso }))
-    unreadCount.value = Number(res?.unreadCount ?? 0)
-    ElMessage.success('已将全部可见消息标记为已读（未解决的待处理仍保留）')
+    const res = await notificationsApi.markAllRead(), readAt = new Date().toISOString()
+    items.value = items.value.map(i => (i.readAt ? i : { ...i, readAt }))
+    syncNotificationUnread(Number(res?.unreadCount ?? 0), { readAll: true, readAt })
     if (unreadOnly.value) void loadMessages()
   } finally { markingAll.value = false }
 }
 watch(() => authStore?.currentUser?.userId, () => {
-  seq++; abortInFlight(); items.value = []; total.value = 0; unreadCount.value = 0; spaceFilter.value = 'all'; categoryFilter.value = 'all'; page.value = 1
+  seq++; abortInFlight(); items.value = []; total.value = 0; spaceFilter.value = 'all'; categoryFilter.value = 'all'; page.value = 1
+  resetNotificationState()
   if (authStore?.currentUser?.userId) void loadMessages()
 })
 onMounted(() => { void loadMessages() })

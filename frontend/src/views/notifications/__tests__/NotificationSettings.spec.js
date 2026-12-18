@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 
 vi.mock('@/api/notifications', async (importOriginal) => {
   const actual = await importOriginal()
@@ -50,15 +50,23 @@ describe('NotificationSettings', () => {
 
     expect(wrapper.find('[data-testid="setting-row-BACKUP"]').text()).toContain('待接入')
 
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => {})
+
     const sw = wrapper.find('[data-testid="setting-switch-RUN_FAILED"]')
+    expect(sw.classes()).toContain('is-checked')
     await sw.trigger('click')
     await flushPromises()
     expect(notificationsApi.updateSetting).toHaveBeenCalledWith('RUN_FAILED', false)
+    expect(sw.classes()).not.toContain('is-checked')
+    expect(successSpy).not.toHaveBeenCalled()
 
-    // Second toggle fails -> reverts
+    // Second toggle fails -> reverts to previous unchecked state without success toast
     await sw.trigger('click')
     await flushPromises()
     expect(notificationsApi.updateSetting).toHaveBeenCalledWith('RUN_FAILED', true)
+    expect(sw.classes()).not.toContain('is-checked')
+    expect(successSpy).not.toHaveBeenCalled()
+    successSpy.mockRestore()
     wrapper.unmount()
   })
 })

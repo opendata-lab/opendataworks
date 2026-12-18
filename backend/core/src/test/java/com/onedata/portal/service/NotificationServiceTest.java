@@ -10,6 +10,7 @@ import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.mapper.NotificationMapper.InboxRow;
@@ -61,7 +62,8 @@ class NotificationServiceTest {
         syncHistories = mock(MetadataSyncHistoryMapper.class);
 
         service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
-                runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories, null);
+                runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
         service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
 
         // In-memory stub for notification_event / recipient / preference
@@ -134,7 +136,7 @@ class NotificationServiceTest {
     private InboxRow toInboxRow(NotificationEvent ev, Long uid) {
         InboxRow r = new InboxRow();
         r.setEventId(ev.getId()); r.setCategory(ev.getCategory()); r.setObjectType(ev.getObjectType());
-        r.setObjectId(ev.getObjectId()); r.setSpaceId(ev.getSpaceId()); r.setOccurrenceKey(ev.getOccurrenceKey());
+        r.setObjectId(ev.getObjectId()); r.setSpaceId(ev.getSpaceId());
         r.setOccurredAt(ev.getOccurredAt()); r.setDetailCode(ev.getDetailCode()); r.setHistoryId(ev.getHistoryId());
         r.setReadAt(readMap.get(ev.getId() + ":" + uid));
         return r;
@@ -200,6 +202,13 @@ class NotificationServiceTest {
         assertEquals(firstReadAt, page2.items().get(0).readAt());
         assertEquals(0, page2.unreadCount());
 
+        // Demoting to VIEWER hides RUN_FAILED and drops unread count
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
+        var demotedPage = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(demotedPage.items().isEmpty());
+        assertEquals(0, demotedPage.unreadCount());
+        assertThrows(ForbiddenException.class, () -> service.markRead(100L));
+
         // Revoking space access hides item and removes it from inbox
         when(spaces.currentUserRoles()).thenReturn(Map.of());
         var page3 = service.listNotifications(null, null, null, 1, 20);
@@ -230,15 +239,19 @@ class NotificationServiceTest {
         service.deliverRoUnisolated(1L, 301L, t1);
         assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
 
-        // Disable RO_ISOLATION: existing stays, new re-broken isolation does NOT deliver
+        // Disable RO_ISOLATION: existing stays, new re-broken isolation persists event key with 0 recipients
         service.updateSetting(CAT_RO_ISOLATION, false);
         LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 3, 0);
         sd.setRoUnisolatedSince(t2);
         service.deliverRoUnisolated(1L, 301L, t2);
-        assertEquals(1, eventsById.size());
+        assertEquals(2, eventsById.size());
+        assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
 
-        // Re-enabling does NOT backfill
+        // Re-enabling and restarting startup scan does NOT backfill the already-recorded fault
         service.updateSetting(CAT_RO_ISOLATION, true);
+        when(sources.selectList(any())).thenReturn(List.of(sd));
+        service.backfillExistingUnisolatedSources();
+        assertEquals(2, eventsById.size());
         assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
     }
 
@@ -262,7 +275,9 @@ class NotificationServiceTest {
         when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN"));
         when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
         sd1.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_UNBOUND);
-        assertFalse(service.listNotifications(null, null, CAT_SOURCE_SYNC, 1, 20).items().get(0).recovered());
+        var unboundItem = service.listNotifications(null, null, CAT_SOURCE_SYNC, 1, 20).items().get(0);
+        assertFalse(unboundItem.recovered());
+        assertTrue(unboundItem.hasPending());
         sd1.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_SYNCED);
         sd1.setSyncFailedSince(null);
         assertTrue(service.listNotifications(null, null, CAT_SOURCE_SYNC, 1, 20).items().get(0).recovered());
@@ -300,7 +315,7 @@ class NotificationServiceTest {
         when(spaces.currentUserRoles()).thenReturn(Map.of());
         var platPage = service.listNotifications(null, "platform", CAT_METADATA, 1, 20);
         assertEquals(1, platPage.total());
-        assertEquals(OBJ_COMPUTE_SOURCE, platPage.items().get(0).ref().type());
+        assertEquals(ObjectRef.COMPUTE_SOURCE, platPage.items().get(0).ref().type());
         assertNull(platPage.items().get(0).ref().spaceId());
     }
 
@@ -344,6 +359,36 @@ class NotificationServiceTest {
         service.backfillExistingUnisolatedSources();
         service.backfillExistingUnisolatedSources();
         assertEquals(1, eventsById.size());
+    }
+
+    @Test
+    void qualityMessageIsHiddenWhenDemotedToViewer() {
+        SysUser dev = user(5L, "dev", "USER", "user", true);
+        when(users.selectById(5L)).thenReturn(dev);
+        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(301L); sd.setSpaceId(1L); sd.setClusterId(7L); sd.setStatus("active");
+        when(sources.selectList(any())).thenReturn(List.of(sd));
+        InspectionRule rule = new InspectionRule(); rule.setId(12L); rule.setOwnerUserId(5L);
+        when(rules.selectById(12L)).thenReturn(rule);
+        InspectionIssue issue = new InspectionIssue();
+        issue.setId(88L); issue.setRuleId(12L); issue.setClusterId(7L); issue.setDbName("sales");
+        issue.setResourceType("table"); issue.setResourceId(1L); issue.setResourceName("orders"); issue.setStatus("open");
+        when(issues.selectById(88L)).thenReturn(issue);
+        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+        when(inspectionService.visibleIssues(anyList())).thenReturn(List.of(issue));
+
+        service.onInspectionIssueCreated(new InspectionIssueCreatedEvent(88L));
+        PrincipalContextHolder.setContext(new CurrentPrincipal("5", "dev", "user", "local"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "DEVELOPER"));
+        assertEquals(1, service.listNotifications(null, null, CAT_QUALITY, 1, 20).total());
+
+        // Demoted to VIEWER (or ALL read-only fallback) -> QUALITY message hidden and unread = 0
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
+        var page = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(page.items().isEmpty());
+        assertEquals(0, page.unreadCount());
     }
 
     private static MetadataSyncRow syncRow(Long id, Long sdId, Long clusterId, String srcType,

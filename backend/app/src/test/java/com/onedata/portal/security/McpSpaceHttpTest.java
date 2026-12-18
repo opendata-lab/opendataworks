@@ -126,7 +126,8 @@ class McpSpaceHttpTest {
         workflow.setSpaceId(2L);
         when(rows.selectById(42L)).thenReturn(workflow);
 
-        var access = new SpaceAccessService(catalog, members, null, rows, null, null);
+        var access = new SpaceAccessService(catalog, members, null, rows, null, null,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         var publish = mock(WorkflowPublishService.class);
         var workflows = mock(WorkflowService.class);
         var tasks = mock(DataTaskService.class);

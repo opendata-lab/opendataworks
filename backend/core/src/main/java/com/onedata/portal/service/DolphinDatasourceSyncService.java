@@ -21,7 +21,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -58,26 +57,14 @@ public class DolphinDatasourceSyncService {
 
     public DolphinDatasourceSyncService(SpaceDatasourceMapper sources, SpaceDatasourceAccountMapper accounts,
             SpaceMapper spaces, DorisClusterMapper clusters, DolphinConfigService dolphinConfigService,
-            DolphinOpenApiClient openApiClient, PermissionCredentialCipher cipher, PlatformTransactionManager txManager) {
-        this(sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher, txManager, null);
-    }
-
-    @Autowired
-    public DolphinDatasourceSyncService(SpaceDatasourceMapper sources, SpaceDatasourceAccountMapper accounts,
-            SpaceMapper spaces, DorisClusterMapper clusters, DolphinConfigService dolphinConfigService,
             DolphinOpenApiClient openApiClient, PermissionCredentialCipher cipher,
-            @Autowired(required = false) PlatformTransactionManager txManager,
-            @Autowired(required = false) ApplicationEventPublisher events) {
+            PlatformTransactionManager txManager, ApplicationEventPublisher events) {
         this.sources = sources; this.accounts = accounts; this.spaces = spaces; this.clusters = clusters;
         this.dolphinConfigService = dolphinConfigService; this.openApiClient = openApiClient;
         this.cipher = cipher; this.events = events;
-        if (txManager != null) {
-            TransactionTemplate tpl = new TransactionTemplate(txManager);
-            tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            this.requiresNewTx = tpl;
-        } else {
-            this.requiresNewTx = null;
-        }
+        TransactionTemplate tpl = new TransactionTemplate(txManager);
+        tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTx = tpl;
     }
 
     public static String dolphinDatasourceName(Long spaceId, Long spaceDatasourceId) {
@@ -304,7 +291,7 @@ public class DolphinDatasourceSyncService {
             }
             sources.update(null, upd);
         });
-        if (events != null && source.getSpaceId() != null && source.getId() != null) {
+        if (source.getSpaceId() != null && source.getId() != null) {
             try {
                 events.publishEvent(new SpaceDatasourceSyncFailedEvent(source.getSpaceId(), source.getId(), since));
             } catch (Exception ex) {
@@ -324,11 +311,7 @@ public class DolphinDatasourceSyncService {
     }
 
     private void runInNewTx(Runnable action) {
-        if (requiresNewTx != null) {
-            requiresNewTx.executeWithoutResult(status -> action.run());
-        } else {
-            action.run();
-        }
+        requiresNewTx.executeWithoutResult(status -> action.run());
     }
 
     private static String sanitizeError(Throwable error, String password) {

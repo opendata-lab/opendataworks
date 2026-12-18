@@ -12,8 +12,6 @@ public final class NotificationModels {
     public static final String CAT_RUN_FAILED = "RUN_FAILED", CAT_QUALITY = "QUALITY",
             CAT_SOURCE_SYNC = "SOURCE_SYNC", CAT_METADATA = "METADATA",
             CAT_RO_ISOLATION = "RO_ISOLATION", CAT_MEMBERSHIP = "MEMBERSHIP", CAT_BACKUP = "BACKUP";
-    public static final String OBJ_RUN = "RUN", OBJ_ISSUE = "ISSUE", OBJ_SPACE_SOURCE = "SPACE_SOURCE",
-            OBJ_COMPUTE_SOURCE = "COMPUTE_SOURCE", OBJ_SPACE = "SPACE";
 
     public record CategorySpec(String category, String label, String description, boolean comingSoon, boolean adminOnly) {}
 
@@ -29,21 +27,14 @@ public final class NotificationModels {
     public static final Set<String> VALID_CATEGORIES = Set.of(
             CAT_RUN_FAILED, CAT_QUALITY, CAT_SOURCE_SYNC, CAT_METADATA, CAT_RO_ISOLATION, CAT_MEMBERSHIP, CAT_BACKUP);
 
-    /** Matches PR1 ObjectRef JSON wire shape {type, id, spaceId} using decimal string IDs. */
-    public record Ref(String type, String id, String spaceId) {
-        public static Ref of(String type, Long id, Long spaceId) {
-            return new Ref(type, id == null ? null : String.valueOf(id), spaceId == null ? null : String.valueOf(spaceId));
-        }
-    }
-
-    public record NotificationItem(String eventId, String category, LocalDateTime occurredAt, Ref ref, String spaceName,
+    public record NotificationItem(String eventId, String category, LocalDateTime occurredAt, ObjectRef ref, String spaceName,
             String title, String summary, LocalDateTime readAt, boolean recovered, String status, boolean hasPending) {}
     public record NotificationPage(List<NotificationItem> items, long total, long unreadCount, int page, int size) {}
     public record ReadResult(String eventId, LocalDateTime readAt, long unreadCount) {}
     public record ReadAllResult(int updatedCount, long unreadCount) {}
     public record NotificationSettingItem(String category, String label, String description, boolean enabled,
             boolean comingSoon, boolean adminOnly) {}
-    public record PendingItem(String key, String category, Ref ref, String spaceName, String title, String summary,
+    public record PendingItem(String key, String category, ObjectRef ref, String spaceName, String title, String summary,
             LocalDateTime openedAt, String actionLabel) {}
     public record PendingPage(List<PendingItem> items, long total, Map<String, Long> bySpace, int page, int size) {}
 
@@ -61,10 +52,10 @@ public final class NotificationModels {
             String kind;
             Long id;
             if (spaceDatasourceId != null && spaceDatasourceId > 0) {
-                kind = OBJ_SPACE_SOURCE;
+                kind = ObjectRef.SPACE_SOURCE;
                 id = spaceDatasourceId;
             } else if (clusterId != null && clusterId > 0 && ComputeSourceService.isDoris(sourceType)) {
-                kind = OBJ_COMPUTE_SOURCE;
+                kind = ObjectRef.COMPUTE_SOURCE;
                 id = clusterId;
             } else {
                 return null;

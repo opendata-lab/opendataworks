@@ -25,7 +25,6 @@
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { notificationsApi } from '@/api/notifications'
 
@@ -56,7 +55,6 @@ async function handleToggle(item, nextVal) {
   item.enabled = nextVal; saving[item.category] = true
   try {
     await notificationsApi.updateSetting(item.category, nextVal)
-    ElMessage.success(`已${nextVal ? '开启' : '关闭'}「${item.label}」站内通知`)
   } catch { item.enabled = prev }
   finally { saving[item.category] = false }
 }

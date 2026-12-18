@@ -24,8 +24,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -41,6 +41,7 @@ import org.springframework.util.StringUtils;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class InspectionSupport {
 
     private static final ThreadLocal<Long> CURRENT_RULE_ID = new ThreadLocal<>();
@@ -51,20 +52,6 @@ public class InspectionSupport {
     private final DorisClusterMapper dorisClusterMapper;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher events;
-
-    public InspectionSupport(DatasourceAdapterRegistry adapterRegistry, InspectionIssueMapper inspectionIssueMapper,
-            DataLineageMapper dataLineageMapper, DorisClusterMapper dorisClusterMapper, ObjectMapper objectMapper) {
-        this(adapterRegistry, inspectionIssueMapper, dataLineageMapper, dorisClusterMapper, objectMapper, null);
-    }
-
-    @Autowired
-    public InspectionSupport(DatasourceAdapterRegistry adapterRegistry, InspectionIssueMapper inspectionIssueMapper,
-            DataLineageMapper dataLineageMapper, DorisClusterMapper dorisClusterMapper, ObjectMapper objectMapper,
-            @Autowired(required = false) ApplicationEventPublisher events) {
-        this.adapterRegistry = adapterRegistry; this.inspectionIssueMapper = inspectionIssueMapper;
-        this.dataLineageMapper = dataLineageMapper; this.dorisClusterMapper = dorisClusterMapper;
-        this.objectMapper = objectMapper; this.events = events;
-    }
 
     private static final Pattern CREATE_VIEW_DDL_PATTERN = Pattern.compile(
         "^CREATE\\s+(OR\\s+REPLACE\\s+)?VIEW\\b",
@@ -91,9 +78,14 @@ public class InspectionSupport {
             issue.setRuleId(CURRENT_RULE_ID.get());
         }
         inspectionIssueMapper.insert(issue);
-        if (events != null && issue != null && issue.getId() != null
+        if (issue != null && issue.getId() != null
                 && ("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))) {
-            events.publishEvent(new InspectionIssueCreatedEvent(issue.getId()));
+            try {
+                events.publishEvent(new InspectionIssueCreatedEvent(issue.getId()));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=QUALITY issueId={}: {}",
+                        issue.getId(), ex.getMessage());
+            }
         }
     }
 

@@ -11,11 +11,14 @@ import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import java.util.*;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class SpaceAccessService {
     private final SpaceMapper spaces;
     private final SpaceMemberMapper members;
@@ -24,19 +27,6 @@ public class SpaceAccessService {
     private final DataTaskMapper tasks;
     private final DolphinConfigMapper configs;
     private final ApplicationEventPublisher events;
-
-    public SpaceAccessService(SpaceMapper spaces, SpaceMemberMapper members, SysUserMapper users,
-                              DataWorkflowMapper workflows, DataTaskMapper tasks, DolphinConfigMapper configs) {
-        this(spaces, members, users, workflows, tasks, configs, null);
-    }
-
-    @Autowired
-    public SpaceAccessService(SpaceMapper spaces, SpaceMemberMapper members, SysUserMapper users,
-                              DataWorkflowMapper workflows, DataTaskMapper tasks, DolphinConfigMapper configs,
-                              @Autowired(required = false) ApplicationEventPublisher events) {
-        this.spaces = spaces; this.members = members; this.users = users;
-        this.workflows = workflows; this.tasks = tasks; this.configs = configs; this.events = events;
-    }
 
     private record Access(List<Space> all, Map<Long, String> roles) {}
 
@@ -342,14 +332,18 @@ public class SpaceAccessService {
         requireManager(spaceId);
         int deleted = members.delete(memberKey(spaceId, type, id));
         if (deleted > 0 && "USER".equals(type)) {
-            boolean hasAllViewer = members.selectOne(memberKey(spaceId, SpaceMember.ALL, 0L)) != null;
-            publishMembershipEvent(spaceId, type, id, hasAllViewer ? "REMOVED_ALL_VIEWER" : "REMOVED");
+            publishMembershipEvent(spaceId, type, id, "REMOVED");
         }
     }
 
     private void publishMembershipEvent(Long spaceId, String type, Long id, String detailCode) {
-        if (events == null || !"USER".equals(type) || id == null || id <= 0) return;
-        events.publishEvent(new MembershipChangedEvent(UUID.randomUUID().toString(), spaceId, id, detailCode));
+        if (!"USER".equals(type) || id == null || id <= 0) return;
+        try {
+            events.publishEvent(new MembershipChangedEvent(UUID.randomUUID().toString(), spaceId, id, detailCode));
+        } catch (Exception ex) {
+            log.warn("Failed to publish notification event category=MEMBERSHIP spaceId={} userId={}: {}",
+                    spaceId, id, ex.getMessage());
+        }
     }
 
     private LambdaQueryWrapper<SpaceMember> memberKey(Long spaceId, String type, Long id) {

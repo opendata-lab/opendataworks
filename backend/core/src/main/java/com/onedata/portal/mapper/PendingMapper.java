@@ -62,7 +62,9 @@ public interface PendingMapper {
             SELECT id, space_id, cluster_id, name, status, ro_isolated, ro_unisolated_since,
                    dolphin_datasource_id, dolphin_sync_status, dolphin_sync_error, sync_failed_since
             FROM space_datasource
-            WHERE (ro_isolated = 0 OR dolphin_sync_status = 'FAILED')
+            WHERE (ro_isolated = 0
+                   OR dolphin_sync_status = 'FAILED'
+                   OR (sync_failed_since IS NOT NULL AND COALESCE(dolphin_sync_status, '') != 'SYNCED'))
             <choose>
               <when test="adminSpaceIds != null and adminSpaceIds.size() > 0">AND space_id IN <foreach collection="adminSpaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach></when>
               <otherwise>AND 1 = 0</otherwise>

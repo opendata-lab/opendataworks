@@ -29,7 +29,8 @@ class SpaceAccessServiceTest {
     private final SysUserMapper users = mock(SysUserMapper.class);
     private final DataTaskMapper tasks = mock(DataTaskMapper.class);
     private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
-    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, tasks, null);
+    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, tasks, null,
+            mock(org.springframework.context.ApplicationEventPublisher.class));
     private final CurrentPrincipal alice = new CurrentPrincipal("5", "alice", "user", "local");
     private final CurrentPrincipal admin = new CurrentPrincipal("1", "admin", "admin", "local");
 
@@ -340,13 +341,19 @@ class SpaceAccessServiceTest {
         assertEquals("ROLE_CHANGED:DEVELOPER:VIEWER",
                 ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(1)).detailCode());
 
-        // Remove when ALL exists emits REMOVED_ALL_VIEWER; remove when absent emits nothing
+        // Remove emits REMOVED without extra ALL query; remove when absent emits nothing
         when(members.delete(any())).thenReturn(1, 0);
-        when(members.selectOne(any())).thenReturn(role(1, "VIEWER"));
         svc.removeMember(1L, "USER", 5L);
         svc.removeMember(1L, "USER", 5L);
         assertEquals(3, published.size());
-        assertEquals("REMOVED_ALL_VIEWER",
+        assertEquals("REMOVED",
                 ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(2)).detailCode());
+        verify(members, times(2)).selectOne(any()); // only from the two saveMember(update) calls above, never removeMember
+
+        // Publish exception never fails the membership write
+        var failingSvc = new SpaceAccessService(catalog, members, users, workflows, tasks, null, e -> {
+            throw new RuntimeException("bus down");
+        });
+        assertDoesNotThrow(() -> failingSvc.saveMember(1L, "USER", 5L, "DEVELOPER", true));
     }
 }

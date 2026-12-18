@@ -64,7 +64,7 @@ vi.mock('@/api/table', () => ({
   }
 }))
 
-import { notificationLocation } from '@/api/notifications'
+import { objectLocation } from '@/utils/objectLocation'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore } from '@/stores/spaces'
 import InspectionView from '@/views/inspection/InspectionView.vue'
@@ -86,19 +86,19 @@ beforeEach(() => {
 
 describe('Notification deep-link targets', () => {
   it('builds exact routes for every PR2 ref type and returns null for revoked membership', () => {
-    expect(notificationLocation({ type: 'RUN', id: '50', spaceId: '1' }, 'RUN_FAILED'))
+    expect(objectLocation({ type: 'RUN', id: '50', spaceId: '1' }, { category: 'RUN_FAILED' }))
       .toEqual({ path: '/runs', query: { scope: 'current', spaceId: '1', runId: '50' } })
-    expect(notificationLocation({ type: 'ISSUE', id: '88', spaceId: '1' }, 'QUALITY'))
+    expect(objectLocation({ type: 'ISSUE', id: '88', spaceId: '1' }, { category: 'QUALITY' }))
       .toEqual({ path: '/inspection', query: { spaceId: '1', issueId: '88' } })
-    expect(notificationLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, 'RO_ISOLATION'))
+    expect(objectLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, { category: 'RO_ISOLATION' }))
       .toEqual({ path: '/settings', query: { tab: 'datasource', spaceId: '1', sourceId: '301' } })
-    expect(notificationLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, 'METADATA'))
+    expect(objectLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, { category: 'METADATA' }))
       .toEqual({ path: '/metadata-sync', query: { spaceId: '1', spaceDatasourceId: '301' } })
-    expect(notificationLocation({ type: 'COMPUTE_SOURCE', id: '7', spaceId: null }, 'METADATA'))
+    expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '7', spaceId: null }, { category: 'METADATA' }))
       .toEqual({ path: '/metadata-sync', query: { sourceId: '7', tab: 'history' } })
-    expect(notificationLocation({ type: 'SPACE', id: '1', spaceId: '1' }, 'MEMBERSHIP'))
+    expect(objectLocation({ type: 'SPACE', id: '1', spaceId: '1' }, { category: 'MEMBERSHIP' }))
       .toEqual({ path: '/workflows', query: { spaceId: '1' } })
-    expect(notificationLocation(null, 'MEMBERSHIP')).toBeNull()
+    expect(objectLocation(null, { category: 'MEMBERSHIP' })).toBeNull()
   })
 
   it('locates authorized issueId in InspectionView and clears dialog on user switch or rejection', async () => {
