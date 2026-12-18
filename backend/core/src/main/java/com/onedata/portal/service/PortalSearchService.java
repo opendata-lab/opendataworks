@@ -21,7 +21,8 @@ import org.springframework.util.StringUtils;
 @Service
 @RequiredArgsConstructor
 public class PortalSearchService {
-    public static final String UNCLASSIFIED = "未分类";
+    public static final String UNLAYERED = "未分层";
+    public static final String UNCLASSIFIED_DOMAIN = "未归类";
     private static final List<String> LAYER_ORDER = List.of("ODS", "DWD", "DIM", "DWS", "ADS");
     private static final Set<String> MODES = Set.of("suggest", "results"),
             TYPES = Set.of("all", "table", "workflow", "task"), SCOPES = Set.of("all", "current", "space");
@@ -193,8 +194,8 @@ public class PortalSearchService {
                 srcTables.computeIfAbsent(sid, k -> new LinkedHashSet<>()).add(t.ref().id());
                 srcDbs.computeIfAbsent(sid, k -> new TreeMap<>()).computeIfAbsent(t.db(), k -> new LinkedHashSet<>()).add(t.ref().id());
             }
-            layerCounts.merge(normCat(t.layer()), 1, Integer::sum);
-            String b = normCat(t.businessDomain()), d = normCat(t.dataDomain());
+            layerCounts.merge(normLayer(t.layer()), 1, Integer::sum);
+            String b = normDomain(t.businessDomain()), d = normDomain(t.dataDomain());
             bdomCounts.merge(b, 1, Integer::sum);
             ddomCounts.computeIfAbsent(b, k -> new LinkedHashMap<>()).merge(d, 1, Integer::sum);
         }
@@ -211,7 +212,7 @@ public class PortalSearchService {
         var domains = bdomCounts.entrySet().stream().sorted(CAT_ORDER).map(e -> {
             String b = e.getKey();
             var cm = ddomCounts.getOrDefault(b, Map.of());
-            var kids = (UNCLASSIFIED.equals(b) && cm.size() == 1 && cm.containsKey(UNCLASSIFIED)) ? List.<CatalogTreeNode>of()
+            var kids = (UNCLASSIFIED_DOMAIN.equals(b) && cm.size() == 1 && cm.containsKey(UNCLASSIFIED_DOMAIN)) ? List.<CatalogTreeNode>of()
                     : cm.entrySet().stream().sorted(CAT_ORDER).map(c -> new CatalogTreeNode("ddom:" + b + ":" + c.getKey(), c.getKey(), c.getValue(), null, null, null, List.of())).toList();
             return new CatalogTreeNode("bdom:" + b, b, e.getValue(), null, null, null, kids);
         }).toList();
@@ -224,9 +225,9 @@ public class PortalSearchService {
         List<SearchItem> out = new ArrayList<>();
         for (SearchItem t : tables) {
             if (StringUtils.hasText(db) && !db.trim().equals(t.db())) continue;
-            if (StringUtils.hasText(layer) && !normCat(t.layer()).equals(normCat(layer))) continue;
-            if (StringUtils.hasText(bdom) && !normCat(t.businessDomain()).equals(normCat(bdom))) continue;
-            if (StringUtils.hasText(ddom) && !normCat(t.dataDomain()).equals(normCat(ddom))) continue;
+            if (StringUtils.hasText(layer) && !normLayer(t.layer()).equals(normLayer(layer))) continue;
+            if (StringUtils.hasText(bdom) && !normDomain(t.businessDomain()).equals(normDomain(bdom))) continue;
+            if (StringUtils.hasText(ddom) && !normDomain(t.dataDomain()).equals(normDomain(ddom))) continue;
             if (StringUtils.hasText(owner) && !owner.trim().equals(t.owner())) continue;
             if (sid != null) {
                 SpaceItem sp = t.spaces().stream().filter(s -> sid.equals(s.sourceId())).findFirst().orElse(null);
@@ -246,7 +247,7 @@ public class PortalSearchService {
                 if (requireHit && sp.hitTypes().isEmpty()) continue;
                 sources.putIfAbsent(sp.sourceId(), new SourceOption(sp.sourceId(), sp.sourceName(), sp.spaceId(), sp.spaceName()));
             }
-            layers.add(normCat(t.layer()));
+            layers.add(normLayer(t.layer()));
             if (StringUtils.hasText(t.owner())) owners.add(t.owner());
         }
         return new SearchFacets(
@@ -290,8 +291,9 @@ public class PortalSearchService {
     }
     private static int normPage(Integer p) { if (p == null) return 1; if (p < 1) throw new IllegalArgumentException("page 必须大于 0"); return p; }
     private static int normSize(Integer s) { if (s == null) return 20; if (s < 1 || s > 100) throw new IllegalArgumentException("size 必须在 1 到 100 之间"); return s; }
-    private static String normCat(String v) { return StringUtils.hasText(v) ? v.trim() : UNCLASSIFIED; }
-    private static int layerRank(String l) { if (UNCLASSIFIED.equals(l)) return LAYER_ORDER.size() + 1; int i = LAYER_ORDER.indexOf(l); return i >= 0 ? i : LAYER_ORDER.size(); }
+    private static String normLayer(String v) { return StringUtils.hasText(v) ? v.trim() : UNLAYERED; }
+    private static String normDomain(String v) { return StringUtils.hasText(v) ? v.trim() : UNCLASSIFIED_DOMAIN; }
+    private static int layerRank(String l) { if (UNLAYERED.equals(l)) return LAYER_ORDER.size() + 1; int i = LAYER_ORDER.indexOf(l); return i >= 0 ? i : LAYER_ORDER.size(); }
     private static List<SearchItem> paginate(List<SearchItem> list, int page, int size) {
         int from = (page - 1) * size;
         return from >= list.size() ? List.of() : list.subList(from, Math.min(from + size, list.size()));
@@ -304,7 +306,7 @@ public class PortalSearchService {
             .comparing((SearchItem i) -> i.name().toLowerCase(Locale.ROOT)).thenComparing(SearchItem::name)
             .thenComparingLong(i -> Long.parseLong(i.ref().id())).thenComparingLong(i -> Long.parseLong(i.ref().spaceId()));
     private static final Comparator<Map.Entry<String, Integer>> CAT_ORDER = Comparator
-            .comparing((Map.Entry<String, Integer> e) -> UNCLASSIFIED.equals(e.getKey())).thenComparing(Map.Entry::getKey);
+            .comparing((Map.Entry<String, Integer> e) -> UNCLASSIFIED_DOMAIN.equals(e.getKey())).thenComparing(Map.Entry::getKey);
 
     private static final class TableAcc {
         final String name, comment, db, layer, bdom, ddom, owner;

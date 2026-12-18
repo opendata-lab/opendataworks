@@ -5,7 +5,7 @@ import TableResultRow from '../TableResultRow.vue'
 import { personalObjectsApi } from '@/api/personalObjects'
 
 vi.mock('@/api/personalObjects', () => ({
-  personalObjectsApi: { setFavorite: vi.fn() }
+  personalObjectsApi: { setFavorite: vi.fn(), recordVisit: vi.fn().mockResolvedValue(null) }
 }))
 
 const sharedTable = {
@@ -49,6 +49,7 @@ describe('TableResultRow', () => {
   let router
   beforeEach(async () => {
     personalObjectsApi.setFavorite.mockReset()
+    personalObjectsApi.recordVisit.mockReset().mockResolvedValue(null)
     router = createRouter({
       history: createMemoryHistory(),
       routes: ['/', '/tables/:id', '/datastudio', '/lineage'].map((p) => ({ path: p, component: { template: '<div />' } }))
@@ -56,8 +57,8 @@ describe('TableResultRow', () => {
     await router.push('/')
   })
 
-  it('defaults to the hitting space and switches star, alias, links and visible fields per space', async () => {
-    // 即使当前空间是 1，但只有空间 2 有敏感字段命中 -> 默认选中空间 2
+  it('uses pickDefaultTableSpace for star/links/fields and opens table in clicked space without recording a visit early', async () => {
+    // 当前空间是 1，但只有空间 2 有敏感字段命中 -> 默认上下文选空间 2；当前空间标签为蓝色且带「（当前）」
     const wrapper = mount(TableResultRow, {
       props: { item: sharedTable, keyword: '敏感毛利', currentSpaceId: '1' },
       global: { plugins: [router] }
@@ -68,39 +69,55 @@ describe('TableResultRow', () => {
     expect(wrapper.get('.field-hits').text()).toContain('secret_margin')
     expect(wrapper.get('.favorite-btn').classes()).toContain('starred')
     expect(wrapper.get('.result-title').attributes('href')).toContain('/tables/42?spaceId=2')
+    expect(wrapper.findAll('.action-link').map((a) => a.attributes('href'))).toEqual([
+      '/datastudio?spaceId=2&tableId=42&clusterId=10&database=dw&tableName=orders',
+      '/lineage?spaceId=2&tableId=42'
+    ])
 
-    // 切换到空间 A -> 别名、星标、字段命中与链接同步切换，不泄漏空间 B 的敏感字段
-    const [chipA] = wrapper.findAll('.space-chip')
+    const [chipA, chipB] = wrapper.findAll('.space-chip')
+    expect(chipA.classes()).toContain('tag-blue')
+    expect(chipA.text()).toBe('空间A（当前）')
+    expect(chipA.attributes('title')).toBe('在「空间A」打开此表')
+    expect(chipA.attributes('href')).toBe('/tables/42?spaceId=1')
+    expect(chipB.classes()).toContain('tag-gray')
+    expect(chipB.text()).toBe('空间B')
+    expect(chipB.attributes('title')).toBe('在「空间B」打开此表')
+    expect(chipB.attributes('href')).toBe('/tables/42?spaceId=2')
+
+    // 点击空间 A 标签直接以空间 A 打开表详情；访问在详情加载成功后才记录
     await chipA.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.source-name').text()).toBe('A别名-主库')
-    expect(wrapper.find('.field-hits').exists()).toBe(false)
-    expect(wrapper.get('.favorite-btn').classes()).not.toContain('starred')
-    expect(wrapper.get('.result-title').attributes('href')).toContain('/tables/42?spaceId=1')
-    expect(wrapper.findAll('.action-link').map((a) => a.attributes('href'))).toEqual([
-      '/datastudio?spaceId=1&tableId=42&clusterId=10&database=dw&tableName=orders',
-      '/lineage?spaceId=1&tableId=42'
-    ])
+    expect(personalObjectsApi.recordVisit).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.fullPath).toBe('/tables/42?spaceId=1')
   })
 
-  it('persists confirmed favorite update for original space after switching card space', async () => {
-    let resolveUnstarB
-    personalObjectsApi.setFavorite.mockImplementationOnce(() => new Promise((r) => { resolveUnstarB = r }))
+  it('renders 未分层 and 未归类 when layer and domains are null', async () => {
+    const wrapper = mount(TableResultRow, {
+      props: {
+        item: { ...sharedTable, layer: '', businessDomain: null, dataDomain: null },
+        currentSpaceId: '1'
+      },
+      global: { plugins: [router] }
+    })
+
+    expect(wrapper.text()).toContain('未分层')
+    expect(wrapper.text()).toContain('未归类')
+    expect(wrapper.text()).not.toContain('未分类')
+  })
+
+  it('toggles favorite on default space ref', async () => {
+    personalObjectsApi.setFavorite.mockResolvedValueOnce({
+      ref: { type: 'TABLE', id: '42', spaceId: '2' },
+      favorite: false
+    })
     const wrapper = mount(TableResultRow, {
       props: { item: sharedTable, keyword: '敏感毛利', currentSpaceId: '1' },
       global: { plugins: [router] }
     })
 
-    // 在空间 B（当前已收藏）点击取消收藏，响应前切到空间 A
     await wrapper.get('.favorite-btn').trigger('click')
-    const [chipA, chipB] = wrapper.findAll('.space-chip')
-    await chipA.trigger('click')
-    expect(wrapper.get('.favorite-btn').classes()).not.toContain('starred')
-
-    // 空间 B 的取消收藏成功返回后切回空间 B，B 保持已取消收藏
-    resolveUnstarB({ ref: { type: 'TABLE', id: '42', spaceId: '2' }, favorite: false })
     await flushPromises()
-    await chipB.trigger('click')
+    expect(personalObjectsApi.setFavorite).toHaveBeenCalledWith({ type: 'TABLE', id: '42', spaceId: '2' }, false)
     expect(wrapper.get('.favorite-btn').classes()).not.toContain('starred')
   })
 })

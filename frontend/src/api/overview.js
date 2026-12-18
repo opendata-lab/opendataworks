@@ -25,3 +25,11 @@ export function getPortalRuns(params = {}, config = {}) {
     ...config
   })
 }
+
+export function getPlatformStatus(config = {}) {
+  return request({
+    url: '/v1/portal/overview/platform',
+    method: 'get',
+    ...config
+  })
+}

@@ -54,6 +54,7 @@ public interface PendingMapper {
                    i.resource_id, i.resource_name, i.issue_description, i.status, i.created_time
             FROM inspection_issue i LEFT JOIN inspection_rule r ON r.id = i.rule_id
             WHERE i.status IN ('open', 'acknowledged') AND i.resource_type IN ('table', 'task')
+              AND COALESCE(i.issue_type, '') <> 'task_failure'
             ORDER BY i.created_time DESC, i.id DESC""")
     List<PendingIssueRow> selectOpenQualityIssues();
 

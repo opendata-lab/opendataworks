@@ -1,12 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isDemoMode } from '@/demo/runtime'
 import { lazyView } from '@/router/lazyView'
+import { discoveryRoutes } from '@/router/discovery'
+import { notificationRoutes } from '@/router/notifications'
 import { resolveNavigation } from '@/router/navigation'
 import { checkSpaces } from '@/stores/spaces'
 import { useAuthStore } from '@/stores/auth'
 
-const demoHomePath = '/dashboard'
-const defaultHomePath = isDemoMode ? demoHomePath : '/dashboard'
+const demoHomePath = '/home'
+const defaultHomePath = isDemoMode ? demoHomePath : '/home'
+const wrappedNotificationRoutes = notificationRoutes.map((record) =>
+  typeof record.component === 'function' ? { ...record, component: lazyView(record.component) } : record
+)
 
 const routes = [
   {
@@ -21,11 +26,29 @@ const routes = [
     redirect: defaultHomePath,
     children: [
       {
-        path: '/dashboard',
-        name: 'Dashboard',
-        component: lazyView(() => import('@/views/dashboard/Dashboard.vue')),
-        meta: { title: '控制台' }
+        path: '/home',
+        name: 'Home',
+        component: lazyView(() => import('@/views/home/HomeView.vue')),
+        meta: { title: '首页' }
       },
+      {
+        path: '/me/recent',
+        name: 'PersonalRecent',
+        component: lazyView(() => import('@/views/home/PersonalList.vue')),
+        meta: { title: '全部最近访问', personalKind: 'recent' }
+      },
+      {
+        path: '/me/favorites',
+        name: 'PersonalFavorites',
+        component: lazyView(() => import('@/views/home/PersonalList.vue')),
+        meta: { title: '我的全部收藏', personalKind: 'favorite' }
+      },
+      {
+        path: '/dashboard',
+        redirect: '/home'
+      },
+      ...discoveryRoutes,
+      ...wrappedNotificationRoutes,
       {
         path: '/data-overview',
         name: 'DataOverview',
@@ -221,7 +244,15 @@ if (!isDemoMode) {
 
 if (isDemoMode) {
   const allowedPrefixes = [
+    '/home',
+    '/me/recent',
+    '/me/favorites',
     '/dashboard',
+    '/search',
+    '/catalog',
+    '/tables',
+    '/notifications',
+    '/me/pending',
     '/data-overview',
     '/ops-overview',
     '/runs',

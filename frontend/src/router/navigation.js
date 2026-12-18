@@ -1,7 +1,8 @@
 // 模块仅组织现有路由；不存在的资产功能不生成入口。
 export const navigationModules = [
+  { key: 'home', label: '首页', icon: 'HomeFilled', target: '/home' },
   { key: 'development', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
-  { key: 'governance', label: '数据治理', icon: 'Connection', target: '/lineage' },
+  { key: 'governance', label: '数据治理', icon: 'Connection', target: '/catalog' },
   { key: 'query', label: '智能问数', icon: 'ChatDotRound', target: '/intelligent-query' },
   { key: 'management', label: '管理中心', icon: 'Setting', target: '/settings?tab=members' }
 ]
@@ -21,6 +22,7 @@ export const moduleMenus = {
   ],
   governance: [
     { key: 'map', label: '数据地图', icon: 'Connection', children: [
+      { key: 'catalog', label: '数据目录', icon: 'Collection', target: '/catalog' },
       { key: 'data-overview', label: '数据总览', icon: 'DataBoard', target: '/data-overview' },
       { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false },
       { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' }
@@ -64,7 +66,8 @@ export function getModuleMenus(moduleKey, { isAdmin = false, isSpaceAdmin = fals
 export function resolveNavigation(route) {
   const path = route.path || ''
   let moduleKey = '', key = ''
-  if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
+  if (path === '/home' || path === '/') { moduleKey = 'home'; key = 'home' }
+  else if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/recycle-bin') { moduleKey = 'development'; key = 'recycle' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
@@ -72,6 +75,7 @@ export function resolveNavigation(route) {
   else if (/^\/workflows(\/|$)/.test(path)) { moduleKey = 'development'; key = 'workflows' }
   else if (/^\/tasks(\/|$)/.test(path)) { moduleKey = 'development'; key = 'tasks' }
   else if (/^\/(runs|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'runs' }
+  else if (path === '/catalog' || /^\/tables(\/|$)/.test(path)) { moduleKey = 'governance'; key = 'catalog' }
   else if (path === '/data-overview') { moduleKey = 'governance'; key = 'data-overview' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
   else if (path === '/lineage') { moduleKey = 'governance'; key = 'lineage' }
@@ -82,6 +86,14 @@ export function resolveNavigation(route) {
     key = managementTabs.includes(route.query?.tab) ? route.query.tab : 'members'
   }
   const leaves = Object.values(moduleMenus).flatMap(items => items.flatMap(item => item.children || [item]))
-  const title = key === 'query' ? '智能问数' : leaves.find(item => item.key === key)?.label
-  return { moduleKey, key, title: path.startsWith('/workflows/') ? '工作流详情' : title || route.meta?.title || '控制台' }
+  const title = path.startsWith('/workflows/')
+    ? '工作流详情'
+    : path.startsWith('/tables/')
+      ? '表详情'
+      : key === 'home'
+        ? '首页'
+        : key === 'query'
+          ? '智能问数'
+          : leaves.find(item => item.key === key)?.label
+  return { moduleKey, key, title: title || route.meta?.title || '首页' }
 }

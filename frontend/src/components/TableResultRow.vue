@@ -8,12 +8,12 @@
             <mark v-if="seg.match" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template>
           </template>
         </router-link>
-        <span class="tag" :class="item.layer ? 'tag-purple' : 'tag-gray'">{{ item.layer || '未分类' }}</span>
+        <span class="tag" :class="item.layer ? 'tag-purple' : 'tag-gray'">{{ item.layer || '未分层' }}</span>
       </div>
       <div class="result-actions">
         <router-link v-if="studioLink" class="action-link" :to="studioLink">Studio</router-link>
         <router-link v-if="lineageLink" class="action-link" :to="lineageLink">血缘</router-link>
-        <FavoriteButton v-if="activeSpace" :object-ref="activeSpace.ref" :model-value="Boolean(activeSpace.favorite)" @change="onFavoriteChange" />
+        <FavoriteButton v-if="defaultSpace" :object-ref="defaultSpace.ref" :model-value="Boolean(defaultSpace.favorite)" @change="onFavoriteChange" />
       </div>
     </div>
 
@@ -24,16 +24,21 @@
     </div>
 
     <div class="result-meta">
-      <span v-if="activeSpace?.sourceName" class="source-name">{{ activeSpace.sourceName }}</span>
-      <span v-if="activeSpace?.sourceName">·</span>
+      <span v-if="defaultSpace?.sourceName" class="source-name">{{ defaultSpace.sourceName }}</span>
+      <span v-if="defaultSpace?.sourceName">·</span>
       <span>{{ domainText }}</span>
       <template v-if="item.owner"><span>·</span><span>负责人 {{ item.owner }}</span></template>
       <span>·</span><span>可见空间：</span>
-      <button v-for="sp in spaceList" :key="sp.spaceId" type="button" class="tag space-chip"
-        :class="sp.spaceId === activeSpace?.spaceId ? 'tag-blue' : 'tag-gray'"
-        :aria-pressed="String(sp.spaceId === activeSpace?.spaceId)" @click="selectSpace(sp.spaceId)">
-        {{ sp.spaceName }}<template v-if="sp.spaceId === currentSpaceId">（当前）</template>
-      </button>
+      <router-link
+        v-for="sp in spaceList"
+        :key="sp.spaceId"
+        :to="objectLocation(sp.ref)"
+        class="tag space-chip"
+        :class="String(sp.spaceId) === String(currentSpaceId) ? 'tag-blue' : 'tag-gray'"
+        :title="`在「${sp.spaceName}」打开此表`"
+      >
+        {{ sp.spaceName }}<template v-if="String(sp.spaceId) === String(currentSpaceId)">（当前）</template>
+      </router-link>
     </div>
 
     <div v-if="activeFields.length" class="field-hits">
@@ -71,39 +76,35 @@ const props = defineProps({
   currentSpaceId: { type: String, default: '' },
   preferredSpaceId: { type: String, default: '' }
 })
-const emit = defineEmits(['favorite-change', 'select-space'])
+const emit = defineEmits(['favorite-change'])
 
 const spaceList = computed(() => {
   if (props.item.spaces?.length) return props.item.spaces
   return props.item.ref ? [{ ref: props.item.ref, spaceId: String(props.item.ref.spaceId || ''), spaceName: props.item.spaceName || '', sourceName: '', favorite: Boolean(props.item.favorite), hitTypes: [], matchedFields: [] }] : []
 })
 
-const defaultSpaceId = () =>
-  String(pickDefaultTableSpace(props.item, { currentSpaceId: props.currentSpaceId, preferredSpaceId: props.preferredSpaceId })?.spaceId || '')
-
-const selectedSpaceId = ref(defaultSpaceId())
 const favoriteOverrides = ref({})
-
 watch(() => [props.item, props.preferredSpaceId, props.currentSpaceId], () => {
-  selectedSpaceId.value = defaultSpaceId()
   favoriteOverrides.value = {}
 })
 
-const activeSpace = computed(() => {
-  const sp = spaceList.value.find((s) => String(s.spaceId) === String(selectedSpaceId.value)) || spaceList.value[0]
+const defaultSpace = computed(() => {
+  const sp = pickDefaultTableSpace(props.item, {
+    currentSpaceId: props.currentSpaceId,
+    preferredSpaceId: props.preferredSpaceId
+  })
   if (!sp) return null
   const ov = favoriteOverrides.value[String(sp.spaceId)]
   return ov === undefined ? sp : { ...sp, favorite: ov }
 })
 
 const fullTableName = computed(() => (props.item.db ? `${props.item.db}.${props.item.name}` : props.item.name))
-const domainText = computed(() => (!props.item.businessDomain && !props.item.dataDomain ? '未分类' : `${props.item.businessDomain || '未分类'} / ${props.item.dataDomain || '未分类'}`))
-const activeFields = computed(() => activeSpace.value?.matchedFields || [])
-const tableLink = computed(() => (activeSpace.value ? objectLocation(activeSpace.value.ref) : null))
-const studioLink = computed(() => (activeSpace.value ? tableStudioLocation(props.item, activeSpace.value) : null))
-const lineageLink = computed(() => (activeSpace.value ? tableLineageLocation(props.item, activeSpace.value) : null))
+const domainText = computed(() => (!props.item.businessDomain && !props.item.dataDomain ? '未归类' : `${props.item.businessDomain || '未归类'} / ${props.item.dataDomain || '未归类'}`))
+const activeFields = computed(() => defaultSpace.value?.matchedFields || [])
+const tableLink = computed(() => (defaultSpace.value ? objectLocation(defaultSpace.value.ref) : null))
+const studioLink = computed(() => (defaultSpace.value ? tableStudioLocation(props.item, defaultSpace.value) : null))
+const lineageLink = computed(() => (defaultSpace.value ? tableLineageLocation(props.item, defaultSpace.value) : null))
 
-const selectSpace = (spaceId) => { selectedSpaceId.value = String(spaceId); emit('select-space', String(spaceId)) }
 const onFavoriteChange = ({ ref, favorite }) => {
   if (!ref?.spaceId) return
   favoriteOverrides.value = { ...favoriteOverrides.value, [String(ref.spaceId)]: favorite }
@@ -123,13 +124,13 @@ const onFavoriteChange = ({ ref, favorite }) => {
 .action-link:hover { text-decoration: underline; }
 .result-desc { margin-top: 5px; font-size: 13px; color: #606266; }
 .result-meta { margin-top: 7px; font-size: 12px; color: var(--odw-text-secondary, #718096); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.tag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 4px; font-size: 12px; line-height: 18px; border: 1px solid transparent; white-space: nowrap; }
+.tag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 4px; font-size: 12px; line-height: 18px; border: 1px solid transparent; white-space: nowrap; text-decoration: none; }
 .tag-blue { color: #2b6cb0; background: #ebf8ff; border-color: #bee3f8; }
 .tag-gray { color: #4a5568; background: #edf2f7; border-color: #e2e8f0; }
 .tag-purple { color: #531dab; background: #f9f0ff; border-color: #d3adf7; }
 .tag-orange { color: #d46b08; background: #fff7e6; border-color: #ffd591; }
 .space-chip { cursor: pointer; font-family: inherit; }
-.space-chip:hover { filter: brightness(0.96); }
+.space-chip:hover { filter: brightness(0.96); text-decoration: none; }
 .field-hits { margin-top: 8px; padding: 7px 10px; border-radius: 6px; background: #f8fafc; border: 1px solid #edf2f7; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .field-hit-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .field-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #1a202c; }

@@ -12,7 +12,6 @@
           <GlobalSearch ref="searchBox" variant="results" :model-value="state.q" :scope="state.scope" :space-id="state.spaceId" :current-space-id="spaces.currentSpaceId" :navigate-on-submit="false" @submit="onSearchSubmit" />
           <select class="filter-select scope-select" aria-label="空间范围" :value="scopeSelectValue" @change="onScopeChange($event.target.value)">
             <option value="all">我的全部空间</option>
-            <option v-if="spaces.current" value="current">当前空间（{{ spaces.current.name }}）</option>
             <option v-for="sp in spaces.items" :key="sp.id" :value="`space:${sp.id}`">{{ sp.name }}</option>
           </select>
           <button type="button" class="search-btn" @click="searchBox?.submitCurrent?.()">搜索</button>
@@ -79,7 +78,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { portalSearchApi } from '@/api/portalSearch'
 import { useAuthStore } from '@/stores/auth'
@@ -88,6 +87,7 @@ import { highlightSegments, objectLocation } from '@/utils/objectLocation'
 import GlobalSearch from '@/components/GlobalSearch.vue'
 import TableResultRow from '@/components/TableResultRow.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
+import { PORTAL_SEARCH_FOCUS_KEY } from '@/utils/portalSearchFocus'
 
 const route = useRoute(), router = useRouter(), auth = useAuthStore(), spaces = useSpaceStore()
 const searchBox = ref(null), items = ref([]), total = ref(0), loading = ref(false), errorState = ref(null)
@@ -108,7 +108,7 @@ const state = computed(() => {
 })
 
 const noSpaces = computed(() => spaces.loaded && !spaces.failed && spaces.items.length === 0)
-const scopeSelectValue = computed(() => (state.value.scope === 'all' ? 'all' : state.value.scope === 'current' ? 'current' : state.value.spaceId ? `space:${state.value.spaceId}` : 'all'))
+const scopeSelectValue = computed(() => (state.value.scope === 'all' ? 'all' : state.value.spaceId ? `space:${state.value.spaceId}` : 'all'))
 const hasTableFilters = computed(() => Boolean(state.value.sourceId || state.value.layer || state.value.owner))
 const tabs = computed(() => [
   { key: 'all', label: '全部', count: counts.value.all || 0 },
@@ -132,7 +132,6 @@ const onSearchSubmit = ({ q }) => pushQuery({ q, page: 1 })
 function onScopeChange(val) {
   const clear = { sourceId: '', layer: '', owner: '', page: 1 }
   if (val === 'all') pushQuery({ scope: 'all', spaceId: '', ...clear })
-  else if (val === 'current') pushQuery({ scope: 'current', spaceId: spaces.currentSpaceId, ...clear })
   else if (val.startsWith('space:')) pushQuery({ scope: 'space', spaceId: val.slice(6), ...clear })
 }
 
@@ -162,7 +161,9 @@ async function fetchResults() {
 }
 
 watch(() => [route.fullPath, auth.currentUser?.userId, noSpaces.value], fetchResults, { immediate: true })
-onBeforeUnmount(() => { if (controller) controller.abort(); seq++ })
+const searchFocusRegistry = inject(PORTAL_SEARCH_FOCUS_KEY, null)
+onMounted(() => searchFocusRegistry?.register(() => searchBox.value?.focus?.()))
+onBeforeUnmount(() => { searchFocusRegistry?.unregister(); if (controller) controller.abort(); seq++ })
 </script>
 
 <style scoped>

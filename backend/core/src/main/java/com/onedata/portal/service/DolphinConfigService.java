@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -91,6 +92,8 @@ public class DolphinConfigService {
         runtimeBindingLock.acquire();
         pinResidualRuntimeBindings();
         normalize(config, true, null);
+        config.setTestOk(null);
+        config.setTestedAt(null);
         if (Integer.valueOf(1).equals(config.getIsDefault())) {
             resetDefault(null);
         }
@@ -118,7 +121,10 @@ public class DolphinConfigService {
         if (runtimeBound && runtimeIdentityChanged(existing, config)) {
             throw new IllegalStateException("Dolphin 环境已被运行态工作流绑定，不能修改服务地址或项目名称");
         }
+        boolean connectionChanged = connectionConfigChanged(existing, config);
         config.setId(id);
+        config.setTestOk(null);
+        config.setTestedAt(null);
         if (Integer.valueOf(1).equals(config.getIsDefault())) {
             resetDefault(id);
         }
@@ -130,8 +136,31 @@ public class DolphinConfigService {
                             .eq("id", id)
                             .set("seatunnel_environment_code", null));
         }
+        if (connectionChanged) {
+            dolphinConfigMapper.update(
+                    null,
+                    new UpdateWrapper<DolphinConfig>()
+                            .eq("id", id)
+                            .set("test_ok", null)
+                            .set("tested_at", null)
+                            .set("updated_at", LocalDateTime.now()));
+        }
         log.info("Updated DolphinScheduler configuration: {}({})", id, config.getConfigName());
         return dolphinConfigMapper.selectById(id);
+    }
+
+    /** Writes the result only if the connection config is unchanged since the test started (updated_at moves on every config change). */
+    public void recordConnectionTest(DolphinConfig tested, boolean ok) {
+        if (tested == null || tested.getId() == null) {
+            return;
+        }
+        UpdateWrapper<DolphinConfig> wrapper = new UpdateWrapper<DolphinConfig>()
+                .eq("id", tested.getId())
+                .set("test_ok", ok)
+                .set("tested_at", LocalDateTime.now());
+        if (tested.getUpdatedAt() == null) wrapper.isNull("updated_at");
+        else wrapper.eq("updated_at", tested.getUpdatedAt());
+        dolphinConfigMapper.update(null, wrapper);
     }
 
     @Transactional
@@ -286,6 +315,13 @@ public class DolphinConfigService {
                         trimTrailingSlash(existing.getUrl()), trimTrailingSlash(next.getUrl()))
                 || !Objects.equals(existing.getProjectName(), next.getProjectName())
                 || !Objects.equals(existing.getProjectCode(), next.getProjectCode());
+    }
+
+    private boolean connectionConfigChanged(DolphinConfig existing, DolphinConfig next) {
+        return runtimeIdentityChanged(existing, next)
+                || !Objects.equals(existing.getToken(), next.getToken())
+                || !Objects.equals(existing.getTenantCode(), next.getTenantCode())
+                || !Objects.equals(existing.getWorkerGroup(), next.getWorkerGroup());
     }
 
     private void resetDefault(Long excludeId) {

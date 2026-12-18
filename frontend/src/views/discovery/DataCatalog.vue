@@ -112,7 +112,7 @@ const noSpaces = computed(() => spaces.loaded && !spaces.failed && spaces.items.
 const currentTreeNodes = computed(() => (state.value.dim === 'source' ? tree.value.sources : state.value.dim === 'layer' ? tree.value.layers : tree.value.domains) || [])
 const hasTreeSelection = computed(() => Boolean(state.value.sourceId || state.value.db || state.value.layer || state.value.businessDomain || state.value.dataDomain))
 const hasAnyFilter = computed(() => Boolean(state.value.q || state.value.spaceId || state.value.owner || hasTreeSelection.value))
-const activeTreeLabel = computed(() => (state.value.dataDomain ? `${state.value.businessDomain || '未分类'} / ${state.value.dataDomain}` : state.value.businessDomain || state.value.db || state.value.layer || ''))
+const activeTreeLabel = computed(() => (state.value.dataDomain ? `${state.value.businessDomain || '未归类'} / ${state.value.dataDomain}` : state.value.businessDomain || state.value.db || state.value.layer || ''))
 
 function pushQuery(patch) {
   const next = { ...state.value, ...patch }, query = {}

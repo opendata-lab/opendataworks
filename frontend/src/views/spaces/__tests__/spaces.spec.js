@@ -50,7 +50,8 @@ beforeEach(() => {
     return { config, data: { code: 200, data: await respond(config) } }
   }
   router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/dashboard', component: { template: '<div />' } },
+    { path: '/home', component: { template: '<div />' } },
+    { path: '/dashboard', redirect: '/home' },
     { path: '/spaces', redirect: '/datastudio' },
     { path: '/settings', name: 'Settings', component: ConfigurationManagement },
     { path: '/workflows/:id', name: 'WorkflowDetail', component: WorkflowDetail, meta: { space: true } },
@@ -69,7 +70,7 @@ afterEach(() => {
 async function start(path) {
   await router.push(path)
   wrapper = mount(Layout, { global: { plugins: [pinia, router], stubs: {
-    AiAssistantTrigger: true, GlobalTableSearch: true,
+    AiAssistantTrigger: true, GlobalSearch: true, NotificationBell: true,
     SqlEditor: true
   } } })
   await flushPromises()

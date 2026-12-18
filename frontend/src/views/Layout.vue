@@ -2,7 +2,7 @@
   <el-container class="layout-container" :style="widgetLayoutStyle">
     <el-header height="var(--odw-nav-height)">
       <div class="header-wrapper">
-        <router-link class="logo" to="/dashboard" aria-label="返回控制台">
+        <router-link class="logo" to="/home" aria-label="返回首页">
           <picture class="logo-icon">
             <source srcset="/opendataworks-icon-dark.svg" media="(prefers-color-scheme: dark)">
             <img src="/opendataworks-icon-light.svg" alt="OpenDataWorks 图标">
@@ -52,7 +52,14 @@
             </template>
           </el-select>
           <AiAssistantTrigger class="topbar-assistant" :prompts="assistantPrompts" />
-          <GlobalTableSearch v-if="authStore.currentUser && searchSpace" :space="searchSpace" :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
+          <GlobalSearch
+            v-if="authStore.currentUser && showTopbarSearch"
+            ref="topbarSearchRef"
+            variant="topbar"
+            :model-value="topbarSearchQuery"
+            :current-space-id="currentSpaceId"
+          />
+          <NotificationBell v-if="authStore.currentUser" class="topbar-bell" />
           <el-dropdown v-if="authStore.currentUser" trigger="click" @command="handleUserCommand">
             <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
@@ -133,13 +140,15 @@
 import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold, Delete } from '@element-plus/icons-vue'
+import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold, Delete, HomeFilled } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
 import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
 import AiAssistantTrigger from '@/components/AiAssistantTrigger.vue'
-import GlobalTableSearch from '@/components/GlobalTableSearch.vue'
+import GlobalSearch from '@/components/GlobalSearch.vue'
+import NotificationBell from '@/components/NotificationBell.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
+import { PORTAL_SEARCH_FOCUS_KEY } from '@/utils/portalSearchFocus'
 import { spaceRoles, useSpaceStore } from '@/stores/spaces'
 import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import DevelopmentScope from './spaces/DevelopmentScope.vue'
@@ -163,8 +172,24 @@ const space = computed(() => route.meta?.space && !isDemoMode &&
   typeof route.query?.spaceId === 'string' && spaces.find(route.query.spaceId))
 const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
 const currentSpaceId = computed(() => route.meta?.space ? String(space.value?.id ?? '') : spaces.currentSpaceId)
-const canRenderGlobalPage = computed(() => !route.meta?.space && (route.path !== '/dashboard' || spaces.items.length > 0))
-const searchSpace = computed(() => spaces.find(currentSpaceId.value))
+const canRenderGlobalPage = computed(() => !route.meta?.space)
+const showTopbarSearch = computed(() => route.path !== '/home' && route.path !== '/search')
+const topbarSearchQuery = computed(() => (route.path === '/search' ? String(route.query?.q || '') : ''))
+const topbarSearchRef = ref(null)
+let pageSearchFocus = null
+provide(PORTAL_SEARCH_FOCUS_KEY, {
+  register(fn) { pageSearchFocus = fn },
+  unregister() { pageSearchFocus = null }
+})
+const onGlobalKeydown = (e) => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 'k') {
+    if (!authStore.currentUser && !isDemoMode) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (pageSearchFocus) pageSearchFocus()
+    else topbarSearchRef.value?.focus?.()
+  }
+}
 registerSpaceIdGetter(() => currentSpaceId.value)
 onBeforeUnmount(() => registerSpaceIdGetter(null))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
@@ -268,7 +293,7 @@ const submitChangePassword = async () => {
     passwordSubmitting.value = false
   }
 }
-const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick, Delete }
+const navigationIcons = { HomeFilled, DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick, Delete }
 const navigation = computed(() => resolveNavigation(route))
 const menuItems = computed(() => getNavigationModules({
   isAdmin: authStore.isAdmin,
@@ -294,7 +319,9 @@ const navigateLeaf = key => {
 }
 const pageTitle = computed(() => navigation.value.title)
 const pagePrompts = {
-  '/dashboard': ['帮我汇总平台数据资产概况', '帮我查看工作流运行趋势', '帮我梳理数据质量问题'],
+  '/home': ['帮我汇总平台数据资产概况', '帮我查看工作流运行趋势', '帮我梳理数据质量问题'],
+  '/catalog': ['帮我查找核心业务域的数据表', '帮我梳理数仓分层结构', '帮我检查表元数据完整度'],
+  '/search': ['帮我查找相关数据表和工作流', '帮我解释表字段含义', '帮我定位异常任务'],
   '/data-overview': ['帮我汇总可见数据资产概况', '帮我分析存储增长和热点表', '帮我排查缺少表说明的资产'],
   '/ops-overview': ['帮我分析近期失败最多的工作流', '帮我查看今日运行完成趋势', '帮我排查耗时最慢的运行记录'],
   '/runs': workflowPrompts.monitor,
@@ -380,6 +407,7 @@ provide(FLOATING_WIDGET_KEY, {
 })
 
 onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown, true)
   scheduleRouteWarmup(
     router,
     menuItems.value
@@ -393,6 +421,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown, true)
   _layoutUnmounted = true
   _widgetCtrl?.destroy()
 })
@@ -582,6 +611,10 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   min-height: 0;
   min-width: 0;
+}
+
+.topbar-bell {
+  color: var(--odw-text-on-dark-secondary);
 }
 
 .topbar-assistant {

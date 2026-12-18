@@ -1,7 +1,10 @@
 <template>
   <article v-if="detail" class="table-detail">
     <header>
-      <h2>{{ qualifiedName }}</h2>
+      <div class="title-row">
+        <h2>{{ qualifiedName }}</h2>
+        <FavoriteButton v-if="tableRef" :object-ref="tableRef" v-model="favorite" :disabled="!favoriteReady" />
+      </div>
       <el-button v-if="spaces.canWriteTables" link type="primary" @click="openStudio">在 Data Studio 中编辑</el-button>
       <p>{{ detail.tableComment || '暂无表描述' }}</p>
     </header>
@@ -63,11 +66,14 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSpaceStore } from '@/stores/spaces'
 import TaskLink from './spaces/TaskLink.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { tableApi } from '@/api/table'
+import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
+import { normalizePositiveId, refKey } from '@/utils/objectLocation'
 
 const route = useRoute()
 const router = useRouter()
@@ -86,11 +92,28 @@ async function openStudio() {
 }
 const detail = ref(null)
 const error = ref('')
+const favorite = ref(false)
+const favoriteReady = ref(false)
 const directions = { upstreamTables: '直接上游', downstreamTables: '直接下游' }
 const qualifiedName = computed(() => {
   const { dbName, tableName } = detail.value
   return dbName && !tableName.startsWith(`${dbName}.`) ? `${dbName}.${tableName}` : tableName
 })
+const tableRef = computed(() => {
+  const id = normalizePositiveId(route.params.id)
+  const spaceId = normalizePositiveId(route.query.spaceId || spaces.currentSpaceId)
+  return id && spaceId ? { type: 'TABLE', id, spaceId } : null
+})
+
+let unsubFav = null
+onMounted(() => {
+  unsubFav = onFavoriteChanged(({ ref: changedRef, favorite: next }) => {
+    if (tableRef.value && refKey(changedRef) === refKey(tableRef.value)) {
+      favorite.value = Boolean(next)
+    }
+  })
+})
+onBeforeUnmount(() => unsubFav?.())
 
 watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) => {
   let active = true
@@ -98,12 +121,22 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
   tasks.value = null
   detail.value = null
   error.value = ''
+  favorite.value = false
+  favoriteReady.value = false
   try {
     const data = await tableApi.getDetail(id)
     if (!active) return
     detail.value = data
-    const related = await tableApi.getTasks(id).catch(() => null)
-    if (active) tasks.value = related
+    const refObj = tableRef.value
+    if (refObj) {
+      personalObjectsApi.recordVisit(refObj).catch(() => {})
+      personalObjectsApi.getState(refObj).then((state) => {
+        if (!active) return
+        if (state) favorite.value = Boolean(state.favorite)
+        favoriteReady.value = true
+      }).catch(() => { if (active) favoriteReady.value = true })
+    }
+    tableApi.getTasks(id).then((related) => { if (active) tasks.value = related }).catch(() => {})
   } catch (err) {
     if (active) error.value = err.response?.data?.code === 403 || err.response?.status === 403 ? '无权查看' : '表详情加载失败'
   }
@@ -117,6 +150,7 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
   color: var(--odw-text-primary);
   overflow-wrap: anywhere;
 }
+.title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h2, h3, p { margin: 0; }
 h2 { font-size: 20px; }
 h3 { font-size: 16px; margin-bottom: 12px; }

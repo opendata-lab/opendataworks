@@ -94,6 +94,18 @@ public class DorisCluster {
      */
     private LocalDateTime lastSyncTime;
 
+    /**
+     * 最近一次已保存连接测试结果
+     */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private Boolean testOk;
+
+    /**
+     * 最近一次已保存连接测试时间
+     */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private LocalDateTime testedAt;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 

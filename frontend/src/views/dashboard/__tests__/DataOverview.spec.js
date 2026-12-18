@@ -99,4 +99,19 @@ describe('DataOverview', () => {
     expect(wrapper.get('[data-testid="cold-tables-ranking"]').text()).not.toContain('dw.legacy')
     wrapper.unmount()
   })
+
+  it.each(['BACKFILLING', 'DEGRADED', 'DISABLED', 'UNAVAILABLE'])(
+    'hides cold table conclusions when tableAccessSyncStatus is %s',
+    async (status) => {
+      getDataOverview.mockResolvedValue(sampleOverview({
+        tableAccessSyncStatus: status,
+        tableAccessCoverageComplete: true,
+        hotTables: [],
+        longUnusedTables: [{ tableId: '2', spaceId: '10', dbName: 'dw', tableName: 'legacy' }]
+      }))
+      const wrapper = await mountPage()
+      expect(wrapper.get('[data-testid="cold-tables-ranking"]').text()).not.toContain('dw.legacy')
+      wrapper.unmount()
+    }
+  )
 })

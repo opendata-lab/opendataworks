@@ -1,7 +1,9 @@
 package com.onedata.portal.controller;
 
+import com.onedata.auth.annotation.RequireRole;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.service.DolphinExecutionMapper;
+import com.onedata.portal.service.PlatformStatusService;
 import com.onedata.portal.service.PortalOverviewService;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
@@ -12,8 +14,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 门户跨空间数据总览、运维概览与统一运行记录控制器。
- * 独立于强制单空间的 DataSpaceAdvice，由 PortalOverviewService 按范围严格鉴权。
+ * 门户跨空间数据总览、运维概览、平台状态与统一运行记录控制器。
+ * 独立于强制单空间的 DataSpaceAdvice，由各服务按范围严格鉴权。
  */
 @RestController
 @RequestMapping("/v1/portal")
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PortalOverviewController {
 
     private final PortalOverviewService portalOverviewService;
+    private final PlatformStatusService platformStatusService;
 
     @GetMapping("/overview/data")
     public Result<PortalOverviewService.DataOverview> getDataOverview() {
@@ -32,6 +35,12 @@ public class PortalOverviewController {
             @RequestParam(defaultValue = "current") String scope,
             @RequestParam(required = false) Long spaceId) {
         return Result.success(portalOverviewService.getOpsOverview(scope, spaceId));
+    }
+
+    @RequireRole("admin")
+    @GetMapping("/overview/platform")
+    public Result<PlatformStatusService.PlatformStatus> getPlatformStatus() {
+        return Result.success(platformStatusService.getPlatformStatus());
     }
 
     @GetMapping("/runs")

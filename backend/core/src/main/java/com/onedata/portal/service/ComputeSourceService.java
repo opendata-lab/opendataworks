@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.MetadataSyncConfigRequest;
@@ -24,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -109,6 +111,8 @@ public class ComputeSourceService {
         ensureUniqueActiveEndpoint(cluster, null);
         handleDefaultFlag(cluster, null);
         cluster.setPassword(cipher.encrypt(plainPassword));
+        cluster.setTestOk(null);
+        cluster.setTestedAt(null);
         if (cluster.getAutoSync() != null && cluster.getAutoSync() == 1) {
             cluster.setLastSyncTime(LocalDateTime.now());
         }
@@ -166,6 +170,7 @@ public class ComputeSourceService {
         }
         verifyPlatformConnection(cluster, plainPassword);
         ensureUniqueActiveEndpoint(cluster, id);
+        boolean connectionChanged = connectionConfigChanged(exists, cluster, keepPassword);
         cluster.setId(id);
         handleDefaultFlag(cluster, id);
         cluster.setPassword(keepPassword && exists.getPassword() != null && exists.getPassword().startsWith("v1:")
@@ -174,10 +179,15 @@ public class ComputeSourceService {
         cluster.setAutoSync(null);
         cluster.setSyncCron(null);
         cluster.setLastSyncTime(null);
+        cluster.setTestOk(null);
+        cluster.setTestedAt(null);
         try {
             dorisClusterMapper.updateById(cluster);
         } catch (DuplicateKeyException e) {
             throw translateDuplicateEndpoint(cluster, id, e);
+        }
+        if (connectionChanged) {
+            clearConnectionTest(id);
         }
         log.info("Updated Doris compute source: {}", cluster.getClusterName());
         return describe(dorisClusterMapper.selectById(id));
@@ -207,8 +217,70 @@ public class ComputeSourceService {
     }
 
     public boolean testConnection(Long id) {
-        requireComputeSource(id);
-        return DatasourceSubjectAccessService.platform(id, () -> dorisConnectionService.testConnection(id));
+        DorisCluster tested = requireComputeSource(id);
+        boolean ok = false;
+        try {
+            ok = DatasourceSubjectAccessService.platform(id, () -> dorisConnectionService.testConnection(id));
+            return ok;
+        } finally {
+            recordConnectionTest(tested, ok);
+        }
+    }
+
+    /** Writes the result only if the connection config is unchanged since the test started (updated_at moves on every config change). */
+    private void recordConnectionTest(DorisCluster tested, boolean ok) {
+        UpdateWrapper<DorisCluster> wrapper = new UpdateWrapper<DorisCluster>()
+                .eq("id", tested.getId())
+                .set("test_ok", ok)
+                .set("tested_at", LocalDateTime.now());
+        if (tested.getUpdatedAt() == null) wrapper.isNull("updated_at");
+        else wrapper.eq("updated_at", tested.getUpdatedAt());
+        dorisClusterMapper.update(null, wrapper);
+    }
+
+    private void clearConnectionTest(Long id) {
+        dorisClusterMapper.update(null, new UpdateWrapper<DorisCluster>()
+                .eq("id", id)
+                .set("test_ok", null)
+                .set("tested_at", null)
+                .set("updated_at", LocalDateTime.now()));
+    }
+
+    private boolean connectionConfigChanged(DorisCluster existing, DorisCluster next, boolean keepPassword) {
+        if (!keepPassword) return true;
+        return !Objects.equals(existing.getFeHost(), next.getFeHost())
+                || !Objects.equals(existing.getFePort(), next.getFePort())
+                || !Objects.equals(existing.getUsername(), next.getUsername())
+                || !Objects.equals(existing.getDatabaseName(), next.getDatabaseName())
+                || !Objects.equals(
+                        normalizeConnectionOptions(existing.getConnectionOptions()),
+                        normalizeConnectionOptions(next.getConnectionOptions()));
+    }
+
+    private Map<String, Object> normalizeConnectionOptions(Map<String, Object> raw) {
+        Map<String, Object> source = raw == null ? Map.of() : raw;
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        for (DatasourceDescriptor.ConnectionField field
+                : adapterRegistry.require("DORIS").descriptor().getConnectionFields()) {
+            String key = field.getKey();
+            Object value = source.get(key);
+            if (value == null || (value instanceof String s && s.trim().isEmpty())) {
+                value = field.getDefaultValue();
+            } else if ("text".equals(field.getControl()) && value instanceof String s) {
+                value = s.trim();
+            } else if ("number".equals(field.getControl()) && value instanceof String s) {
+                try {
+                    value = Long.parseLong(s.trim());
+                } catch (NumberFormatException ignored) {
+                    value = s.trim();
+                }
+            }
+            if ("number".equals(field.getControl()) && value instanceof Number n) {
+                value = n.longValue();
+            }
+            normalized.put(key, value);
+        }
+        return normalized;
     }
 
     public Map<String, Object> previewScope(Long id, String database) {

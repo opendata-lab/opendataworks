@@ -139,6 +139,8 @@ export function useQueryExecution({
   disposeChart,
   applyDefaultChartSelection,
   syncResultPaneLayout,
+  createTabState,
+  getTabInsertIndex,
 }) {
   const historyData = ref([])
   const historyPager = reactive({ pageNum: 1, pageSize: 15, total: 0 })
@@ -147,6 +149,7 @@ export function useQueryExecution({
   const nowTick = ref(Date.now())
   let nowTickHandle = null
   let historySessionSeq = 0
+  let recoveredTabSeq = 0
   let skipNextHistoryFetch = false
 
   const startNowTicker = () => {
@@ -836,6 +839,62 @@ export function useQueryExecution({
     if (crossSpaceNotice) ElMessage.info(crossSpaceNotice)
   }
 
+  /**
+   * 从首页/搜索深链（historyId）恢复历史查询：追加新标签页，不覆盖现有草稿，也不自动执行。
+   */
+  const openRecoveredQueryTab = (recovered) => {
+    if (!recovered) return null
+    const rawClusterId = recovered.clusterId ?? recovered.sourceId ?? ''
+    const hasClusterId = rawClusterId !== null && rawClusterId !== undefined && String(rawClusterId).trim() !== ''
+    const sourceList = dataSources !== undefined ? unref(dataSources) : null
+    const sourceAvailable = !hasClusterId
+      || !Array.isArray(sourceList)
+      || sourceList.length === 0
+      || sourceList.some((item) => String(item.id) === String(rawClusterId))
+
+    const resolvedSourceId = hasClusterId && sourceAvailable ? String(rawClusterId) : ''
+    const resolvedDb = resolvedSourceId ? String(recovered.database || recovered.databaseName || '') : ''
+    if (hasClusterId && !sourceAvailable) {
+      ElMessage.warning('原数据源当前不可用，已在新标签恢复 SQL，请选择可用数据源')
+    }
+
+    const queryId = `query:${Date.now()}-${++recoveredTabSeq}`
+    const tabItem = {
+      id: queryId,
+      kind: 'query',
+      tableName: resolvedDb ? `${resolvedDb} - 历史查询` : '历史查询',
+      dbName: resolvedDb,
+      sourceId: resolvedSourceId
+    }
+    const tabState = typeof createTabState === 'function'
+      ? createTabState({ tableName: '', dbName: resolvedDb, sourceId: resolvedSourceId })
+      : {
+          table: { tableName: '', dbName: resolvedDb, sourceId: resolvedSourceId },
+          query: { sql: '', sourceId: resolvedSourceId, dbName: resolvedDb, limit: 200, selectionText: '', hasSelection: false },
+          queryResult: createEmptyQueryResult(),
+          queryLoading: false,
+          queryCancelable: false,
+          queryStopping: false,
+          queryTiming: { startedAt: 0, elapsedMs: 0 }
+        }
+    tabState.query.sql = String(recovered.sql ?? recovered.sqlText ?? '')
+    tabState.query.sourceId = resolvedSourceId
+    tabState.query.dbName = resolvedDb
+    tabStates[queryId] = tabState
+
+    const insertIdx = typeof getTabInsertIndex === 'function' ? getTabInsertIndex() : openTabs.value.length
+    openTabs.value.splice(insertIdx, 0, tabItem)
+    activeTab.value = queryId
+
+    if (resolvedSourceId) {
+      clusterId.value = resolvedSourceId
+      activeSource.value = resolvedSourceId
+      loadSchemas?.(resolvedSourceId)
+    }
+    syncRouteWithTab?.(tabItem, queryId)
+    return queryId
+  }
+
   const parseResultTabIndex = (value) => {
     const match = String(value || '').match(/^result-(\d+)$/)
     return match ? Number(match[1]) : null
@@ -895,6 +954,7 @@ export function useQueryExecution({
     resetQuery,
     fetchHistory,
     applyHistory,
+    openRecoveredQueryTab,
     resetQueryExecutionState,
     parseResultTabIndex,
     getResultRowKeyPrefix,

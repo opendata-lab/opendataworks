@@ -79,7 +79,9 @@ public class InspectionSupport {
         }
         inspectionIssueMapper.insert(issue);
         if (issue != null && issue.getId() != null
-                && ("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))) {
+                && ("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))
+                // Task failures already reach the workflow owner as RUN_FAILED; don't notify twice.
+                && !"task_failure".equals(issue.getIssueType())) {
             try {
                 events.publishEvent(new InspectionIssueCreatedEvent(issue.getId()));
             } catch (Exception ex) {

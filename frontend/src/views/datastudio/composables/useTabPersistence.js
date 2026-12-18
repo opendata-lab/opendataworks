@@ -122,6 +122,7 @@ export function useTabPersistence({
   }
 
   const restoreTabsFromStorage = () => {
+    cancelPendingPersist()
     dropLegacyKeys()
     const targetKey = resolveStorageKey()
     if (!targetKey) return false
