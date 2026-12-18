@@ -156,7 +156,7 @@ public class DolphinSchedulerService {
             return ok;
         } finally {
             if (config != null && config.getId() != null) {
-                dolphinConfigService.recordConnectionTest(config.getId(), ok);
+                dolphinConfigService.recordConnectionTest(config, ok);
             }
         }
     }

@@ -142,22 +142,25 @@ public class DolphinConfigService {
                     new UpdateWrapper<DolphinConfig>()
                             .eq("id", id)
                             .set("test_ok", null)
-                            .set("tested_at", null));
+                            .set("tested_at", null)
+                            .set("updated_at", LocalDateTime.now()));
         }
         log.info("Updated DolphinScheduler configuration: {}({})", id, config.getConfigName());
         return dolphinConfigMapper.selectById(id);
     }
 
-    public void recordConnectionTest(Long id, boolean ok) {
-        if (id == null) {
+    /** Writes the result only if the connection config is unchanged since the test started (updated_at moves on every config change). */
+    public void recordConnectionTest(DolphinConfig tested, boolean ok) {
+        if (tested == null || tested.getId() == null) {
             return;
         }
-        dolphinConfigMapper.update(
-                null,
-                new UpdateWrapper<DolphinConfig>()
-                        .eq("id", id)
-                        .set("test_ok", ok)
-                        .set("tested_at", LocalDateTime.now()));
+        UpdateWrapper<DolphinConfig> wrapper = new UpdateWrapper<DolphinConfig>()
+                .eq("id", tested.getId())
+                .set("test_ok", ok)
+                .set("tested_at", LocalDateTime.now());
+        if (tested.getUpdatedAt() == null) wrapper.isNull("updated_at");
+        else wrapper.eq("updated_at", tested.getUpdatedAt());
+        dolphinConfigMapper.update(null, wrapper);
     }
 
     @Transactional

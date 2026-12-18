@@ -217,39 +217,70 @@ public class ComputeSourceService {
     }
 
     public boolean testConnection(Long id) {
-        requireComputeSource(id);
+        DorisCluster tested = requireComputeSource(id);
         boolean ok = false;
         try {
             ok = DatasourceSubjectAccessService.platform(id, () -> dorisConnectionService.testConnection(id));
             return ok;
         } finally {
-            recordConnectionTest(id, ok);
+            recordConnectionTest(tested, ok);
         }
     }
 
-    private void recordConnectionTest(Long id, boolean ok) {
-        dorisClusterMapper.update(null, new UpdateWrapper<DorisCluster>()
-                .eq("id", id)
+    /** Writes the result only if the connection config is unchanged since the test started (updated_at moves on every config change). */
+    private void recordConnectionTest(DorisCluster tested, boolean ok) {
+        UpdateWrapper<DorisCluster> wrapper = new UpdateWrapper<DorisCluster>()
+                .eq("id", tested.getId())
                 .set("test_ok", ok)
-                .set("tested_at", LocalDateTime.now()));
+                .set("tested_at", LocalDateTime.now());
+        if (tested.getUpdatedAt() == null) wrapper.isNull("updated_at");
+        else wrapper.eq("updated_at", tested.getUpdatedAt());
+        dorisClusterMapper.update(null, wrapper);
     }
 
     private void clearConnectionTest(Long id) {
         dorisClusterMapper.update(null, new UpdateWrapper<DorisCluster>()
                 .eq("id", id)
                 .set("test_ok", null)
-                .set("tested_at", null));
+                .set("tested_at", null)
+                .set("updated_at", LocalDateTime.now()));
     }
 
     private boolean connectionConfigChanged(DorisCluster existing, DorisCluster next, boolean keepPassword) {
         if (!keepPassword) return true;
-        Map<String, Object> oldOpts = existing.getConnectionOptions() == null ? Map.of() : existing.getConnectionOptions();
-        Map<String, Object> newOpts = next.getConnectionOptions() == null ? Map.of() : next.getConnectionOptions();
         return !Objects.equals(existing.getFeHost(), next.getFeHost())
                 || !Objects.equals(existing.getFePort(), next.getFePort())
                 || !Objects.equals(existing.getUsername(), next.getUsername())
                 || !Objects.equals(existing.getDatabaseName(), next.getDatabaseName())
-                || !Objects.equals(oldOpts, newOpts);
+                || !Objects.equals(
+                        normalizeConnectionOptions(existing.getConnectionOptions()),
+                        normalizeConnectionOptions(next.getConnectionOptions()));
+    }
+
+    private Map<String, Object> normalizeConnectionOptions(Map<String, Object> raw) {
+        Map<String, Object> source = raw == null ? Map.of() : raw;
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        for (DatasourceDescriptor.ConnectionField field
+                : adapterRegistry.require("DORIS").descriptor().getConnectionFields()) {
+            String key = field.getKey();
+            Object value = source.get(key);
+            if (value == null || (value instanceof String s && s.trim().isEmpty())) {
+                value = field.getDefaultValue();
+            } else if ("text".equals(field.getControl()) && value instanceof String s) {
+                value = s.trim();
+            } else if ("number".equals(field.getControl()) && value instanceof String s) {
+                try {
+                    value = Long.parseLong(s.trim());
+                } catch (NumberFormatException ignored) {
+                    value = s.trim();
+                }
+            }
+            if ("number".equals(field.getControl()) && value instanceof Number n) {
+                value = n.longValue();
+            }
+            normalized.put(key, value);
+        }
+        return normalized;
     }
 
     public Map<String, Object> previewScope(Long id, String database) {
