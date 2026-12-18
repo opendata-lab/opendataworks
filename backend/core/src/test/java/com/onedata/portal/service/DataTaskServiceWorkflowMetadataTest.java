@@ -14,6 +14,7 @@ import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -21,6 +22,8 @@ import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
@@ -119,6 +122,12 @@ class DataTaskServiceWorkflowMetadataTest {
     @Mock
     private BatchSyncConfigService batchSyncConfigService;
 
+    @Mock
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @Mock
+    private DorisClusterMapper dorisClusterMapper;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -133,6 +142,20 @@ class DataTaskServiceWorkflowMetadataTest {
     void wireIdentityArchiver() {
         ReflectionTestUtils.setField(dataTaskService, "dataTaskIdentityArchiver",
                 new DataTaskIdentityArchiver(dataTaskMapper));
+        dataTaskService.setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper);
+    }
+
+    private void stubSpaceDatasource(Long spaceId, Long sdId) {
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(sdId);
+        sd.setSpaceId(spaceId);
+        sd.setClusterId(60L);
+        sd.setName("dw");
+        DorisCluster cluster = new DorisCluster();
+        cluster.setId(60L);
+        cluster.setSourceType("MYSQL");
+        when(spaceDatasourceMapper.selectById(sdId)).thenReturn(sd);
+        when(dorisClusterMapper.selectById(60L)).thenReturn(cluster);
     }
 
     @Test
@@ -217,6 +240,8 @@ class DataTaskServiceWorkflowMetadataTest {
         existing.setId(1L);
         existing.setTaskName("existing");
         existing.setDolphinNodeType("SQL");
+        existing.setSpaceDatasourceId(50L);
+        stubSpaceDatasource(null, 50L);
 
         WorkflowTaskRelation relation = new WorkflowTaskRelation();
         relation.setId(99L);
@@ -256,6 +281,8 @@ class DataTaskServiceWorkflowMetadataTest {
         existing.setId(1L);
         existing.setTaskName("existing");
         existing.setDolphinNodeType("SQL");
+        existing.setSpaceDatasourceId(50L);
+        stubSpaceDatasource(null, 50L);
 
         WorkflowTaskRelation relation = new WorkflowTaskRelation();
         relation.setId(99L);
@@ -290,6 +317,8 @@ class DataTaskServiceWorkflowMetadataTest {
         existing.setId(1L);
         existing.setTaskName("existing");
         existing.setDolphinNodeType("SQL");
+        existing.setSpaceDatasourceId(50L);
+        stubSpaceDatasource(null, 50L);
 
         WorkflowTaskRelation relation = new WorkflowTaskRelation();
         relation.setId(99L);
@@ -377,10 +406,13 @@ class DataTaskServiceWorkflowMetadataTest {
         input.setTaskCode("task-create-null-row-code");
         input.setEngine("dolphin");
         input.setDolphinNodeType("SQL");
+        input.setSpaceDatasourceId(50L);
         input.setDatasourceName("ds_main");
         input.setDatasourceType("MYSQL");
         input.setTaskSql("insert into dwd.t1 select * from ods.t1");
         input.setOwner("tester");
+        when(spaces.target(null, true)).thenReturn(1L);
+        stubSpaceDatasource(1L, 50L);
 
         when(dataTaskMapper.selectCount(any())).thenReturn(0L);
         when(dataTaskMapper.selectOne(any())).thenReturn(null);
@@ -396,7 +428,8 @@ class DataTaskServiceWorkflowMetadataTest {
         persisted.setTaskCode("task-create-null-row-code");
         persisted.setEngine("dolphin");
         persisted.setDolphinNodeType("SQL");
-        persisted.setDatasourceName("ds_main");
+        persisted.setSpaceDatasourceId(50L);
+        persisted.setDatasourceName("odw_s1_ds50");
         persisted.setDatasourceType("MYSQL");
         persisted.setTaskSql("insert into dwd.t1 select * from ods.t1");
         persisted.setOwner("tester");
@@ -414,7 +447,7 @@ class DataTaskServiceWorkflowMetadataTest {
     }
 
     @Test
-    void createSqlTaskWithoutDatasourceShouldSucceed() {
+    void createSqlTaskWithoutSpaceDatasourceShouldFail() {
         DataTask input = new DataTask();
         input.setTaskName("task-create-sql-no-datasource");
         input.setTaskCode("task-create-sql-no-datasource-code");
@@ -425,32 +458,10 @@ class DataTaskServiceWorkflowMetadataTest {
         input.setTaskSql("insert into dwd.t2 select * from ods.t2");
         input.setOwner("tester");
 
-        when(dataTaskMapper.selectCount(any())).thenReturn(0L);
-        when(dataTaskMapper.selectOne(any())).thenReturn(null);
-        when(dataTaskMapper.insert(any())).thenAnswer(invocation -> {
-            DataTask task = invocation.getArgument(0);
-            task.setId(201L);
-            return 1;
-        });
-        DataTask persisted = new DataTask();
-        persisted.setId(201L);
-        persisted.setTaskName(input.getTaskName());
-        persisted.setTaskCode(input.getTaskCode());
-        persisted.setEngine("dolphin");
-        persisted.setDolphinNodeType("SQL");
-        persisted.setTaskSql(input.getTaskSql());
-        persisted.setOwner(input.getOwner());
-        when(dataTaskMapper.selectById(201L)).thenReturn(persisted);
-
-        when(dolphinSchedulerService.nextTaskCode()).thenReturn(4002L);
-
-        DataTask result = dataTaskService.create(input, Collections.singletonList(31L), Collections.singletonList(32L));
-
-        assertNotNull(result);
-        assertEquals(201L, result.getId());
-        verify(dataTaskMapper).selectDeletedByTaskCode("task-create-sql-no-datasource-code");
-        verify(dataTaskMapper, never()).archiveUniqueIdentity(
-                anyLong(), anyString(), anyString(), anyInt());
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
+                () -> dataTaskService.create(input, Collections.singletonList(31L), Collections.singletonList(32L)));
+        assertTrue(err.getMessage().contains("SQL 任务必须选择本空间数据源"));
+        verify(dataTaskMapper, never()).insert(any());
     }
 
     @Test
@@ -460,6 +471,7 @@ class DataTaskServiceWorkflowMetadataTest {
         input.setTaskCode("reusable-task-code");
         input.setEngine("dolphin");
         input.setDolphinNodeType("SQL");
+        input.setSpaceDatasourceId(50L);
         input.setTaskSql("insert into dwd.t2 select * from ods.t2");
         input.setOwner("tester");
         input.setDolphinTaskCode(7001L);
@@ -475,6 +487,7 @@ class DataTaskServiceWorkflowMetadataTest {
         deletedTask.setTaskName("recreated-task");
         deletedTask.setTaskCode("reusable-task-code");
         when(spaces.target(null, true)).thenReturn(1L);
+        stubSpaceDatasource(1L, 50L);
         deletedTask.setSpaceId(1L);
         deletedTask.setDeleted(1);
 
@@ -513,6 +526,7 @@ class DataTaskServiceWorkflowMetadataTest {
         input.setTaskCode("blocked-reusable-code");
         input.setEngine("dolphin");
         input.setDolphinNodeType("SQL");
+        input.setSpaceDatasourceId(50L);
         input.setTaskSql("insert into dwd.t2 select * from ods.t2");
 
         DataTask deletedTask = new DataTask();
@@ -520,6 +534,7 @@ class DataTaskServiceWorkflowMetadataTest {
         deletedTask.setTaskName("blocked-recreated-task");
         deletedTask.setTaskCode("blocked-reusable-code");
         when(spaces.target(null, true)).thenReturn(1L);
+        stubSpaceDatasource(1L, 50L);
         deletedTask.setSpaceId(1L);
         deletedTask.setDeleted(1);
 
@@ -749,11 +764,14 @@ class DataTaskServiceWorkflowMetadataTest {
         DataTask payload = new DataTask();
         payload.setId(307L);
         payload.setDolphinNodeType("SQL");
+        payload.setSpaceDatasourceId(50L);
         payload.setTaskSql("INSERT INTO ods.t SELECT * FROM src.t");
+        stubSpaceDatasource(null, 50L);
 
         DataTask persisted = new DataTask();
         persisted.setId(307L);
         persisted.setDolphinNodeType("SQL");
+        persisted.setSpaceDatasourceId(50L);
         persisted.setTaskSql(payload.getTaskSql());
 
         when(dataTaskMapper.selectOne(any())).thenReturn(existing);
@@ -805,7 +823,7 @@ class DataTaskServiceWorkflowMetadataTest {
     }
 
     @Test
-    void updateSqlTaskWithoutDatasourceShouldSucceed() {
+    void updateSqlTaskWithoutSpaceDatasourceShouldFail() {
         DataTask existing = new DataTask();
         existing.setId(301L);
         existing.setTaskName("task-update-sql-no-datasource");
@@ -822,23 +840,14 @@ class DataTaskServiceWorkflowMetadataTest {
         updatePayload.setDatasourceType(null);
         updatePayload.setTaskSql("insert into dwd.t3 select * from ods.t3");
 
-        DataTask persisted = new DataTask();
-        persisted.setId(301L);
-        persisted.setTaskName("task-update-sql-no-datasource");
-        persisted.setEngine("dolphin");
-        persisted.setDolphinNodeType("SQL");
-        persisted.setTaskSql("insert into dwd.t3 select * from ods.t3");
-
         when(dataTaskMapper.selectOne(any())).thenReturn(existing);
-        when(dataTaskMapper.selectById(301L)).thenReturn(persisted, persisted);
         when(workflowTaskRelationMapper.selectOne(any())).thenReturn(null);
-        when(dataTaskMapper.updateById(updatePayload)).thenReturn(1);
         stubExistingLineage(301L, 31L, 32L);
 
-        DataTask result = dataTaskService.update(updatePayload, null, null);
-
-        assertNotNull(result);
-        assertEquals(301L, result.getId());
+        IllegalArgumentException err = assertThrows(IllegalArgumentException.class,
+                () -> dataTaskService.update(updatePayload, null, null));
+        assertTrue(err.getMessage().contains("SQL 任务必须选择本空间数据源"));
+        verify(dataTaskMapper, never()).updateById(any());
     }
 
     @ParameterizedTest

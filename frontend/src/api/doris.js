@@ -4,6 +4,7 @@ export function spaceDatasourceApi(spaceId) {
   const base = `/v1/spaces/${spaceId}/datasources`
   return {
     list: () => request.get(base),
+    options: () => request.get(`${base}/options`),
     getById: id => request.get(`${base}/${id}`),
     create: data => request.post(base, data),
     update: (id, data) => request.put(`${base}/${id}`, data),

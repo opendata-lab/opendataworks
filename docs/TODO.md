@@ -147,11 +147,11 @@
 
 ## 已完成
 
+- **调度账号与数据源统一（2026-12-17 完成，#591）**：V77 迁移为空间数据源新增第四个必填账号 `SCHEDULER`（「调度账号」）、可选 `default_database`（「默认数据库」）、同步状态列与 `data_task.space_datasource_id`；保存事务提交后经 `DolphinDatasourceSyncService` 同步到本空间 Dolphin 环境（固定名 `odw_s<spaceId>_ds<spaceDatasourceId>`，不接管同名手工源，失败仅标「调度未同步」/「尚未绑定调度环境」，数据库优先取默认数据库、其次端点库名、否则 `information_schema`）；SQL 节点改为单一本空间数据源下拉（`GET /v1/spaces/{spaceId}/datasources/options`），保存校验归属并覆盖 `datasourceName`/`datasourceType`，发布直用 `dolphin_datasource_id` 并校验环境一致与同步状态；`SchedulerAccountMigrationRunner` 升级一次性迁移存量 SQL 任务、按原 Dolphin 数据源推断默认数据库并 WARN 打印冲突或未匹配项；同步更新版本快照/回滚/导入、MCP 工具说明与 `odw-skills`。见[设计](design/2026-12-17-scheduler-account-design.md)、[实施计划](plans/2026-12-17-scheduler-account-plan.md)。
 - **2.0 验收后修正（2026-12-17）**：[确认按钮中文化、MCP 空间提示、回收站改名恢复和保留期、空间源采集归属、全局页空间范围](design/2026-12-16-space-db-accounts-design.md#20-验收后修正2026-12-17)已补齐，环境复核见上。
 - **权限中心交互体验、权限中心剩余验证与边界、主体映射的验证与使用限制（2026-12-17）**：2.0 [空间数据源账号](design/2026-12-16-space-db-accounts-design.md)已移除按人映射、托管建号与原生角色下发，相关诊断、删除保护、实例别名和转义库名验证随之关闭。
 - **项目空间 PR 1–4 验证（#619，2026-12-17）**：CI 与[空间账号验收](reports/2026-12-17-space-db-accounts-acceptance.md)覆盖升级、空间管理员、成员权限、MCP 和调度。
 - **空间账号发布前复核（2026-12-17）**：完整套件和端到端复跑完成，V75 升级与权限[复验通过](reports/2026-12-17-space-db-accounts-acceptance.md#发布前修复复验6572026-12-17)。
-- **门户与 Dolphin 数据源映射、空间源调度账号隔离（#591，2026-12-17）**：绑定、同步建源与发布转换由 [PR #658](https://github.com/opendata-lab/opendataworks/pull/658) 跟进。
 
 - **删除数据源后 MCP 按库名查询解析到已删除数据源；删除数据源不检查引用、不清理表元数据（2026-12-09 v1.8 发版验收发现，2026-12-14 完成，[PR #628](https://github.com/opendata-lab/opendataworks/pull/628)）**：`DorisClusterService.delete` 删除前检查 `table_task_relation` 与批同步 `sync_config_json` 引用，存在引用时拒绝并列出最多 10 个任务/工作流；无引用时同事务逻辑删除其 `data_field` 与 `data_table` 元数据（保留权限中心历史记录，不自动删除远端托管登录并已在手册说明）；`DatasourceSubjectAccessService` / `DataTableMapper.selectActiveClusterIdsByDbName` 按库名解析数据源时排除已删除数据源。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 - **PostgreSQL 血缘解析标识符引号与大小写匹配（2026-10-23 发现，2026-12-14 完成，[PR #631](https://github.com/opendata-lab/opendataworks/pull/631)）**：`SqlTableMatcherService` 改为遵循引擎标识符规则——双引号标识符保留原始大小写与内部空格（支持 `""` 转义），未加引号标识符折叠为小写，正则回退与 CTE 匹配支持双引号与反引号并跳过双引号字面量内的关键字；候选表匹配按 `DorisCluster.sourceType` 区分引擎（`POSTGRESQL` 按采集的 `db_name`/`table_name` 精确区分大小写，MySQL/Doris 保持反引号与大小写不敏感匹配），并补齐 `SqlTableMatcherServiceTest` 回归单测。原来源：2026-10-23 codex review（[PostgreSQL 数据源设计](design/2026-10-22-postgresql-datasource-design.md)）。

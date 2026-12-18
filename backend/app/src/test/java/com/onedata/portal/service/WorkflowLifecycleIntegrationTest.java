@@ -1,13 +1,20 @@
 package com.onedata.portal.service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.DolphinDatasourceOption;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.Space;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
+import com.onedata.portal.mapper.SpaceMapper;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -79,7 +86,18 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
     @Autowired
     private DataLineageMapper dataLineageMapper;
 
+    @Autowired
+    private DorisClusterMapper dorisClusterMapper;
+
+    @Autowired
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @Autowired
+    private SpaceMapper spaceMapper;
+
     // 保存创建的表和任务ID，用于后续测试
+    private static Long testClusterId;
+    private static Long testSpaceDatasourceId;
     private static Long tableAId;
     private static Long tableBId;
     private static Long tableCId;
@@ -159,6 +177,32 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
     void step1_createTables() {
         System.out.println("\n📋 创建测试表...\n");
 
+        Space defaultSpace = spaceMapper.selectOne(Wrappers.<Space>lambdaQuery().eq(Space::getIsDefault, true));
+        Long spaceId = defaultSpace != null ? defaultSpace.getId() : 1L;
+        DorisCluster cluster = new DorisCluster();
+        cluster.setClusterName("it_lc_cluster_" + RUN_ID);
+        cluster.setSourceType("DORIS");
+        cluster.setFeHost("it-lc-" + RUN_ID + ".local");
+        cluster.setFePort(9030);
+        cluster.setUsername("root");
+        cluster.setPassword("pwd");
+        cluster.setStatus("active");
+        dorisClusterMapper.insert(cluster);
+        testClusterId = cluster.getId();
+
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setSpaceId(spaceId);
+        sd.setClusterId(testClusterId);
+        sd.setName("doris_lc_" + RUN_ID);
+        sd.setIsDefault(0);
+        sd.setStatus("active");
+        sd.setAutoSync(0);
+        sd.setRoIsolated(false);
+        sd.setDolphinDatasourceId(1L);
+        sd.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_SYNCED);
+        spaceDatasourceMapper.insert(sd);
+        testSpaceDatasourceId = sd.getId();
+
         DataTable tableA = new DataTable();
         tableA.setTableName(TABLE_A_NAME);
         tableA.setDbName("test_db");
@@ -234,6 +278,7 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
         task1.setTaskType("batch");
         task1.setEngine("dolphin");
         task1.setDolphinNodeType("SQL");
+        task1.setSpaceDatasourceId(testSpaceDatasourceId);
         task1.setDatasourceName("doris_test");
         task1.setDatasourceType("MYSQL");
         task1.setTaskSql("INSERT INTO " + TABLE_B_NAME + " SELECT * FROM " + TABLE_A_NAME);
@@ -259,6 +304,7 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
         task2.setTaskType("batch");
         task2.setEngine("dolphin");
         task2.setDolphinNodeType("SQL");
+        task2.setSpaceDatasourceId(testSpaceDatasourceId);
         task2.setDatasourceName("doris_test");
         task2.setDatasourceType("MYSQL");
         task2.setTaskSql("INSERT INTO " + TABLE_C_NAME + " SELECT * FROM " + TABLE_B_NAME);
@@ -284,6 +330,7 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
         task3.setTaskType("batch");
         task3.setEngine("dolphin");
         task3.setDolphinNodeType("SQL");
+        task3.setSpaceDatasourceId(testSpaceDatasourceId);
         task3.setDatasourceName("doris_test");
         task3.setDatasourceType("MYSQL");
         task3.setTaskSql("INSERT INTO " + TABLE_VERIFY_NAME + " SELECT COUNT(*) FROM " + TABLE_C_NAME);
@@ -378,6 +425,7 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
         task4.setTaskType("batch");
         task4.setEngine("dolphin");
         task4.setDolphinNodeType("SQL");
+        task4.setSpaceDatasourceId(testSpaceDatasourceId);
         task4.setDatasourceName("doris_test");
         task4.setDatasourceType("MYSQL");
         task4.setTaskSql("INSERT INTO " + TABLE_ANALYZE_NAME + " SELECT AVG(value) FROM " + TABLE_B_NAME);
@@ -566,6 +614,12 @@ class WorkflowLifecycleIntegrationTest implements SpaceTestPrincipal {
         if (tableAnalyzeId != null) {
             dataTableMapper.deleteById(tableAnalyzeId);
             System.out.println("✅ 删除表 analyze");
+        }
+        if (testSpaceDatasourceId != null) {
+            spaceDatasourceMapper.deleteById(testSpaceDatasourceId);
+        }
+        if (testClusterId != null) {
+            dorisClusterMapper.deleteById(testClusterId);
         }
 
         System.out.println("\n✅ 清理完成");

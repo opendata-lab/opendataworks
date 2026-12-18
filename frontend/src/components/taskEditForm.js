@@ -16,6 +16,12 @@ const normalizeWorkflowId = (value) => {
   return value
 }
 
+const normalizeOptionalId = (value) => {
+  if (value === undefined || value === null || value === '') return null
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
 export const createDefaultTaskModel = () => ({
   id: null,
   taskName: '',
@@ -25,6 +31,7 @@ export const createDefaultTaskModel = () => ({
   engine: 'dolphin',
   dolphinNodeType: 'SQL',
   dolphinFlag: DEFAULT_DOLPHIN_FLAG,
+  spaceDatasourceId: null,
   datasourceName: '',
   datasourceType: null,
   taskSql: '',
@@ -72,13 +79,16 @@ export const buildTaskPayload = (task) => {
     columnMapping: _columnMapping,
     ...rawTaskPayload
   } = task || {}
-  const isBatchSync = String(rawTaskPayload.dolphinNodeType || '').trim().toUpperCase() === 'SEATUNNEL'
+  const normalizedNodeType = String(rawTaskPayload.dolphinNodeType || '').trim().toUpperCase()
+  const isBatchSync = normalizedNodeType === 'SEATUNNEL'
+  const isSql = normalizedNodeType === 'SQL'
   const payload = {
     ...rawTaskPayload,
     workflowId: normalizeWorkflowId(rawTaskPayload.workflowId),
     dolphinFlag: normalizeDolphinFlag(rawTaskPayload.dolphinFlag),
-    datasourceName: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceName),
-    datasourceType: isBatchSync ? null : normalizeOptionalText(rawTaskPayload.datasourceType),
+    spaceDatasourceId: isSql ? normalizeOptionalId(rawTaskPayload.spaceDatasourceId) : null,
+    datasourceName: isSql ? normalizeOptionalText(rawTaskPayload.datasourceName) : null,
+    datasourceType: isSql ? normalizeOptionalText(rawTaskPayload.datasourceType) : null,
     syncConfig: isBatchSync ? (rawTaskPayload.syncConfig || null) : null
   }
   if (isBatchSync) {

@@ -15,9 +15,15 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.Space;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
+import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -78,16 +84,52 @@ class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
     private DataWorkflowMapper dataWorkflowMapper;
 
     @Autowired
+    private DorisClusterMapper dorisClusterMapper;
+
+    @Autowired
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @Autowired
+    private SpaceMapper spaceMapper;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @MockitoBean
     private DolphinRuntimeDefinitionService runtimeDefinitionService;
+
+    private SpaceDatasource testSpaceDatasource;
 
     @BeforeEach
     void mockSpaceProject() {
         DolphinProject project = new DolphinProject();
         project.setCode(9527L);
         when(openApiClient.getProject(any(), any())).thenReturn(project);
+        Space defaultSpace = spaceMapper.selectOne(Wrappers.<Space>lambdaQuery().eq(Space::getIsDefault, true));
+        Long spaceId = defaultSpace != null ? defaultSpace.getId() : 1L;
+        String runKey = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        DorisCluster cluster = new DorisCluster();
+        cluster.setClusterName("it_pub_cluster_" + runKey);
+        cluster.setSourceType("MYSQL");
+        cluster.setFeHost("it-pub-" + runKey + ".local");
+        cluster.setFePort(3306);
+        cluster.setUsername("root");
+        cluster.setPassword("pwd");
+        cluster.setStatus("active");
+        dorisClusterMapper.insert(cluster);
+
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setSpaceId(spaceId);
+        sd.setClusterId(cluster.getId());
+        sd.setName("doris_ds_" + runKey);
+        sd.setIsDefault(0);
+        sd.setStatus("active");
+        sd.setAutoSync(0);
+        sd.setRoIsolated(false);
+        sd.setDolphinDatasourceId(110L);
+        sd.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_SYNCED);
+        spaceDatasourceMapper.insert(sd);
+        this.testSpaceDatasource = sd;
     }
 
     @Test
@@ -378,6 +420,7 @@ class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
         task.setTaskType("batch");
         task.setEngine("dolphin");
         task.setDolphinNodeType("SQL");
+        task.setSpaceDatasourceId(testSpaceDatasource.getId());
         task.setDatasourceName(datasourceName);
         task.setDatasourceType("MYSQL");
         task.setTaskSql(sql);
@@ -429,7 +472,9 @@ class WorkflowPublishPreviewIntegrationTest implements SpaceTestPrincipal {
         task.setDescription("workflow-publish-preview-it");
         task.setNodeType("SQL");
         task.setSql(sql);
-        task.setDatasourceName("doris_ds");
+        task.setDatasourceId(testSpaceDatasource.getDolphinDatasourceId());
+        task.setDatasourceName(DolphinDatasourceSyncService.dolphinDatasourceName(
+                testSpaceDatasource.getSpaceId(), testSpaceDatasource.getId()));
         task.setDatasourceType("MYSQL");
         task.setTaskGroupName(taskGroupName);
         task.setFlag("YES");

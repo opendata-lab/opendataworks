@@ -4,7 +4,7 @@
         <div class="card-header">
           <div>
             <template v-if="spaceId">
-              <span class="sub-title">按空间角色配置三个账号。保存时逐个连接并核验身份。</span>
+              <span class="sub-title">按空间角色配置管理员、开发、只读和调度四个账号。保存时逐个连接并核验身份。</span>
             </template>
             <template v-else>
               <h3 class="page-title">计算源</h3>
@@ -69,6 +69,11 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column v-if="spaceId" prop="defaultDatabase" label="默认数据库" min-width="140">
+          <template #default="{ row }">
+            <span data-testid="default-database-cell">{{ row.defaultDatabase || '-' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="spaceId" label="只读账号" min-width="180">
           <template #default="{ row }">
             <div class="account-cell">
@@ -78,10 +83,28 @@
           </template>
         </el-table-column>
         <el-table-column v-else prop="username" label="平台账号" min-width="170" show-overflow-tooltip />
-        <el-table-column label="状态" width="76">
+        <el-table-column label="状态" min-width="170">
           <template #default="{ row }">
             <el-tag type="success" size="small" v-if="row.status === 'active'">启用</el-tag>
             <el-tag type="info" size="small" v-else>停用</el-tag>
+            <el-tooltip
+              v-if="spaceId && row.dolphinSyncStatus === 'FAILED'"
+              :content="row.dolphinSyncError || 'Dolphin 同步失败，请重新保存'"
+              placement="top"
+            >
+              <el-tag type="danger" size="small" style="margin-left: 6px" data-testid="dolphin-unsynced-tag">
+                调度未同步
+              </el-tag>
+            </el-tooltip>
+            <el-tooltip
+              v-else-if="spaceId && row.dolphinSyncStatus === 'UNBOUND'"
+              :content="row.dolphinSyncError || '尚未绑定调度环境'"
+              placement="top"
+            >
+              <el-tag type="warning" size="small" style="margin-left: 6px" data-testid="dolphin-unbound-tag">
+                尚未绑定调度环境
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="默认" width="72">
@@ -177,6 +200,15 @@
           </div>
         </el-form-item>
         <template v-if="spaceId">
+          <el-form-item label="默认数据库" prop="defaultDatabase">
+            <el-input
+              v-model="form.defaultDatabase"
+              placeholder="可选，例如：sales_dw"
+              clearable
+              data-testid="field-defaultDatabase"
+            />
+            <div class="cron-tip">定时调度的 SQL 默认在这个库执行；不填时 SQL 需写 库名.表名</div>
+          </el-form-item>
           <el-form-item v-if="form.sourceType === 'DORIS'" label="建号辅助">
             <el-button :loading="generating" @click="generate">生成建号 SQL 并填入账号</el-button>
             <template v-if="sql">
@@ -190,6 +222,7 @@
               <el-input v-model="slots[role].password" type="password" show-password autocomplete="new-password"
                         :aria-label="label + '密码'" :placeholder="isEdit ? '留空沿用原密码' : '密码'" />
             </div>
+            <div v-if="accountRoleHelp[role]" class="cron-tip">{{ accountRoleHelp[role] }}</div>
           </el-form-item>
           <p class="account-tip">允许使用同一登录。更换计算源或地址须重填全部密码，变更用户名须重填对应密码。</p>
         </template>
@@ -248,7 +281,8 @@ const emptyTableText = computed(() => (spaceId
       ? `「${displaySpaceName.value}」尚未接入数据源。点击「新增数据源」配置连接和访问账号。`
       : '当前空间尚未接入数据源。点击「新增数据源」配置连接和访问账号。')
   : '暂无计算源。请先登记 Doris 计算源及平台账号。'))
-const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读' }
+const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读', SCHEDULER: '调度' }
+const accountRoleHelp = { SCHEDULER: 'Dolphin 定时运行使用' }
 const slots = reactive({})
 const unisolated = computed(() => (clusters.value || []).filter(row => row.roIsolated === false).map(row => row.clusterName))
 const sql = ref('')
@@ -307,6 +341,7 @@ const form = reactive({
   clusterName: '',
   sourceType: '',
   databaseName: '',
+  defaultDatabase: '',
   feHost: '',
   fePort: null,
   username: '',
@@ -440,6 +475,7 @@ function resetForm() {
   form.sourceType = availableTypes.value[0]?.type || ''
   previousSourceType = form.sourceType
   form.databaseName = ''
+  form.defaultDatabase = ''
   form.feHost = ''
   Object.assign(form, connectionDefaults(selectedDefinition.value))
   form.username = ''
@@ -517,7 +553,8 @@ async function openEdit(id) {
     form.password = ''
     Object.assign(form, connectionDefaults(selectedDefinition.value), data, data.connectionOptions || {})
     if (spaceId) {
-      for (const role in accountRoles) slots[role].username = data.accounts[role].user
+      form.defaultDatabase = data.defaultDatabase || ''
+      for (const role in accountRoles) slots[role].username = data.accounts?.[role]?.user || ''
     }
     form.password = ''
     dialogVisible.value = true
@@ -566,6 +603,8 @@ async function handleSubmit() {
   }
   const editing = isEdit.value && currentId.value != null
   if (spaceId) {
+    const trimmedDefaultDb = typeof form.defaultDatabase === 'string' ? form.defaultDatabase.trim() : ''
+    payload.defaultDatabase = trimmedDefaultDb || null
     payload.accounts = Object.fromEntries(Object.keys(accountRoles).map(role => [role, { ...slots[role] }]))
   } else {
     payload.username = form.username
@@ -576,7 +615,13 @@ async function handleSubmit() {
   try {
     const result = editing ? await api.update(currentId.value, payload) : await api.create(payload)
     if (seq !== editRequestSeq) return
-    ElMessage.success(editing ? '更新成功' : '创建成功')
+    if (spaceId && result?.dolphinSyncStatus === 'FAILED') {
+      ElMessage.warning(`数据源已保存，但调度未同步：${result.dolphinSyncError || '请稍后重新保存'}`)
+    } else if (spaceId && result?.dolphinSyncStatus === 'UNBOUND') {
+      ElMessage.warning('数据源已保存，但当前空间尚未绑定调度环境')
+    } else {
+      ElMessage.success(editing ? '更新成功' : '创建成功')
+    }
     if (result?.warnings?.length) {
       ElMessageBox.alert(result.warnings.join('\n'), '已保存，请核对权限', {
         type: 'warning', customStyle: { whiteSpace: 'pre-line' }
