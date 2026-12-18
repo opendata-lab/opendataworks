@@ -18,6 +18,9 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class DashboardStatistics {
+    public record Source(Long id, String name) {}
+    private List<Source> sources;
+
 
     /**
      * 表总数

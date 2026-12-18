@@ -264,11 +264,14 @@ public class DataTableController {
     @RequireAuth
     @PostMapping("/{id}/restore")
     public Result<DataTable> restoreTable(
-            @PathVariable Long id, @RequestParam(required = false) Long clusterId) {
+            @PathVariable Long id, @RequestParam(required = false) Long clusterId,
+            @RequestParam(required = false) String newName) {
         spaces.requireTableWriter();
         dataTableService.requireVisible(id, clusterId);
         try {
-            return Result.success(dataTableService.catalogEntry(dataTableService.restoreTable(id, clusterId)));
+            return Result.success(dataTableService.catalogEntry(dataTableService.restoreTable(id, clusterId, newName)));
+        } catch (DataTableService.RestoreNameConflict e) {
+            return Result.fail(409, e.getMessage());
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }

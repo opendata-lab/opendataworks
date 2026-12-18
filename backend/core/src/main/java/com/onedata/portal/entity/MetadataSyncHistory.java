@@ -21,6 +21,8 @@ public class MetadataSyncHistory {
 
     private Long clusterId;
 
+    private Long spaceDatasourceId;
+
     private String clusterName;
 
     private String sourceType;

@@ -2199,6 +2199,7 @@ const handleDashboardStatistics = (params = {}) => {
   const todayFailedExecutions = executions.filter((item) => item.status === 'failed' && String(item.startTime || '').startsWith('2026-03-11')).length
 
   return {
+    sources: [buildDemoCluster()],
     totalTables: tables.length,
     totalDomains: dataDomainOptions.length,
     tableAccessNote: '演示环境展示样例访问统计数据。',

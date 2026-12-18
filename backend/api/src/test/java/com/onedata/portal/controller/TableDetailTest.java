@@ -63,7 +63,7 @@ class TableDetailTest {
                 tables, fields, null, null, access, freshness);
         mvc = MockMvcBuilders.standaloneSetup(
                 new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, query, null, freshness),
-                new DashboardController(spaces, service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
+                new DashboardController(spaces, access, service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
                         mock(com.onedata.portal.mapper.DataDomainMapper.class),
                         mock(com.onedata.portal.mapper.TaskExecutionLogMapper.class),
                         mock(com.onedata.portal.mapper.InspectionIssueMapper.class), audit),
@@ -108,8 +108,10 @@ class TableDetailTest {
     void dashboardFiltersSharedRankingsWithoutMutatingTheCache() throws Exception {
         when(tables.selectList(any())).thenReturn(List.of(orders, table(2L, "private")));
         when(access.isVisible(7L, "dw", "orders")).thenReturn(true);
-        when(spaces.readable(null)).thenReturn(java.util.Set.of(1L));
-        when(spaces.inSpace(org.mockito.ArgumentMatchers.eq(1L), any()))
+        when(spaces.readable(null)).thenReturn(java.util.Set.of(1L, 2L));
+        when(access.activeSourceNames()).thenReturn(java.util.Map.of(7L, "crm"),
+                java.util.Map.of(7L, "sales", 8L, "inventory"));
+        when(spaces.inSpace(org.mockito.ArgumentMatchers.anyLong(), any()))
                 .thenAnswer(inv -> inv.<java.util.function.Supplier<?>>getArgument(1).get());
         var item = new DashboardTableAccessItem();
         item.setTableId(2L);
@@ -118,6 +120,10 @@ class TableDetailTest {
         summary.setLongUnusedTables(List.of(item));
         when(audit.getDashboardAccessSummary(null, 30, 10, 90, 10)).thenReturn(summary);
         mvc.perform(get("/v1/dashboard/statistics")).andExpect(jsonPath("$.data.totalTables").value(1))
+                .andExpect(jsonPath("$.data.sources.length()").value(2))
+                .andExpect(jsonPath("$.data.sources[0].id").value(7))
+                .andExpect(jsonPath("$.data.sources[0].name").value("crm / sales"))
+                .andExpect(jsonPath("$.data.sources[1].id").value(8))
                 .andExpect(jsonPath("$.data.hotTables").isEmpty())
                 .andExpect(jsonPath("$.data.longUnusedTables").isEmpty());
         org.junit.jupiter.api.Assertions.assertEquals(1, summary.getHotTables().size());

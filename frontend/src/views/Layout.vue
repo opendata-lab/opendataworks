@@ -51,7 +51,7 @@
               </el-button>
             </template>
           </el-select>
-          <GlobalTableSearch :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
+          <GlobalTableSearch v-if="searchSpace" :space="searchSpace" :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
           <el-dropdown trigger="click" @command="handleUserCommand">
             <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
@@ -96,7 +96,7 @@
       </header>
       <div class="portal-page-content">
         <DevelopmentScope v-if="space" :key="scopeKey" :space="space"><router-view /></DevelopmentScope>
-        <router-view v-else-if="!route.meta?.space || isDemoMode" :key="authStore.currentUser?.userId" />
+        <router-view v-else-if="isDemoMode || canRenderGlobalPage" :key="authStore.currentUser?.userId" />
         <el-empty v-else :description="spaces.items.length ? '当前空间不可用' : '你还没有加入任何空间，请联系空间管理员'">
           <el-button v-if="spaces.items.length" type="primary" @click="handleSpaceSwitch(spaces.items[0].id)">
             切换到「{{ spaces.items[0].name }}」
@@ -166,6 +166,8 @@ const space = computed(() => route.meta?.space && !isDemoMode &&
   typeof route.query?.spaceId === 'string' && spaces.find(route.query.spaceId))
 const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
 const currentSpaceId = computed(() => route.meta?.space ? String(space.value?.id ?? '') : spaces.currentSpaceId)
+const canRenderGlobalPage = computed(() => !route.meta?.space && (route.path !== '/dashboard' || spaces.items.length > 0))
+const searchSpace = computed(() => spaces.find(currentSpaceId.value))
 registerSpaceIdGetter(() => currentSpaceId.value)
 onBeforeUnmount(() => registerSpaceIdGetter(null))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,

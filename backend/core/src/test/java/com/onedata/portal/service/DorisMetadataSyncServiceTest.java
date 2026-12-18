@@ -483,7 +483,7 @@ class DorisMetadataSyncServiceTest {
         verify(dataTableMapper, never()).deleteById(anyLong());
         verifyNoInteractions(dataFieldMapper);
         var result = ArgumentCaptor.forClass(DorisMetadataSyncService.SyncResult.class);
-        verify(history).record(any(), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
+        verify(history).record(any(), eq(9L), eq("auto"), eq("all"), eq("inventory"), any(), result.capture());
         assertEquals("SUCCESS", result.getValue().getStatus());
         assertEquals(0, result.getValue().getDeletedTables());
         assertTrue(result.getValue().getErrors().isEmpty());

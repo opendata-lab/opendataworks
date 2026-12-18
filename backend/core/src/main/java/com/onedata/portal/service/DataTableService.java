@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.MetadataCompleteRequest;
@@ -59,6 +60,7 @@ import java.util.stream.Collectors;
 public class DataTableService {
 
     private final SpaceAccessService spaces;
+    private final RecycleBinSettings recycleBin;
     private final DataDomainMapper dataDomainMapper;
 
     private final BusinessDomainMapper businessDomainMapper;
@@ -435,6 +437,7 @@ public class DataTableService {
                         .eq(DataTable::getStatus, "deprecated")
                         .isNotNull(DataTable::getPurgeAt)
                         .le(DataTable::getPurgeAt, now)
+                        .le(DataTable::getDeprecatedAt, now.minusDays(recycleBin.retentionDays()))
                         .orderByAsc(DataTable::getPurgeAt)
                         .orderByAsc(DataTable::getId);
         if (limit > 0) {
@@ -443,40 +446,15 @@ public class DataTableService {
         return dataTableMapper.selectList(wrapper);
     }
 
-    /** 恢复废弃表元数据 */
-    @Transactional
-    public DataTable restoreDeprecatedTable(DataTable table, String restoredTableName) {
-        if (table == null || table.getId() == null) {
-            throw new RuntimeException("表不存在");
-        }
-        if (!StringUtils.hasText(restoredTableName)) {
-            throw new RuntimeException("恢复失败：原始表名为空");
-        }
-
-        LambdaQueryWrapper<DataTable> duplicateWrapper =
-                new LambdaQueryWrapper<DataTable>()
-                        .eq(DataTable::getDbName, table.getDbName())
-                        .eq(DataTable::getTableName, restoredTableName)
-                        .ne(DataTable::getId, table.getId())
-                        .last("LIMIT 1");
-        if (table.getClusterId() == null) {
-            duplicateWrapper.isNull(DataTable::getClusterId);
-        } else {
-            duplicateWrapper.eq(DataTable::getClusterId, table.getClusterId());
-        }
-        DataTable duplicate = dataTableMapper.selectOne(duplicateWrapper);
-        if (duplicate != null) {
-            throw new RuntimeException("恢复失败：目标表名已存在 " + restoredTableName);
-        }
-
-        DataTable update = new DataTable();
-        update.setId(table.getId());
-        update.setTableName(restoredTableName);
-        update.setStatus("active");
-        update.setOriginTableName(null);
-        update.setDeprecatedAt(null);
-        update.setPurgeAt(null);
-        dataTableMapper.updateById(update);
+    private DataTable restoreDeprecatedTable(DataTable table, String restoredTableName) {
+        // updateById ignores nulls, so explicitly clear the old lifecycle.
+        dataTableMapper.update(null, new UpdateWrapper<DataTable>()
+                .eq("id", table.getId())
+                .set("table_name", restoredTableName)
+                .set("status", "active")
+                .set("origin_table_name", null)
+                .set("deprecated_at", null)
+                .set("purge_at", null));
         tableMetadataVersionService.captureVersion(
                 table.getId(), TableMetadataVersionService.TRIGGER_MANUAL_EDIT, null);
         return dataTableMapper.selectById(table.getId());
@@ -529,8 +507,7 @@ public class DataTableService {
                 .eq(DataTable::getId, id).last("FOR UPDATE"));
         if (table == null || !"deprecated".equals(table.getStatus())
                 || table.getDeprecatedAt() == null || table.getPurgeAt() == null
-                || table.getPurgeAt().isAfter(now)
-                || table.getPurgeAt().isBefore(table.getDeprecatedAt().plusDays(30))
+                || deadline(table, recycleBin.retentionDays()).isAfter(now)
                 || !StringUtils.hasText(table.getOriginTableName())
                 || !deprecatedName(table.getOriginTableName(), table.getDeprecatedAt()).equals(table.getTableName())) {
             return false;
@@ -538,6 +515,13 @@ public class DataTableService {
         dropPhysicalTableAsPlatform(table);
         purgeTableMetadata(id);
         return true;
+    }
+
+    // Never shorten the deadline promised at deletion. A longer current policy also applies.
+    private LocalDateTime deadline(DataTable table, int days) {
+        if (table.getDeprecatedAt() == null) return table.getPurgeAt();
+        LocalDateTime minimum = table.getDeprecatedAt().plusDays(days);
+        return minimum.isAfter(table.getPurgeAt()) ? minimum : table.getPurgeAt();
     }
 
     private static String deprecatedName(String original, LocalDateTime when) {
@@ -751,6 +735,7 @@ public class DataTableService {
             // 生成新表名
             LocalDateTime now = LocalDateTime.now().withNano(0);
             String newTableName = deprecatedName(actualTableName, now);
+            LocalDateTime purgeAt = now.plusDays(recycleBin.retentionDays());
 
             if (engine != null) {
                 engine.handler.renameTable(
@@ -762,16 +747,22 @@ public class DataTableService {
             table.setTableName(newTableName);
             table.setStatus("deprecated");
             table.setDeprecatedAt(now);
-            table.setPurgeAt(now.plusDays(30));
+            table.setPurgeAt(purgeAt);
             update(table);
         } catch (Exception e) {
             throw new RuntimeException("删除表失败: " + e.getMessage());
         }
     }
 
+    public static class RestoreNameConflict extends RuntimeException {
+        RestoreNameConflict(String name) {
+            super("恢复失败：目标表名冲突 " + name);
+        }
+    }
+
     /** 恢复待删除表。 */
     @Transactional
-    public DataTable restoreTable(Long id, Long clusterId) {
+    public DataTable restoreTable(Long id, Long clusterId, String newName) {
         DataTable table = getById(id);
         if (table == null) {
             throw new RuntimeException("表不存在");
@@ -785,15 +776,17 @@ public class DataTableService {
             throw new RuntimeException("表未配置数据库名，请先设置 dbName 字段");
         }
 
-        String restoreTableName = resolveRestoreTableName(table, tableRef.tableName);
+        if (newName != null && !newName.trim().matches("[\\p{L}\\p{N}_]{1,100}"))
+            throw new IllegalArgumentException("新表名只能包含字母、数字或下划线，长度为 1–100");
+        String restoreTableName = newName == null
+                ? resolveRestoreTableName(table, tableRef.tableName) : newName.trim();
         if (!StringUtils.hasText(restoreTableName)) {
             throw new RuntimeException("恢复失败：缺少原始表名");
         }
         DataTable duplicate =
                 getByDbAndTableName(table.getClusterId(), tableRef.database, restoreTableName);
-        if (duplicate != null && !Objects.equals(duplicate.getId(), table.getId())) {
-            throw new RuntimeException("恢复失败：目标表名冲突 " + restoreTableName);
-        }
+        if (duplicate != null || datasourceAccess.isVisible(table.getClusterId(), tableRef.database, restoreTableName))
+            throw new RestoreNameConflict(restoreTableName);
 
         ResolvedTableEngine engine = resolveSyncedPhysicalEngine(table, clusterId);
         try {
@@ -801,10 +794,15 @@ public class DataTableService {
                 engine.handler.renameTable(
                         engine.clusterId, tableRef.database, tableRef.tableName, restoreTableName);
             }
-            return restoreDeprecatedTable(table, restoreTableName);
         } catch (Exception e) {
-            throw new RuntimeException("恢复表失败: " + e.getMessage());
+            // An occupied physical name may not have been collected yet.
+            if (e.getCause() instanceof java.sql.SQLException sql &&
+                    (sql.getErrorCode() == 1050 || "42S01".equals(sql.getSQLState())
+                            || String.valueOf(sql.getMessage()).toLowerCase(Locale.ROOT).contains("table already exists")))
+                throw new RestoreNameConflict(restoreTableName);
+            throw new RuntimeException("恢复表失败: " + e.getMessage(), e);
         }
+        return restoreDeprecatedTable(table, restoreTableName);
     }
 
     /** 立即物理删除表。 */
@@ -841,6 +839,7 @@ public class DataTableService {
     public List<Map<String, Object>> listPendingDeletionView(Long clusterId) {
         List<DataTable> tables = listPendingDeletion(clusterId).stream().filter(this::isVisible).toList();
         LocalDateTime now = LocalDateTime.now();
+        int days = recycleBin.retentionDays();
         List<Map<String, Object>> result = new ArrayList<>(tables.size());
         for (DataTable table : tables) {
             Map<String, Object> item = new HashMap<>();
@@ -853,8 +852,9 @@ public class DataTableService {
             item.put("status", table.getStatus());
             item.put("isSynced", table.getIsSynced());
             item.put("deprecatedAt", table.getDeprecatedAt());
-            item.put("purgeAt", table.getPurgeAt());
-            item.put("remainingDays", calculateRemainingDays(now, table.getPurgeAt()));
+            LocalDateTime purgeAt = deadline(table, days);
+            item.put("purgeAt", purgeAt);
+            item.put("remainingDays", calculateRemainingDays(now, purgeAt));
             result.add(item);
         }
         return result;

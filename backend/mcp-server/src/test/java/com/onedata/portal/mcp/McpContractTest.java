@@ -56,6 +56,18 @@ class McpContractTest {
         verify(access).spaces(7L);
     }
 
+    @Test
+    void everySpaceToolExplainsMissingArgumentsBeforeSchemaValidation() {
+        for (var tool : schemas.tools()) {
+            String name = tool.path("name").asText();
+            if ("odw_list_my_spaces".equals(name)) continue;
+            var result = handlers.call(name, null);
+            assertTrue(result.isError(), name);
+            assertEquals("请先调用 odw_list_my_spaces 获取空间，并在参数中传入正整数 spaceId",
+                    ((io.modelcontextprotocol.spec.McpSchema.TextContent) result.content().get(0)).text(), name);
+        }
+    }
+
     @AfterEach
     void clear() {
         PrincipalContextHolder.clear();

@@ -67,9 +67,7 @@ public class SpaceSourceCollectionService {
                 Space s = spaces.selectById(sid);
                 return s == null ? String.valueOf(sid) : s.getName();
             });
-            MetadataSyncHistory last = history.selectOne(Wrappers.<MetadataSyncHistory>lambdaQuery()
-                    .eq(MetadataSyncHistory::getClusterId, row.getClusterId())
-                    .orderByDesc(MetadataSyncHistory::getStartedAt).last("LIMIT 1"));
+            MetadataSyncHistory last = history.latestForSource(row.getId(), row.getClusterId());
             out.add(new Status(row.getId(), row.getSpaceId(), spaceName, row.getName(), endpoint.getSourceType(),
                     endpoint.getFeHost(), endpoint.getFePort(), row.getAutoSync(), row.getSyncCron(),
                     last == null ? null : new LastSync(last.getStatus(), last.getFinishedAt(), last.getErrorSummary())));
