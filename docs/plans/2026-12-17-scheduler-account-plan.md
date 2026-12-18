@@ -4,7 +4,7 @@
 
 ## 任务
 
-1. **迁移**（`backend/app/src/main/resources/db/migration`，V75）：`space_datasource` 加 `dolphin_datasource_id`、`dolphin_sync_status`、`dolphin_sync_error`；`data_task` 加 `space_datasource_id`；为每个空间数据源复制 DEVELOPER 行为 SCHEDULER；建一次性标记表 `scheduler_account_migration`（单行）。
+1. **迁移**（`backend/app/src/main/resources/db/migration`，V77）：`space_datasource` 加 `default_database`、`dolphin_datasource_id`、`dolphin_sync_status`、`dolphin_sync_error`；`data_task` 加 `space_datasource_id`；为每个空间数据源复制 DEVELOPER 行为 SCHEDULER；建一次性标记表 `scheduler_account_migration`（单行）。
 2. **账号**：`SpaceDatasourceService` 的 `ROLES` 加 `SCHEDULER`，请求必须含四个账号；`SpaceAccountGrants.roleLabel` 加「调度账号」，期望档位同开发；`CredentialKeyRotationRunner`、默认空间导入器（`SpaceDatasourceImportRunner`）同步写 SCHEDULER 行。
 3. **同步**：新增 `DolphinDatasourceSyncService`（core），在保存提交后（事务事件）按设计同步，写回 id 和状态；`DolphinOpenApiClient` 补创建、更新、按名查找数据源。保存接口返回中带同步结果，列表视图带 `dolphinSyncStatus`、`dolphinSyncError`。
 4. **任务**：`DataTask` 加 `spaceDatasourceId`；`DataTaskService` 保存 SQL 节点时校验必填与归属，服务端写 `datasourceName` / `datasourceType`；`WorkflowDeployService` 与 `DolphinRuntimeDefinitionService` 优先用 `space_datasource_id` 对应的 `dolphin_datasource_id`，未同步时报「数据源未同步到 Dolphin，请在数据源页重新保存」。

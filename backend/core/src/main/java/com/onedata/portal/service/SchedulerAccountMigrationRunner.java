@@ -1,8 +1,12 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.dto.dolphin.DolphinDatasource;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.Space;
 import com.onedata.portal.entity.SpaceDatasource;
@@ -16,13 +20,16 @@ import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -35,18 +42,23 @@ import org.springframework.util.StringUtils;
 
 /**
  * One-shot upgrade migration (#591):
- * 1. Sync every existing space datasource's SCHEDULER account to its space's Dolphin environment.
- * 2. Bind existing SQL tasks with null space_datasource_id to a unique matching space datasource
+ * 1. Bind existing SQL tasks with null space_datasource_id to a unique matching space datasource
  *    (only when workflow Dolphin environment matches the space's bound environment; match by
  *    table_task_relation cluster_id, or fallback to single source in space of matching type only
  *    when the task has no table relations at all).
- * 3. Log unmatched SQL tasks once at WARN with reason and leave them untouched; never touch live Dolphin workflows.
+ * 2. Infer default_database for each space datasource from the legacy Dolphin datasources used by
+ *    the SQL tasks it bound (if all resolve to the same database and default_database is not set);
+ *    otherwise WARN once listing candidates per space datasource.
+ * 3. Sync every existing space datasource's SCHEDULER account to its space's Dolphin environment.
+ * 4. Log unmatched SQL tasks once at WARN with reason and leave them untouched; never touch live Dolphin workflows.
  */
 @Slf4j
 @Component
 @Order(30)
 @RequiredArgsConstructor
 public class SchedulerAccountMigrationRunner implements ApplicationRunner {
+    private static final ObjectMapper CONNECTION_PARAMS_MAPPER = new ObjectMapper();
+
     private final SpaceDatasourceMapper sources;
     private final DorisClusterMapper clusters;
     private final SpaceMapper spaces;
@@ -55,8 +67,15 @@ public class SchedulerAccountMigrationRunner implements ApplicationRunner {
     private final WorkflowTaskRelationMapper workflowTaskRelations;
     private final DataWorkflowMapper workflows;
     private final DolphinDatasourceSyncService syncService;
+    private final DolphinConfigService dolphinConfigService;
+    private final DolphinOpenApiClient openApiClient;
 
     private record UnmatchedTask(DataTask task, String reason) {}
+    private record DefaultDatabaseIssue(
+            SpaceDatasource source,
+            Set<String> candidates,
+            List<String> unresolvedLegacyNames,
+            String reason) {}
 
     @Override
     public void run(ApplicationArguments args) {
@@ -73,19 +92,6 @@ public class SchedulerAccountMigrationRunner implements ApplicationRunner {
 
         List<SpaceDatasource> allSources = sources.selectList(
                 Wrappers.<SpaceDatasource>lambdaQuery().orderByAsc(SpaceDatasource::getId));
-        int syncedCount = 0;
-        int failedCount = 0;
-        for (SpaceDatasource sd : allSources) {
-            if (syncService.sync(sd.getId())) {
-                syncedCount++;
-            } else {
-                failedCount++;
-            }
-        }
-        if (!allSources.isEmpty()) {
-            log.info("Scheduler account migration synced {} space datasource(s) to Dolphin ({} failed)",
-                    syncedCount, failedCount);
-        }
 
         Map<Long, Space> spaceById = new HashMap<>();
         List<Space> allSpaces = spaces.selectList(null);
@@ -121,6 +127,7 @@ public class SchedulerAccountMigrationRunner implements ApplicationRunner {
 
         int migratedTasks = 0;
         List<UnmatchedTask> unmatched = new ArrayList<>();
+        Map<Long, Set<String>> legacyDatasourceNamesBySourceId = new LinkedHashMap<>();
         for (DataTask task : sqlTasks) {
             Space space = spaceById.get(task.getSpaceId());
             if (space == null || space.getDolphinConfigId() == null) {
@@ -138,6 +145,12 @@ public class SchedulerAccountMigrationRunner implements ApplicationRunner {
             if (matched == null) {
                 unmatched.add(new UnmatchedTask(task, "未能唯一匹配本空间数据源"));
                 continue;
+            }
+            String legacyDatasourceName = task.getDatasourceName();
+            if (StringUtils.hasText(legacyDatasourceName)) {
+                legacyDatasourceNamesBySourceId
+                        .computeIfAbsent(matched.getId(), ignored -> new LinkedHashSet<>())
+                        .add(legacyDatasourceName.trim());
             }
             String sourceType = endpointTypeByClusterId.get(matched.getClusterId());
             String dolphinName = DolphinDatasourceSyncService.dolphinDatasourceName(matched.getSpaceId(), matched.getId());
@@ -171,7 +184,150 @@ public class SchedulerAccountMigrationRunner implements ApplicationRunner {
             }
         }
 
+        inferDefaultDatabases(allSources, spaceById, legacyDatasourceNamesBySourceId);
+
+        int syncedCount = 0;
+        int failedCount = 0;
+        for (SpaceDatasource sd : allSources) {
+            if (syncService.sync(sd.getId())) {
+                syncedCount++;
+            } else {
+                failedCount++;
+            }
+        }
+        if (!allSources.isEmpty()) {
+            log.info("Scheduler account migration synced {} space datasource(s) to Dolphin ({} failed)",
+                    syncedCount, failedCount);
+        }
+
         sources.markSchedulerMigrationCompleted();
+    }
+
+    private void inferDefaultDatabases(
+            List<SpaceDatasource> allSources,
+            Map<Long, Space> spaceById,
+            Map<Long, Set<String>> legacyDatasourceNamesBySourceId) {
+        if (legacyDatasourceNamesBySourceId.isEmpty()) {
+            return;
+        }
+        Map<Long, Optional<DolphinConfig>> configCache = new HashMap<>();
+        Map<String, Optional<String>> dbCache = new HashMap<>();
+        List<DefaultDatabaseIssue> issues = new ArrayList<>();
+        int inferredCount = 0;
+
+        for (SpaceDatasource sd : allSources) {
+            Set<String> legacyNames = legacyDatasourceNamesBySourceId.get(sd.getId());
+            if (legacyNames == null || legacyNames.isEmpty()) {
+                continue;
+            }
+            if (StringUtils.hasText(sd.getDefaultDatabase())) {
+                continue;
+            }
+            Space space = spaceById.get(sd.getSpaceId());
+            Long dolphinConfigId = space == null ? null : space.getDolphinConfigId();
+            if (dolphinConfigId == null) {
+                issues.add(new DefaultDatabaseIssue(sd, Set.of(), new ArrayList<>(legacyNames), "空间尚未绑定调度环境"));
+                continue;
+            }
+            DolphinConfig targetConfig = configCache.computeIfAbsent(dolphinConfigId, id -> {
+                try {
+                    return Optional.ofNullable(dolphinConfigService.resolveActiveOrTargetConfig(id));
+                } catch (Exception ex) {
+                    log.warn("Failed to resolve Dolphin config {} while inferring default database for space datasource {}: {}",
+                            id, sd.getId(), ex.getMessage());
+                    return Optional.empty();
+                }
+            }).orElse(null);
+
+            if (targetConfig == null) {
+                issues.add(new DefaultDatabaseIssue(sd, Set.of(), new ArrayList<>(legacyNames), "无法解析空间绑定的 Dolphin 环境"));
+                continue;
+            }
+
+            Set<String> resolvedDatabases = new LinkedHashSet<>();
+            List<String> unresolvedNames = new ArrayList<>();
+            for (String legacyName : legacyNames) {
+                String cacheKey = dolphinConfigId + "::" + legacyName;
+                Optional<String> dbOpt = dbCache.computeIfAbsent(cacheKey, ignored -> {
+                    try {
+                        DolphinDatasource ds = openApiClient.findDatasourceByName(targetConfig, legacyName);
+                        return Optional.ofNullable(extractDolphinDatabase(ds));
+                    } catch (Exception ex) {
+                        log.warn("Failed to look up legacy Dolphin datasource {} in config {}: {}",
+                                legacyName, dolphinConfigId, ex.getMessage());
+                        return Optional.empty();
+                    }
+                });
+                if (dbOpt.isPresent()) {
+                    resolvedDatabases.add(dbOpt.get());
+                } else {
+                    unresolvedNames.add(legacyName);
+                }
+            }
+
+            if (unresolvedNames.isEmpty() && resolvedDatabases.size() == 1) {
+                String inferredDb = resolvedDatabases.iterator().next();
+                sources.update(
+                        null,
+                        Wrappers.<SpaceDatasource>lambdaUpdate()
+                                .eq(SpaceDatasource::getId, sd.getId())
+                                .isNull(SpaceDatasource::getDefaultDatabase)
+                                .set(SpaceDatasource::getDefaultDatabase, inferredDb));
+                sd.setDefaultDatabase(inferredDb);
+                inferredCount++;
+                log.info("Scheduler account migration set default_database={} for space datasource {} (spaceId={}, name={}) from legacy Dolphin datasource(s) {}",
+                        inferredDb, sd.getId(), sd.getSpaceId(), sd.getName(), legacyNames);
+            } else {
+                String reason;
+                if (resolvedDatabases.size() > 1 && unresolvedNames.isEmpty()) {
+                    reason = "关联存量任务的原 Dolphin 数据源指向多个不同数据库";
+                } else if (resolvedDatabases.isEmpty()) {
+                    reason = "在 Dolphin 中未找到原数据源或其数据库为空";
+                } else if (resolvedDatabases.size() > 1) {
+                    reason = "关联存量任务的原 Dolphin 数据源存在多个候选数据库且部分未找到";
+                } else {
+                    reason = "部分原 Dolphin 数据源未找到或数据库为空";
+                }
+                issues.add(new DefaultDatabaseIssue(sd, resolvedDatabases, unresolvedNames, reason));
+            }
+        }
+
+        if (inferredCount > 0) {
+            log.info("Scheduler account migration inferred default_database for {} space datasource(s)", inferredCount);
+        }
+        if (!issues.isEmpty()) {
+            log.warn("存量空间数据源未能自动确定默认数据库，共 {} 个（保持为空，请在数据源页手动指定默认数据库）：",
+                    issues.size());
+            for (DefaultDatabaseIssue issue : issues) {
+                SpaceDatasource sd = issue.source();
+                log.warn("  spaceDatasourceId={} name={} spaceId={} candidates={} missingLegacyDatasources={} reason={}",
+                        sd.getId(),
+                        sd.getName(),
+                        sd.getSpaceId(),
+                        issue.candidates().isEmpty() ? "-" : String.join(",", issue.candidates()),
+                        issue.unresolvedLegacyNames().isEmpty() ? "-" : String.join(",", issue.unresolvedLegacyNames()),
+                        issue.reason());
+            }
+        }
+    }
+
+    static String extractDolphinDatabase(DolphinDatasource ds) {
+        if (ds == null) {
+            return null;
+        }
+        if (StringUtils.hasText(ds.getDatabase())) {
+            return ds.getDatabase().trim();
+        }
+        if (!StringUtils.hasText(ds.getConnectionParams())) {
+            return null;
+        }
+        try {
+            JsonNode node = CONNECTION_PARAMS_MAPPER.readTree(ds.getConnectionParams());
+            String db = node.path("database").asText(null);
+            return StringUtils.hasText(db) ? db.trim() : null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private Map<Long, DataWorkflow> loadWorkflowsByTaskId(List<DataTask> sqlTasks) {

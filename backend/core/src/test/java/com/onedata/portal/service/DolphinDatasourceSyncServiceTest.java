@@ -86,16 +86,126 @@ class DolphinDatasourceSyncServiceTest {
     }
 
     @Test
-    void retriesOnceWhenAPooledConnectionIsStaleAfterADolphinRestart() {
+    void retriesOnceWhenWrappedResourceAccessExceptionOccursAfterDolphinRestart() {
         SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "生产 Doris", 501L);
         setupCommonMocks(sd, "DORIS", "10.0.0.8", 9030, null, "sched_user", "sched_secret");
-        org.mockito.Mockito.doThrow(new org.springframework.web.client.ResourceAccessException(
-                        "I/O error: HTTP/1.1 header parser received no bytes"))
+        RuntimeException wrapped = new RuntimeException(
+                "I/O error",
+                new org.springframework.web.client.ResourceAccessException(
+                        "I/O error: HTTP/1.1 header parser received no bytes"));
+        org.mockito.Mockito.doThrow(wrapped)
                 .doNothing()
                 .when(openApiClient).updateDatasource(any(), eq(501L), any());
 
         assertTrue(service.sync(10L));
         verify(openApiClient, org.mockito.Mockito.times(2)).updateDatasource(any(), eq(501L), any());
+    }
+
+    @Test
+    void retriesOnceWhenWrappedIoExceptionOccurs() {
+        SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "生产 Doris", 501L);
+        setupCommonMocks(sd, "DORIS", "10.0.0.8", 9030, null, "sched_user", "sched_secret");
+        RuntimeException wrapped = new RuntimeException(
+                "stream closed",
+                new java.io.IOException("Connection reset by peer"));
+        org.mockito.Mockito.doThrow(wrapped)
+                .doNothing()
+                .when(openApiClient).updateDatasource(any(), eq(501L), any());
+
+        assertTrue(service.sync(10L));
+        verify(openApiClient, org.mockito.Mockito.times(2)).updateDatasource(any(), eq(501L), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void payloadDatabasePrecedencePrefersSpaceDefaultDatabaseThenEndpointThenInformationSchema() {
+        // 1. Space datasource default_database wins over endpoint databaseName and updates same Dolphin id in place.
+        SpaceDatasource pg = spaceDatasource(10L, 2L, 7L, "pg_app", 88L);
+        pg.setDefaultDatabase("  analytics_db  ");
+        setupCommonMocks(pg, "POSTGRESQL", "10.0.0.9", 5432, "appdb", "pg_sched", "pwd");
+
+        assertTrue(service.sync(10L));
+
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(openApiClient).updateDatasource(any(), eq(88L), payloadCaptor.capture());
+        assertEquals("analytics_db", payloadCaptor.getValue().get("database"));
+        assertEquals(88L, payloadCaptor.getValue().get("id"));
+
+        // 2. When default_database is cleared, falls back to endpoint databaseName (PostgreSQL).
+        reset(openApiClient);
+        pg.setDefaultDatabase("   ");
+        assertTrue(service.sync(10L));
+        verify(openApiClient).updateDatasource(any(), eq(88L), payloadCaptor.capture());
+        assertEquals("appdb", payloadCaptor.getValue().get("database"));
+
+        // 3. When both are blank, falls back to information_schema.
+        reset(openApiClient);
+        SpaceDatasource doris = spaceDatasource(11L, 2L, 8L, "prod_doris", 99L);
+        doris.setDefaultDatabase(null);
+        setupCommonMocks(doris, "DORIS", "10.0.0.8", 9030, null, "sched_user", "pwd");
+        assertTrue(service.sync(11L));
+        verify(openApiClient).updateDatasource(any(), eq(99L), payloadCaptor.capture());
+        assertEquals("information_schema", payloadCaptor.getValue().get("database"));
+
+        // 4. Setting default_database on Doris updates the same Dolphin datasource id in place.
+        reset(openApiClient);
+        doris.setDefaultDatabase("sales_dw");
+        assertTrue(service.sync(11L));
+        verify(openApiClient).updateDatasource(any(), eq(99L), payloadCaptor.capture());
+        assertEquals("sales_dw", payloadCaptor.getValue().get("database"));
+        assertEquals(99L, payloadCaptor.getValue().get("id"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recreatesAndStoresNewIdWhenStoredDolphinIdReturns20004AndManagedNameIsAbsent() {
+        SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "生产 Doris", 501L);
+        sd.setDefaultDatabase("sales_dw");
+        setupCommonMocks(sd, "DORIS", "10.0.0.8", 9030, null, "sched_user", "sched_secret");
+        RuntimeException notExist = new RuntimeException(
+                "API Error 20004: resource not exist",
+                new RuntimeException("API Error 20004: resource not exist"));
+        doThrow(notExist).when(openApiClient).updateDatasource(any(), eq(501L), any());
+        when(openApiClient.findDatasourceByName(any(), eq("odw_s2_ds10"))).thenReturn(null);
+        when(openApiClient.createDatasource(any(), any())).thenReturn(902L);
+
+        assertTrue(service.sync(10L));
+
+        verify(openApiClient).findDatasourceByName(any(), eq("odw_s2_ds10"));
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(openApiClient).createDatasource(any(), payloadCaptor.capture());
+        assertNull(payloadCaptor.getValue().get("id"));
+        assertEquals("odw_s2_ds10", payloadCaptor.getValue().get("name"));
+        assertEquals("sales_dw", payloadCaptor.getValue().get("database"));
+
+        ArgumentCaptor<LambdaUpdateWrapper<SpaceDatasource>> updateCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(sources).update(isNull(), updateCaptor.capture());
+        assertTrue(updateCaptor.getValue().getParamNameValuePairs().values().contains(902L));
+        assertTrue(updateCaptor.getValue().getParamNameValuePairs().values().contains(DolphinDatasourceSyncService.STATUS_SYNCED));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void adoptsExistingManagedNameAndStoresNewIdWhenStoredDolphinIdReturns20004() {
+        SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "生产 Doris", 501L);
+        setupCommonMocks(sd, "DORIS", "10.0.0.8", 9030, null, "sched_user", "sched_secret");
+        doThrow(new RuntimeException("API Error 20004: resource not exist"))
+                .when(openApiClient).updateDatasource(any(), eq(501L), any());
+        DolphinDatasource found = new DolphinDatasource();
+        found.setId(777L);
+        found.setName("odw_s2_ds10");
+        when(openApiClient.findDatasourceByName(any(), eq("odw_s2_ds10"))).thenReturn(found);
+
+        assertTrue(service.sync(10L));
+
+        verify(openApiClient).updateDatasource(any(), eq(777L), any());
+        verify(openApiClient, never()).createDatasource(any(), any());
+        ArgumentCaptor<LambdaUpdateWrapper<SpaceDatasource>> updateCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(sources).update(isNull(), updateCaptor.capture());
+        assertTrue(updateCaptor.getValue().getParamNameValuePairs().values().contains(777L));
+        assertTrue(updateCaptor.getValue().getParamNameValuePairs().values().contains(DolphinDatasourceSyncService.STATUS_SYNCED));
     }
 
     @Test

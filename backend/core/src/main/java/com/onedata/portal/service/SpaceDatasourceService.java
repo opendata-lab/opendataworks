@@ -39,9 +39,10 @@ public class SpaceDatasourceService {
         @Override public String toString() { return "[login]"; }
     }
     public record Request(Long clusterId, String clusterName, String sourceType, String feHost, Integer fePort, String databaseName,
-                          Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts) {}
+                          Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts,
+                          String defaultDatabase) {}
     public record View(Long id, Long clusterId, String computeSourceName, String clusterName, String sourceType, String feHost, Integer fePort,
-                       String databaseName, Map<String, Object> connectionOptions, Integer isDefault, String status,
+                       String databaseName, String defaultDatabase, Map<String, Object> connectionOptions, Integer isDefault, String status,
                        boolean roIsolated, Map<String, Identity> accounts,
                        Long dolphinDatasourceId, String dolphinSyncStatus, String dolphinSyncError) {}
     public record Option(Long id, Long clusterId, String name, String sourceType,
@@ -111,7 +112,7 @@ public class SpaceDatasourceService {
         stored(row.getId()).forEach((role, a) -> logins.put(role, new Identity(a.getUsername(), a.getHost())));
         return new View(row.getId(), row.getClusterId(), doris ? endpoint.getClusterName() : null, row.getName(),
                 endpoint.getSourceType(), doris ? null : endpoint.getFeHost(), doris ? null : endpoint.getFePort(),
-                doris ? null : endpoint.getDatabaseName(), row.getConnectionOptions(), row.getIsDefault(),
+                doris ? null : endpoint.getDatabaseName(), row.getDefaultDatabase(), row.getConnectionOptions(), row.getIsDefault(),
                 row.getStatus(), row.getRoIsolated(), logins,
                 row.getDolphinDatasourceId(), row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
@@ -155,10 +156,15 @@ public class SpaceDatasourceService {
         }
         if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName(), old.getId());
 
+        String defaultDatabase = StringUtils.hasText(request.defaultDatabase()) ? request.defaultDatabase().trim() : null;
+        if (defaultDatabase != null && defaultDatabase.length() > 255)
+            throw new IllegalArgumentException("默认数据库名称过长（最多 255 字）");
+
         var row = new SpaceDatasource();
         row.setId(id);
         row.setSpaceId(spaceId);
         row.setName(request.clusterName().trim());
+        row.setDefaultDatabase(defaultDatabase);
         row.setConnectionOptions(options);
         row.setIsDefault(Objects.requireNonNullElse(request.isDefault(), 0));
         row.setStatus(Objects.requireNonNullElse(request.status(), "active"));

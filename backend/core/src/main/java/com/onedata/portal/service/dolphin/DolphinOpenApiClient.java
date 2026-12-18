@@ -167,8 +167,12 @@ public class DolphinOpenApiClient {
             if (data == null) return Collections.emptyList();
 
             JsonNode list = data.path("totalList");
-            return objectMapper.readValue(
+            List<DolphinDatasource> parsed = objectMapper.readValue(
                     list.traverse(), new TypeReference<List<DolphinDatasource>>() {});
+            if (parsed != null) {
+                parsed.forEach(this::enrichDatasourceFromConnectionParams);
+            }
+            return parsed == null ? Collections.emptyList() : parsed;
         } catch (Exception e) {
             log.warn("Failed to list datasources", e);
             return Collections.emptyList();
@@ -197,7 +201,9 @@ public class DolphinOpenApiClient {
                 for (JsonNode node : list) {
                     if (name.equals(node.path("name").asText(null))) {
                         try {
-                            return objectMapper.treeToValue(node, DolphinDatasource.class);
+                            DolphinDatasource ds = objectMapper.treeToValue(node, DolphinDatasource.class);
+                            enrichDatasourceFromConnectionParams(ds);
+                            return ds;
                         } catch (Exception e) {
                             throw new RuntimeException("Failed to parse Dolphin datasource: " + e.getMessage(), e);
                         }
@@ -214,6 +220,25 @@ public class DolphinOpenApiClient {
             pageNo++;
         }
         return null;
+    }
+
+    /** Populate parsed fields (such as database) from Dolphin's JSON connectionParams when absent. */
+    private void enrichDatasourceFromConnectionParams(DolphinDatasource ds) {
+        if (ds == null || !StringUtils.hasText(ds.getConnectionParams())) {
+            return;
+        }
+        if (StringUtils.hasText(ds.getDatabase())) {
+            return;
+        }
+        try {
+            JsonNode params = objectMapper.readTree(ds.getConnectionParams());
+            String db = params.path("database").asText(null);
+            if (StringUtils.hasText(db)) {
+                ds.setDatabase(db.trim());
+            }
+        } catch (Exception e) {
+            log.debug("Failed to parse connectionParams for Dolphin datasource {}: {}", ds.getName(), e.getMessage());
+        }
     }
 
     /** Create a datasource in DolphinScheduler (POST /datasources). Never logs credentials. */

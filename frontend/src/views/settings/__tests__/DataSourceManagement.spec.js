@@ -479,4 +479,69 @@ describe('DataSourceManagement', () => {
 
     wrapper.unmount()
   })
+
+  it('空间数据源展示默认数据库列与表单项（含提示文案），支持新增、回填编辑与清空', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
+    api.list.mockResolvedValue([
+      {
+        id: 11, clusterId: 7, computeSourceName: '生产 Doris', clusterName: 'sales_doris',
+        sourceType: 'DORIS', defaultDatabase: 'sales_dw', roIsolated: true, status: 'active', isDefault: 1,
+        accounts: { VIEWER: { user: 'ro_u' } }
+      },
+      {
+        id: 12, clusterId: 8, clusterName: 'crm_mysql', sourceType: 'MYSQL',
+        feHost: '10.0.0.2', fePort: 3306, defaultDatabase: null, roIsolated: true, status: 'active', isDefault: 0,
+        accounts: { VIEWER: { user: 'ro_m' } }
+      }
+    ])
+    api.getById.mockResolvedValue({
+      id: 11, clusterId: 7, clusterName: 'sales_doris', sourceType: 'DORIS',
+      defaultDatabase: 'sales_dw', isDefault: 1, status: 'active',
+      accounts: {
+        ADMIN: { user: 'adm' }, DEVELOPER: { user: 'dev' },
+        VIEWER: { user: 'ro_u' }, SCHEDULER: { user: 'sched' }
+      }
+    })
+    const wrapper = mount(DataSourceManagement, {
+      props: { spaceId: 4 },
+      global: {
+        plugins: [pinia],
+        stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    // List shows defaultDatabase column with value and '-' fallback
+    const cells = wrapper.findAll('[data-testid="default-database-cell"]').map(c => c.text().trim())
+    expect(cells).toEqual(['sales_dw', '-'])
+
+    // Create dialog shows optional 默认数据库 field and hint
+    wrapper.vm.openCreate()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="field-defaultDatabase"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('默认数据库')
+    expect(wrapper.text()).toContain('定时调度的 SQL 默认在这个库执行；不填时 SQL 需写 库名.表名')
+
+    Object.assign(wrapper.vm.form, { clusterId: 7, clusterName: 'new_doris', defaultDatabase: '  ods_sales  ' })
+    for (const role of ['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER']) {
+      wrapper.vm.slots[role] = { username: role.toLowerCase(), password: 'pwd' }
+    }
+    await wrapper.vm.handleSubmit()
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ defaultDatabase: 'ods_sales' }))
+
+    // Edit dialog restores defaultDatabase and sends null when cleared
+    await wrapper.vm.openEdit(11)
+    await flushPromises()
+    expect(wrapper.vm.form.defaultDatabase).toBe('sales_dw')
+
+    wrapper.vm.form.defaultDatabase = '   '
+    await wrapper.vm.handleSubmit()
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(11, expect.objectContaining({ defaultDatabase: null }))
+
+    wrapper.unmount()
+    setActivePinia(undefined)
+  })
 })

@@ -145,11 +145,34 @@ public class DolphinDatasourceSyncService {
 
             Long targetId = source.getDolphinDatasourceId();
             if (targetId != null && targetId > 0) {
-                openApiClient.updateDatasource(
-                        targetConfig,
-                        targetId,
-                        buildPayload(targetId, dolphinType, dolphinName, source.getSpaceId(), endpoint,
-                                schedulerAccount.getUsername(), decryptedPassword));
+                try {
+                    openApiClient.updateDatasource(
+                            targetConfig,
+                            targetId,
+                            buildPayload(targetId, dolphinType, dolphinName, source.getSpaceId(), source, endpoint,
+                                    schedulerAccount.getUsername(), decryptedPassword));
+                } catch (Exception updateEx) {
+                    if (!isDolphinDatasourceNotFound(updateEx)) {
+                        throw updateEx;
+                    }
+                    log.warn("Stored Dolphin datasource id={} for space datasource {} no longer exists (20004); "
+                                    + "looking up {} or recreating",
+                            targetId, spaceDatasourceId, dolphinName);
+                    DolphinDatasource existing = openApiClient.findDatasourceByName(targetConfig, dolphinName);
+                    if (existing != null && existing.getId() != null && existing.getId() > 0) {
+                        targetId = existing.getId();
+                        openApiClient.updateDatasource(
+                                targetConfig,
+                                targetId,
+                                buildPayload(targetId, dolphinType, dolphinName, source.getSpaceId(), source, endpoint,
+                                        schedulerAccount.getUsername(), decryptedPassword));
+                    } else {
+                        targetId = openApiClient.createDatasource(
+                                targetConfig,
+                                buildPayload(null, dolphinType, dolphinName, source.getSpaceId(), source, endpoint,
+                                        schedulerAccount.getUsername(), decryptedPassword));
+                    }
+                }
             } else {
                 DolphinDatasource existing = openApiClient.findDatasourceByName(targetConfig, dolphinName);
                 if (existing != null) {
@@ -160,7 +183,7 @@ public class DolphinDatasourceSyncService {
                 }
                 targetId = openApiClient.createDatasource(
                         targetConfig,
-                        buildPayload(null, dolphinType, dolphinName, source.getSpaceId(), endpoint,
+                        buildPayload(null, dolphinType, dolphinName, source.getSpaceId(), source, endpoint,
                                 schedulerAccount.getUsername(), decryptedPassword));
             }
             recordSuccess(spaceDatasourceId, targetId);
@@ -169,7 +192,7 @@ public class DolphinDatasourceSyncService {
             return true;
         } catch (Exception ex) {
             // A pooled keep-alive connection can be stale right after Dolphin restarts: retry once.
-            if (!retried && ex instanceof org.springframework.web.client.ResourceAccessException) {
+            if (!retried && isTransientIoError(ex)) {
                 log.info("Retrying Dolphin datasource sync for space datasource {} after I/O error", spaceDatasourceId);
                 return sync(spaceDatasourceId, true);
             }
@@ -181,11 +204,58 @@ public class DolphinDatasourceSyncService {
         }
     }
 
+    static boolean isTransientIoError(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 16) {
+            if (current instanceof org.springframework.web.client.ResourceAccessException
+                    || current instanceof java.io.IOException) {
+                return true;
+            }
+            Throwable next = current.getCause();
+            if (next == current) {
+                break;
+            }
+            current = next;
+            depth++;
+        }
+        return false;
+    }
+
+    static boolean isDolphinDatasourceNotFound(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 16) {
+            String msg = current.getMessage();
+            if (msg != null && msg.contains("API Error 20004")) {
+                return true;
+            }
+            Throwable next = current.getCause();
+            if (next == current) {
+                break;
+            }
+            current = next;
+            depth++;
+        }
+        return false;
+    }
+
+    static String resolveDatabase(SpaceDatasource source, DorisCluster endpoint) {
+        if (source != null && StringUtils.hasText(source.getDefaultDatabase())) {
+            return source.getDefaultDatabase().trim();
+        }
+        if (endpoint != null && StringUtils.hasText(endpoint.getDatabaseName())) {
+            return endpoint.getDatabaseName().trim();
+        }
+        return DEFAULT_DATABASE;
+    }
+
     private Map<String, Object> buildPayload(
             Long id,
             String type,
             String name,
             Long spaceId,
+            SpaceDatasource source,
             DorisCluster endpoint,
             String username,
             String password) {
@@ -198,10 +268,8 @@ public class DolphinDatasourceSyncService {
         payload.put("note", "Managed by OpenDataWorks (space " + spaceId + ")");
         payload.put("host", endpoint.getFeHost());
         payload.put("port", endpoint.getFePort());
-        // Dolphin 3.2 rejects an empty database name; Doris compute sources and MySQL sources without a
-        // database connect to information_schema (scheduled SQL uses fully qualified names).
-        payload.put("database", StringUtils.hasText(endpoint.getDatabaseName())
-                ? endpoint.getDatabaseName().trim() : DEFAULT_DATABASE);
+        // Precedence: space datasource default_database -> endpoint database (PostgreSQL) -> information_schema.
+        payload.put("database", resolveDatabase(source, endpoint));
         payload.put("userName", username);
         payload.put("password", password == null ? "" : password);
         payload.put("other", Collections.emptyMap());

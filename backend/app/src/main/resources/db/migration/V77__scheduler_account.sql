@@ -1,6 +1,7 @@
 -- Scheduler account (4th slot) and Dolphin datasource unification (#591).
 
 ALTER TABLE space_datasource
+    ADD COLUMN default_database VARCHAR(255) NULL,
     ADD COLUMN dolphin_datasource_id BIGINT NULL,
     ADD COLUMN dolphin_sync_status VARCHAR(16) NULL,
     ADD COLUMN dolphin_sync_error VARCHAR(500) NULL;

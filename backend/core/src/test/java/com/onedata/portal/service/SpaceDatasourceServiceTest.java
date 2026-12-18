@@ -29,13 +29,17 @@ class SpaceDatasourceServiceTest {
             DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, published::add);
 
     private Request request(String type, String password, boolean shared) {
+        return request(type, password, shared, null);
+    }
+
+    private Request request(String type, String password, boolean shared, String defaultDatabase) {
         var logins = new LinkedHashMap<String, Login>();
         for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER"))
             logins.put(role, new Login(shared ? "one" : role, password));
         if ("DORIS".equals(type)) {
-            return new Request(7L, "sales", type, null, null, null, Map.of(), 1, "active", logins);
+            return new Request(7L, "sales", type, null, null, null, Map.of(), 1, "active", logins, defaultDatabase);
         }
-        return new Request(null, "sales", type, "db", 9030, "warehouse", Map.of(), 1, "active", logins);
+        return new Request(null, "sales", type, "db", 9030, "warehouse", Map.of(), 1, "active", logins, defaultDatabase);
     }
 
     private DorisCluster dorisComputeSource(Long id) {
@@ -117,7 +121,7 @@ class SpaceDatasourceServiceTest {
         var logins = new LinkedHashMap<String, Login>();
         for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER")) logins.put(role, new Login(role, ""));
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, 42L,
-                new Request(8L, "sales", "DORIS", null, null, null, Map.of(), 1, "active", logins)));
+                new Request(8L, "sales", "DORIS", null, null, null, Map.of(), 1, "active", logins, null)));
         verifyNoInteractions(connections);
         verify(clusters).ensureNoTaskReferences(1L, 7L, "sales", 42L);
         service.save(1L, 42L, request("DORIS", "", false));
@@ -125,11 +129,34 @@ class SpaceDatasourceServiceTest {
         verify(sources).updateById(any(SpaceDatasource.class));
     }
 
+    @Test void savesTrimsAndClearsDefaultDatabaseAndExposesItInView() throws Exception {
+        sessions("DORIS", "internal.sales: Select_priv");
+        when(clusters.endpoint(7L)).thenReturn(dorisComputeSource(7L));
+        when(sources.insert(any(SpaceDatasource.class))).thenAnswer(call -> {
+            call.getArgument(0, SpaceDatasource.class).setId(42L);
+            return 1;
+        });
+
+        service.save(1L, null, request("DORIS", "secret", false, "  sales_dw  "));
+        var insertCaptor = ArgumentCaptor.forClass(SpaceDatasource.class);
+        verify(sources).insert(insertCaptor.capture());
+        assertEquals("sales_dw", insertCaptor.getValue().getDefaultDatabase());
+
+        when(sources.selectById(42L)).thenReturn(insertCaptor.getValue());
+        var view = service.get(1L, 42L);
+        assertEquals("sales_dw", view.defaultDatabase());
+
+        service.save(1L, 42L, request("DORIS", "secret", false, "   "));
+        var updateCaptor = ArgumentCaptor.forClass(SpaceDatasource.class);
+        verify(sources).updateById(updateCaptor.capture());
+        assertNull(updateCaptor.getValue().getDefaultDatabase());
+    }
+
     @Test void schedulerAccountIsRequiredAndMissingSlotIsRejected() {
         var logins = new LinkedHashMap<String, Login>();
         for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER")) logins.put(role, new Login(role, "pwd"));
         var ex = assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
-                new Request(7L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+                new Request(7L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins, null)));
         assertTrue(ex.getMessage().contains("调度"));
         verifyNoInteractions(connections, accounts);
     }
@@ -139,17 +166,17 @@ class SpaceDatasourceServiceTest {
         for (String role : List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER")) logins.put(role, new Login(role, "pwd"));
         // Rejects host/port on Doris
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
-                new Request(7L, "sales", "DORIS", "10.0.0.1", 9030, null, Map.of(), 0, "active", logins)));
+                new Request(7L, "sales", "DORIS", "10.0.0.1", 9030, null, Map.of(), 0, "active", logins, null)));
         // Rejects missing clusterId on Doris
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
-                new Request(null, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+                new Request(null, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins, null)));
         // Rejects non-Doris endpoint ID
         var mysql = new DorisCluster();
         mysql.setId(9L);
         mysql.setSourceType("MYSQL");
         when(clusters.endpoint(9L)).thenReturn(mysql);
         assertThrows(IllegalArgumentException.class, () -> service.save(1L, null,
-                new Request(9L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins)));
+                new Request(9L, "sales", "DORIS", null, null, null, Map.of(), 0, "active", logins, null)));
         verifyNoInteractions(connections, accounts);
     }
 

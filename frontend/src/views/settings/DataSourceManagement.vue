@@ -58,6 +58,11 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column v-if="spaceId" prop="defaultDatabase" label="默认数据库" min-width="140">
+          <template #default="{ row }">
+            <span data-testid="default-database-cell">{{ row.defaultDatabase || '-' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="spaceId" label="只读账号" min-width="180">
           <template #default="{ row }">
             {{ row.accounts.VIEWER.user }}
@@ -170,6 +175,15 @@
           </div>
         </el-form-item>
         <template v-if="spaceId">
+          <el-form-item label="默认数据库" prop="defaultDatabase">
+            <el-input
+              v-model="form.defaultDatabase"
+              placeholder="可选，例如：sales_dw"
+              clearable
+              data-testid="field-defaultDatabase"
+            />
+            <div class="cron-tip">定时调度的 SQL 默认在这个库执行；不填时 SQL 需写 库名.表名</div>
+          </el-form-item>
           <el-form-item v-if="form.sourceType === 'DORIS'" label="建号辅助">
             <el-button :loading="generating" @click="generate">生成建号 SQL 并填入账号</el-button>
             <template v-if="sql">
@@ -289,6 +303,7 @@ const form = reactive({
   clusterName: '',
   sourceType: '',
   databaseName: '',
+  defaultDatabase: '',
   feHost: '',
   fePort: null,
   username: '',
@@ -392,6 +407,7 @@ function resetForm() {
   form.sourceType = availableTypes.value[0]?.type || ''
   previousSourceType = form.sourceType
   form.databaseName = ''
+  form.defaultDatabase = ''
   form.feHost = ''
   Object.assign(form, connectionDefaults(selectedDefinition.value))
   form.username = ''
@@ -469,6 +485,7 @@ async function openEdit(id) {
     form.password = ''
     Object.assign(form, connectionDefaults(selectedDefinition.value), data, data.connectionOptions || {})
     if (spaceId) {
+      form.defaultDatabase = data.defaultDatabase || ''
       for (const role in accountRoles) slots[role].username = data.accounts?.[role]?.user || ''
     }
     form.password = ''
@@ -518,6 +535,8 @@ async function handleSubmit() {
   }
   const editing = isEdit.value && currentId.value != null
   if (spaceId) {
+    const trimmedDefaultDb = typeof form.defaultDatabase === 'string' ? form.defaultDatabase.trim() : ''
+    payload.defaultDatabase = trimmedDefaultDb || null
     payload.accounts = Object.fromEntries(Object.keys(accountRoles).map(role => [role, { ...slots[role] }]))
   } else {
     payload.username = form.username
