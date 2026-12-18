@@ -73,7 +73,7 @@ public class NotificationService {
             DataWorkflow wf = workflowMapper.selectById(e.workflowId());
             if (wf == null || !e.spaceId().equals(wf.getSpaceId())) return;
             deliverEvent(CAT_RUN_FAILED, ObjectRef.RUN, e.runId(), e.spaceId(), CAT_RUN_FAILED + ":" + e.runId() + ":" + keyTime(e.firstFailedAt()),
-                    e.firstFailedAt(), null, null, resolveDeveloperOrAdminOwner(e.spaceId(), wf.getOwnerUserId()));
+                    e.firstFailedAt(), null, null, resolveRunOwner(e.spaceId(), wf.getOwnerUserId()));
         });
     }
 
@@ -397,13 +397,10 @@ public class NotificationService {
         return p;
     }
 
-    List<Long> resolveDeveloperOrAdminOwner(Long spaceId, Long ownerUserId) {
+    /** Run failures go to the workflow owner only; without a valid owner nobody is notified until one is set. */
+    List<Long> resolveRunOwner(Long spaceId, Long ownerUserId) {
         SysUser owner = findValidSpaceDeveloperOrAdmin(spaceId, ownerUserId);
-        return owner != null ? List.of(owner.getId()) : resolveSpaceAdminUsers(spaceId);
-    }
-
-    boolean isValidSpaceDeveloperOrAdmin(Long spaceId, Long userId) {
-        return findValidSpaceDeveloperOrAdmin(spaceId, userId) != null;
+        return owner != null ? List.of(owner.getId()) : List.of();
     }
 
     SysUser findValidSpaceDeveloperOrAdmin(Long spaceId, Long userId) {

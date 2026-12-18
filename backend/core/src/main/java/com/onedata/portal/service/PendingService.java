@@ -37,7 +37,7 @@ public class PendingService {
         if (devOrAdmin.isEmpty()) return new PendingPage(List.of(), 0, Map.of(), safePage, safeSize);
 
         Map<String, PendingItem> byKey = new LinkedHashMap<>();
-        collectRuns(principal.getSubjectId(), devOrAdmin, adminSpaces, spaceNames, byKey);
+        collectRuns(principal.getSubjectId(), devOrAdmin, spaceNames, byKey);
         collectQuality(principal.getSubjectId(), devOrAdmin, adminSpaces, spaceNames, byKey);
         if (!adminSpaces.isEmpty()) {
             collectSources(adminSpaces, spaceNames, byKey);
@@ -57,15 +57,13 @@ public class PendingService {
                 filtered.size(), bySpace, safePage, safeSize);
     }
 
-    private void collectRuns(Long uid, Set<Long> devOrAdmin, Set<Long> adminSpaces,
+    private void collectRuns(Long uid, Set<Long> devOrAdmin,
                              Map<Long, String> spaceNames, Map<String, PendingItem> out) {
         List<PendingRunRow> runs = pendingMapper.selectUnresolvedFailedRuns(devOrAdmin);
         if (runs == null) return;
         for (PendingRunRow r : runs) {
             if (r.getRunId() == null || r.getSpaceId() == null) continue;
-            boolean mine = Objects.equals(r.getOwnerUserId(), uid)
-                    || (adminSpaces.contains(r.getSpaceId()) && !notificationService.isValidSpaceDeveloperOrAdmin(r.getSpaceId(), r.getOwnerUserId()));
-            if (!mine) continue;
+            if (!Objects.equals(r.getOwnerUserId(), uid)) continue;
             String key = CAT_RUN_FAILED + ":" + r.getRunId();
             out.putIfAbsent(key, new PendingItem(key, CAT_RUN_FAILED, ObjectRef.of(ObjectRef.RUN, r.getRunId(), r.getSpaceId()),
                     spaceNames.get(r.getSpaceId()), "工作流「" + r.getWorkflowName() + "」运行失败",
