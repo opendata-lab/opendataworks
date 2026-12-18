@@ -119,7 +119,8 @@ class SpaceSqlTest {
                 var spaces = new SpaceAccessService(session.getMapper(SpaceMapper.class),
                         session.getMapper(SpaceMemberMapper.class), null, workflows, null, null);
                 var query = new WorkflowQueryService(spaces, workflows, null, null, null, null,
-                        mock(WorkflowInstanceCacheService.class), mock(DolphinSchedulerService.class));
+                        mock(WorkflowInstanceCacheService.class), mock(DolphinSchedulerService.class),
+                        mock(WorkflowRunService.class));
                 var request = new WorkflowQueryRequest();
                 request.setPageSize(1);
                 PrincipalContextHolder.setContext(new CurrentPrincipal("5", "bob", "user", "local"));

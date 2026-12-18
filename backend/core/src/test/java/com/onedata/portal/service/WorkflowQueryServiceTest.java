@@ -43,6 +43,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -80,6 +81,8 @@ class WorkflowQueryServiceTest {
 
     @BeforeEach
     void setUp() {
+        WorkflowRunService defaultRunService = mock(WorkflowRunService.class);
+        lenient().when(defaultRunService.now()).thenReturn(LocalDateTime.now());
         service = new WorkflowQueryService(spaces,
                 dataWorkflowMapper,
                 workflowTaskRelationMapper,
@@ -87,7 +90,8 @@ class WorkflowQueryServiceTest {
                 workflowVersionService,
                 workflowVersionMapper,
                 workflowInstanceCacheService,
-                dolphinSchedulerService);
+                dolphinSchedulerService,
+                defaultRunService);
     }
 
     @Test

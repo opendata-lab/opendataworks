@@ -28,7 +28,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
@@ -59,20 +58,6 @@ public class WorkflowQueryService {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowRunService workflowRunService;
 
-    public WorkflowQueryService(SpaceAccessService spaces,
-                                DataWorkflowMapper dataWorkflowMapper,
-                                WorkflowTaskRelationMapper workflowTaskRelationMapper,
-                                WorkflowPublishRecordMapper workflowPublishRecordMapper,
-                                WorkflowVersionService workflowVersionService,
-                                WorkflowVersionMapper workflowVersionMapper,
-                                WorkflowInstanceCacheService workflowInstanceCacheService,
-                                DolphinSchedulerService dolphinSchedulerService) {
-        this(spaces, dataWorkflowMapper, workflowTaskRelationMapper, workflowPublishRecordMapper,
-                workflowVersionService, workflowVersionMapper, workflowInstanceCacheService,
-                dolphinSchedulerService, null);
-    }
-
-    @Autowired
     public WorkflowQueryService(SpaceAccessService spaces,
                                 DataWorkflowMapper dataWorkflowMapper,
                                 WorkflowTaskRelationMapper workflowTaskRelationMapper,
@@ -190,7 +175,7 @@ public class WorkflowQueryService {
         }
         try {
             DolphinConfig target = dolphinSchedulerService.target(workflow);
-            LocalDateTime observedAt = workflowRunService != null ? workflowRunService.now() : LocalDateTime.now();
+            LocalDateTime observedAt = workflowRunService.now();
             List<WorkflowInstanceSummary> realtimeSummaries = dolphinSchedulerService
                     .listWorkflowInstancesAtTarget(target, workflow.getWorkflowCode(), limit);
             workflowInstanceCacheService.replaceCache(workflow, target, realtimeSummaries, observedAt);
