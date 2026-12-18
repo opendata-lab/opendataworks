@@ -8,6 +8,7 @@ import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.mapper.NotificationMapper.InboxRow;
@@ -17,9 +18,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.*;
-import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.*;
@@ -49,36 +48,31 @@ public class NotificationService {
     private final TransactionTemplate requiresNewTx;
     Clock clock = Clock.systemDefaultZone();
 
-    @Autowired
     public NotificationService(NotificationMapper notifications, PendingMapper pendingMapper, SpaceAccessService spaces,
             SpaceMemberMapper spaceMemberMapper, SysUserMapper sysUserMapper, DataWorkflowMapper workflowMapper,
             WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, InspectionIssueMapper issueMapper,
             InspectionRuleMapper ruleMapper, InspectionService inspectionService, SpaceDatasourceMapper spaceDatasourceMapper,
             DorisClusterMapper dorisClusterMapper, MetadataSyncHistoryMapper syncHistoryMapper,
-            @Autowired(required = false) PlatformTransactionManager txManager) {
+            PlatformTransactionManager txManager) {
         this.notifications = notifications; this.pendingMapper = pendingMapper; this.spaces = spaces;
         this.spaceMemberMapper = spaceMemberMapper; this.sysUserMapper = sysUserMapper; this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper; this.taskMapper = taskMapper; this.issueMapper = issueMapper;
         this.ruleMapper = ruleMapper; this.inspectionService = inspectionService; this.spaceDatasourceMapper = spaceDatasourceMapper;
         this.dorisClusterMapper = dorisClusterMapper; this.syncHistoryMapper = syncHistoryMapper;
-        if (txManager != null) {
-            TransactionTemplate tpl = new TransactionTemplate(txManager);
-            tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            this.requiresNewTx = tpl;
-        } else {
-            this.requiresNewTx = null;
-        }
+        TransactionTemplate tpl = new TransactionTemplate(txManager);
+        tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTx = tpl;
     }
 
     public LocalDateTime now() { return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS); }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onRunFailed(WorkflowRunService.RunFailedEvent e) {
         if (e == null || e.runId() == null || e.spaceId() == null || e.firstFailedAt() == null) return;
         safeDeliver(CAT_RUN_FAILED, e.runId(), () -> {
             DataWorkflow wf = workflowMapper.selectById(e.workflowId());
             if (wf == null || !e.spaceId().equals(wf.getSpaceId())) return;
-            deliverEvent(CAT_RUN_FAILED, OBJ_RUN, e.runId(), e.spaceId(), CAT_RUN_FAILED + ":" + e.runId() + ":" + keyTime(e.firstFailedAt()),
+            deliverEvent(CAT_RUN_FAILED, ObjectRef.RUN, e.runId(), e.spaceId(), CAT_RUN_FAILED + ":" + e.runId() + ":" + keyTime(e.firstFailedAt()),
                     e.firstFailedAt(), null, null, resolveDeveloperOrAdminOwner(e.spaceId(), wf.getOwnerUserId()));
         });
     }
@@ -94,7 +88,7 @@ public class NotificationService {
             LocalDateTime ts = norm(issue.getCreatedTime());
             for (Long sid : resolveIssueSpaces(issue)) {
                 List<Long> recs = resolveQualityRecipients(sid, issue, ruleOwnerId);
-                if (!recs.isEmpty()) deliverEvent(CAT_QUALITY, OBJ_ISSUE, issue.getId(), sid, CAT_QUALITY + ":" + issue.getId() + ":" + sid, ts, null, null, recs);
+                if (!recs.isEmpty()) deliverEvent(CAT_QUALITY, ObjectRef.ISSUE, issue.getId(), sid, CAT_QUALITY + ":" + issue.getId() + ":" + sid, ts, null, null, recs);
             }
         });
     }
@@ -106,14 +100,14 @@ public class NotificationService {
             MetadataSyncHistory h = syncHistoryMapper.selectById(e.historyId());
             MetadataSyncKey key = (h == null || !isAbnormalSyncStatus(h.getStatus())) ? null : MetadataSyncKey.from(h);
             if (key == null) return;
-            List<MetadataSyncRow> series = OBJ_SPACE_SOURCE.equals(key.sourceKind())
+            List<MetadataSyncRow> series = ObjectRef.SPACE_SOURCE.equals(key.sourceKind())
                     ? pendingMapper.selectMetadataHistoriesBySpaceDatasource(key.sourceId())
                     : pendingMapper.selectMetadataHistoriesByComputeSource(key.sourceId());
             MetadataSyncRow first = findFirstAbnormalAfterLastSuccess(series, key);
             if (first == null) return;
             Long spaceId = null;
             List<Long> recs;
-            if (OBJ_SPACE_SOURCE.equals(key.sourceKind())) {
+            if (ObjectRef.SPACE_SOURCE.equals(key.sourceKind())) {
                 SpaceDatasource sd = spaceDatasourceMapper.selectById(key.sourceId());
                 if (sd == null || sd.getSpaceId() == null) return;
                 spaceId = sd.getSpaceId();
@@ -135,7 +129,7 @@ public class NotificationService {
         deliverSpaceSourceAlert(CAT_RO_ISOLATION, spaceId, sourceId, since);
     }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onSourceSyncFailed(SpaceDatasourceSyncFailedEvent e) {
         if (e != null) deliverSpaceSourceAlert(CAT_SOURCE_SYNC, e.spaceId(), e.spaceDatasourceId(), e.since());
     }
@@ -144,7 +138,7 @@ public class NotificationService {
         if (spaceId == null || sourceId == null || since == null) return;
         safeDeliver(cat, sourceId, () -> {
             LocalDateTime ts = norm(since);
-            deliverEvent(cat, OBJ_SPACE_SOURCE, sourceId, spaceId, cat + ":" + sourceId + ":" + keyTime(ts), ts, null, null, resolveSpaceAdminUsers(spaceId));
+            deliverEvent(cat, ObjectRef.SPACE_SOURCE, sourceId, spaceId, cat + ":" + sourceId + ":" + keyTime(ts), ts, null, null, resolveSpaceAdminUsers(spaceId));
         });
     }
 
@@ -153,7 +147,7 @@ public class NotificationService {
         if (e == null || !StringUtils.hasText(e.changeId()) || e.spaceId() == null || e.userId() == null) return;
         safeDeliver(CAT_MEMBERSHIP, e.spaceId(), () -> {
             if (!isEnabledHumanUser(sysUserMapper.selectById(e.userId()))) return;
-            deliverEvent(CAT_MEMBERSHIP, OBJ_SPACE, e.spaceId(), e.spaceId(), CAT_MEMBERSHIP + ":" + e.changeId(), now(), e.detailCode(), null, List.of(e.userId()));
+            deliverEvent(CAT_MEMBERSHIP, ObjectRef.SPACE, e.spaceId(), e.spaceId(), CAT_MEMBERSHIP + ":" + e.changeId(), now(), e.detailCode(), null, List.of(e.userId()));
         });
     }
 
@@ -188,7 +182,7 @@ public class NotificationService {
         boolean filterPlatform = "platform".equalsIgnoreCase(spaceIdParam);
         Long sid = null;
         if (StringUtils.hasText(spaceIdParam) && !filterPlatform && !"all".equalsIgnoreCase(spaceIdParam)) {
-            sid = parsePositiveSpaceId(spaceIdParam);
+            sid = ObjectRef.parsePositiveId(spaceIdParam, "spaceId");
             spaces.readable(sid);
         }
         if (filterPlatform && !p.isAdmin()) throw new ForbiddenException("仅平台管理员可查看平台级消息");
@@ -251,22 +245,18 @@ public class NotificationService {
 
     private void deliverEvent(String cat, String objType, Long objId, Long spaceId, String occKey,
                               LocalDateTime occurredAt, String detailCode, Long historyId, List<Long> candidates) {
-        if (candidates == null || candidates.isEmpty()) return;
-        List<Long> unique = candidates.stream().filter(Objects::nonNull).distinct().toList();
-        if (unique.isEmpty()) return;
-        List<Long> disabled = notifications.selectDisabledUserIds(cat, unique);
+        List<Long> unique = candidates == null ? List.of() : candidates.stream().filter(Objects::nonNull).distinct().toList();
+        List<Long> disabled = unique.isEmpty() ? List.of() : notifications.selectDisabledUserIds(cat, unique);
         Set<Long> disabledSet = disabled == null ? Set.of() : new HashSet<>(disabled);
         List<Long> targets = unique.stream().filter(id -> !disabledSet.contains(id)).toList();
-        if (targets.isEmpty()) return;
-        Runnable action = () -> {
+        requiresNewTx.executeWithoutResult(status -> {
             if (notifications.selectEventByOccurrenceKey(occKey) != null) return;
             NotificationEvent ev = new NotificationEvent();
             ev.setCategory(cat); ev.setObjectType(objType); ev.setObjectId(objId); ev.setSpaceId(spaceId);
             ev.setOccurrenceKey(occKey); ev.setOccurredAt(norm(occurredAt)); ev.setDetailCode(detailCode); ev.setHistoryId(historyId);
             try { notifications.insert(ev); } catch (DuplicateKeyException dup) { return; }
             if (ev.getId() != null) for (Long uid : targets) { try { notifications.insertRecipient(ev.getId(), uid); } catch (DuplicateKeyException ignored) {} }
-        };
-        if (requiresNewTx != null) requiresNewTx.executeWithoutResult(s -> action.run()); else action.run();
+        });
     }
 
     private void safeDeliver(String cat, Long bizId, Runnable action) {
@@ -300,28 +290,30 @@ public class NotificationService {
         };
     }
 
+    private static boolean canDevelop(String role) { return "DEVELOPER".equals(role) || "ADMIN".equals(role); }
+
     private NotificationItem resolveRunFailed(InboxRow r, ResolveCtx ctx) {
         Long sid = r.getSpaceId();
-        if (sid == null || !ctx.roles.containsKey(sid)) return null;
+        if (sid == null || !canDevelop(ctx.roles.get(sid))) return null;
         WorkflowRun run = workflowRunMapper.selectById(r.getObjectId());
         DataWorkflow wf = (run == null || !sid.equals(run.getSpaceId())) ? null : workflowMapper.selectById(run.getWorkflowId());
         if (wf == null || !sid.equals(wf.getSpaceId())) return null;
         boolean rec = run.getRecoveredAt() != null || (run.getFirstFailedAt() != null && r.getOccurredAt() != null && run.getFirstFailedAt().isAfter(r.getOccurredAt()));
-        return new NotificationItem(String.valueOf(r.getEventId()), CAT_RUN_FAILED, r.getOccurredAt(), Ref.of(OBJ_RUN, run.getId(), sid),
+        return new NotificationItem(String.valueOf(r.getEventId()), CAT_RUN_FAILED, r.getOccurredAt(), ObjectRef.of(ObjectRef.RUN, run.getId(), sid),
                 ctx.spaceNames.get(sid), "工作流「" + wf.getWorkflowName() + "」运行失败",
                 "实例 #" + run.getInstanceId() + (rec ? " 已恢复成功" : " 尚未恢复"), r.getReadAt(), rec, rec ? "recovered" : "active", !rec);
     }
 
     private NotificationItem resolveQuality(InboxRow r, ResolveCtx ctx) {
         Long sid = r.getSpaceId();
-        if (sid == null || !ctx.roles.containsKey(sid)) return null;
+        if (sid == null || !canDevelop(ctx.roles.get(sid))) return null;
         InspectionIssue issue = issueMapper.selectById(r.getObjectId());
         if (issue == null || !Boolean.TRUE.equals(spaces.inSpace(sid, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))) return null;
         String st = issue.getStatus();
         boolean rec = "resolved".equals(st), ign = "ignored".equals(st), act = "open".equals(st) || "acknowledged".equals(st);
         String target = StringUtils.hasText(issue.getDbName()) && StringUtils.hasText(issue.getResourceName())
                 ? issue.getDbName() + "." + issue.getResourceName() : Objects.requireNonNullElse(issue.getResourceName(), "#" + issue.getId());
-        return new NotificationItem(String.valueOf(r.getEventId()), CAT_QUALITY, r.getOccurredAt(), Ref.of(OBJ_ISSUE, issue.getId(), sid),
+        return new NotificationItem(String.valueOf(r.getEventId()), CAT_QUALITY, r.getOccurredAt(), ObjectRef.of(ObjectRef.ISSUE, issue.getId(), sid),
                 ctx.spaceNames.get(sid), "巡检发现问题：" + target,
                 StringUtils.hasText(issue.getIssueDescription()) ? issue.getIssueDescription() : issue.getIssueType(),
                 r.getReadAt(), rec, rec ? "recovered" : (ign ? "ignored" : "active"), act);
@@ -332,23 +324,21 @@ public class NotificationService {
         if (sid == null || !"ADMIN".equals(ctx.roles.get(sid))) return null;
         SpaceDatasource sd = spaceDatasourceMapper.selectById(r.getObjectId());
         if (sd == null || !sid.equals(sd.getSpaceId())) return null;
-        boolean rec, pending;
+        boolean rec;
         String title, summary;
         if (roMode) {
             rec = Boolean.TRUE.equals(sd.getRoIsolated()) || (sd.getRoUnisolatedSince() != null && r.getOccurredAt() != null && sd.getRoUnisolatedSince().isAfter(r.getOccurredAt()));
-            pending = !rec;
             title = "数据源「" + sd.getName() + "」只读账号未隔离";
             summary = rec ? "只读账号已隔离并通过核验" : "请为只读角色配置独立只读账号并保存核验";
         } else {
             rec = DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
                     || (sd.getSyncFailedSince() != null && r.getOccurredAt() != null && sd.getSyncFailedSince().isAfter(r.getOccurredAt()));
-            pending = DolphinDatasourceSyncService.STATUS_FAILED.equals(sd.getDolphinSyncStatus()) && !rec;
             title = "数据源「" + sd.getName() + "」调度同步失败";
             summary = rec ? "已重新同步成功" : "请核对调度账号后重新保存数据源";
         }
         return new NotificationItem(String.valueOf(r.getEventId()), r.getCategory(), r.getOccurredAt(),
-                Ref.of(OBJ_SPACE_SOURCE, sd.getId(), sid), ctx.spaceNames.get(sid), title, summary,
-                r.getReadAt(), rec, rec ? "recovered" : "active", pending);
+                ObjectRef.of(ObjectRef.SPACE_SOURCE, sd.getId(), sid), ctx.spaceNames.get(sid), title, summary,
+                r.getReadAt(), rec, rec ? "recovered" : "active", !rec);
     }
 
     private NotificationItem resolveMetadata(InboxRow r, ResolveCtx ctx) {
@@ -356,20 +346,20 @@ public class NotificationService {
         MetadataSyncKey key = MetadataSyncKey.from(history);
         if (key == null) return null;
         String sourceName, spaceName = null;
-        Ref ref;
+        ObjectRef ref;
         List<MetadataSyncRow> series;
-        boolean spaceLevel = OBJ_SPACE_SOURCE.equals(r.getObjectType());
+        boolean spaceLevel = ObjectRef.SPACE_SOURCE.equals(r.getObjectType());
         if (spaceLevel) {
             Long sid = r.getSpaceId();
             if (sid == null || !"ADMIN".equals(ctx.roles.get(sid))) return null;
             SpaceDatasource sd = spaceDatasourceMapper.selectById(r.getObjectId());
             if (sd == null || !sid.equals(sd.getSpaceId())) return null;
-            sourceName = sd.getName(); spaceName = ctx.spaceNames.get(sid); ref = Ref.of(OBJ_SPACE_SOURCE, sd.getId(), sid);
+            sourceName = sd.getName(); spaceName = ctx.spaceNames.get(sid); ref = ObjectRef.of(ObjectRef.SPACE_SOURCE, sd.getId(), sid);
             series = ctx.spaceSync.computeIfAbsent(sd.getId(), pendingMapper::selectMetadataHistoriesBySpaceDatasource);
-        } else if (OBJ_COMPUTE_SOURCE.equals(r.getObjectType()) && ctx.principal.isAdmin()) {
+        } else if (ObjectRef.COMPUTE_SOURCE.equals(r.getObjectType()) && ctx.principal.isAdmin()) {
             DorisCluster c = dorisClusterMapper.selectById(r.getObjectId());
             if (c == null) return null;
-            sourceName = c.getClusterName(); ref = Ref.of(OBJ_COMPUTE_SOURCE, c.getId(), null);
+            sourceName = c.getClusterName(); ref = ObjectRef.of(ObjectRef.COMPUTE_SOURCE, c.getId(), null);
             series = ctx.computeSync.computeIfAbsent(c.getId(), pendingMapper::selectMetadataHistoriesByComputeSource);
         } else { return null; }
         boolean rec = hasSuccessAfter(series, key, history.getFinishedAt(), history.getId());
@@ -392,13 +382,13 @@ public class NotificationService {
         } else if (code.startsWith("ROLE_CHANGED:")) {
             String[] p = code.split(":");
             title = "你在空间「" + spaceName + "」的角色已调整为" + roleLabel(p.length >= 3 ? p[2] : curRole); summary = "空间权限变更已生效";
-        } else if ("REMOVED_ALL_VIEWER".equals(code) || "REMOVED".equals(code)) {
+        } else if ("REMOVED".equals(code) || "REMOVED_ALL_VIEWER".equals(code)) {
             title = "你在空间「" + spaceName + "」的显式成员资格已移除"; summary = "该空间开启了全员只读，你当前仍保留只读访问资格";
         } else {
             title = "你在空间「" + spaceName + "」的成员资格已变更"; summary = "当前空间角色：" + roleLabel(curRole);
         }
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_MEMBERSHIP, r.getOccurredAt(),
-                Ref.of(OBJ_SPACE, sid, sid), spaceName, title, summary, r.getReadAt(), false, "info", false);
+                ObjectRef.of(ObjectRef.SPACE, sid, sid), spaceName, title, summary, r.getReadAt(), false, "info", false);
     }
 
     CurrentPrincipal requireHumanUser() {
@@ -408,24 +398,35 @@ public class NotificationService {
     }
 
     List<Long> resolveDeveloperOrAdminOwner(Long spaceId, Long ownerUserId) {
-        return isValidSpaceDeveloperOrAdmin(spaceId, ownerUserId) ? List.of(ownerUserId) : resolveSpaceAdminUsers(spaceId);
+        SysUser owner = findValidSpaceDeveloperOrAdmin(spaceId, ownerUserId);
+        return owner != null ? List.of(owner.getId()) : resolveSpaceAdminUsers(spaceId);
     }
 
     boolean isValidSpaceDeveloperOrAdmin(Long spaceId, Long userId) {
-        if (spaceId == null || userId == null || userId <= 0 || !isEnabledHumanUser(sysUserMapper.selectById(userId))) return false;
-        SpaceMember m = spaceMemberMapper.selectOne(Wrappers.<SpaceMember>lambdaQuery()
-                .eq(SpaceMember::getSpaceId, spaceId).eq(SpaceMember::getSubjectType, "USER").eq(SpaceMember::getSubjectId, userId));
-        return m != null && ("DEVELOPER".equals(m.getRole()) || "ADMIN".equals(m.getRole()));
+        return findValidSpaceDeveloperOrAdmin(spaceId, userId) != null;
     }
 
-    List<Long> resolveSpaceAdminUsers(Long spaceId) {
+    SysUser findValidSpaceDeveloperOrAdmin(Long spaceId, Long userId) {
+        if (spaceId == null || userId == null || userId <= 0) return null;
+        SysUser u = sysUserMapper.selectById(userId);
+        if (!isEnabledHumanUser(u)) return null;
+        SpaceMember m = spaceMemberMapper.selectOne(Wrappers.<SpaceMember>lambdaQuery()
+                .eq(SpaceMember::getSpaceId, spaceId).eq(SpaceMember::getSubjectType, "USER").eq(SpaceMember::getSubjectId, userId));
+        return m != null && canDevelop(m.getRole()) ? u : null;
+    }
+
+    List<SysUser> findSpaceAdminUsers(Long spaceId) {
         if (spaceId == null) return List.of();
         List<SpaceMember> admins = spaceMemberMapper.selectList(Wrappers.<SpaceMember>lambdaQuery()
                 .eq(SpaceMember::getSpaceId, spaceId).eq(SpaceMember::getSubjectType, "USER").eq(SpaceMember::getRole, "ADMIN"));
         List<Long> ids = admins == null ? List.of() : admins.stream().map(SpaceMember::getSubjectId).filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) return List.of();
         List<SysUser> users = sysUserMapper.selectList(Wrappers.<SysUser>lambdaQuery().in(SysUser::getId, ids).eq(SysUser::getAccountType, "USER").eq(SysUser::getEnabled, true));
-        return users == null ? List.of() : users.stream().filter(NotificationService::isEnabledHumanUser).map(SysUser::getId).toList();
+        return users == null ? List.of() : users.stream().filter(NotificationService::isEnabledHumanUser).toList();
+    }
+
+    List<Long> resolveSpaceAdminUsers(Long spaceId) {
+        return findSpaceAdminUsers(spaceId).stream().map(SysUser::getId).toList();
     }
 
     List<Long> resolvePlatformAdminUsers() {
@@ -435,19 +436,16 @@ public class NotificationService {
     }
 
     List<Long> resolveQualityRecipients(Long spaceId, InspectionIssue issue, Long ruleOwnerUserId) {
-        if (isValidSpaceDeveloperOrAdmin(spaceId, ruleOwnerUserId) && canUserSeeIssueInSpace(sysUserMapper.selectById(ruleOwnerUserId), spaceId, issue))
-            return List.of(ruleOwnerUserId);
-        List<Long> adminIds = resolveSpaceAdminUsers(spaceId);
-        if (adminIds.isEmpty()) return List.of();
-        List<SysUser> admins = sysUserMapper.selectList(Wrappers.<SysUser>lambdaQuery().in(SysUser::getId, adminIds));
-        return admins == null ? List.of() : admins.stream().filter(u -> canUserSeeIssueInSpace(u, spaceId, issue)).map(SysUser::getId).toList();
+        SysUser owner = findValidSpaceDeveloperOrAdmin(spaceId, ruleOwnerUserId);
+        if (owner != null && canUserSeeIssueInSpace(owner, spaceId, issue)) return List.of(owner.getId());
+        return findSpaceAdminUsers(spaceId).stream().filter(u -> canUserSeeIssueInSpace(u, spaceId, issue)).map(SysUser::getId).toList();
     }
 
     boolean canUserSeeIssueInSpace(SysUser user, Long spaceId, InspectionIssue issue) {
         if (!isEnabledHumanUser(user) || spaceId == null || issue == null) return false;
         CurrentPrincipal p = new CurrentPrincipal(String.valueOf(user.getId()), user.getUsername(),
                 StringUtils.hasText(user.getRole()) ? user.getRole() : CurrentPrincipal.ROLE_USER, CurrentPrincipal.AUTH_SOURCE_LOCAL);
-        try { return Boolean.TRUE.equals(PrincipalContextHolder.runWith(p, () -> spaces.inSpace(spaceId, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))); }
+        try { return Boolean.TRUE.equals(PrincipalContextHolder.runIsolated(p, () -> spaces.inSpace(spaceId, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))); }
         catch (ForbiddenException ex) { return false; }
     }
 
@@ -503,11 +501,6 @@ public class NotificationService {
 
     static boolean isEnabledHumanUser(SysUser u) {
         return u != null && "USER".equals(u.getAccountType()) && Boolean.TRUE.equals(u.getEnabled()) && !Integer.valueOf(1).equals(u.getDeleted());
-    }
-
-    private static Long parsePositiveSpaceId(String raw) {
-        try { long v = Long.parseLong(raw.trim()); if (v <= 0) throw new IllegalArgumentException(); return v; }
-        catch (Exception ex) { throw new IllegalArgumentException("请指定有效的 spaceId"); }
     }
 
     private static String normalizeCategoryFilter(String cat) {

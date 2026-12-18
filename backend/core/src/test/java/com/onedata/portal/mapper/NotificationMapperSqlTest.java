@@ -126,12 +126,9 @@ class NotificationMapperSqlTest {
             assertEquals(1, ps.executeUpdate());
         }
 
-        // Metadata history cleanup deletes recipients & events only for given historyIds
-        String delRec = deleteSql(NotificationMapper.class, "deleteRecipientsByMetadataHistoryIds", Collection.class);
+        // Metadata history cleanup deletes events only for given historyIds (V80 cascades recipients)
         String delEvt = deleteSql(NotificationMapper.class, "deleteEventsByMetadataHistoryIds", Collection.class);
-        assertEquals(0, execDynamicUpdate(delRec, Map.of("historyIds", List.of())));
         assertEquals(0, execDynamicUpdate(delEvt, Map.of("historyIds", List.of())));
-        assertEquals(1, execDynamicUpdate(delRec, Map.of("historyIds", List.of(501L))));
         assertEquals(1, execDynamicUpdate(delEvt, Map.of("historyIds", List.of(501L))));
     }
 

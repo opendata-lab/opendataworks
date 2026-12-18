@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import dayjs from 'dayjs'
 import request from '@/utils/request'
 
@@ -10,6 +11,26 @@ export const NOTIFICATION_CATEGORY_LABELS = Object.freeze({
   MEMBERSHIP: '空间成员与角色变更',
   BACKUP: '平台备份失败'
 })
+
+export const notificationState = {
+  unreadCount: ref(0),
+  syncVersion: ref(0),
+  lastChange: ref(null)
+}
+
+export function syncNotificationUnread(unreadCount, change = null) {
+  if (typeof unreadCount === 'number' && Number.isFinite(unreadCount)) {
+    notificationState.unreadCount.value = Math.max(0, unreadCount)
+  }
+  notificationState.lastChange.value = change
+  notificationState.syncVersion.value += 1
+}
+
+export function resetNotificationState() {
+  notificationState.unreadCount.value = 0
+  notificationState.lastChange.value = null
+  notificationState.syncVersion.value += 1
+}
 
 export function categoryLabel(category) {
   return NOTIFICATION_CATEGORY_LABELS[category] || category || ''
@@ -28,34 +49,6 @@ export function formatNotificationMeta(item) {
   const t = formatNotificationTime(item?.occurredAt)
   if (t) parts.push(t)
   return parts.join(' · ')
-}
-
-/**
- * Resolve in-app route target for PR2 notification/pending refs ({type, id, spaceId}).
- * Returns null for revoked/non-navigable items (e.g. stripped MEMBERSHIP notices).
- */
-export function notificationLocation(ref, category) {
-  if (!ref || !ref.type || !ref.id) return null
-  const id = String(ref.id)
-  const spaceId = ref.spaceId != null && ref.spaceId !== '' ? String(ref.spaceId) : null
-  switch (ref.type) {
-    case 'RUN':
-      return spaceId ? { path: '/runs', query: { scope: 'current', spaceId, runId: id } } : null
-    case 'ISSUE':
-      return spaceId ? { path: '/inspection', query: { spaceId, issueId: id } } : null
-    case 'SPACE_SOURCE':
-      if (!spaceId) return null
-      if (category === 'METADATA') {
-        return { path: '/metadata-sync', query: { spaceId, spaceDatasourceId: id } }
-      }
-      return { path: '/settings', query: { tab: 'datasource', spaceId, sourceId: id } }
-    case 'COMPUTE_SOURCE':
-      return { path: '/metadata-sync', query: { sourceId: id, tab: 'history' } }
-    case 'SPACE':
-      return spaceId ? { path: '/workflows', query: { spaceId } } : null
-    default:
-      return null
-  }
 }
 
 export const notificationsApi = {

@@ -59,7 +59,8 @@ class WorkflowOwnerControllerTest {
         memberMapper = mock(SpaceMemberMapper.class);
         userMapper = mock(SysUserMapper.class);
         workflowMapper = mock(DataWorkflowMapper.class);
-        spaces = new SpaceAccessService(spaceMapper, memberMapper, userMapper, workflowMapper, null, null);
+        spaces = new SpaceAccessService(spaceMapper, memberMapper, userMapper, workflowMapper, null, null,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         commandService = new WorkflowCommandService(
                 spaces, workflowMapper, null, null, null, null, null, null, null, null, null, null, null, null, null);
         workflowService = new WorkflowService(

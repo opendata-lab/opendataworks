@@ -298,5 +298,14 @@ class SpaceDatasourceServiceTest {
         service.save(1L, 42L, request("DORIS", "pwd", true));
         assertEquals(1, published.stream()
                 .filter(e -> e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent).count());
+
+        // 4. Publish failure on RO event never fails save
+        var failing = new SpaceDatasourceService(access, sources, accounts, clusters,
+                DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, e -> {
+            if (e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent) {
+                throw new RuntimeException("bus down");
+            }
+        });
+        assertDoesNotThrow(() -> failing.save(1L, 42L, request("DORIS", "pwd", true)));
     }
 }

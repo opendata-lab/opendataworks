@@ -74,6 +74,19 @@ public final class PrincipalContextHolder {
         }
     }
 
+    /** Run under an independent, space-unbound principal context and restore the previous scope on exit. */
+    public static <T> T runIsolated(CurrentPrincipal p, Supplier<T> action) {
+        Objects.requireNonNull(p);
+        Scope previous = CURRENT.get();
+        CURRENT.set(new Scope(p, new HashMap<>(), null));
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) CURRENT.remove();
+            else CURRENT.set(previous);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public static <T> T cached(Object key, Supplier<T> load) {
         Scope s = CURRENT.get();

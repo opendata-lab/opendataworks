@@ -117,7 +117,8 @@ class SpaceSqlTest {
                 assertNull(legacy.getSpaceName());
                 var workflows = session.getMapper(DataWorkflowMapper.class);
                 var spaces = new SpaceAccessService(session.getMapper(SpaceMapper.class),
-                        session.getMapper(SpaceMemberMapper.class), null, workflows, null, null);
+                        session.getMapper(SpaceMemberMapper.class), null, workflows, null, null,
+                        mock(org.springframework.context.ApplicationEventPublisher.class));
                 var query = new WorkflowQueryService(spaces, workflows, null, null, null, null,
                         mock(WorkflowInstanceCacheService.class), mock(DolphinSchedulerService.class),
                         mock(WorkflowRunService.class));

@@ -46,15 +46,22 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
 import { Bell } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
-import { formatNotificationMeta, notificationLocation, notificationsApi } from '@/api/notifications'
+import { objectLocation } from '@/utils/objectLocation'
+import {
+  formatNotificationMeta,
+  notificationState,
+  notificationsApi,
+  resetNotificationState,
+  syncNotificationUnread
+} from '@/api/notifications'
 
 const POLL_MS = 60_000
 const router = useRouter()
 const authStore = getActivePinia() ? useAuthStore(getActivePinia()) : null
 const rootRef = ref(null), open = ref(false), loading = ref(false), markingAll = ref(false)
-const loadError = ref(''), items = ref([]), unreadCount = ref(0)
+const loadError = ref(''), items = ref([])
+const unreadCount = notificationState.unreadCount
 let seq = 0, controller = null, pollTimer = null
 
 const abortInFlight = () => { if (controller) { controller.abort(); controller = null } }
@@ -74,7 +81,7 @@ async function fetchSummary() {
     const data = await notificationsApi.list({ page: 1, size: 5 }, { signal: controller.signal, errorNotification: 'silent', skipAuthRefresh: true })
     if (mySeq !== seq) return
     items.value = Array.isArray(data?.items) ? data.items : []
-    unreadCount.value = Number(data?.unreadCount || 0)
+    syncNotificationUnread(Number(data?.unreadCount || 0))
     loadError.value = ''
   } catch (err) {
     if (mySeq !== seq || err?.code === 'ERR_CANCELED' || err?.name === 'AbortError') return
@@ -91,11 +98,12 @@ async function handleOpenItem(item) {
   if (!item.readAt) {
     try {
       const res = await notificationsApi.markRead(item.eventId, { errorNotification: 'silent' })
-      item.readAt = res?.readAt || new Date().toISOString()
-      unreadCount.value = typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1)
+      const readAt = res?.readAt || new Date().toISOString()
+      item.readAt = readAt
+      syncNotificationUnread(typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1), { readEventId: item.eventId, readAt })
     } catch { /* navigate anyway */ }
   }
-  const target = notificationLocation(item.ref, item.category)
+  const target = objectLocation(item.ref, { category: item.category })
   open.value = false
   if (target) router.push(target)
 }
@@ -104,18 +112,27 @@ async function handleMarkAllRead() {
   markingAll.value = true
   try {
     const res = await notificationsApi.markAllRead()
-    const nowIso = new Date().toISOString()
-    items.value = items.value.map(i => (i.readAt ? i : { ...i, readAt: nowIso }))
-    unreadCount.value = Number(res?.unreadCount ?? 0)
-    ElMessage.success('已将全部可见消息标记为已读（未解决的待处理仍保留）')
+    const readAt = new Date().toISOString()
+    items.value = items.value.map(i => (i.readAt ? i : { ...i, readAt }))
+    syncNotificationUnread(Number(res?.unreadCount ?? 0), { readAll: true, readAt })
   } finally { markingAll.value = false }
 }
 const onDocumentClick = e => { if (open.value && rootRef.value && !rootRef.value.contains(e.target)) open.value = false }
 const onKeydown = e => { if (e.key === 'Escape' && open.value) open.value = false }
 const onVisibilityChange = () => { if (document.visibilityState === 'hidden') stopPolling(); else { void fetchSummary(); startPolling() } }
 
+watch(notificationState.syncVersion, () => {
+  const change = notificationState.lastChange.value
+  if (!change || !items.value.length) return
+  if (change.readAll) {
+    items.value = items.value.map(i => (i.readAt ? i : { ...i, readAt: change.readAt || new Date().toISOString() }))
+  } else if (change.readEventId) {
+    items.value = items.value.map(i => (String(i.eventId) === String(change.readEventId) && !i.readAt ? { ...i, readAt: change.readAt || new Date().toISOString() } : i))
+  }
+})
 watch(() => authStore?.currentUser?.userId, next => {
-  seq++; abortInFlight(); stopPolling(); open.value = false; items.value = []; unreadCount.value = 0; loadError.value = ''
+  seq++; abortInFlight(); stopPolling(); open.value = false; items.value = []; loadError.value = ''
+  resetNotificationState()
   if (next) { void fetchSummary(); startPolling() }
 })
 onMounted(() => {

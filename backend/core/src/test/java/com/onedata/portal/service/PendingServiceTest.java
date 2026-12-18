@@ -116,4 +116,30 @@ class PendingServiceTest {
         assertEquals(0, page.total());
         verifyNoInteractions(pendingMapper);
     }
+
+    @Test
+    void sourceSyncPendingStaysOnFailedThenUnboundButNotOnCleanUnbound() {
+        CurrentPrincipal admin = new CurrentPrincipal("6", "sadmin", "user", "local");
+        PrincipalContextHolder.setContext(admin);
+        when(notificationService.requireHumanUser()).thenReturn(admin);
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售"));
+
+        SpaceDatasource failedThenUnbound = new SpaceDatasource();
+        failedThenUnbound.setId(305L); failedThenUnbound.setSpaceId(1L); failedThenUnbound.setName("sales_pg");
+        failedThenUnbound.setRoIsolated(true);
+        failedThenUnbound.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_UNBOUND);
+        failedThenUnbound.setSyncFailedSince(LocalDateTime.of(2026, 12, 17, 1, 30));
+
+        SpaceDatasource cleanUnbound = new SpaceDatasource();
+        cleanUnbound.setId(303L); cleanUnbound.setSpaceId(1L); cleanUnbound.setName("fresh_pg");
+        cleanUnbound.setRoIsolated(true);
+        cleanUnbound.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_UNBOUND);
+        cleanUnbound.setSyncFailedSince(null);
+
+        when(pendingMapper.selectSpaceDatasourceProblems(anyCollection())).thenReturn(List.of(failedThenUnbound, cleanUnbound));
+        var page = service.listPending(null, 1, 10);
+        assertEquals(1, page.total());
+        assertEquals("SOURCE_SYNC:305", page.items().get(0).key());
+    }
 }

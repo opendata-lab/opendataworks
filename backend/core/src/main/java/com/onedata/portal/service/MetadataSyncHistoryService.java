@@ -13,8 +13,8 @@ import com.onedata.portal.mapper.MetadataSyncHistoryMapper;
 import com.onedata.portal.mapper.NotificationMapper;
 import java.time.LocalDateTime;
 import java.util.*;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -26,6 +26,7 @@ import org.springframework.util.StringUtils;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class MetadataSyncHistoryService {
 
     private static final int DEFAULT_RETENTION_DAYS = 90;
@@ -34,18 +35,6 @@ public class MetadataSyncHistoryService {
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher events;
     private final NotificationMapper notificationMapper;
-
-    public MetadataSyncHistoryService(MetadataSyncHistoryMapper metadataSyncHistoryMapper, ObjectMapper objectMapper) {
-        this(metadataSyncHistoryMapper, objectMapper, null, null);
-    }
-
-    @Autowired
-    public MetadataSyncHistoryService(MetadataSyncHistoryMapper metadataSyncHistoryMapper, ObjectMapper objectMapper,
-            @Autowired(required = false) ApplicationEventPublisher events,
-            @Autowired(required = false) NotificationMapper notificationMapper) {
-        this.metadataSyncHistoryMapper = metadataSyncHistoryMapper; this.objectMapper = objectMapper;
-        this.events = events; this.notificationMapper = notificationMapper;
-    }
 
     public MetadataSyncHistory record(DorisCluster cluster,
             String triggerType,
@@ -106,7 +95,7 @@ public class MetadataSyncHistoryService {
         }
 
         metadataSyncHistoryMapper.insert(history);
-        if (events != null && history.getId() != null && NotificationModels.isAbnormalSyncStatus(history.getStatus())) {
+        if (history.getId() != null && NotificationModels.isAbnormalSyncStatus(history.getStatus())) {
             try {
                 events.publishEvent(new MetadataSyncRecordedEvent(history.getId()));
             } catch (Exception ex) {
@@ -177,10 +166,7 @@ public class MetadataSyncHistoryService {
         }).map(MetadataSyncHistory::getId).toList();
         if (expiredIds.isEmpty()) return 0;
         int deleted = metadataSyncHistoryMapper.deleteBatchIds(expiredIds);
-        if (notificationMapper != null) {
-            notificationMapper.deleteRecipientsByMetadataHistoryIds(expiredIds);
-            notificationMapper.deleteEventsByMetadataHistoryIds(expiredIds);
-        }
+        notificationMapper.deleteEventsByMetadataHistoryIds(expiredIds);
         if (deleted > 0) log.info("Cleaned {} metadata sync history records older than {} days", deleted, days);
         return deleted;
     }

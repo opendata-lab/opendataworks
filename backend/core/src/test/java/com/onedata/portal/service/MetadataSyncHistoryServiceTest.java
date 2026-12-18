@@ -88,7 +88,6 @@ class MetadataSyncHistoryServiceTest {
         ArgumentCaptor<List<Long>> deletedCaptor = ArgumentCaptor.forClass(List.class);
         verify(historyMapper).deleteBatchIds(deletedCaptor.capture());
         assertEquals(List.of(1L, 2L, 3L), deletedCaptor.getValue());
-        verify(notificationMapper).deleteRecipientsByMetadataHistoryIds(List.of(1L, 2L, 3L));
         verify(notificationMapper).deleteEventsByMetadataHistoryIds(List.of(1L, 2L, 3L));
     }
 

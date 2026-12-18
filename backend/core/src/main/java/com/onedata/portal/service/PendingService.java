@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import static com.onedata.portal.dto.portal.NotificationModels.*;
 
 import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.PendingMapper;
@@ -66,7 +67,7 @@ public class PendingService {
                     || (adminSpaces.contains(r.getSpaceId()) && !notificationService.isValidSpaceDeveloperOrAdmin(r.getSpaceId(), r.getOwnerUserId()));
             if (!mine) continue;
             String key = CAT_RUN_FAILED + ":" + r.getRunId();
-            out.putIfAbsent(key, new PendingItem(key, CAT_RUN_FAILED, Ref.of(OBJ_RUN, r.getRunId(), r.getSpaceId()),
+            out.putIfAbsent(key, new PendingItem(key, CAT_RUN_FAILED, ObjectRef.of(ObjectRef.RUN, r.getRunId(), r.getSpaceId()),
                     spaceNames.get(r.getSpaceId()), "工作流「" + r.getWorkflowName() + "」运行失败",
                     "实例 #" + r.getInstanceId() + " · 当前状态：" + Objects.requireNonNullElse(r.getState(), "failed"),
                     r.getFirstFailedAt(), "去处理"));
@@ -89,13 +90,12 @@ public class PendingService {
                 Long owner = meta.getRuleOwnerUserId();
                 boolean mine = Objects.equals(owner, uid)
                         || (adminSpaces.contains(sid) && !(owner != null
-                        && notificationService.isValidSpaceDeveloperOrAdmin(sid, owner)
                         && notificationService.resolveQualityRecipients(sid, issue, owner).contains(owner)));
                 if (!mine) continue;
                 String key = CAT_QUALITY + ":" + issue.getId() + ":" + sid;
                 String target = StringUtils.hasText(issue.getDbName()) && StringUtils.hasText(issue.getResourceName())
                         ? issue.getDbName() + "." + issue.getResourceName() : Objects.requireNonNullElse(issue.getResourceName(), "#" + issue.getId());
-                out.putIfAbsent(key, new PendingItem(key, CAT_QUALITY, Ref.of(OBJ_ISSUE, issue.getId(), sid),
+                out.putIfAbsent(key, new PendingItem(key, CAT_QUALITY, ObjectRef.of(ObjectRef.ISSUE, issue.getId(), sid),
                         spaceNames.get(sid), "巡检问题：" + target,
                         StringUtils.hasText(issue.getIssueDescription()) ? issue.getIssueDescription() : issue.getIssueType(),
                         issue.getCreatedTime(), "查看问题"));
@@ -108,14 +108,16 @@ public class PendingService {
         if (list == null) return;
         for (SpaceDatasource sd : list) {
             if (sd.getId() == null || sd.getSpaceId() == null) continue;
-            Ref ref = Ref.of(OBJ_SPACE_SOURCE, sd.getId(), sd.getSpaceId());
+            ObjectRef ref = ObjectRef.of(ObjectRef.SPACE_SOURCE, sd.getId(), sd.getSpaceId());
             if (Boolean.FALSE.equals(sd.getRoIsolated())) {
                 String k = CAT_RO_ISOLATION + ":" + sd.getId();
                 out.putIfAbsent(k, new PendingItem(k, CAT_RO_ISOLATION, ref, spaceNames.get(sd.getSpaceId()),
                         "数据源「" + sd.getName() + "」只读账号未隔离", "请配置独立只读账号并重新保存核验",
                         sd.getRoUnisolatedSince(), "去配置"));
             }
-            if (DolphinDatasourceSyncService.STATUS_FAILED.equals(sd.getDolphinSyncStatus())) {
+            boolean syncUnresolved = DolphinDatasourceSyncService.STATUS_FAILED.equals(sd.getDolphinSyncStatus())
+                    || (sd.getSyncFailedSince() != null && !DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus()));
+            if (syncUnresolved) {
                 String k = CAT_SOURCE_SYNC + ":" + sd.getId();
                 out.putIfAbsent(k, new PendingItem(k, CAT_SOURCE_SYNC, ref, spaceNames.get(sd.getSpaceId()),
                         "数据源「" + sd.getName() + "」调度同步失败",
@@ -131,7 +133,7 @@ public class PendingService {
         Map<MetadataSyncKey, List<MetadataSyncRow>> grouped = new LinkedHashMap<>();
         for (MetadataSyncRow r : rows) {
             MetadataSyncKey k = MetadataSyncKey.of(r.getSpaceDatasourceId(), r.getClusterId(), r.getSourceType(), r.getScopeType(), r.getScopeTarget());
-            if (k != null && OBJ_SPACE_SOURCE.equals(k.sourceKind())) grouped.computeIfAbsent(k, x -> new ArrayList<>()).add(r);
+            if (k != null && ObjectRef.SPACE_SOURCE.equals(k.sourceKind())) grouped.computeIfAbsent(k, x -> new ArrayList<>()).add(r);
         }
         for (var entry : grouped.entrySet()) {
             MetadataSyncKey sk = entry.getKey();
@@ -139,7 +141,7 @@ public class PendingService {
             if (first == null) continue;
             MetadataSyncRow latest = entry.getValue().get(entry.getValue().size() - 1);
             String k = CAT_METADATA + ":" + sk.keyPart(), scope = NotificationService.formatSyncScope(sk);
-            out.putIfAbsent(k, new PendingItem(k, CAT_METADATA, Ref.of(OBJ_SPACE_SOURCE, sk.sourceId(), first.getSpaceId()),
+            out.putIfAbsent(k, new PendingItem(k, CAT_METADATA, ObjectRef.of(ObjectRef.SPACE_SOURCE, sk.sourceId(), first.getSpaceId()),
                     spaceNames.get(first.getSpaceId()),
                     "元数据采集异常：" + Objects.requireNonNullElse(first.getSourceName(), "#" + sk.sourceId()) + (scope.isEmpty() ? "" : "（" + scope + "）"),
                     StringUtils.hasText(latest.getErrorSummary()) ? latest.getErrorSummary()

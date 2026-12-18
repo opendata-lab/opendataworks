@@ -51,7 +51,8 @@ class SpaceSourceCollectionServiceTest {
         when(sync.syncAllMetadata(9L)).thenReturn(new DorisMetadataSyncService.SyncResult())
                 .thenThrow(new IllegalArgumentException("second source denied"));
         var task = new DataSourceMetadataAutoSyncTask(sources, endpoints, sync,
-                new MetadataSyncHistoryService(history, new com.fasterxml.jackson.databind.ObjectMapper()));
+                new MetadataSyncHistoryService(history, new com.fasterxml.jackson.databind.ObjectMapper(),
+                        mock(org.springframework.context.ApplicationEventPublisher.class), mock(NotificationMapper.class)));
         task.collectRequested(new SpaceSourceCollectionService.CollectRequested(5L));
         task.collectRequested(new SpaceSourceCollectionService.CollectRequested(6L));
         var writes = ArgumentCaptor.forClass(MetadataSyncHistory.class);

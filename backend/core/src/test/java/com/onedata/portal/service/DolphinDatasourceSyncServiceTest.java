@@ -53,7 +53,9 @@ class DolphinDatasourceSyncServiceTest {
         openApiClient = mock(DolphinOpenApiClient.class);
         cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
         service = new DolphinDatasourceSyncService(
-                sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher, null);
+                sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher,
+                mock(org.springframework.transaction.PlatformTransactionManager.class),
+                mock(org.springframework.context.ApplicationEventPublisher.class));
     }
 
     @Test
@@ -327,7 +329,8 @@ class DolphinDatasourceSyncServiceTest {
     void publishesSyncFailedEventPreservesSinceOnRepeatedFailureAndIgnoresUnbound() {
         var published = new java.util.ArrayList<Object>();
         var svc = new DolphinDatasourceSyncService(
-                sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher, null, published::add);
+                sources, accounts, spaces, clusters, dolphinConfigService, openApiClient, cipher,
+                mock(org.springframework.transaction.PlatformTransactionManager.class), published::add);
 
         SpaceDatasource sd = spaceDatasource(10L, 2L, 7L, "sales_mysql", null);
         setupCommonMocks(sd, "MYSQL", "10.0.0.8", 3306, "sales", "sched", "pwd");

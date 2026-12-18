@@ -20,10 +20,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SpaceDatasourceService {
@@ -251,7 +253,12 @@ public class SpaceDatasourceService {
         if ((old == null || moved) && "active".equals(row.getStatus()) && !doris)
             events.publishEvent(new MetadataRefresh(row.getClusterId(), null, null, false, spaceId));
         if (!isolated && (old == null || !Boolean.FALSE.equals(old.getRoIsolated()) || old.getRoUnisolatedSince() == null)) {
-            events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+            try {
+                events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=RO_ISOLATION sourceId={}: {}",
+                        row.getId(), ex.getMessage());
+            }
         }
         events.publishEvent(new SpaceDatasourceSavedEvent(row.getId()));
         return new Saved(row.getId(), isolated, warnings, row.getDolphinSyncStatus(), row.getDolphinSyncError());
