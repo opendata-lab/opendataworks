@@ -3,8 +3,13 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.dto.portal.ObjectRef;
+import com.onedata.portal.mapper.UserObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import com.onedata.portal.dto.DatasourceResolutionDto;
 import com.onedata.portal.dto.ReadOnlyQueryRequest;
 import com.onedata.portal.dto.ReadOnlyQueryResponse;
@@ -22,7 +27,6 @@ import com.onedata.portal.mapper.DataQueryHistoryMapper;
 import com.onedata.portal.util.JdbcValues;
 
 import lombok.Data;
-import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 
@@ -76,7 +80,6 @@ import javax.crypto.spec.SecretKeySpec;
 /** SQL 查询服务 */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class DataQueryService {
     private static final Pattern RISK_TRIGGER_KEYWORDS =
             Pattern.compile(
@@ -1235,6 +1238,7 @@ public class DataQueryService {
         history.setExecutedBy(PrincipalContextHolder.getCurrentUserId());
         history.setExecutionAccount(executionAccount);
         historyMapper.insert(history);
+        recordQueryVisit(history);
         return history;
     }
 
@@ -1423,6 +1427,36 @@ public class DataQueryService {
 
     private final DatasourceSubjectAccessService datasourceAccess;
     private final ApplicationEventPublisher events;
+    private final UserObjectMapper userObjectMapper;
+
+    public DataQueryService(DorisConnectionService dorisConnectionService, DorisClusterService dorisClusterService,
+            DataQueryHistoryMapper historyMapper, ObjectMapper objectMapper,
+            DatasourceSubjectAccessService datasourceAccess, ApplicationEventPublisher events) {
+        this(dorisConnectionService, dorisClusterService, historyMapper, objectMapper, datasourceAccess, events, null);
+    }
+
+    @Autowired
+    public DataQueryService(DorisConnectionService dorisConnectionService, DorisClusterService dorisClusterService,
+            DataQueryHistoryMapper historyMapper, ObjectMapper objectMapper,
+            DatasourceSubjectAccessService datasourceAccess, ApplicationEventPublisher events,
+            UserObjectMapper userObjectMapper) {
+        this.dorisConnectionService = dorisConnectionService; this.dorisClusterService = dorisClusterService;
+        this.historyMapper = historyMapper; this.objectMapper = objectMapper;
+        this.datasourceAccess = datasourceAccess; this.events = events; this.userObjectMapper = userObjectMapper;
+    }
+
+    private void recordQueryVisit(DataQueryHistory history) {
+        CurrentPrincipal p = PrincipalContextHolder.getContext();
+        if (userObjectMapper == null || history == null || history.getId() == null || history.getSpaceId() == null
+                || p == null || p.getAccountType() != CurrentPrincipal.AccountType.USER) return;
+        LocalDateTime at = history.getExecutedAt() != null ? history.getExecutedAt() : LocalDateTime.now();
+        try {
+            if (userObjectMapper.updateVisit(p.getSubjectId(), history.getSpaceId(), ObjectRef.QUERY_HISTORY, history.getId(), at) == 0) {
+                try { userObjectMapper.insertRow(p.getSubjectId(), history.getSpaceId(), ObjectRef.QUERY_HISTORY, history.getId(), at, null); }
+                catch (DuplicateKeyException ignored) { userObjectMapper.updateVisit(p.getSubjectId(), history.getSpaceId(), ObjectRef.QUERY_HISTORY, history.getId(), at); }
+            }
+        } catch (Exception ex) { log.warn("记录查询历史访问失败, historyId={}", history.getId(), ex); }
+    }
 
     public ReadOnlyQueryResponse readQuery(ReadOnlyQueryRequest request) {
         String database = trimToNull(request.getDatabase());
@@ -1478,6 +1512,7 @@ public class DataQueryService {
             throw new IllegalStateException("查询历史序列化失败", e);
         }
         historyMapper.insert(history);
+        recordQueryVisit(history);
         return response;
     }
 
