@@ -218,6 +218,25 @@ class NotificationServiceTest {
     }
 
     @Test
+    void runFailedWithoutOwnerNotifiesNobodyNotEvenSpaceAdmins() {
+        SysUser admin = user(6L, "sadmin", "USER", "user", true);
+        when(users.selectList(any())).thenReturn(List.of(admin));
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+
+        DataWorkflow wf = new DataWorkflow();
+        wf.setId(11L); wf.setSpaceId(1L); wf.setWorkflowName("legacy_daily"); wf.setOwnerUserId(null);
+        when(workflows.selectById(11L)).thenReturn(wf);
+        WorkflowRun run = new WorkflowRun();
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 1, 0);
+        run.setId(51L); run.setSpaceId(1L); run.setWorkflowId(11L); run.setInstanceId(9002L);
+        run.setState("failed"); run.setFirstFailedAt(t1);
+        when(runs.selectById(51L)).thenReturn(run);
+
+        service.onRunFailed(new WorkflowRunService.RunFailedEvent(51L, 1L, 11L, 9002L, t1));
+        assertTrue(recipients.isEmpty());
+    }
+
+    @Test
     void disablingCategoryBlocksNewDeliveryWithoutAffectingExistingNotificationsAndBackupHasNoProducer() {
         SysUser admin = user(6L, "sadmin", "USER", "user", true);
         when(users.selectList(any())).thenReturn(List.of(admin));

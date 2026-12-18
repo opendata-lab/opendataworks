@@ -93,7 +93,7 @@ NotificationBell 位于搜索和头像之间，角标只数当前可见未读。
 
 | 类别 | 写入点、唯一范围和接收人 | 待处理与原消息 |
 | --- | --- | --- |
-| RUN_FAILED | 作业 `WorkflowExecutionSyncJob:39–58` 和 `WorkflowInstanceCacheService:34–46` 收到可信实例，统一写运行状态。首次进入 failed 按本地 runId 与首次失败时间通知流程负责人，缺失、失效或无开发权则给该空间 ADMIN。 | 同一实例失败至成功期间为一件，重跑中、再次失败、后续周期成功、缓存淘汰均不解除。相同调度目标、流程、实例核验成功后标已恢复。 |
+| RUN_FAILED | 作业 `WorkflowExecutionSyncJob:39–58` 和 `WorkflowInstanceCacheService:34–46` 收到可信实例，统一写运行状态。首次进入 failed 按本地 runId 与首次失败时间通知流程负责人。负责人缺失、失效或无开发权时不通知任何人，待处理也不列出，直到补上负责人（2026-12-17 用户决定；失败仍可在运维概览和运行记录查看）。 | 同一实例失败至成功期间为一件，重跑中、再次失败、后续周期成功、缓存淘汰均不解除。相同调度目标、流程、实例核验成功后标已恢复。 |
 | QUALITY | `service/inspection/InspectionSupport.java:57–74` 的 insertIssue 成功后带实际 ruleId 及 issueId。任务取任务空间，表取绑定端点的有效空间，按 issueId、空间各一次。优先该空间有权的规则负责人，否则该空间 ADMIN。 | 复用 InspectionService 可见性，只处理能归属的表/任务问题。open、acknowledged 均未结，resolved 已恢复，ignored 退出待处理并标已忽略。重复读取同一问题不重发，另一次巡检生成的新 issue 按新记录处理。 |
 | SOURCE_SYNC | #591 `DolphinDatasourceSyncService.java:94–108,279–301` 在保存后及迁移同步的实际结果写回点。按空间源一次连续 FAILED 通知空间 ADMIN。 | 只看该源 dolphin_sync_status，重新保存写回 SYNCED 后恢复。UNBOUND 提示配置未绑定，不触发新失败，也不能作为同步成功。 |
 | METADATA | `MetadataSyncHistoryService.java:43–92` 汇合手动、自动及 inventory。空间源按 space_datasource_id 给所在空间 ADMIN，明确计算源作业按 cluster_id 给平台管理员。按 DataTableMetadataSyncService.java:173–177 的实际记录口径，Doris 手工采集归计算源。FAILED、PARTIAL 计异常，连续异常合并。 | 键为源类型、源 ID、采集种类、scopeType、规范化 scopeTarget。以该键最近一次 SUCCESS 后首个异常 historyId 为本次事件，按 finished_at、id 排序。同键成功才恢复，其他库、inventory 或其他空间同端点的成功不抵消。 |

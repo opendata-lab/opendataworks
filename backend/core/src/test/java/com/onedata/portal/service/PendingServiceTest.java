@@ -45,7 +45,7 @@ class PendingServiceTest {
         when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN", 2L, "DEVELOPER", 3L, "VIEWER"));
         when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售", 2L, "财务", 3L, "只读空间"));
 
-        // Run in space 1 (no valid owner -> fallback to space 1 admin alice) and space 2 (owned by alice)
+        // Run in space 1 has no owner -> nobody's pending (not even the space admin); run in space 2 is owned by alice
         PendingRunRow r1 = new PendingRunRow();
         r1.setRunId(10L); r1.setSpaceId(1L); r1.setWorkflowId(100L); r1.setWorkflowName("wf_sales");
         r1.setOwnerUserId(null); r1.setInstanceId(501L); r1.setState("failed");
@@ -89,18 +89,19 @@ class PendingServiceTest {
         m2.setStatus("SUCCESS"); m2.setFinishedAt(LocalDateTime.of(2026, 12, 17, 1, 30));
         when(pendingMapper.selectSpaceMetadataHistories(anyCollection())).thenReturn(List.of(m1, m2));
 
-        // Page size 2 -> total 7 (space 1 has 5: run, quality, ro, sync, meta; space 2 has 2: run, quality)
+        // Page size 2 -> total 6 (space 1 has 4: quality, ro, sync, meta; space 2 has 2: run, quality)
         var page = service.listPending(null, 1, 2);
         assertEquals(2, page.items().size());
-        assertEquals(7, page.total());
-        assertEquals(5L, page.bySpace().get("1"));
+        assertEquals(6, page.total());
+        assertEquals(4L, page.bySpace().get("1"));
+        assertTrue(service.listPending(1L, 1, 20).items().stream().noneMatch(i -> i.key().equals("RUN_FAILED:10")));
         assertEquals(2L, page.bySpace().get("2"));
         assertNull(page.bySpace().get("3")); // VIEWER space never has pending
 
         // Filter by space 2 -> total 2, bySpace still reports all spaces
         var s2 = service.listPending(2L, 1, 5);
         assertEquals(2, s2.total());
-        assertEquals(5L, s2.bySpace().get("1"));
+        assertEquals(4L, s2.bySpace().get("1"));
     }
 
     @Test

@@ -166,7 +166,7 @@
                 <el-icon v-if="canWrite" class="edit-icon"><Edit /></el-icon>
               </div>
               <div v-else class="edit-field" data-testid="workflow-owner-editor">
-                <el-select v-model="editingOwnerId" size="small" clearable filterable placeholder="未指定（通知空间管理员）" :loading="ownerOptionsLoading" style="width: 200px; margin-right: 8px;">
+                <el-select v-model="editingOwnerId" size="small" clearable filterable placeholder="未指定（不发失败提醒）" :loading="ownerOptionsLoading" style="width: 200px; margin-right: 8px;">
                   <el-option v-for="opt in ownerOptions" :key="opt.id" :label="opt.displayName" :value="opt.id" />
                 </el-select>
                 <el-button size="small" type="primary" :loading="savingOwner" @click="saveOwnerField">确认</el-button>
