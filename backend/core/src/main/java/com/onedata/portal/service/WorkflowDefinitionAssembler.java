@@ -14,8 +14,10 @@ import com.onedata.portal.dto.workflow.WorkflowTopologyResult;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.mapper.DataTaskMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -64,6 +66,13 @@ public class WorkflowDefinitionAssembler {
     private final DataTaskMapper dataTaskMapper;
     private final TableTaskRelationMapper tableTaskRelationMapper;
     private final WorkflowTaskRelationService workflowTaskRelationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    void setSpaceDatasourceMapper(SpaceDatasourceMapper spaceDatasourceMapper) {
+        this.spaceDatasourceMapper = spaceDatasourceMapper;
+    }
 
     public String resolveDefinitionJson(DataWorkflow workflow,
             WorkflowDefinitionRequest request,
@@ -415,6 +424,7 @@ public class WorkflowDefinitionAssembler {
         }
         DatasourceCatalog datasourceCatalog = dolphinConfigId != null && tasks.stream()
                 .filter(Objects::nonNull)
+                .filter(t -> t.getSpaceDatasourceId() == null)
                 .map(DataTask::getDatasourceName)
                 .anyMatch(StringUtils::hasText)
                         ? loadDatasourceCatalog(dolphinConfigId)
@@ -462,12 +472,14 @@ public class WorkflowDefinitionAssembler {
                 task.setDatasourceName(datasourceName);
                 changed = true;
             }
-            String datasourceType = resolveDatasourceType(
-                    resolveDatasourceOption(datasourceCatalog, null, datasourceName),
-                    task.getDatasourceType());
-            if (!Objects.equals(task.getDatasourceType(), datasourceType)) {
-                task.setDatasourceType(datasourceType);
-                changed = true;
+            if (task.getSpaceDatasourceId() == null) {
+                String datasourceType = resolveDatasourceType(
+                        resolveDatasourceOption(datasourceCatalog, null, datasourceName),
+                        task.getDatasourceType());
+                if (!Objects.equals(task.getDatasourceType(), datasourceType)) {
+                    task.setDatasourceType(datasourceType);
+                    changed = true;
+                }
             }
             if (changed) {
                 dataTaskMapper.updateById(task);
@@ -515,10 +527,13 @@ public class WorkflowDefinitionAssembler {
             }
             ObjectNode taskObject = (ObjectNode) taskNode;
             ObjectNode taskParams = ensureObjectNode(taskObject, "taskParams");
-            Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
-            String datasourceName = normalizeText(readText(taskParams, "datasourceName"));
-            if (StringUtils.hasText(datasourceName) || (datasourceId != null && datasourceId > 0)) {
-                needDatasourceResolve = true;
+            Long spaceDatasourceId = readLong(taskObject.get("xPlatformTaskMeta"), "spaceDatasourceId");
+            if (spaceDatasourceId == null || spaceDatasourceId <= 0) {
+                Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
+                String datasourceName = normalizeText(readText(taskParams, "datasourceName"));
+                if (StringUtils.hasText(datasourceName) || (datasourceId != null && datasourceId > 0)) {
+                    needDatasourceResolve = true;
+                }
             }
 
             Integer taskGroupId = readInt(taskObject, "taskGroupId");
@@ -551,17 +566,20 @@ public class WorkflowDefinitionAssembler {
             ObjectNode taskObject = (ObjectNode) taskNode;
             ObjectNode taskParams = ensureObjectNode(taskObject, "taskParams");
 
-            Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
-            String datasourceName = normalizeText(readText(taskParams, "datasourceName"));
-            DolphinDatasourceOption datasourceOption = resolveDatasourceOption(
-                    datasourceCatalog, datasourceId, datasourceName);
-            if (datasourceOption != null && datasourceOption.getId() != null && datasourceOption.getId() > 0) {
-                taskParams.put("datasourceId", datasourceOption.getId());
-                taskParams.put("datasource", datasourceOption.getId());
-                String datasourceType = normalizeText(datasourceOption.getType());
-                if (StringUtils.hasText(datasourceType)) {
-                    taskParams.put("datasourceType", datasourceType);
-                    taskParams.put("type", datasourceType);
+            Long spaceDatasourceId = readLong(taskObject.get("xPlatformTaskMeta"), "spaceDatasourceId");
+            if (spaceDatasourceId == null || spaceDatasourceId <= 0) {
+                Long datasourceId = readLong(taskParams, "datasourceId", "datasource");
+                String datasourceName = normalizeText(readText(taskParams, "datasourceName"));
+                DolphinDatasourceOption datasourceOption = resolveDatasourceOption(
+                        datasourceCatalog, datasourceId, datasourceName);
+                if (datasourceOption != null && datasourceOption.getId() != null && datasourceOption.getId() > 0) {
+                    taskParams.put("datasourceId", datasourceOption.getId());
+                    taskParams.put("datasource", datasourceOption.getId());
+                    String datasourceType = normalizeText(datasourceOption.getType());
+                    if (StringUtils.hasText(datasourceType)) {
+                        taskParams.put("datasourceType", datasourceType);
+                        taskParams.put("type", datasourceType);
+                    }
                 }
             }
 
@@ -899,6 +917,11 @@ public class WorkflowDefinitionAssembler {
                 taskParams.put("datasourceName", taskNode.get("datasourceName"));
                 taskParams.put("type", taskNode.get("datasourceType"));
                 taskParams.put("datasourceType", taskNode.get("datasourceType"));
+                Object resolvedDsId = taskNode.get("dolphinDatasourceId");
+                if (resolvedDsId instanceof Long dsId && dsId > 0) {
+                    taskParams.put("datasourceId", dsId);
+                    taskParams.put("datasource", dsId);
+                }
             }
             item.put("taskParams", taskParams);
 
@@ -914,6 +937,9 @@ public class WorkflowDefinitionAssembler {
             platformTaskMeta.put("platformTaskType", taskNode.get("taskType"));
             platformTaskMeta.put("dolphinTaskCode", taskNode.get("dolphinTaskCode"));
             platformTaskMeta.put("dolphinTaskVersion", taskNode.get("dolphinTaskVersion"));
+            if (taskNode.get("spaceDatasourceId") != null) {
+                platformTaskMeta.put("spaceDatasourceId", taskNode.get("spaceDatasourceId"));
+            }
             if (taskNode.get("syncConfig") != null) {
                 platformTaskMeta.put("syncConfig", taskNode.get("syncConfig"));
             }
@@ -1101,6 +1127,17 @@ public class WorkflowDefinitionAssembler {
                 node.put("syncConfig", parseCanonicalSyncConfig(task.getSyncConfigJson()));
             }
             node.put("taskDesc", task.getTaskDesc());
+            node.put("spaceDatasourceId", task.getSpaceDatasourceId());
+            if (task.getSpaceDatasourceId() != null && spaceDatasourceMapper != null) {
+                SpaceDatasource sd = spaceDatasourceMapper.selectById(task.getSpaceDatasourceId());
+                if (sd != null
+                        && Objects.equals(sd.getSpaceId(), task.getSpaceId())
+                        && DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
+                        && sd.getDolphinDatasourceId() != null
+                        && sd.getDolphinDatasourceId() > 0) {
+                    node.put("dolphinDatasourceId", sd.getDolphinDatasourceId());
+                }
+            }
             node.put("datasourceName", task.getDatasourceName());
             node.put("datasourceType", task.getDatasourceType());
             node.put("taskGroupName", task.getTaskGroupName());

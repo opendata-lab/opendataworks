@@ -24,7 +24,7 @@ import org.springframework.util.StringUtils;
 @Service
 @RequiredArgsConstructor
 public class SpaceDatasourceService {
-    private static final List<String> ROLES = List.of("ADMIN", "DEVELOPER", "VIEWER");
+    private static final List<String> ROLES = List.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER");
     private static final SecureRandom RANDOM = new SecureRandom();
     private final SpaceAccessService access;
     private final SpaceDatasourceMapper sources;
@@ -39,18 +39,53 @@ public class SpaceDatasourceService {
         @Override public String toString() { return "[login]"; }
     }
     public record Request(Long clusterId, String clusterName, String sourceType, String feHost, Integer fePort, String databaseName,
-                          Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts) {}
+                          Map<String, Object> connectionOptions, Integer isDefault, String status, Map<String, Login> accounts,
+                          String defaultDatabase) {}
     public record View(Long id, Long clusterId, String computeSourceName, String clusterName, String sourceType, String feHost, Integer fePort,
-                       String databaseName, Map<String, Object> connectionOptions, Integer isDefault, String status,
-                       boolean roIsolated, Map<String, Identity> accounts) {}
+                       String databaseName, String defaultDatabase, Map<String, Object> connectionOptions, Integer isDefault, String status,
+                       boolean roIsolated, Map<String, Identity> accounts,
+                       Long dolphinDatasourceId, String dolphinSyncStatus, String dolphinSyncError) {}
+    public record Option(Long id, Long clusterId, String name, String sourceType,
+                         boolean schedulable, String dolphinSyncStatus, String dolphinSyncError) {}
     static final String DEFAULT_SYNC_CRON = "0 0 2 * * ?";
-    public record Saved(Long id, boolean roIsolated, List<String> warnings) {}
+    public record Saved(Long id, boolean roIsolated, List<String> warnings,
+                        String dolphinSyncStatus, String dolphinSyncError) {}
 
     public List<View> list(Long spaceId) {
         access.requireManager(spaceId);
         return sources.selectList(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
                         .orderByDesc(SpaceDatasource::getIsDefault).orderByAsc(SpaceDatasource::getName))
                 .stream().map(this::view).toList();
+    }
+
+    public List<Option> options(Long spaceId) {
+        access.require(spaceId, false);
+        return sources.selectList(Wrappers.<SpaceDatasource>lambdaQuery()
+                        .eq(SpaceDatasource::getSpaceId, spaceId)
+                        .eq(SpaceDatasource::getStatus, "active")
+                        .orderByDesc(SpaceDatasource::getIsDefault)
+                        .orderByAsc(SpaceDatasource::getName))
+                .stream().map(row -> {
+                    var endpoint = clusters.endpoint(row.getClusterId());
+                    String type = endpoint == null ? null : endpoint.getSourceType();
+                    boolean schedulable = DolphinDatasourceSyncService.STATUS_SYNCED.equals(row.getDolphinSyncStatus())
+                            && row.getDolphinDatasourceId() != null
+                            && row.getDolphinDatasourceId() > 0;
+                    return new Option(row.getId(), row.getClusterId(), row.getName(), type,
+                            schedulable, row.getDolphinSyncStatus(), row.getDolphinSyncError());
+                }).toList();
+    }
+
+    public Saved withSyncStatus(Saved saved) {
+        if (saved == null || saved.id() == null) {
+            return saved;
+        }
+        var row = sources.selectById(saved.id());
+        if (row == null) {
+            return saved;
+        }
+        return new Saved(saved.id(), saved.roIsolated(), saved.warnings(),
+                row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
 
     public View get(Long spaceId, Long id) {
@@ -77,8 +112,9 @@ public class SpaceDatasourceService {
         stored(row.getId()).forEach((role, a) -> logins.put(role, new Identity(a.getUsername(), a.getHost())));
         return new View(row.getId(), row.getClusterId(), doris ? endpoint.getClusterName() : null, row.getName(),
                 endpoint.getSourceType(), doris ? null : endpoint.getFeHost(), doris ? null : endpoint.getFePort(),
-                doris ? null : endpoint.getDatabaseName(), row.getConnectionOptions(), row.getIsDefault(),
-                row.getStatus(), row.getRoIsolated(), logins);
+                doris ? null : endpoint.getDatabaseName(), row.getDefaultDatabase(), row.getConnectionOptions(), row.getIsDefault(),
+                row.getStatus(), row.getRoIsolated(), logins,
+                row.getDolphinDatasourceId(), row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
 
     @Transactional
@@ -88,7 +124,7 @@ public class SpaceDatasourceService {
         if (!StringUtils.hasText(request.clusterName()) || request.clusterName().trim().length() > 100)
             throw new IllegalArgumentException("请填写数据源名称（最多 100 字）");
         if (request.accounts() == null || !request.accounts().keySet().equals(Set.copyOf(ROLES)))
-            throw new IllegalArgumentException("请填写管理员、开发、只读三个账号");
+            throw new IllegalArgumentException("请填写管理员、开发、只读、调度四个账号");
         String type = DatasourceAdapterRegistry.normalize(request.sourceType());
         var adapter = registry.require(type);
         var permissions = adapter.permissions();
@@ -118,12 +154,17 @@ public class SpaceDatasourceService {
                 endpoint.setDatabaseName(request.databaseName().trim());
             moved = old != null && !clusters.sameEndpoint(clusters.endpoint(old.getClusterId()), endpoint);
         }
-        if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName());
+        if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName(), old.getId());
+
+        String defaultDatabase = StringUtils.hasText(request.defaultDatabase()) ? request.defaultDatabase().trim() : null;
+        if (defaultDatabase != null && defaultDatabase.length() > 255)
+            throw new IllegalArgumentException("默认数据库名称过长（最多 255 字）");
 
         var row = new SpaceDatasource();
         row.setId(id);
         row.setSpaceId(spaceId);
         row.setName(request.clusterName().trim());
+        row.setDefaultDatabase(defaultDatabase);
         row.setConnectionOptions(options);
         row.setIsDefault(Objects.requireNonNullElse(request.isDefault(), 0));
         row.setStatus(Objects.requireNonNullElse(request.status(), "active"));
@@ -171,7 +212,7 @@ public class SpaceDatasourceService {
             verified.add(account);
         }
         if (identities.size() == 1) {
-            warnings.add("三个访问账号均为 " + verified.get(0).getUsername() + "，只读未隔离");
+            warnings.add("四个访问账号均为 " + verified.get(0).getUsername() + "，只读未隔离");
             isolated = false;
         }
         row.setRoIsolated(isolated);
@@ -196,7 +237,8 @@ public class SpaceDatasourceService {
         }
         if ((old == null || moved) && "active".equals(row.getStatus()) && !doris)
             events.publishEvent(new MetadataRefresh(row.getClusterId(), null, null, false, spaceId));
-        return new Saved(row.getId(), isolated, warnings);
+        events.publishEvent(new SpaceDatasourceSavedEvent(row.getId()));
+        return new Saved(row.getId(), isolated, warnings, row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
 
     @Transactional
@@ -212,14 +254,14 @@ public class SpaceDatasourceService {
     public String delete(Long spaceId, Long id) {
         access.requireManager(spaceId);
         var row = owned(spaceId, id);
-        clusters.ensureNoTaskReferences(spaceId, row.getClusterId(), row.getName());
+        clusters.ensureNoTaskReferences(spaceId, row.getClusterId(), row.getName(), row.getId());
         String sql = "";
         if ("DORIS".equals(clusters.endpoint(row.getClusterId()).getSourceType())) {
             var doris = new DorisPermissionAdapter();
             sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost() == null ? "%" : a.getHost())) + ";")
                     .distinct().sorted().collect(Collectors.joining("\n"));
         }
-        sources.deleteById(id); // FK removes this source's three accounts only.
+        sources.deleteById(id); // FK removes this source's accounts only; Dolphin datasource is never deleted.
         return sql;
     }
 
@@ -241,6 +283,7 @@ public class SpaceDatasourceService {
             String username = prefix + switch (role) {
                 case "ADMIN" -> "_admin";
                 case "DEVELOPER" -> "_rw";
+                case "SCHEDULER" -> "_sched";
                 default -> "_ro";
             };
             byte[] bytes = new byte[18];

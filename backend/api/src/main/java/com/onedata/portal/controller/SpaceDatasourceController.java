@@ -27,6 +27,11 @@ public class SpaceDatasourceController {
         return Result.success(null);
     }
 
+    @GetMapping("/options")
+    public Result<List<Option>> options(@PathVariable Long spaceId) {
+        return Result.success(service.options(spaceId));
+    }
+
     @GetMapping
     public Result<List<View>> list(@PathVariable Long spaceId) {
         return Result.success(service.list(spaceId));
@@ -39,12 +44,12 @@ public class SpaceDatasourceController {
 
     @PostMapping
     public Result<Saved> create(@PathVariable Long spaceId, @RequestBody Request request) {
-        return Result.success(service.save(spaceId, null, request));
+        return Result.success(service.withSyncStatus(service.save(spaceId, null, request)));
     }
 
     @PutMapping("/{id}")
     public Result<Saved> update(@PathVariable Long spaceId, @PathVariable Long id, @RequestBody Request request) {
-        return Result.success(service.save(spaceId, id, request));
+        return Result.success(service.withSyncStatus(service.save(spaceId, id, request)));
     }
 
     @PostMapping("/{id}/default")

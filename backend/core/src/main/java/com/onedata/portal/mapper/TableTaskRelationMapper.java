@@ -75,6 +75,14 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
     @Delete("DELETE FROM table_task_relation WHERE task_id = #{taskId}")
     int hardDeleteByTaskId(Long taskId);
 
+    @Select("""
+            SELECT DISTINCT dt.cluster_id
+            FROM table_task_relation r
+            JOIN data_table dt ON dt.id = r.table_id AND dt.deleted = 0
+            WHERE r.task_id = #{taskId} AND r.deleted = 0 AND dt.cluster_id IS NOT NULL
+            """)
+    List<Long> selectClusterIdsByTaskId(Long taskId);
+
     @Select("SELECT COUNT(DISTINCT t_write.task_id) " +
         "FROM table_task_relation t_read " +
         "JOIN table_task_relation t_write ON t_read.table_id = t_write.table_id " +

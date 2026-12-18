@@ -94,9 +94,9 @@ class SpaceDatasourceImportRunnerTest {
         assertEquals(Boolean.FALSE, row.getRoIsolated());
 
         var accountCaptor = ArgumentCaptor.forClass(SpaceDatasourceAccount.class);
-        verify(accounts, times(3)).insert(accountCaptor.capture());
+        verify(accounts, times(4)).insert(accountCaptor.capture());
         List<SpaceDatasourceAccount> inserted = accountCaptor.getAllValues();
-        assertEquals(Set.of("ADMIN", "DEVELOPER", "VIEWER"),
+        assertEquals(Set.of("ADMIN", "DEVELOPER", "VIEWER", "SCHEDULER"),
                 inserted.stream().map(SpaceDatasourceAccount::getRole).collect(Collectors.toSet()));
         for (SpaceDatasourceAccount slot : inserted) {
             assertEquals(99L, slot.getSpaceDatasourceId());

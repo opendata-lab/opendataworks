@@ -95,6 +95,15 @@ def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
     assert update_schema['required'] == ['spaceId', 'taskId', 'task']
     assert 'if' not in update_schema
 
+    for tool_name in ('odw_create_task', 'odw_update_task'):
+        ds_desc = tools[tool_name]['inputSchema']['properties']['task']['properties']['datasourceName'].get('description', '')
+        assert '空间' in ds_desc and 'spaceDatasourceId' in ds_desc, (tool_name, ds_desc)
+
+    fields_md = (ROOT / 'odw-skills/opendataworks-data-dev/reference/10-task-fields.md').read_text()
+    recipes_md = (ROOT / 'odw-skills/opendataworks-data-dev/reference/30-tool-recipes.md').read_text()
+    assert '当前空间的数据源名称' in fields_md
+    assert '当前空间的数据源名称' in recipes_md
+
 
 def test_data_dev_skill_docs_and_examples_cover_batch_sync():
     skill_md = (ROOT / 'odw-skills/opendataworks-data-dev/SKILL.md').read_text()

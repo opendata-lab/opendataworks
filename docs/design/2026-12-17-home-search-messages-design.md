@@ -1,6 +1,6 @@
 # 首页、全局搜索、数据目录与消息中心设计
 
-2026-12-17 · 设计稿，未实施。依据同日已确认的八项用例，随 #591 一次发布。见[实施计划](../plans/2026-12-17-home-search-messages-plan.md)、[待办](../TODO.md)第 33–34、96 行及[原门户分组设计](2026-10-29-portal-information-architecture-design.md)。下文保留验收锚点，便于脱离交接目录阅读。原型第四轮仅供布局参考，旧控制台地址、模拟恢复和演示数据均不作为接口约定。
+2026-12-17 · 设计稿，未实施。依据同日已确认的八项用例，随 #591 一次发布。见[实施计划](../plans/2026-12-17-home-search-messages-plan.md)、[待办](../TODO.md)第 33–34、96 行及[原门户分组设计](2026-10-29-portal-information-architecture-design.md)。下文保留验收锚点，便于脱离交接目录阅读。页面布局、交互和文案以用户确认的可点击原型（第五轮）为准；数据、接口、权限和迁移以本设计为准。原型中的旧控制台地址、模拟恢复和演示数据不作为接口约定。
 
 首页解决“找对象、继续昨天的工作、处理我的问题”。数据治理负责浏览和资产统计，任务调度负责运行和处置。消息记录当时通知了谁，待处理反映今天还有什么没解决。涉及 Vue 3、Java 17 的 api/core、app 中的 MySQL 8 迁移及现有 Dolphin 同步作业。沿用现有部署与认证。
 
@@ -106,6 +106,12 @@ NotificationBell 位于搜索和头像之间，角标只数当前可见未读。
 ## 统计、运行记录和平台状态
 
 **数据总览** `GET /overview/data`。返回 sourceCount（可见表涉及的端点去重）、totalTables、totalDomains（可见表引用的数据域去重）、hotTables、longUnusedTables 及原访问统计的窗口、审计源、状态、覆盖起点、覆盖完整性、同步时间和提示。按 DashboardController 的逐空间可见 ID 并集选表，域不能直接 count 全库。把可见集传入 DorisTableAccessService 的汇总过程，筛完再算覆盖、排序取前 10，不能共用只按 cluster 缓存的最终榜单。保留近 30 天热点和超 90 天未用，覆盖不全时不作冷表判断。每项附 asOf 和口径，资产标“截至本次查询”，访问标窗口与真实同步时间，日批能确认才标 T+1。无过滤器、刷新按钮或管理范围统计。
+
+**概览补充（用户 2026-12-17 确认，对照 DataWorks 数据总览/运维大屏、OpenMetadata 数据洞察、Databricks Runs）。**
+
+- 数据总览另返回：`storage`（可见表 `data_table.storage_size` 之和、总行数，占用最多的前 10 张表）；`storageTrend`（近 30 天，按天取每张可见表当天最后一次 `table_statistics_history.data_size`，当天无采集沿用上一值，再求和；无历史的日子不画点）；`completeness`（可见表中有表说明、有负责人、有分层的比例，及缺项最多的前 10 张表）。均先按可见集过滤再聚合，标注口径与 asOf。
+- 运维概览另返回：`completionTrend`（今天按小时累计完成的运行数，对比近 7 天同时段的平均值）；`slowestRuns`（所选范围近 7 天耗时最长的前 10 次运行，取 `workflow_run.duration_ms`，可点到运行记录并高亮）；`topFailedWorkflows`（近 7 天失败次数最多的前 5 个工作流，点击进入运行记录并筛选该工作流与失败）。来源与运行记录同一服务。
+- 页面注明执行类统计的起始日期（新运行记录表的覆盖起点）。不做稳定性评级。
 
 **运维概览** `GET /overview/ops?scope=current|all&spaceId=`。返回范围、updatedAt、运行数据覆盖说明及下表指标。当前空间与全部空间切换重取。查询失败或尚未同步显示不可用或最近同步时间，不能填假零。展示更新时间，移除刷新按钮。
 

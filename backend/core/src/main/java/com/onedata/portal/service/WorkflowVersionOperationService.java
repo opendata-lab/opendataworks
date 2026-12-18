@@ -286,11 +286,13 @@ public class WorkflowVersionOperationService {
             payload.setTaskDesc(readText(taskSnapshot.getNode(), "taskDesc", existing.getTaskDesc()));
             if (isSeatunnel) {
                 payload.setTaskSql(null);
+                payload.setSpaceDatasourceId(null);
                 payload.setDatasourceName(null);
                 payload.setDatasourceType(null);
                 payload.setSyncConfig(resolveRollbackBatchSyncConfig(taskId, taskSnapshot.getNode().get("syncConfig")));
             } else {
                 payload.setTaskSql(readText(taskSnapshot.getNode(), "taskSql", existing.getTaskSql()));
+                payload.setSpaceDatasourceId(readLong(taskSnapshot.getNode(), "spaceDatasourceId", existing.getSpaceDatasourceId()));
                 payload.setDatasourceName(readText(taskSnapshot.getNode(), "datasourceName", existing.getDatasourceName()));
                 payload.setDatasourceType(readText(taskSnapshot.getNode(), "datasourceType", existing.getDatasourceType()));
             }
@@ -689,6 +691,13 @@ public class WorkflowVersionOperationService {
                 taskNode.put("datasourceType", isSeatunnel ? null : firstNonBlank(
                         firstText(task, "datasourceType"),
                         firstText(taskParams, "type")));
+                Long spaceDatasourceId = firstLong(platformTaskMeta, "spaceDatasourceId");
+                if (spaceDatasourceId == null) {
+                    spaceDatasourceId = firstLong(task, "spaceDatasourceId");
+                }
+                if (spaceDatasourceId != null) {
+                    taskNode.put("spaceDatasourceId", spaceDatasourceId);
+                }
                 taskNode.put("taskGroupName", firstText(task, "taskGroupName"));
                 taskNode.put("dolphinFlag", firstText(task, "dolphinFlag", "flag"));
                 taskNode.put("retryTimes", firstLong(task, "retryTimes", "failRetryTimes"));

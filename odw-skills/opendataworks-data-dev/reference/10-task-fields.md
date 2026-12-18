@@ -12,8 +12,8 @@
 | `engine` | `dolphin` | `dolphin` |
 | `dolphinNodeType` | 节点类型：`SQL` / `SEATUNNEL` / `SHELL` / `PYTHON` / `SPARK` / `FLINK` | `SQL` / `SEATUNNEL` |
 | `taskSql` | SQL 节点的 SQL 文本（含写操作的 SQL 只进这里） | `INSERT INTO ... SELECT ...` |
-| `datasourceName` | SQL 节点数据源名（`SEATUNNEL` 不使用该字段） | `doris_prod` |
-| `datasourceType` | SQL 节点数据源类型：`MYSQL` / `DORIS` / ... | `DORIS` |
+| `datasourceName` | SQL 节点必填：**当前空间的数据源名称**（服务端解析为 `spaceDatasourceId` 并写入同步后的 Dolphin 数据源名；`SEATUNNEL` 不使用该字段） | `doris_prod` |
+| `datasourceType` | 由服务端按所选空间数据源自动写入（`DORIS` / `MYSQL` / `POSTGRESQL`），客户端传入值将被忽略 | `DORIS` |
 | `syncConfig` | `SEATUNNEL` 批同步定义对象（使用门户数据源名称与两段表名，不暴露内部 ID；见下方） | `{ source, target, columns?, settings? }` |
 | `taskDesc` | 描述 | `用户订单明细每日加工` |
 | `taskGroupName` | 任务组（可选） | `etl_user` |

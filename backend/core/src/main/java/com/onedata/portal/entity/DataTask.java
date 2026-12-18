@@ -29,6 +29,8 @@ public class DataTask {
 
     private String dolphinNodeType; // SHELL, SQL, PYTHON, SPARK, FLINK, SEATUNNEL
 
+    private Long spaceDatasourceId; // space_datasource.id for SQL node
+
     private String datasourceName; // datasource name for SQL node
 
     private String datasourceType; // datasource type: MYSQL, DORIS, etc.
