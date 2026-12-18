@@ -457,7 +457,8 @@ onBeforeUnmount(() => {
 
 .header-wrapper {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* Logo and the right-hand tools keep their width; the menu takes what is left. */
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   height: 100%;
   width: 100%;
@@ -509,6 +510,8 @@ onBeforeUnmount(() => {
 .menu {
   --el-menu-horizontal-height: var(--odw-nav-height);
   width: max-content;
+  max-width: 100%;
+  justify-self: center;
   justify-content: safe center;
   min-width: 0;
   border: none;
@@ -627,9 +630,8 @@ onBeforeUnmount(() => {
 }
 .portal-page-content { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 16px; }
 
-@media (max-width: 960px) {
-  .topbar-assistant :deep(.ai-assistant-prompt-window) { display: none; }
-}
+/* The top bar is crowded; show only the 「AI助手」 label there, without rotating prompts. */
+.topbar-assistant :deep(.ai-assistant-prompt-window) { display: none; }
 
 @container (max-width: 1300px) {
   .header-wrapper { display: flex; }
