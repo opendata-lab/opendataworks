@@ -24,7 +24,7 @@ ALTER TABLE data_workflow
     ADD COLUMN owner_user_id BIGINT NULL COMMENT '责任人用户ID' AFTER created_by,
     ADD INDEX idx_data_workflow_space_owner (space_id, owner_user_id);
 
--- 用创建人回填存量流程责任人；创建人已停用、已不在该空间或无开发权时留空
+-- 用创建人回填存量流程责任人；创建人为占位值、已停用、已不在该空间或无开发权时留空
 UPDATE data_workflow w
 JOIN sys_user u
   ON u.username = TRIM(w.created_by)
@@ -40,7 +40,8 @@ SET w.owner_user_id = u.id,
     w.updated_at = w.updated_at
 WHERE w.owner_user_id IS NULL
   AND w.created_by IS NOT NULL
-  AND TRIM(w.created_by) <> '';
+  AND TRIM(w.created_by) <> ''
+  AND LOWER(TRIM(w.created_by)) <> 'portal-ui';
 
 -- 首次升级仅导入能核实原目标（环境、项目、定义编码）的现存缓存实例
 INSERT IGNORE INTO workflow_run (

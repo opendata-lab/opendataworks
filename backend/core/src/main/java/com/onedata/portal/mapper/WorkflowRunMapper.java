@@ -2,6 +2,7 @@ package com.onedata.portal.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.onedata.portal.entity.WorkflowRun;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -38,10 +39,15 @@ public interface WorkflowRunMapper extends BaseMapper<WorkflowRun> {
 
     @Update("""
             UPDATE workflow_run
-            SET state = #{state}, start_time = #{startTime}, end_time = #{endTime}, schedule_time = #{scheduleTime},
-                duration_ms = #{durationMs}, trigger_type = #{triggerType}, observed_at = #{observedAt},
-                first_failed_at = #{firstFailedAt}, recovered_at = #{recoveredAt}
-            WHERE id = #{id} AND observed_at <= #{observedAt}
+            SET state = #{run.state}, start_time = #{run.startTime}, end_time = #{run.endTime},
+                schedule_time = #{run.scheduleTime}, duration_ms = #{run.durationMs}, trigger_type = #{run.triggerType},
+                observed_at = #{run.observedAt}, first_failed_at = #{run.firstFailedAt}, recovered_at = #{run.recoveredAt}
+            WHERE id = #{run.id}
+              AND observed_at = #{expectedObservedAt}
+              AND state = #{expectedState}
+              AND observed_at <= #{run.observedAt}
             """)
-    int updateObservationIfFresher(WorkflowRun run);
+    int updateObservationIfFresher(@Param("run") WorkflowRun run,
+                                   @Param("expectedObservedAt") LocalDateTime expectedObservedAt,
+                                   @Param("expectedState") String expectedState);
 }

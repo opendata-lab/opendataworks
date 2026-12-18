@@ -231,11 +231,13 @@ public class WorkflowExecutionMonitorService {
         List<RuntimeWorkflowInstance> runtimeInstances = new ArrayList<>();
         if (workflow.getWorkflowCode() != null && workflow.getWorkflowCode() > 0) {
             try {
+                DolphinConfig target = dolphinSchedulerService.target(workflow);
+                LocalDateTime observedAt = workflowRunService != null ? workflowRunService.now() : LocalDateTime.now();
                 List<WorkflowInstanceSummary> summaries = dolphinSchedulerService.listWorkflowInstancesAtTarget(
-                        dolphinSchedulerService.target(workflow),
+                        target,
                         workflow.getWorkflowCode(),
                         MAX_INSTANCES_PER_WORKFLOW);
-                workflowInstanceCacheService.replaceCache(workflow, summaries);
+                workflowInstanceCacheService.replaceCache(workflow, target, summaries, observedAt);
                 runtimeInstances = summaries.stream()
                         .map(summary -> RuntimeWorkflowInstance.fromSummary(summary, "dolphin"))
                         .collect(Collectors.toList());
