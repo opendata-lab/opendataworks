@@ -195,6 +195,30 @@ describe('query execution context', () => {
     expect(tabStates.t1.query).toMatchObject({ sourceId: '2', dbName: 'reports', sql: 'SELECT 5', selectionText: '', hasSelection: false })
     unmount()
   })
+
+  it('notifies cross-space replay and retains SQL when original source is unavailable (Product 12)', () => {
+    const loadSchemas = vi.fn()
+    const { api, tabStates, unmount } = setup({
+      loadSchemas,
+      dataSources: ref([{ id: 2, clusterName: '财务 Doris' }]),
+      spaces: { current: { id: 2, name: '财务' }, currentSpaceId: '2' }
+    })
+
+    // Cross-space record whose datasource is available in current space
+    api.applyHistory({ spaceId: 1, spaceName: '销售分析', clusterId: 2, databaseName: 'reports', sqlText: 'SELECT 10' }, 't1')
+    expect(tabStates.t1.query).toMatchObject({ sourceId: '2', dbName: 'reports', sql: 'SELECT 10' })
+    expect(ElMessage.info).toHaveBeenCalledWith('该记录来自销售分析，将按当前财务空间的权限执行')
+
+    // Cross-space record whose original datasource is NOT available in current space
+    loadSchemas.mockClear()
+    api.applyHistory({ spaceId: 1, spaceName: '销售分析', clusterId: 99, databaseName: 'secret_db', sqlText: 'SELECT 99' }, 't1')
+    expect(tabStates.t1.query.sql).toBe('SELECT 99')
+    expect(tabStates.t1.query.sourceId).toBe('2')
+    expect(loadSchemas).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('该记录来自销售分析，将按当前财务空间的权限执行'))
+    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('请选择可用数据源'))
+    unmount()
+  })
 })
 
 

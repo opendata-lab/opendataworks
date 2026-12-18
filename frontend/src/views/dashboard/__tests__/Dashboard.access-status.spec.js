@@ -18,7 +18,7 @@ import Dashboard from '../Dashboard.vue'
 const mountDashboard = () => shallowMount(Dashboard, {
   global: {
     stubs: {
-      ElCard: { template: '<div><slot name="header" /><slot /></div>' },
+      ElCard: { template: '<div class="el-card-stub"><slot name="header" /><slot /></div>' },
       ElRow: { template: '<div><slot /></div>' },
       ElCol: { template: '<div><slot /></div>' },
       ElTag: { template: '<span><slot /></span>' },
@@ -69,7 +69,12 @@ describe('Dashboard access statistics status', () => {
       const wrapper = mountDashboard()
       await flushPromises()
 
-      expect(wrapper.text()).toContain('长期未用表 Top0')
+      expect(wrapper.text()).not.toContain('Top0')
+      expect(wrapper.find('[data-testid="hot-tables-empty"]').text()).toContain('近 30 天暂无访问记录')
+      expect(wrapper.find('[data-testid="cold-tables-empty"]').text()).toContain('暂无超过 90 天未使用的表')
+      // Refresh button sits in the stats title row, and rankings have no inner el-card wrapper (UI 12)
+      expect(wrapper.find('.section-header-row el-button-stub').exists()).toBe(true)
+      expect(wrapper.findAll('.el-card-stub')).toHaveLength(1)
       wrapper.unmount()
     }
   )
@@ -79,6 +84,7 @@ describe('Dashboard access statistics status', () => {
       .mockResolvedValueOnce({
         tableAccessSyncStatus: 'READY',
         tableAccessCoverageComplete: true,
+        hotTables: [{ tableId: 3, dbName: 'dw', tableName: 'events', accessCount: 12 }],
         longUnusedTables: [{ tableId: 1, dbName: 'dw', tableName: 'orders' }],
       })
       .mockResolvedValueOnce({
@@ -87,12 +93,16 @@ describe('Dashboard access statistics status', () => {
 
     let wrapper = mountDashboard()
     await flushPromises()
+    expect(wrapper.text()).toContain('热点表 Top1')
     expect(wrapper.text()).toContain('长期未用表 Top1')
+    expect(wrapper.find('[data-testid="hot-tables-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cold-tables-empty"]').exists()).toBe(false)
     wrapper.unmount()
 
     wrapper = mountDashboard()
     await flushPromises()
     expect(wrapper.text()).toContain('长期未用表 Top1')
+    expect(wrapper.find('[data-testid="hot-tables-empty"]').text()).toContain('近 30 天暂无访问记录')
     wrapper.unmount()
   })
 })

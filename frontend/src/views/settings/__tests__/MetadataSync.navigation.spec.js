@@ -34,17 +34,25 @@ beforeEach(() => {
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()) })
 
 describe('元数据采集列表与详情交互', () => {
-  it('从列表搜索采集账号，进入配置并返回列表，不自动采集', async () => {
+  it('从列表搜索平台账号，进入配置并返回列表，不自动采集，并使用计算源与平台账号术语（UI 10）', async () => {
     const { wrapper, router } = await setup()
     expect(wrapper.find('.collection-source-table').exists()).toBe(true)
     expect(dorisClusterApi.metadataScope).not.toHaveBeenCalled()
-    await wrapper.find('input[aria-label="搜索采集数据源"]').setValue('collector')
+    const searchInput = wrapper.find('input[aria-label="搜索计算源"]')
+    expect(searchInput.attributes('placeholder')).toBe('搜索计算源名称 / 平台账号')
+    const tableHeader = wrapper.find('.collection-source-table .el-table__header').text()
+    expect(tableHeader).toContain('计算源')
+    expect(tableHeader).toContain('平台账号')
+    expect(tableHeader).toContain('计算源状态')
+    await searchInput.setValue('collector')
     await flushPromises()
     expect(wrapper.findAll('.collection-source-table .el-table__body tbody tr')).toHaveLength(1)
     await click(wrapper, 'button', '配置采集')
     expect(router.currentRoute.value.query).toEqual({ sourceId: '1', tab: 'basic' })
     expect(wrapper.find('.el-tabs__item.is-active').text()).toBe('基本信息')
     expect(wrapper.find('.source-summary').text()).toContain('collector')
+    expect(wrapper.find('.scope-note').text()).toContain('SQL 工作区使用当前空间角色对应的访问账号，可见范围可能不同。')
+    expect(wrapper.text()).not.toContain('个人映射账号')
     await click(wrapper, 'button', '返回列表')
     expect(router.currentRoute.value.query).toEqual({})
     expect(wrapper.find('.collection-source-table').exists()).toBe(true)

@@ -75,7 +75,14 @@ public class SubjectAccessService {
     }
 
     public record Membership(Long spaceId, String spaceName, String role) {}
-    public record Access(Long spaceId, String spaceName, String role, String via) {}
+    public record Access(Long spaceId, String spaceName, String role, String via, boolean publicReadOnly) {
+        @org.apache.ibatis.annotations.AutomapConstructor
+        public Access {}
+
+        public Access(Long spaceId, String spaceName, String role, String via) {
+            this(spaceId, spaceName, role, via, "ALL".equals(via));
+        }
+    }
 
     public List<Access> spaces(Long userId) {
         var user = users.selectById(userId);
