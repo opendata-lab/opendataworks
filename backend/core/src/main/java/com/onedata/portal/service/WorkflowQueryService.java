@@ -74,6 +74,7 @@ public class WorkflowQueryService {
         Page<DataWorkflow> result = dataWorkflowMapper.selectPage(page, wrapper);
         attachLatestInstanceInfo(result.getRecords());
         attachCurrentVersionInfo(result.getRecords());
+        attachOwnerDisplayNames(result.getRecords());
         return result;
     }
 
@@ -83,6 +84,7 @@ public class WorkflowQueryService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), false);
+        workflow.setOwnerDisplayName(spaces.resolveUserDisplayName(workflow.getOwnerUserId()));
         List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId)
@@ -176,6 +178,14 @@ public class WorkflowQueryService {
         Map<Long, Integer> versionNoById = workflowVersionMapper.selectBatchIds(versionIds).stream()
                 .collect(Collectors.toMap(WorkflowVersion::getId, WorkflowVersion::getVersionNo, (left, right) -> left));
         workflows.forEach(workflow -> workflow.setCurrentVersionNo(versionNoById.get(workflow.getCurrentVersionId())));
+    }
+
+    private void attachOwnerDisplayNames(List<DataWorkflow> workflows) {
+        if (CollectionUtils.isEmpty(workflows)) return;
+        List<Long> ownerIds = workflows.stream().map(DataWorkflow::getOwnerUserId).filter(Objects::nonNull).distinct().toList();
+        if (ownerIds.isEmpty()) return;
+        Map<Long, String> names = spaces.resolveUserDisplayNames(ownerIds);
+        workflows.forEach(w -> w.setOwnerDisplayName(names.get(w.getOwnerUserId())));
     }
 
     private void attachLatestInstanceInfo(List<DataWorkflow> workflows) {

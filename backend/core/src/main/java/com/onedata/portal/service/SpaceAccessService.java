@@ -181,6 +181,7 @@ public class SpaceAccessService {
     }
 
     public record MemberOption(Long id, String accountType, String username, String nickname) {}
+    public record OwnerOption(Long id, String displayName) {}
 
     public List<MemberOption> memberOptions(Long spaceId) {
         requireManager(spaceId);
@@ -189,6 +190,58 @@ public class SpaceAccessService {
                         .eq(SysUser::getEnabled, true).orderByAsc(SysUser::getId))
                 .stream().map(u -> new MemberOption(u.getId(), u.getAccountType(), u.getUsername(), u.getNickname()))
                 .toList();
+    }
+
+    public List<OwnerOption> ownerOptions(Long spaceId) {
+        require(spaceId, false);
+        if (users == null) return List.of();
+        List<Long> ids = members.selectList(Wrappers.<SpaceMember>lambdaQuery()
+                        .eq(SpaceMember::getSpaceId, spaceId).eq(SpaceMember::getSubjectType, "USER")
+                        .in(SpaceMember::getRole, List.of("DEVELOPER", "ADMIN")))
+                .stream().map(SpaceMember::getSubjectId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return List.of();
+        return users.selectList(Wrappers.<SysUser>lambdaQuery()
+                        .select(SysUser::getId, SysUser::getUsername, SysUser::getNickname)
+                        .in(SysUser::getId, ids).eq(SysUser::getAccountType, "USER")
+                        .eq(SysUser::getEnabled, true).orderByAsc(SysUser::getId))
+                .stream().map(u -> new OwnerOption(u.getId(), displayName(u))).toList();
+    }
+
+    public void requireValidOwner(Long spaceId, Long ownerUserId) {
+        if (ownerUserId == null) return;
+        if (ownerUserId <= 0 || users == null) throw new IllegalArgumentException("责任人无效");
+        SysUser user = users.selectById(ownerUserId);
+        if (user == null || !Boolean.TRUE.equals(user.getEnabled()) || !"USER".equals(user.getAccountType()))
+            throw new IllegalArgumentException("责任人不存在、已停用或不是普通用户账号");
+        SpaceMember member = members.selectOne(memberKey(spaceId, "USER", ownerUserId));
+        if (member == null || !canDevelop(member.getRole()))
+            throw new IllegalArgumentException("责任人必须是当前空间的开发成员或空间管理员");
+    }
+
+    public Long defaultOwnerForCurrentUser(Long spaceId) {
+        var principal = PrincipalContextHolder.getContext();
+        if (principal == null || principal.getAccountType() != com.onedata.auth.context.CurrentPrincipal.AccountType.USER)
+            return null;
+        return canDevelop(access().roles.get(spaceId)) ? principal.getSubjectId() : null;
+    }
+
+    public String resolveUserDisplayName(Long userId) {
+        return (userId == null || users == null) ? null : displayName(users.selectById(userId));
+    }
+
+    public Map<Long, String> resolveUserDisplayNames(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty() || users == null) return Map.of();
+        Set<Long> unique = userIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (unique.isEmpty()) return Map.of();
+        return users.selectList(Wrappers.<SysUser>lambdaQuery()
+                        .select(SysUser::getId, SysUser::getUsername, SysUser::getNickname).in(SysUser::getId, unique))
+                .stream().collect(Collectors.toMap(SysUser::getId, SpaceAccessService::displayName, (a, b) -> a));
+    }
+
+    public static String displayName(SysUser user) {
+        if (user == null) return null;
+        if (user.getNickname() != null && !user.getNickname().isBlank()) return user.getNickname().trim();
+        return user.getUsername() != null && !user.getUsername().isBlank() ? user.getUsername().trim() : null;
     }
 
     public List<SpaceMember> members(Long spaceId) {

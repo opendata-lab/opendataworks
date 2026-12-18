@@ -10,6 +10,7 @@ import com.onedata.portal.dto.execution.WorkflowTaskInstanceExecution;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -32,8 +33,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
@@ -46,7 +47,6 @@ import org.springframework.util.StringUtils;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class WorkflowExecutionMonitorService {
 
     private static final int MAX_INSTANCES_PER_WORKFLOW = 100;
@@ -65,6 +65,28 @@ public class WorkflowExecutionMonitorService {
     private final TaskExecutionLogMapper executionLogMapper;
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowInstanceCacheService workflowInstanceCacheService;
+    private final WorkflowRunService workflowRunService;
+
+    public WorkflowExecutionMonitorService(DataWorkflowMapper dataWorkflowMapper, WorkflowTaskRelationMapper workflowTaskRelationMapper,
+                                           DataTaskMapper dataTaskMapper, TaskExecutionLogMapper executionLogMapper,
+                                           DolphinSchedulerService dolphinSchedulerService, WorkflowInstanceCacheService workflowInstanceCacheService) {
+        this(dataWorkflowMapper, workflowTaskRelationMapper, dataTaskMapper, executionLogMapper,
+                dolphinSchedulerService, workflowInstanceCacheService, null);
+    }
+
+    @Autowired
+    public WorkflowExecutionMonitorService(DataWorkflowMapper dataWorkflowMapper, WorkflowTaskRelationMapper workflowTaskRelationMapper,
+                                           DataTaskMapper dataTaskMapper, TaskExecutionLogMapper executionLogMapper,
+                                           DolphinSchedulerService dolphinSchedulerService, WorkflowInstanceCacheService workflowInstanceCacheService,
+                                           WorkflowRunService workflowRunService) {
+        this.dataWorkflowMapper = dataWorkflowMapper;
+        this.workflowTaskRelationMapper = workflowTaskRelationMapper;
+        this.dataTaskMapper = dataTaskMapper;
+        this.executionLogMapper = executionLogMapper;
+        this.dolphinSchedulerService = dolphinSchedulerService;
+        this.workflowInstanceCacheService = workflowInstanceCacheService;
+        this.workflowRunService = workflowRunService;
+    }
 
     public WorkflowExecutionPage listWorkflowInstances(Set<Long> readable, Long workflowId,
             String status,
@@ -146,8 +168,20 @@ public class WorkflowExecutionMonitorService {
         if (action != WorkflowInstanceAction.STOP && !isOnline(workflow)) {
             throw new IllegalStateException("工作流未上线，请先上线后再执行");
         }
+        DolphinConfig target = dolphinSchedulerService.target(workflow);
         dolphinSchedulerService.executeInstanceAtTarget(
-                dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), instanceId, action, taskCode);
+                target, workflow.getWorkflowCode(), instanceId, action, taskCode);
+        if (workflowRunService != null) {
+            try {
+                LocalDateTime observedAt = workflowRunService.now();
+                WorkflowInstanceSummary verified = dolphinSchedulerService.fetchVerifiedInstanceAtTarget(
+                        target, workflow.getWorkflowCode(), instanceId);
+                workflowRunService.recordObservation(workflow, target, verified, observedAt);
+            } catch (Exception ex) {
+                log.warn("Failed to refresh workflow run after action {} for workflow {} instance {}: {}",
+                        action, workflowId, instanceId, ex.getMessage());
+            }
+        }
     }
 
     public TaskInstanceLogChunk getTaskInstanceLog(
@@ -233,10 +267,16 @@ public class WorkflowExecutionMonitorService {
             var byCode = group.stream().collect(Collectors.toMap(DataWorkflow::getWorkflowCode, w -> w));
             try {
                 var target = dolphinSchedulerService.target(group.get(0));
+                LocalDateTime observedAt = workflowRunService != null ? workflowRunService.now() : null;
                 for (var summary : dolphinSchedulerService.listRecentProjectInstancesAtTarget(target, RECENT_INSTANCE_WINDOW)) {
                     DataWorkflow owner = byCode.get(summary.getWorkflowCode());
-                    if (owner != null) runtimeByWorkflow.computeIfAbsent(owner, key -> new ArrayList<>())
-                            .add(RuntimeWorkflowInstance.fromSummary(summary, "dolphin"));
+                    if (owner != null) {
+                        if (workflowRunService != null) {
+                            workflowRunService.recordObservation(owner, target, summary, observedAt);
+                        }
+                        runtimeByWorkflow.computeIfAbsent(owner, key -> new ArrayList<>())
+                                .add(RuntimeWorkflowInstance.fromSummary(summary, "dolphin"));
+                    }
                 }
             } catch (Exception ex) {
                 log.warn("Failed to list recent project instances: {}", ex.getMessage());

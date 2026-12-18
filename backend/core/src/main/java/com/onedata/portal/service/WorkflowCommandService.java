@@ -87,6 +87,7 @@ public class WorkflowCommandService {
         workflow.setTaskGroupName(request.getTaskGroupName());
         workflow.setStatus("draft");
         workflow.setPublishStatus("never");
+        workflow.setOwnerUserId(spaces.defaultOwnerForCurrentUser(workflow.getSpaceId()));
         dolphinConfigService.bindDraft(workflow, request.getDolphinConfigId(), request.getProjectCode());
         workflowDefinitionAssembler.normalizeWorkflowScheduleDefaults(workflow);
         dataWorkflowMapper.insert(workflow);
@@ -153,6 +154,21 @@ public class WorkflowCommandService {
             updateRelationVersion(workflowId, version.getId());
         }
         return workflow;
+    }
+
+    public DataWorkflow updateOwner(Long workflowId, Long ownerUserId, Long requestedSpaceId) {
+        Long spaceId = spaces.workflow(workflowId, true);
+        SpaceAccessService.match(spaceId, requestedSpaceId);
+        spaces.requireValidOwner(spaceId, ownerUserId);
+        int updated = dataWorkflowMapper.updateOwnerUserId(workflowId, spaceId, ownerUserId);
+        if (updated == 0) {
+            throw new IllegalArgumentException("Workflow not found: " + workflowId);
+        }
+        DataWorkflow refreshed = dataWorkflowMapper.selectById(workflowId);
+        if (refreshed != null) {
+            refreshed.setOwnerDisplayName(spaces.resolveUserDisplayName(refreshed.getOwnerUserId()));
+        }
+        return refreshed;
     }
 
     public void deleteWorkflow(Long workflowId, boolean cascadeDeleteTasks) {
