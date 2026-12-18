@@ -1,0 +1,321 @@
+package com.onedata.portal.service;
+
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.UnauthorizedException;
+import com.onedata.portal.dto.portal.ObjectRef;
+import com.onedata.portal.dto.portal.PortalSearchDtos.*;
+import com.onedata.portal.mapper.PortalSearchMapper;
+import com.onedata.portal.mapper.PortalSearchMapper.*;
+import com.onedata.portal.mapper.UserObjectMapper;
+import java.sql.SQLException;
+import java.util.*;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/** 门户跨空间全局搜索与数据目录服务。先按空间逐源/逐列鉴权，再合并、计数、分页。 */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PortalSearchService {
+    public static final String UNCLASSIFIED = "未分类";
+    private static final List<String> LAYER_ORDER = List.of("ODS", "DWD", "DIM", "DWS", "ADS");
+    private static final Set<String> MODES = Set.of("suggest", "results"),
+            TYPES = Set.of("all", "table", "workflow", "task"), SCOPES = Set.of("all", "current", "space");
+    private static final SearchFacets EMPTY_FACETS = new SearchFacets(List.of(), List.of(), List.of());
+
+    private final SpaceAccessService spaces;
+    private final DatasourceSubjectAccessService datasourceAccess;
+    private final PortalSearchMapper searchMapper;
+    private final UserObjectMapper userObjectMapper;
+
+    public SearchResponse search(String modeRaw, String q, String typeRaw, String scopeRaw, String spaceIdRaw,
+            String sourceIdRaw, String layer, String owner, Integer pageRaw, Integer sizeRaw) {
+        CurrentPrincipal principal = requirePrincipal();
+        String mode = normEnum(modeRaw, "results", MODES, "mode"),
+                type = normEnum(typeRaw, "all", TYPES, "type"),
+                scope = normEnum(scopeRaw, "all", SCOPES, "scope");
+        Long spaceId = ObjectRef.parseOptionalPositiveId(spaceIdRaw, "spaceId");
+        if ("all".equals(scope) && spaceId != null) throw new IllegalArgumentException("scope=all 时不允许指定 spaceId");
+        if (!"all".equals(scope) && spaceId == null) throw new IllegalArgumentException("当前范围必须指定 spaceId");
+        List<Long> allowedSpaces = spaces.readable(spaceId).stream().sorted().toList();
+        Long sourceId = validateSource(sourceIdRaw, spaceId, allowedSpaces);
+        int page = normPage(pageRaw), size = normSize(sizeRaw);
+        String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
+        if (kw.isEmpty() || allowedSpaces.isEmpty()) {
+            return new SearchResponse(List.of(), new SearchCounts(0, 0, 0, 0), 0, page, size, EMPTY_FACETS);
+        }
+
+        Map<Long, String> spaceNames = loadSpaceNames(allowedSpaces);
+        Set<String> favKeys = loadFavoriteKeys(principal, allowedSpaces);
+        List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, spaceNames, favKeys);
+        SearchFacets facets = buildFacets(allTables);
+        List<SearchItem> tables = filterTables(allTables, sourceId, null, layer, null, null, owner, true);
+        List<SearchItem> workflows = loadWorkflows(allowedSpaces, kw, favKeys);
+        List<SearchItem> tasks = loadTasks(allowedSpaces, kw, favKeys);
+        SearchCounts counts = new SearchCounts(tables.size() + workflows.size() + tasks.size(), tables.size(), workflows.size(), tasks.size());
+
+        if ("suggest".equals(mode)) {
+            List<SearchItem> items = new ArrayList<>();
+            if ("all".equals(type) || "table".equals(type)) items.addAll(tables.stream().limit(3).toList());
+            if ("all".equals(type) || "workflow".equals(type)) items.addAll(workflows.stream().limit(3).toList());
+            if ("all".equals(type) || "task".equals(type)) items.addAll(tasks.stream().limit(3).toList());
+            int total = switch (type) { case "table" -> counts.table(); case "workflow" -> counts.workflow(); case "task" -> counts.task(); default -> counts.all(); };
+            return new SearchResponse(items, counts, total, 1, items.size(), facets);
+        }
+        List<SearchItem> selected = switch (type) {
+            case "table" -> tables;
+            case "workflow" -> workflows;
+            case "task" -> tasks;
+            default -> { var all = new ArrayList<SearchItem>(counts.all()); all.addAll(tables); all.addAll(workflows); all.addAll(tasks); yield all; }
+        };
+        return new SearchResponse(paginate(selected, page, size), counts, selected.size(), page, size, facets);
+    }
+
+    public CatalogTreeResponse catalogTree(String spaceIdRaw, String q) {
+        CurrentPrincipal principal = requirePrincipal();
+        List<Long> allowedSpaces = spaces.readable(ObjectRef.parseOptionalPositiveId(spaceIdRaw, "spaceId")).stream().sorted().toList();
+        if (allowedSpaces.isEmpty()) return new CatalogTreeResponse(0, List.of(), List.of(), List.of());
+        String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
+        return buildCatalogTree(loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces)));
+    }
+
+    public CatalogTablesResponse catalogTables(String spaceIdRaw, String sourceIdRaw, String db, String layer,
+            String businessDomain, String dataDomain, String owner, String q, Integer pageRaw, Integer sizeRaw) {
+        CurrentPrincipal principal = requirePrincipal();
+        Long spaceId = ObjectRef.parseOptionalPositiveId(spaceIdRaw, "spaceId");
+        List<Long> allowedSpaces = spaces.readable(spaceId).stream().sorted().toList();
+        Long sourceId = validateSource(sourceIdRaw, spaceId, allowedSpaces);
+        int page = normPage(pageRaw), size = normSize(sizeRaw);
+        if (allowedSpaces.isEmpty()) return new CatalogTablesResponse(List.of(), 0, page, size, EMPTY_FACETS);
+        String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
+        List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces));
+        List<SearchItem> filtered = filterTables(allTables, sourceId, db, layer, businessDomain, dataDomain, owner, !kw.isEmpty());
+        return new CatalogTablesResponse(paginate(filtered, page, size), filtered.size(), page, size, buildFacets(allTables));
+    }
+
+    private List<SearchItem> loadVisibleTables(List<Long> allowedSpaces, String kw, Map<Long, String> spaceNames, Set<String> favKeys) {
+        boolean isSearch = !kw.isEmpty();
+        Map<Long, TableAcc> byTable = new LinkedHashMap<>();
+        for (Long spaceId : allowedSpaces) {
+            String spaceName = spaceNames.getOrDefault(spaceId, "空间#" + spaceId);
+            spaces.inSpace(spaceId, () -> {
+                Set<Long> unavailable = new HashSet<>();
+                if (isSearch) {
+                    var grouped = searchMapper.searchTableCandidates(kw, spaceId).stream()
+                            .collect(Collectors.groupingBy(TableSearchCandidate::tableId, LinkedHashMap::new, Collectors.toList()));
+                    for (var hits : grouped.values()) {
+                        TableSearchCandidate f = hits.get(0);
+                        String physical = TableVisibility.name(f.dbName(), f.tableName());
+                        if (unavailable.contains(f.clusterId()) || !checkVisible(f.clusterId(), f.dbName(), physical, unavailable)) continue;
+                        List<FieldHit> fields = new ArrayList<>();
+                        List<String> hitTypes = new ArrayList<>();
+                        if (f.tableNameHit()) hitTypes.add("TABLE_NAME");
+                        if (f.tableCommentHit()) hitTypes.add("TABLE_COMMENT");
+                        boolean fnHit = false, fcHit = false;
+                        for (TableSearchCandidate h : hits) {
+                            if (h.fieldName() != null && datasourceAccess.isColumnVisible(f.clusterId(), f.dbName(), physical, h.fieldName())) {
+                                fields.add(new FieldHit(h.fieldName(), h.fieldNameHit(), h.fieldComment()));
+                                fnHit |= h.fieldNameHit();
+                                fcHit |= h.fieldComment() != null;
+                            }
+                        }
+                        if (fnHit) hitTypes.add("FIELD_NAME");
+                        if (fcHit) hitTypes.add("FIELD_COMMENT");
+                        addTableSpace(byTable, f.tableId(), f.clusterId(), f.sourceId(), f.sourceName(), f.dbName(),
+                                physical, f.tableComment(), f.layer(), f.businessDomain(), f.dataDomain(), f.owner(),
+                                spaceId, spaceName, favKeys, hitTypes, fields);
+                    }
+                } else {
+                    for (CatalogTableCandidate r : searchMapper.listCatalogTableCandidates(spaceId)) {
+                        String physical = TableVisibility.name(r.dbName(), r.tableName());
+                        if (unavailable.contains(r.clusterId()) || !checkVisible(r.clusterId(), r.dbName(), physical, unavailable)) continue;
+                        addTableSpace(byTable, r.tableId(), r.clusterId(), r.sourceId(), r.sourceName(), r.dbName(),
+                                physical, r.tableComment(), r.layer(), r.businessDomain(), r.dataDomain(), r.owner(),
+                                spaceId, spaceName, favKeys, List.of(), List.of());
+                    }
+                }
+                return null;
+            });
+        }
+        return byTable.values().stream().filter(acc -> !isSearch || acc.hasAnyHit())
+                .map(acc -> acc.toSearchItem(isSearch)).sorted(TABLE_ORDER).toList();
+    }
+
+    private void addTableSpace(Map<Long, TableAcc> byTable, Long tableId, Long clusterId, Long sourceId, String sourceName,
+            String db, String physical, String comment, String layer, String bdom, String ddom, String owner,
+            Long spaceId, String spaceName, Set<String> favKeys, List<String> hitTypes, List<FieldHit> fields) {
+        ObjectRef ref = ObjectRef.of(ObjectRef.TABLE, tableId, spaceId);
+        byTable.computeIfAbsent(tableId, k -> new TableAcc(physical, comment, db, layer, bdom, ddom, owner)).spaces.add(
+                new SpaceItem(ref, String.valueOf(spaceId), spaceName, String.valueOf(sourceId), sourceName,
+                        String.valueOf(clusterId), favKeys.contains(favKey(spaceId, ObjectRef.TABLE, tableId)), hitTypes, fields));
+    }
+
+    private boolean checkVisible(Long clusterId, String dbName, String physicalName, Set<Long> unavailable) {
+        try { return datasourceAccess.isVisible(clusterId, dbName, physicalName); }
+        catch (RuntimeException ex) {
+            if (!(ex.getCause() instanceof SQLException)) throw ex;
+            unavailable.add(clusterId);
+            log.warn("门户检索跳过无法读取可见字段的数据源 {}", clusterId);
+            return false;
+        }
+    }
+
+    private List<SearchItem> loadWorkflows(List<Long> allowedSpaces, String kw, Set<String> favKeys) {
+        return dedupeNonTable(searchMapper.searchWorkflows(kw, allowedSpaces).stream().map(r -> new SearchItem(
+                ObjectRef.of(ObjectRef.WORKFLOW, r.id(), r.spaceId()), r.workflowName(), r.description(), r.spaceName(),
+                favKeys.contains(favKey(r.spaceId(), ObjectRef.WORKFLOW, r.id())), null, null, null, null, r.createdBy(), r.status(), List.of())).toList());
+    }
+
+    private List<SearchItem> loadTasks(List<Long> allowedSpaces, String kw, Set<String> favKeys) {
+        return dedupeNonTable(searchMapper.searchTasks(kw, allowedSpaces).stream().map(r -> new SearchItem(
+                ObjectRef.of(ObjectRef.TASK, r.id(), r.spaceId()), r.taskName(), r.taskDesc(), r.spaceName(),
+                favKeys.contains(favKey(r.spaceId(), ObjectRef.TASK, r.id())), null, null, null, null, r.owner(), r.dolphinNodeType(), List.of())).toList());
+    }
+
+    private static List<SearchItem> dedupeNonTable(List<SearchItem> rows) {
+        Map<String, SearchItem> unique = new LinkedHashMap<>();
+        rows.forEach(i -> unique.putIfAbsent(i.ref().spaceId() + ":" + i.ref().id(), i));
+        return unique.values().stream().sorted(NON_TABLE_ORDER).toList();
+    }
+
+    private CatalogTreeResponse buildCatalogTree(List<SearchItem> tables) {
+        record SrcKey(Long spaceId, Long sourceId, String name) {}
+        Map<Long, SrcKey> srcMeta = new LinkedHashMap<>();
+        Map<Long, Set<String>> srcTables = new LinkedHashMap<>();
+        Map<Long, Map<String, Set<String>>> srcDbs = new LinkedHashMap<>();
+        Map<String, Integer> layerCounts = new LinkedHashMap<>(), bdomCounts = new LinkedHashMap<>();
+        Map<String, Map<String, Integer>> ddomCounts = new LinkedHashMap<>();
+        for (SearchItem t : tables) {
+            for (SpaceItem sp : t.spaces()) {
+                Long sid = Long.valueOf(sp.sourceId());
+                srcMeta.putIfAbsent(sid, new SrcKey(Long.valueOf(sp.spaceId()), sid, sp.sourceName()));
+                srcTables.computeIfAbsent(sid, k -> new LinkedHashSet<>()).add(t.ref().id());
+                srcDbs.computeIfAbsent(sid, k -> new TreeMap<>()).computeIfAbsent(t.db(), k -> new LinkedHashSet<>()).add(t.ref().id());
+            }
+            layerCounts.merge(normCat(t.layer()), 1, Integer::sum);
+            String b = normCat(t.businessDomain()), d = normCat(t.dataDomain());
+            bdomCounts.merge(b, 1, Integer::sum);
+            ddomCounts.computeIfAbsent(b, k -> new LinkedHashMap<>()).merge(d, 1, Integer::sum);
+        }
+        var sources = srcMeta.values().stream()
+                .sorted(Comparator.comparing(SrcKey::spaceId).thenComparing(SrcKey::name, String.CASE_INSENSITIVE_ORDER).thenComparing(SrcKey::sourceId))
+                .map(sk -> new CatalogTreeNode("source:" + sk.sourceId(), sk.name(), srcTables.get(sk.sourceId()).size(),
+                        String.valueOf(sk.spaceId()), String.valueOf(sk.sourceId()), null,
+                        srcDbs.get(sk.sourceId()).entrySet().stream().map(e -> new CatalogTreeNode(
+                                "db:" + sk.sourceId() + ":" + e.getKey(), e.getKey(), e.getValue().size(),
+                                String.valueOf(sk.spaceId()), String.valueOf(sk.sourceId()), e.getKey(), List.of())).toList())).toList();
+        var layers = layerCounts.entrySet().stream()
+                .sorted(Comparator.comparingInt((Map.Entry<String, Integer> e) -> layerRank(e.getKey())).thenComparing(Map.Entry::getKey))
+                .map(e -> new CatalogTreeNode("layer:" + e.getKey(), e.getKey(), e.getValue(), null, null, null, List.of())).toList();
+        var domains = bdomCounts.entrySet().stream().sorted(CAT_ORDER).map(e -> {
+            String b = e.getKey();
+            var cm = ddomCounts.getOrDefault(b, Map.of());
+            var kids = (UNCLASSIFIED.equals(b) && cm.size() == 1 && cm.containsKey(UNCLASSIFIED)) ? List.<CatalogTreeNode>of()
+                    : cm.entrySet().stream().sorted(CAT_ORDER).map(c -> new CatalogTreeNode("ddom:" + b + ":" + c.getKey(), c.getKey(), c.getValue(), null, null, null, List.of())).toList();
+            return new CatalogTreeNode("bdom:" + b, b, e.getValue(), null, null, null, kids);
+        }).toList();
+        return new CatalogTreeResponse(tables.size(), sources, layers, domains);
+    }
+
+    private List<SearchItem> filterTables(List<SearchItem> tables, Long sourceId, String db, String layer,
+            String bdom, String ddom, String owner, boolean requireHit) {
+        String sid = sourceId == null ? null : String.valueOf(sourceId);
+        List<SearchItem> out = new ArrayList<>();
+        for (SearchItem t : tables) {
+            if (StringUtils.hasText(db) && !db.trim().equals(t.db())) continue;
+            if (StringUtils.hasText(layer) && !normCat(t.layer()).equals(normCat(layer))) continue;
+            if (StringUtils.hasText(bdom) && !normCat(t.businessDomain()).equals(normCat(bdom))) continue;
+            if (StringUtils.hasText(ddom) && !normCat(t.dataDomain()).equals(normCat(ddom))) continue;
+            if (StringUtils.hasText(owner) && !owner.trim().equals(t.owner())) continue;
+            if (sid != null) {
+                SpaceItem sp = t.spaces().stream().filter(s -> sid.equals(s.sourceId())).findFirst().orElse(null);
+                if (sp == null || (requireHit && sp.hitTypes().isEmpty())) continue;
+                out.add(new SearchItem(sp.ref(), t.name(), t.comment(), sp.spaceName(), sp.favorite(),
+                        t.db(), t.layer(), t.businessDomain(), t.dataDomain(), t.owner(), t.extra(), List.of(sp)));
+            } else out.add(t);
+        }
+        return out;
+    }
+
+    private SearchFacets buildFacets(List<SearchItem> tables) {
+        Map<String, SourceOption> sources = new LinkedHashMap<>();
+        Set<String> layers = new LinkedHashSet<>(), owners = new TreeSet<>();
+        for (SearchItem t : tables) {
+            for (SpaceItem sp : t.spaces()) sources.putIfAbsent(sp.sourceId(), new SourceOption(sp.sourceId(), sp.sourceName(), sp.spaceId(), sp.spaceName()));
+            layers.add(normCat(t.layer()));
+            if (StringUtils.hasText(t.owner())) owners.add(t.owner());
+        }
+        return new SearchFacets(
+                sources.values().stream().sorted(Comparator.comparing((SourceOption s) -> Long.valueOf(s.spaceId()))
+                        .thenComparing(SourceOption::name, String.CASE_INSENSITIVE_ORDER).thenComparing(s -> Long.valueOf(s.id()))).toList(),
+                layers.stream().sorted(Comparator.comparingInt(PortalSearchService::layerRank).thenComparing(s -> s)).toList(),
+                new ArrayList<>(owners));
+    }
+
+    private Long validateSource(String sourceIdRaw, Long spaceId, List<Long> allowedSpaces) {
+        Long sourceId = ObjectRef.parseOptionalPositiveId(sourceIdRaw, "sourceId");
+        if (sourceId == null) return null;
+        ActiveSource src = searchMapper.findActiveSpaceSource(sourceId);
+        if (src == null || !allowedSpaces.contains(src.spaceId()) || (spaceId != null && !spaceId.equals(src.spaceId()))) {
+            throw new IllegalArgumentException("数据源无效或不属于指定空间");
+        }
+        return sourceId;
+    }
+
+    private Map<Long, String> loadSpaceNames(List<Long> spaceIds) {
+        return searchMapper.selectSpaceNames(spaceIds).stream()
+                .collect(Collectors.toMap(SpaceNameRow::id, SpaceNameRow::name, (a, b) -> a, LinkedHashMap::new));
+    }
+
+    private Set<String> loadFavoriteKeys(CurrentPrincipal p, List<Long> spaceIds) {
+        if (p.getAccountType() != CurrentPrincipal.AccountType.USER || spaceIds.isEmpty()) return Set.of();
+        return userObjectMapper.listFavoritesInSpaces(p.getSubjectId(), spaceIds).stream()
+                .map(r -> favKey(r.spaceId(), r.objectType(), r.objectId())).collect(Collectors.toSet());
+    }
+
+    private static String favKey(Long sid, String type, Long id) { return sid + ":" + type + ":" + id; }
+    private static CurrentPrincipal requirePrincipal() {
+        CurrentPrincipal p = PrincipalContextHolder.getContext();
+        if (p == null) throw new UnauthorizedException("未登录或会话已过期");
+        return p;
+    }
+    private static String normEnum(String raw, String fallback, Set<String> allowed, String field) {
+        String val = !StringUtils.hasText(raw) ? fallback : raw.trim().toLowerCase(Locale.ROOT);
+        if (!allowed.contains(val)) throw new IllegalArgumentException("不支持的 " + field + ": " + raw);
+        return val;
+    }
+    private static int normPage(Integer p) { if (p == null) return 1; if (p < 1) throw new IllegalArgumentException("page 必须大于 0"); return p; }
+    private static int normSize(Integer s) { if (s == null) return 20; if (s < 1 || s > 100) throw new IllegalArgumentException("size 必须在 1 到 100 之间"); return s; }
+    private static String normCat(String v) { return StringUtils.hasText(v) ? v.trim() : UNCLASSIFIED; }
+    private static int layerRank(String l) { if (UNCLASSIFIED.equals(l)) return LAYER_ORDER.size() + 1; int i = LAYER_ORDER.indexOf(l); return i >= 0 ? i : LAYER_ORDER.size(); }
+    private static List<SearchItem> paginate(List<SearchItem> list, int page, int size) {
+        int from = (page - 1) * size;
+        return from >= list.size() ? List.of() : list.subList(from, Math.min(from + size, list.size()));
+    }
+
+    private static final Comparator<SearchItem> TABLE_ORDER = Comparator
+            .comparing((SearchItem i) -> i.name().toLowerCase(Locale.ROOT)).thenComparing(SearchItem::name)
+            .thenComparing(i -> i.db() == null ? "" : i.db()).thenComparingLong(i -> Long.parseLong(i.ref().id()));
+    private static final Comparator<SearchItem> NON_TABLE_ORDER = Comparator
+            .comparing((SearchItem i) -> i.name().toLowerCase(Locale.ROOT)).thenComparing(SearchItem::name)
+            .thenComparingLong(i -> Long.parseLong(i.ref().id())).thenComparingLong(i -> Long.parseLong(i.ref().spaceId()));
+    private static final Comparator<Map.Entry<String, Integer>> CAT_ORDER = Comparator
+            .comparing((Map.Entry<String, Integer> e) -> UNCLASSIFIED.equals(e.getKey())).thenComparing(Map.Entry::getKey);
+
+    private static final class TableAcc {
+        final String name, comment, db, layer, bdom, ddom, owner;
+        final List<SpaceItem> spaces = new ArrayList<>();
+        TableAcc(String name, String comment, String db, String layer, String bdom, String ddom, String owner) {
+            this.name = name; this.comment = comment; this.db = db; this.layer = layer; this.bdom = bdom; this.ddom = ddom; this.owner = owner;
+        }
+        boolean hasAnyHit() { return spaces.stream().anyMatch(s -> !s.hitTypes().isEmpty()); }
+        SearchItem toSearchItem(boolean preferHit) {
+            SpaceItem p = preferHit ? spaces.stream().filter(s -> !s.hitTypes().isEmpty()).findFirst().orElse(spaces.get(0)) : spaces.get(0);
+            return new SearchItem(p.ref(), name, comment, p.spaceName(), p.favorite(), db, layer, bdom, ddom, owner, null, List.copyOf(spaces));
+        }
+    }
+}

@@ -978,6 +978,72 @@ class DataQueryServiceTest {
         assertEquals(3, events.size());
     }
 
+    @Test
+    void studioAndReadQueryRecordUserVisitWithoutBreakingQueryOnVisitFailure() throws Exception {
+        DorisConnectionService connections = mock(DorisConnectionService.class);
+        DataQueryHistoryMapper histories = mock(DataQueryHistoryMapper.class);
+        var access = mock(DatasourceSubjectAccessService.class);
+        var userObjects = mock(com.onedata.portal.mapper.UserObjectMapper.class);
+        mockJdbcQuery(connections, "SELECT 1", List.of("c"), List.of("INT"), List.of(Types.INTEGER), List.of(List.of(1)));
+        when(histories.insert(any(DataQueryHistory.class))).thenAnswer(inv -> {
+            DataQueryHistory h = inv.getArgument(0);
+            h.setId(501L);
+            return 1;
+        });
+        when(userObjects.updateVisit(eq(2L), eq(7L), eq("QUERY_HISTORY"), eq(501L), any())).thenReturn(0);
+        when(userObjects.insertRow(eq(2L), eq(7L), eq("QUERY_HISTORY"), eq(501L), any(),
+                org.mockito.ArgumentMatchers.isNull()))
+                .thenThrow(new RuntimeException("visit write failure"));
+
+        DataQueryService queries = new DataQueryService(
+                connections, mock(DorisClusterService.class), histories,
+                new ObjectMapper(), access, event -> {}, userObjects);
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("2", "alice", "user", "local"));
+        try {
+            PrincipalContextHolder.bindSpace(7L);
+            SqlQueryResponse resp = queries.executeQuery(buildQueryRequest("SELECT 1"));
+            assertNotNull(resp);
+            assertEquals(1, resp.getResultSets().size());
+            verify(userObjects).insertRow(eq(2L), eq(7L), eq("QUERY_HISTORY"), eq(501L), any(),
+                    org.mockito.ArgumentMatchers.isNull());
+
+            // readQuery 同样在历史入库后记访问
+            var ds = new com.onedata.portal.dto.DatasourceResolutionDto();
+            ds.setClusterId(1L);
+            ds.setClusterName("c1");
+            ds.setDatabase("demo");
+            ds.setEngine("mysql");
+            ds.setSourceType("MYSQL");
+            Connection conn = mock(Connection.class);
+            DatabaseMetaData dbMeta = mock(DatabaseMetaData.class);
+            Statement st = mock(Statement.class);
+            ResultSet rs = mock(ResultSet.class);
+            when(access.resolveDatasource("demo", null)).thenReturn(ds);
+            when(access.openPrincipalConnection(1L, "demo", true)).thenReturn(conn);
+            when(conn.getMetaData()).thenReturn(dbMeta);
+            when(dbMeta.getUserName()).thenReturn("alice_ro");
+            when(conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)).thenReturn(st);
+            when(st.executeQuery("SELECT 1")).thenReturn(rs);
+            when(rs.getMetaData()).thenReturn(mock(ResultSetMetaData.class));
+            var roReq = new com.onedata.portal.dto.ReadOnlyQueryRequest();
+            roReq.setDatabase("demo");
+            roReq.setSql("SELECT 1");
+            assertNotNull(queries.readQuery(roReq));
+            verify(userObjects, org.mockito.Mockito.times(2))
+                    .updateVisit(eq(2L), eq(7L), eq("QUERY_HISTORY"), eq(501L), any());
+
+            // SERVICE 账号执行 readQuery 不写个人访问
+            PrincipalContextHolder.setContext(CurrentPrincipal.service(19L));
+            PrincipalContextHolder.bindSpace(7L);
+            assertNotNull(queries.readQuery(roReq));
+            verify(userObjects, org.mockito.Mockito.never())
+                    .updateVisit(eq(19L), any(), any(), any(), any());
+        } finally {
+            PrincipalContextHolder.clear();
+        }
+    }
+
     private SqlQueryRequest buildQueryRequest(String sql) {
         SqlQueryRequest request = new SqlQueryRequest();
         request.setClusterId(1L);
