@@ -20,10 +20,20 @@
             <template #prefix><el-icon><Link /></el-icon></template>
             <el-option v-for="source in dataSources" :key="String(source.id)" :label="source.clusterName || source.name || `DataSource ${source.id}`" :value="String(source.id)" />
           </el-select>
-          <el-select :model-value="tabStates[tab.id].query.dbName ?? tabStates[tab.id].table.dbName" size="small" filterable class="query-select query-select--db" :placeholder="`选择 ${queryDefinition?.namespaceLabel || '命名空间'}`" :aria-label="`查询 ${queryDefinition?.namespaceLabel || '命名空间'}`" :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping || !(tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId)" @change="value => handleQueryDatabaseSelect(tab.id, value)">
-            <template #prefix><el-icon><Coin /></el-icon></template>
-            <el-option v-for="db in getSchemaOptions(tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId)" :key="db" :label="db" :value="db" />
-          </el-select>
+          <el-tooltip :content="currentDbName" :disabled="!currentDbName" placement="top" :show-after="200">
+            <el-select :model-value="currentDbName" size="small" filterable class="query-select query-select--db" :placeholder="`选择 ${queryDefinition?.namespaceLabel || '命名空间'}`" :aria-label="`查询 ${queryDefinition?.namespaceLabel || '命名空间'}`" :disabled="tabStates[tab.id].queryLoading || tabStates[tab.id].queryStopping || !(tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId)" @change="value => handleQueryDatabaseSelect(tab.id, value)">
+              <template #prefix><el-icon><Coin /></el-icon></template>
+              <template #label="{ label, value }">
+                <span class="db-label-middle" :title="label || value || currentDbName" data-testid="selected-db-label">
+                  <span class="db-label-middle__head">{{ splitMiddleEllipsis(label || value || currentDbName).head }}</span>
+                  <span v-if="splitMiddleEllipsis(label || value || currentDbName).tail" class="db-label-middle__tail">{{ splitMiddleEllipsis(label || value || currentDbName).tail }}</span>
+                </span>
+              </template>
+              <el-option v-for="db in getSchemaOptions(tabStates[tab.id].query.sourceId ?? tabStates[tab.id].table.sourceId)" :key="db" :label="db" :value="db">
+                <span class="db-option-label" :title="db">{{ db }}</span>
+              </el-option>
+            </el-select>
+          </el-tooltip>
 
         </div>
         <el-popover trigger="click" placement="bottom-end" :width="240">
@@ -74,6 +84,25 @@ const {
   handleSqlSelectionChange,
 } = ctx
 
+const currentDbName = computed(() => {
+  const state = tabStates[props.tab.id]
+  return state?.query?.dbName ?? state?.table?.dbName ?? ''
+})
+
+const splitMiddleEllipsis = (raw) => {
+  const text = String(raw || '')
+  if (text.length <= 10) return { head: text, tail: '' }
+  for (const sep of ['_', '-', '.']) {
+    const idx = text.lastIndexOf(sep)
+    const suffixLen = text.length - idx
+    if (idx > 2 && suffixLen >= 4 && suffixLen <= 10) {
+      return { head: text.slice(0, idx), tail: text.slice(idx) }
+    }
+  }
+  const tailLen = Math.min(6, Math.floor(text.length / 2))
+  return { head: text.slice(0, text.length - tailLen), tail: text.slice(text.length - tailLen) }
+}
+
 const queryDefinition = computed(() => {
   const state = tabStates[props.tab.id]
   const sourceId = state?.query?.sourceId ?? state?.table?.sourceId
@@ -109,6 +138,8 @@ const queryDefinition = computed(() => {
 }
 .query-topbar__context {
   margin-left: auto;
+  flex: 1 1 320px;
+  justify-content: flex-end;
   max-width: 100%;
 }
 .query-topbar__actions :deep(.el-button) {
@@ -131,6 +162,7 @@ const queryDefinition = computed(() => {
   display: flex;
   gap: 5px;
   align-items: center;
+  flex: 0 1 410px;
   min-width: 0;
   font-size: var(--studio-font-ui);
   color: #64748b;
@@ -151,12 +183,41 @@ const queryDefinition = computed(() => {
   flex-shrink: 0;
 }
 .query-select--source {
+  flex: 0 1 156px;
   width: 156px;
   min-width: 110px;
 }
 .query-select--db {
-  width: 140px;
-  min-width: 100px;
+  flex: 1 1 220px;
+  width: 220px;
+  min-width: 140px;
+  max-width: 240px;
+}
+.query-select--db :deep(.el-select__selected-item) {
+  min-width: 0;
+  max-width: 100%;
+}
+.db-label-middle {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+.db-label-middle__head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-label-middle__tail {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.db-option-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .query-select :deep(.el-select__wrapper) {
   font-size: var(--studio-font-ui);

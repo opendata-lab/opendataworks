@@ -1,4 +1,4 @@
-import { markRaw, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { markRaw, nextTick, onBeforeUnmount, reactive, ref, unref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { dataQueryApi } from '@/api/query'
@@ -127,6 +127,8 @@ export function useQueryExecution({
   activeSource,
   activeSchema,
   schemaStore,
+  dataSources,
+  spaces,
   tabStates,
   openTabs,
   activeTab,
@@ -778,16 +780,40 @@ export function useQueryExecution({
     state.query.sql = row.sqlText || ''
     state.query.selectionText = ''
     state.query.hasSelection = false
+
+    const currentSpace = spaces?.current || spaces?.find?.(spaces?.currentSpaceId) || null
+    const currentSpaceId = currentSpace?.id ?? spaces?.currentSpaceId ?? null
+    const currentSpaceName = currentSpace?.name || (currentSpaceId != null ? `空间 #${currentSpaceId}` : '')
+    const isCrossSpace = row.spaceId != null && currentSpaceId != null && String(row.spaceId) !== String(currentSpaceId)
+    const fromSpaceName = row.spaceName || (row.spaceId != null ? `空间 #${row.spaceId}` : '其他空间')
+    const crossSpaceNotice = isCrossSpace
+      ? `该记录来自${fromSpaceName}，将按当前${currentSpaceName}空间的权限执行`
+      : ''
+
+    const sourceList = dataSources !== undefined ? unref(dataSources) : null
+    const hasClusterId = row.clusterId !== null && row.clusterId !== undefined && row.clusterId !== ''
+    const sourceAvailable = !hasClusterId
+      || !Array.isArray(sourceList)
+      || sourceList.some(item => String(item.id) === String(row.clusterId))
+
+    if (hasClusterId && !sourceAvailable) {
+      ElMessage.warning(crossSpaceNotice
+        ? `${crossSpaceNotice}；原数据源在当前空间不可用，请选择可用数据源`
+        : '原数据源当前不可用，已填入 SQL，请选择可用数据源')
+      return
+    }
+
     const tab = getTabItemById(tabId)
     if (tab?.kind !== 'query') {
-      if (row.clusterId) {
+      if (hasClusterId) {
         state.query.sourceId = String(row.clusterId)
         loadSchemas(row.clusterId)
       }
       if (row.databaseName) state.query.dbName = row.databaseName
+      if (crossSpaceNotice) ElMessage.info(crossSpaceNotice)
       return
     }
-    if (row.clusterId) {
+    if (hasClusterId) {
       const sourceId = String(row.clusterId)
       clusterId.value = row.clusterId
       activeSource.value = sourceId
@@ -807,6 +833,7 @@ export function useQueryExecution({
     if (String(activeTab.value) === String(tabId)) {
       syncRouteWithTab(tab, tabId)
     }
+    if (crossSpaceNotice) ElMessage.info(crossSpaceNotice)
   }
 
   const parseResultTabIndex = (value) => {

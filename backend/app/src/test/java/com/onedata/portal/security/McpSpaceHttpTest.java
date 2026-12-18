@@ -196,6 +196,17 @@ class McpSpaceHttpTest {
                     .andExpect(status().isForbidden());
         }
 
+        for (String args : List.of("{}", "{\"spaceId\":null}", "{\"spaceId\":0}", "{\"spaceId\":-1}",
+                "{\"spaceId\":1.5}", "{\"spaceId\":\"1\"}", "{\"spaceId\":9223372036854775808}")) {
+            mvc.perform(post(path).with(servlet).header("Authorization", "Bearer valid")
+                            .contentType("application/json").accept("application/json", "text/event-stream")
+                            .content(CALL.formatted("get_workflow", args)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.isError").value(true))
+                    .andExpect(jsonPath("$.result.content[0].text")
+                            .value("请先调用 odw_list_my_spaces 获取空间，并在参数中传入正整数 spaceId"));
+        }
+
         // 4. Existing user alice accesses space 1 even though service account 7 is NOT in space 1
         mvc.perform(
                         post(path)

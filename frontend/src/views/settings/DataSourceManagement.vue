@@ -30,31 +30,42 @@
         data-testid="unisolated-alert"
         :title="`${unisolated.join('、')} 的只读账号未隔离：只读成员和「所有用户」可能写入或删除数据。请为只读角色配置只有查询权限的独立账号。`"
       />
-      <el-table v-loading="loading" :data="clusters" border style="width: 100%">
+      <el-alert
+        v-if="loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        title="加载失败，请重试。"
+        class="load-error-alert"
+        data-testid="clusters-load-error"
+      >
+        <el-button text type="primary" @click="loadClusters">重试</el-button>
+      </el-alert>
+      <el-table v-else v-loading="loading" :data="clusters" :empty-text="emptyTableText" border style="width: 100%">
         <el-table-column v-if="platformAdmin" type="expand" width="42">
           <template #default="{ row }">
             <SchemaBackupManager v-if="!capabilityReason(row.typeDefinition, 'backup')" :cluster="row" />
             <el-text v-else type="info">{{ capabilityReason(row.typeDefinition, 'backup') }}</el-text>
           </template>
         </el-table-column>
-        <el-table-column prop="clusterName" :label="spaceId ? '数据源名称' : '计算源名称'" min-width="160" />
-        <el-table-column label="类型" min-width="110">
+        <el-table-column prop="clusterName" :label="spaceId ? '数据源名称' : '计算源名称'" min-width="140" show-overflow-tooltip />
+        <el-table-column label="类型" :width="spaceId ? 104 : 88">
           <template #default="{ row }">
             <el-tag size="small" :type="getSourceTypeTag(row.sourceType)">
               {{ getSourceTypeLabel(row.sourceType) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="spaceId ? '计算源 / 连接信息' : '连接信息'" min-width="220">
+        <el-table-column :label="spaceId ? '计算源 / 连接信息' : '连接信息'" min-width="190">
           <template #default="{ row }">
-            <div v-if="spaceId && row.sourceType === 'DORIS'" class="host-info">
-              <el-tag size="small" type="info">{{ row.computeSourceName || '-' }}</el-tag>
+            <div v-if="spaceId && row.sourceType === 'DORIS'" class="host-info" :title="row.computeSourceName || '-'">
+              <el-tag size="small" type="info" class="host-tag">{{ row.computeSourceName || '-' }}</el-tag>
             </div>
-            <div v-else class="host-info">
-              <el-tag size="small" type="info">{{ row.feHost }}</el-tag>
+            <div v-else class="host-info" :title="formatHostInfo(row)">
+              <el-tag size="small" type="info" class="host-tag">{{ row.feHost }}</el-tag>
               <span class="divider">:</span>
               <span>{{ row.fePort }}</span>
-              <span v-if="row.databaseName">/ {{ row.databaseName }}</span>
+              <span v-if="row.databaseName" class="host-db">/ {{ row.databaseName }}</span>
             </div>
           </template>
         </el-table-column>
@@ -65,15 +76,17 @@
         </el-table-column>
         <el-table-column v-if="spaceId" label="只读账号" min-width="180">
           <template #default="{ row }">
-            {{ row.accounts.VIEWER.user }}
-            <el-tag v-if="!row.roIsolated" type="warning" size="small">只读未隔离</el-tag>
+            <div class="account-cell">
+              <span class="cell-ellipsis" :title="row.accounts?.VIEWER?.user || ''">{{ row.accounts?.VIEWER?.user }}</span>
+              <el-tag v-if="!row.roIsolated" type="warning" size="small" class="isolated-tag">只读未隔离</el-tag>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column v-else prop="username" label="平台账号" min-width="120" />
+        <el-table-column v-else prop="username" label="平台账号" min-width="170" show-overflow-tooltip />
         <el-table-column label="状态" min-width="170">
           <template #default="{ row }">
-            <el-tag type="success" v-if="row.status === 'active'">启用</el-tag>
-            <el-tag type="info" v-else>停用</el-tag>
+            <el-tag type="success" size="small" v-if="row.status === 'active'">启用</el-tag>
+            <el-tag type="info" size="small" v-else>停用</el-tag>
             <el-tooltip
               v-if="spaceId && row.dolphinSyncStatus === 'FAILED'"
               :content="row.dolphinSyncError || 'Dolphin 同步失败，请重新保存'"
@@ -94,18 +107,18 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="默认" min-width="90">
+        <el-table-column label="默认" width="72">
           <template #default="{ row }">
-            <el-tag type="warning" v-if="row.isDefault === 1">默认</el-tag>
-            <el-tag type="info" v-else>否</el-tag>
+            <el-tag type="warning" size="small" v-if="row.isDefault === 1">默认</el-tag>
+            <el-tag type="info" size="small" v-else>否</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!spaceId" prop="updatedAt" label="最近更新" min-width="180">
+        <el-table-column v-if="!spaceId" prop="updatedAt" label="最近更新" width="148">
           <template #default="{ row }">
-            <span>{{ formatDateTime(row.updatedAt) }}</span>
+            <span class="time-cell" :title="formatDateTimeFull(row.updatedAt)">{{ formatDateTime(row.updatedAt) }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManage" label="操作" fixed="right" :width="spaceId ? 200 : 230">
+        <el-table-column v-if="canManage" label="操作" fixed="right" :width="spaceId ? 130 : 185" class-name="source-actions">
           <template #default="{ row }">
             <el-button type="primary" text size="small" @click="openEdit(row.id)">编辑</el-button>
             <el-button v-if="!spaceId" type="success" text size="small" :disabled="row.typeDefinition?.driverStatus !== 'AVAILABLE'" :title="row.typeDefinition?.driverStatus !== 'AVAILABLE' ? '所需 JDBC 驱动不可用' : ''" @click="handleTestConnection(row.id)">测试连接</el-button>
@@ -139,9 +152,21 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="isSpaceDoris" label="计算源" prop="clusterId">
-          <el-select v-model="form.clusterId" placeholder="请选择已登记的 Doris 计算源" data-testid="compute-source-select">
+          <el-select
+            v-model="form.clusterId"
+            placeholder="请选择已登记的 Doris 计算源"
+            :no-data-text="computeOptionsError ? '加载失败，请重试。' : '暂无可用的 Doris 计算源，请联系平台管理员。'"
+            data-testid="compute-source-select"
+          >
             <el-option v-for="opt in computeOptions" :key="opt.id" :label="opt.name" :value="opt.id" />
           </el-select>
+          <div v-if="computeOptionsError" class="cron-tip cron-tip--error" data-testid="compute-options-error">
+            加载失败，请重试。
+            <el-button link type="primary" size="small" @click="loadComputeOptions">重试</el-button>
+          </div>
+          <div v-else-if="computeOptionsLoaded && !computeOptions.length" class="cron-tip cron-tip--warning" data-testid="compute-options-empty">
+            暂无可用的 Doris 计算源，请联系平台管理员。
+          </div>
         </el-form-item>
         <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :prop="field.key">
           <el-input-number
@@ -231,6 +256,7 @@ import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { getActivePinia } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useSpaceStore } from '@/stores/spaces'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
@@ -240,12 +266,21 @@ import SchemaBackupManager from '@/views/settings/components/SchemaBackupManager
 
 const route = useRoute()
 const router = useRouter()
-const authStore = getActivePinia() ? useAuthStore() : { isAdmin: false }
+const pinia = getActivePinia()
+const authStore = pinia ? useAuthStore() : { isAdmin: false }
+const spaceStore = pinia ? useSpaceStore() : null
 // The parent keys this editor by space. A pending dialog always uses its original API.
-const { spaceId } = defineProps({ spaceId: Number })
+const props = defineProps({ spaceId: Number, spaceName: String })
+const { spaceId } = props
 const api = spaceId ? spaceDatasourceApi(spaceId) : computeSourceApi
 const platformAdmin = computed(() => !spaceId && authStore.isAdmin)
 const canManage = computed(() => !!spaceId || platformAdmin.value)
+const displaySpaceName = computed(() => props.spaceName || spaceStore?.find?.(spaceId)?.name || '')
+const emptyTableText = computed(() => (spaceId
+  ? (displaySpaceName.value
+      ? `「${displaySpaceName.value}」尚未接入数据源。点击「新增数据源」配置连接和访问账号。`
+      : '当前空间尚未接入数据源。点击「新增数据源」配置连接和访问账号。')
+  : '暂无计算源。请先登记 Doris 计算源及平台账号。'))
 const accountRoles = { ADMIN: '管理员', DEVELOPER: '开发', VIEWER: '只读', SCHEDULER: '调度' }
 const accountRoleHelp = { SCHEDULER: 'Dolphin 定时运行使用' }
 const slots = reactive({})
@@ -253,6 +288,8 @@ const unisolated = computed(() => (clusters.value || []).filter(row => row.roIso
 const sql = ref('')
 const generating = ref(false)
 const computeOptions = ref([])
+const computeOptionsError = ref(false)
+const computeOptionsLoaded = ref(false)
 
 function clearAccounts() {
   sql.value = ''
@@ -291,6 +328,7 @@ function handleMoreCommand(command, row) {
 }
 
 const loading = ref(false)
+const loadError = ref(false)
 const saving = ref(false)
 const clusters = ref([])
 
@@ -385,15 +423,45 @@ const dialogTitle = computed(() => (spaceId
 
 const formatDateTime = value => {
   if (!value) return '-'
+  return dayjs(value).format('YYYY-MM-DD HH:mm')
+}
+
+const formatDateTimeFull = value => {
+  if (!value) return ''
   return dayjs(value).format('YYYY-MM-DD HH:mm:ss')
+}
+
+const formatHostInfo = row => {
+  if (!row) return ''
+  const hostPort = [row.feHost, row.fePort].filter(v => v !== null && v !== undefined && v !== '').join(':')
+  return row.databaseName ? `${hostPort} / ${row.databaseName}` : hostPort
 }
 
 async function loadClusters() {
   loading.value = true
+  loadError.value = false
   try {
-    clusters.value = await api.list()
+    const rows = await api.list()
+    clusters.value = Array.isArray(rows) ? rows : []
+  } catch {
+    clusters.value = []
+    loadError.value = true
   } finally {
     loading.value = false
+  }
+}
+
+async function loadComputeOptions() {
+  if (!spaceId) return
+  computeOptionsError.value = false
+  try {
+    const rows = await computeSourceApi.options()
+    computeOptions.value = Array.isArray(rows) ? rows : []
+  } catch {
+    computeOptions.value = []
+    computeOptionsError.value = true
+  } finally {
+    computeOptionsLoaded.value = true
   }
 }
 
@@ -613,8 +681,7 @@ async function initialize() {
   try { typeDefinitions.value = validateDefinitions(await dorisClusterApi.types()) }
   catch (error) { typeError.value = error.message || '数据源类型描述加载失败' }
   if (spaceId) {
-    try { computeOptions.value = await computeSourceApi.options() }
-    catch { computeOptions.value = [] }
+    await loadComputeOptions()
   }
   await loadClusters()
   if (!spaceId && route?.query?.sourceId) await openEdit(route.query.sourceId)
@@ -625,10 +692,15 @@ initialize()
 
 <style scoped>
 .unisolated-alert { margin-bottom: 12px; }
+.load-error-alert { margin-bottom: 12px; }
 .source-heading { margin-bottom: 16px; }
 .page-title { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); }
 .account-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
 .account-tip { color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.6; margin: 12px 0; }
+.account-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cell-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isolated-tag { flex-shrink: 0; }
+.time-cell { white-space: nowrap; }
 
 .card-header {
   display: flex;
@@ -651,7 +723,34 @@ initialize()
 .host-info {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.host-db {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:deep(.source-actions .cell) {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+:deep(.source-actions .el-button + .el-button),
+:deep(.source-actions .el-button + .el-dropdown) {
+  margin-left: 2px;
 }
 
 .divider {
@@ -667,6 +766,14 @@ initialize()
   color: #94a3b8;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.cron-tip--warning {
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+
+.cron-tip--error {
+  color: var(--el-color-danger, #f56c6c);
 }
 
 .sync-secret-template {

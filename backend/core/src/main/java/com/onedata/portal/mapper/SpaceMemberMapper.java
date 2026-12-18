@@ -13,7 +13,8 @@ import org.apache.ibatis.annotations.Select;
 public interface SpaceMemberMapper extends BaseMapper<SpaceMember> {
     @Select("""
             SELECT s.id AS space_id, s.name AS space_name, COALESCE(m.role, a.role) AS role,
-                   CASE WHEN m.subject_id IS NULL THEN 'ALL' ELSE 'MEMBER' END AS via
+                   CASE WHEN m.subject_id IS NULL THEN 'ALL' ELSE 'MEMBER' END AS via,
+                   a.subject_id IS NOT NULL AS public_read_only
             FROM space s
             LEFT JOIN space_member_rel m ON m.space_id=s.id AND m.subject_type=#{type} AND m.subject_id=#{id}
             LEFT JOIN space_member_rel a ON a.space_id=s.id AND a.subject_type='ALL' AND #{type}='USER'

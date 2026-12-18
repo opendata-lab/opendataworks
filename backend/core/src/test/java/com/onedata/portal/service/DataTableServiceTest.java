@@ -68,6 +68,7 @@ class DataTableServiceTest {
 
     @Mock private DatasourceSubjectAccessService access;
     @Mock private SpaceAccessService spaces;
+    @Mock private SysConfigService config;
     private DataTableService service;
 
     @Test
@@ -106,7 +107,7 @@ class DataTableServiceTest {
     @BeforeEach
     void setUp() {
         service =
-                new DataTableService(spaces,
+                new DataTableService(spaces, new RecycleBinSettings(config),
                         null,
                         null,
                         null,
@@ -317,7 +318,55 @@ class DataTableServiceTest {
     }
 
     @Test
+    void retentionSettingAppliesToNewDeletesAndDoesNotShortenExistingDeadlines() {
+        var settings = new RecycleBinSettings(config);
+        when(config.get(any())).thenReturn("", "7", "14", "3");
+        assertEquals(30, settings.retentionDays());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> settings.save(0));
+        settings.save(7);
+        verify(config).set("recycle_bin.retention_days", "7", "回收站保留天数");
+        var row = table(5L, 8L, 0);
+        row.setDbName("dw");
+        when(dataTableMapper.selectById(5L)).thenReturn(row);
+        service.softDeleteTable(5L, 8L, "metadata_table");
+        assertEquals(row.getDeprecatedAt().plusDays(7), row.getPurgeAt());
+        when(dataTableMapper.selectOne(any())).thenReturn(row);
+        assertEquals(false, service.purgeIfDue(5L, row.getPurgeAt()));
+        assertEquals(false, service.purgeIfDue(5L, row.getPurgeAt().minusSeconds(1)));
+        when(config.get(any())).thenReturn("7");
+        assertEquals(true, service.purgeIfDue(5L, row.getPurgeAt()));
+    }
+
+    @Test
+    void restoreRejectsConflictsAndUnsafeTargetsBeforeRenaming() {
+        var row = table(5L, 8L, 1);
+        row.setDbName("dw");
+        row.setStatus("deprecated");
+        row.setOriginTableName("orders");
+        row.setTableName("orders_deprecated_20261210031500");
+        when(dataTableMapper.selectById(5L)).thenReturn(row);
+        when(dataTableMapper.selectOne(any())).thenReturn(table(6L, 8L, 1)).thenReturn(null);
+        org.junit.jupiter.api.Assertions.assertThrows(DataTableService.RestoreNameConflict.class,
+                () -> service.restoreTable(5L, 8L, null));
+        // A new physical table can already be visible before the next catalog collection.
+        when(access.isVisible(8L, "dw", "orders")).thenReturn(true);
+        org.junit.jupiter.api.Assertions.assertThrows(DataTableService.RestoreNameConflict.class,
+                () -> service.restoreTable(5L, 8L, null));
+        for (String name : List.of(" ", "db.orders", "bad`name")) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> service.restoreTable(5L, 8L, name));
+        }
+        verifyNoInteractions(dorisHandler);
+        when(dorisClusterMapper.selectById(8L)).thenReturn(cluster(8L, "DORIS"));
+        when(tableEngineHandlerRegistry.require("DORIS")).thenReturn(dorisHandler);
+        service.restoreTable(5L, 8L, "orders_copy");
+        verify(dorisHandler).renameTable(8L, "dw", row.getTableName(), "orders_copy");
+        verify(dataTableMapper).update(isNull(), any());
+    }
+
+    @Test
     void scheduledPurgeRechecksLockedRowAndDropsOnlyTheRenamedTable() {
+        when(config.get(any())).thenReturn("");
         var now = java.time.LocalDateTime.of(2026, 12, 17, 3, 15);
         var row = table(5L, 8L, 1);
         row.setDbName("dw");

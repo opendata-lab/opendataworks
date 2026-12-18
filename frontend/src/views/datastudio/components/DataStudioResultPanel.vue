@@ -247,19 +247,30 @@
                 {{ row.spaceName || '—' }}
               </template>
             </el-table-column>
-            <el-table-column prop="databaseName" label="数据库" width="120" />
-            <el-table-column prop="clusterId" label="连接" width="100" />
+            <el-table-column label="数据源" min-width="140">
+              <template #default="{ row }">
+                <span class="history-cell-ellipsis" :title="formatHistorySourceTooltip(row)" data-testid="history-source">
+                  {{ formatHistorySourceLabel(row) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="databaseName" label="数据库" min-width="120" show-overflow-tooltip />
+            <el-table-column label="执行账号" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span data-testid="history-login">{{ row.executionAccount || '—' }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="执行时间" width="160">
               <template #default="{ row }">
                 {{ formatDateTime(row.executedAt || row.createdAt) }}
               </template>
             </el-table-column>
-            <el-table-column label="耗时" width="100">
+            <el-table-column label="耗时" width="90">
               <template #default="{ row }">
                 {{ formatDuration(row.durationMs) }}
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="90">
+            <el-table-column label="操作" width="72" fixed="right">
               <template #default="{ row }">
                 <el-button type="primary" link size="small" @click="applyHistory(row, tab.id)">
                   填入
@@ -390,6 +401,20 @@ const openExportDialog = (tabId, idx) => {
 
 const getSelectionSummary = (tabId, idx) => selectionSummaryMap[getSelectionKey(tabId, idx)] || ''
 
+const formatHistorySourceLabel = (row) => {
+  if (row?.clusterName) return row.clusterName
+  if (row?.clusterId !== null && row?.clusterId !== undefined && row?.clusterId !== '') return `#${row.clusterId}`
+  return '—'
+}
+
+const formatHistorySourceTooltip = (row) => {
+  const name = row?.clusterName || ''
+  const hasId = row?.clusterId !== null && row?.clusterId !== undefined && row?.clusterId !== ''
+  if (name && hasId) return `${name} (ID: ${row.clusterId})`
+  if (hasId) return `ID: ${row.clusterId}`
+  return name
+}
+
 const getResultSourceType = (tab) => {
   const state = tabStates[tab.id]
   const executedSourceId =
@@ -409,6 +434,13 @@ const getResultSourceType = (tab) => {
 
 <style scoped>
 /* 报错原文（含账号、主机、表名）完整换行显示；其他结果信息保持单行省略。 */
+.history-cell-ellipsis {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .statement-result-info {
   display: block;
   overflow: hidden;

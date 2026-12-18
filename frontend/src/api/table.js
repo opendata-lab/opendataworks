@@ -9,8 +9,8 @@ export const tableApi = {
     return request.post('/v1/tables/refresh', null, { params: { clusterId, database, tableName } })
   },
 
-  globalSearch(keyword, signal) {
-    return request.get('/v1/tables/search', { params: { keyword }, signal })
+  globalSearch(keyword, signal, spaceId) {
+    return request.get('/v1/tables/search', { params: { keyword, spaceId }, signal })
   },
 
   // 获取表列表
@@ -215,9 +215,18 @@ export const tableApi = {
   },
 
   // 恢复废弃表
-  restore(id, clusterId = null) {
+  retentionDays() {
+    return request.get('/v1/settings/recycle-bin')
+  },
+
+  saveRetentionDays(days) {
+    return request.put('/v1/settings/recycle-bin', null, { params: { days } })
+  },
+
+  restore(id, clusterId = null, newName) {
     return request.post(`/v1/tables/${id}/restore`, null, {
-      params: clusterId === null || clusterId === undefined ? {} : { clusterId }
+      errorNotification: 'caller',
+      params: { clusterId, newName }
     })
   },
 

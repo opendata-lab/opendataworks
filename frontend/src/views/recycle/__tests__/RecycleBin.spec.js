@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 
-vi.mock('@/api/table', () => ({ tableApi: { listPendingDeletion: vi.fn(), restore: vi.fn(), purgeNow: vi.fn() } }))
+vi.mock('@/api/table', () => ({ tableApi: { retentionDays: vi.fn(), listPendingDeletion: vi.fn(), restore: vi.fn(), purgeNow: vi.fn() } }))
 import { tableApi } from '@/api/table'
 import { useSpaceStore } from '@/stores/spaces'
 import RecycleBin from '../RecycleBin.vue'
@@ -25,6 +25,7 @@ async function mountAs(role) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  tableApi.retentionDays.mockResolvedValue(7)
   tableApi.listPendingDeletion.mockResolvedValue([row])
   tableApi.restore.mockResolvedValue({})
 })
@@ -33,6 +34,7 @@ describe('回收站', () => {
   it('lists deleted tables of the current space with the original name and remaining days', async () => {
     const wrapper = await mountAs('ADMIN')
     const text = wrapper.find('[data-testid="recycle-table"]').text()
+    expect(wrapper.text()).toContain('保留 7 天')
     expect(text).toContain('sales.orders')
     expect(text).toContain('30 天')
   })
@@ -46,6 +48,26 @@ describe('回收站', () => {
     const viewer = await mountAs('DEVELOPER')
     expect(viewer.findAll('button').some(b => b.text() === '恢复')).toBe(false)
     expect(viewer.text()).toContain('仅空间管理员可操作')
+  })
+
+  it('asks for a new name only on conflict, with no retry after cancellation', async () => {
+    const wrapper = await mountAs('ADMIN')
+    const prompt = vi.spyOn(ElMessageBox, 'prompt')
+    const restore = () => wrapper.findComponent(RecycleBin).vm.restore(row)
+    const conflict = { response: { data: { code: 409 } } }
+    tableApi.restore.mockRejectedValueOnce(new Error('权限不足'))
+    await restore()
+    expect(prompt).not.toHaveBeenCalled()
+    tableApi.restore.mockRejectedValueOnce(conflict)
+    prompt.mockRejectedValueOnce('cancel')
+    await restore()
+    expect(tableApi.restore).toHaveBeenCalledTimes(2)
+    tableApi.restore.mockRejectedValueOnce(conflict)
+    prompt.mockResolvedValueOnce({ value: ' orders_copy ' })
+    await restore()
+    expect(tableApi.restore).toHaveBeenLastCalledWith(6, 2, 'orders_copy')
+    prompt.mockRestore()
+    wrapper.unmount()
   })
 
   it('shows a load failure distinctly from an empty bin', async () => {

@@ -37,10 +37,17 @@ public class MetadataSyncHistoryService {
             String scopeTarget,
             LocalDateTime startedAt,
             DorisMetadataSyncService.SyncResult result) {
+        return record(cluster, null, triggerType, scopeType, scopeTarget, startedAt, result);
+    }
+
+    public MetadataSyncHistory record(DorisCluster cluster, Long spaceDatasourceId,
+            String triggerType, String scopeType, String scopeTarget,
+            LocalDateTime startedAt, DorisMetadataSyncService.SyncResult result) {
         LocalDateTime begin = startedAt != null ? startedAt : LocalDateTime.now();
         LocalDateTime finishedAt = LocalDateTime.now();
 
         MetadataSyncHistory history = new MetadataSyncHistory();
+        history.setSpaceDatasourceId(spaceDatasourceId);
         history.setClusterId(cluster != null ? cluster.getId() : null);
         history.setClusterName(cluster != null ? cluster.getClusterName() : null);
         history.setSourceType(cluster != null ? cluster.getSourceType() : null);

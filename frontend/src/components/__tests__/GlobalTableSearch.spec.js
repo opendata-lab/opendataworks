@@ -19,7 +19,7 @@ beforeEach(async () => {
   router = createRouter({ history: createMemoryHistory(), routes: ['/','/datastudio','/lineage','/tables/:id','/my-access']
     .map(path => ({ path, component: { template: '<div />' } })) })
   await router.push('/')
-  wrapper = mount(GlobalTableSearch, { global: { plugins: [router] } })
+  wrapper = mount(GlobalTableSearch, { props: { space: { id: 7, name: '销售' } }, global: { plugins: [router] } })
 })
 afterEach(() => { wrapper.unmount(); vi.useRealTimers() })
 
@@ -30,7 +30,9 @@ async function type(term) {
 
 it('shows the field hit and filters visible tables by layer, datasource and owner', async () => {
   await type('订单金额')
-  expect(tableApi.globalSearch).toHaveBeenCalledWith('订单金额', expect.any(AbortSignal))
+  expect(wrapper.get('input').attributes('placeholder')).toContain('销售')
+  expect(wrapper.get('.search-scope').text()).toContain('销售')
+  expect(tableApi.globalSearch).toHaveBeenCalledWith('订单金额', expect.any(AbortSignal), 7)
   expect(wrapper.get('.matches').text()).toMatch(/字段注释\s+amount\s+订单金额（元）/)
   expect(wrapper.get('.matches').text()).toContain('表注释 订单金额汇总')
   const [source, layer, owner] = wrapper.findAllComponents(ElSelect)
@@ -48,17 +50,17 @@ it('navigates to Data Studio and lineage for the selected table', async () => {
   await wrapper.get('.links a').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/datastudio')
-  expect(router.currentRoute.value.query).toEqual({ clusterId: '1', database: 'dw', tableId: '42', tableName: 'orders' })
+  expect(router.currentRoute.value.query).toEqual({ spaceId: '7', clusterId: '1', database: 'dw', tableId: '42', tableName: 'orders' })
   expect(wrapper.find('.search-panel').exists()).toBe(false)
   await wrapper.get('input').trigger('focus')
   await vi.advanceTimersByTimeAsync(200)
   await wrapper.get('.links a:last-child').trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.fullPath).toBe('/lineage?tableId=42')
+  expect(router.currentRoute.value.fullPath).toBe('/lineage?tableId=42&spaceId=7')
   await type('订单')
   await wrapper.get('.link-group a:first-child').trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.fullPath).toBe('/tables/42')
+  expect(router.currentRoute.value.fullPath).toBe('/tables/42?spaceId=7')
 })
 
 it('ignores stale results after a new search', async () => {

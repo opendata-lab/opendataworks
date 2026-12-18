@@ -21,13 +21,15 @@ import { useSpaceStore } from '@/stores/spaces'
 import ConfigurationManagement from '../ConfigurationManagement.vue'
 
 const stubs = {
-  DataSourceManagement: { props: ['spaceId'], template: '<div data-testid="ds-view" :data-space-id="spaceId">数据源管理内容</div>' },
+  DataSourceManagement: { props: ['spaceId', 'spaceName'], template: '<div data-testid="ds-view" :data-space-id="spaceId" :data-space-name="spaceName">数据源管理内容</div>' },
   SpaceAdmin: { props: { space: Object, inline: Boolean }, template: '<div data-testid="members-view" :data-space-id="space?.id" :data-inline="inline">成员管理内容</div>' },
   SpaceList: { template: '<div data-testid="spaces-view">空间列表内容</div>' },
   UserManagement: { template: '<div>用户管理内容</div>' },
   DolphinConfig: { template: '<div>Dolphin 配置内容</div>' },
   MinioConfigManagement: { template: '<div>MinIO 环境内容</div>' },
   AgentSettings: { template: '<div>智能助手设置内容</div>' },
+  'el-alert': { props: ['title'], template: '<div data-testid="spaces-load-error">{{ title }}<slot /></div>' },
+  'el-button': { template: '<button><slot /></button>' },
   'el-empty': { props: ['description'], template: '<div data-testid="empty">{{ description }}</div>' },
   'el-select': { props: ['modelValue'], template: '<div data-testid="space-select" :data-value="modelValue"><slot /></div>' },
   'el-option': { props: ['label', 'value'], template: '<span class="opt" :data-value="value">{{ label }}</span>' }
@@ -75,7 +77,7 @@ describe('ConfigurationManagement', () => {
     spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
     spaces.loaded = true
 
-    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'agent']) {
+    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent']) {
       const wrapper = mountView({ tab }, pinia)
       await flushPromises()
       expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)
@@ -126,8 +128,28 @@ describe('ConfigurationManagement', () => {
     const other = mountView({ tab: 'datasource', spaceId: '3' }, pinia)
     await flushPromises()
     expect(other.text()).not.toContain('数据源管理内容')
-    expect(other.text()).toContain('没有该空间的管理权限')
+    expect(other.text()).toContain('你没有该空间的管理权限。')
     other.unmount()
+  })
+
+  it('区分管理空间加载失败与无权限，失败时显示重试提示（UI 8）', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore(pinia).currentUser = { userId: '7', role: 'user' }
+    const manageableSpy = vi.spyOn(useSpaceStore(pinia), 'manageable')
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce([{ id: 2, name: '研发' }])
+    const wrapper = mountView({ tab: 'datasource', spaceId: '2' }, pinia)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="spaces-load-error"]').text()).toContain('加载失败，请重试。')
+    expect(wrapper.text()).not.toContain('你没有该空间的管理权限。')
+
+    await wrapper.find('[data-testid="spaces-load-error"] button').trigger('click')
+    await flushPromises()
+    expect(manageableSpy).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-testid="ds-view"]').attributes('data-space-id')).toBe('2')
+    expect(wrapper.get('[data-testid="ds-view"]').attributes('data-space-name')).toBe('研发')
+    wrapper.unmount()
   })
 
   it('普通成员无可管理空间时提示无管理中心访问权限', async () => {

@@ -208,7 +208,7 @@ public class DataSourceMetadataAutoSyncTask {
         } finally {
             try {
                 DorisCluster recordCluster = copyForHistory(endpoint, source.getName());
-                metadataSyncHistoryService.record(recordCluster, "auto", full ? "all" : "table",
+                metadataSyncHistoryService.record(recordCluster, source.getId(), "auto", full ? "all" : "table",
                         full ? null : event.database() + "." + event.table(), syncStartedAt, syncResult);
             } catch (Exception historyEx) {
                 log.error("Failed to record auto metadata sync history, datasource id={}, name={}",

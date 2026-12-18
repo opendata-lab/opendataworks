@@ -544,4 +544,62 @@ describe('DataSourceManagement', () => {
     wrapper.unmount()
     setActivePinia(undefined)
   })
+
+  it('展示空间/计算源专属空状态、加载失败重试、Doris 计算源选项空/失败提示及紧凑时间格式（UI 8 & UI 11）', async () => {
+    // 1. Space datasource empty state includes space name
+    api.options.mockResolvedValueOnce([])
+    const spaceEmpty = mount(DataSourceManagement, {
+      props: { spaceId: 4, spaceName: '销售分析' },
+      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } } }
+    })
+    await flushPromises()
+    expect(spaceEmpty.text()).toContain('「销售分析」尚未接入数据源。点击「新增数据源」配置连接和访问账号。')
+    spaceEmpty.vm.openCreate()
+    await flushPromises()
+    expect(spaceEmpty.find('[data-testid="compute-options-empty"]').text()).toContain('暂无可用的 Doris 计算源，请联系平台管理员。')
+    spaceEmpty.unmount()
+
+    // 2. Compute options failure shows retryable error instead of empty hint
+    api.options.mockRejectedValueOnce(new Error('timeout'))
+    const optFail = mount(DataSourceManagement, {
+      props: { spaceId: 4, spaceName: '销售分析' },
+      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } } }
+    })
+    await flushPromises()
+    optFail.vm.openCreate()
+    await flushPromises()
+    expect(optFail.find('[data-testid="compute-options-error"]').text()).toContain('加载失败，请重试。')
+    optFail.unmount()
+
+    // 3. Platform compute source empty state & list load error
+    api.list.mockResolvedValueOnce([])
+    const computeEmpty = mount(DataSourceManagement, {
+      props: { spaceId: 0 },
+      global: { stubs: { ElDialog: { template: '<div><slot /></div>' } } }
+    })
+    await flushPromises()
+    expect(computeEmpty.text()).toContain('暂无计算源。请先登记 Doris 计算源及平台账号。')
+    computeEmpty.unmount()
+
+    api.list.mockRejectedValueOnce(new Error('500'))
+    const loadFail = mountView({ spaceId: 0 })
+    await flushPromises()
+    expect(loadFail.find('[data-testid="clusters-load-error"]').exists()).toBe(true)
+    loadFail.unmount()
+
+    // 4. Compact timestamp YYYY-MM-DD HH:mm with full seconds in tooltip
+    api.list.mockResolvedValueOnce([{
+      id: 1, clusterName: 'doris-main', sourceType: 'DORIS', feHost: '10.0.0.1', fePort: 9030,
+      username: 'odw_acc_sp_global', status: 'active', isDefault: 1, updatedAt: '2026-12-17T08:15:42'
+    }])
+    const computeList = mount(DataSourceManagement, {
+      props: { spaceId: 0 },
+      global: { stubs: { ElDialog: { template: '<div />' }, SchemaBackupManager: true } }
+    })
+    await flushPromises()
+    const timeEl = computeList.find('.time-cell')
+    expect(timeEl.text()).toBe('2026-12-17 08:15')
+    expect(timeEl.attributes('title')).toBe('2026-12-17 08:15:42')
+    computeList.unmount()
+  })
 })

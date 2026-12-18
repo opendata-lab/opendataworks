@@ -318,3 +318,68 @@ it('derives business actions from the current space role only', async () => {
   }
   expect(store.canAdmin).toBe(true)
 })
+
+it('renders new-space required labels, admin/public hints, empty dolphin hint and aligned footer (UI 7)', async () => {
+  auth.currentUser.role = 'admin'
+  const normal = respond
+  respond = c => {
+    if (c.url === '/v1/settings/dolphin/configs') return []
+    if (c.url === '/v1/users') return [{ id: 5, username: 'alice', nickname: 'Alice', accountType: 'USER' }]
+    return normal(c)
+  }
+  const dlg = mount(SpaceAdmin, {
+    props: { space: {} },
+    global: {
+      plugins: [pinia],
+      stubs: {
+        ElDialog: { template: '<div class="dlg"><slot /><div class="dlg-footer"><slot name="footer" /></div></div>' }
+      }
+    }
+  })
+  await flushPromises()
+  const text = dlg.text()
+  expect(text).toContain('空间名称')
+  expect(text).toContain('调度环境')
+  expect(text).toContain('其他空间管理员')
+  expect(text).toContain('创建者自动成为空间管理员')
+  expect(text).toContain('允许所有用户只读访问')
+  expect(text).toContain('勾选后，所有用户均可只读访问此空间')
+  expect(dlg.find('[data-testid="no-dolphin-env-hint"]').text()).toContain('暂无启用的调度环境，请先在平台设置 → 调度引擎中配置')
+  expect(dlg.findAll('.el-form-item.is-required')).toHaveLength(2)
+  const footerButtons = dlg.findAll('.dlg-footer button').map(b => b.text())
+  expect(footerButtons).toEqual(['取消', '创建空间及 Dolphin 项目'])
+  dlg.unmount()
+})
+
+it('explains retained public read-only access when removing an explicit user from a public space (Product 11)', async () => {
+  auth.currentUser.role = 'admin'
+  const { ElMessage } = await import('element-plus')
+  const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => {})
+  const normal = respond
+  respond = c => {
+    if (c.url === '/v1/spaces/1/member-options') return [
+      { id: 5, username: 'bob', nickname: 'Bob', accountType: 'USER' },
+      { id: 9, username: 'bot', nickname: 'Bot', accountType: 'SERVICE' }
+    ]
+    if (c.url === '/v1/spaces/1/members') return [
+      { subjectType: 'ALL', subjectId: 0, role: 'VIEWER' },
+      { subjectType: 'USER', subjectId: 5, role: 'DEVELOPER' },
+      { subjectType: 'SERVICE', subjectId: 9, role: 'VIEWER' }
+    ]
+    return normal(c)
+  }
+  const panel = mount(SpaceAdmin, {
+    props: { space: { id: 1, name: '销售分析' }, inline: true },
+    global: { plugins: [pinia] }
+  })
+  await flushPromises()
+  const bobRow = { subjectType: 'USER', subjectId: 5, role: 'DEVELOPER' }
+  const botRow = { subjectType: 'SERVICE', subjectId: 9, role: 'VIEWER' }
+  expect(panel.vm.removeTitle(bobRow)).toContain('保留只读权限')
+  expect(panel.vm.removeTitle(botRow)).not.toContain('保留只读权限')
+  await panel.vm.change(bobRow)
+  await flushPromises()
+  expect(successSpy).toHaveBeenCalledWith(expect.stringContaining('当前生效角色仍为只读'))
+  successSpy.mockRestore()
+  panel.unmount()
+})

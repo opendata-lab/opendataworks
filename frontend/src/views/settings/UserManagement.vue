@@ -43,7 +43,7 @@
             :label="space.name"
             :value="String(space.id)"
           />
-          <el-option label="未加入任何空间" value="none" />
+          <el-option label="无显式空间成员关系" value="none" />
         </el-select>
         <el-select
           v-model="filters.enabled"
@@ -82,31 +82,33 @@
       style="width: 100%"
     >
       <template v-if="filters.accountType === 'SERVICE'">
-        <el-table-column label="名称" min-width="170">
+        <el-table-column label="名称" min-width="160">
           <template #default="{ row }">
-            <div>{{ row.nickname || '-' }}</div>
-            <div class="sub-cell">{{ row.username }}</div>
+            <div class="cell-ellipsis" :title="row.nickname || ''">{{ row.nickname || '-' }}</div>
+            <div class="sub-cell cell-ellipsis" :title="row.username || ''">{{ row.username }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="用途" min-width="180" show-overflow-tooltip>
+        <el-table-column label="用途" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">{{ row.description || '-' }}</template>
         </el-table-column>
-        <el-table-column label="有效 Token" min-width="150">
+        <el-table-column label="有效 Token" min-width="160">
           <template #default="{ row }">
             <div>{{ row.activeTokenCount || 0 }} 个</div>
-            <div class="sub-cell">最近使用 {{ formatDateTime(row.lastTokenUsedAt) }}</div>
+            <div class="sub-cell" :title="formatDateTimeFull(row.lastTokenUsedAt)">最近使用 {{ formatDateTime(row.lastTokenUsedAt) }}</div>
           </template>
         </el-table-column>
       </template>
       <template v-else>
-        <el-table-column prop="username" label="账号标识" min-width="150" show-overflow-tooltip />
-        <el-table-column label="姓名" min-width="130">
+        <el-table-column prop="username" label="账号标识" min-width="130" show-overflow-tooltip />
+        <el-table-column label="姓名" min-width="120">
           <template #default="{ row }">
-            <span>{{ row.nickname || row.name || '-' }}</span>
-            <el-tag v-if="isSelf(row)" size="small" type="info" class="self-tag">当前登录</el-tag>
+            <div class="name-cell">
+              <span class="cell-ellipsis" :title="row.nickname || row.name || ''">{{ row.nickname || row.name || '-' }}</span>
+              <el-tag v-if="isSelf(row)" size="small" type="info" class="self-tag">当前登录</el-tag>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column label="平台角色" width="100">
+        <el-table-column label="平台角色" width="90">
           <template #default="{ row }">
             <el-tag :type="row.role === 'admin' ? 'warning' : 'info'" size="small">
               {{ row.role === 'admin' ? '管理员' : '普通用户' }}
@@ -114,7 +116,7 @@
           </template>
         </el-table-column>
       </template>
-      <el-table-column label="所在空间" min-width="240">
+      <el-table-column label="所在空间" min-width="210">
         <template #default="{ row }">
           <button type="button" class="spaces-cell" :data-testid="`spaces-${row.id}`" @click="openSpaces(row)">
             <template v-if="row.spaces?.length">
@@ -138,57 +140,58 @@
           </button>
         </template>
       </el-table-column>
-      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="来源" width="130">
+      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="来源" width="116">
         <template #default="{ row }">
           {{ formatUserSource(row) }}
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="90">
+      <el-table-column label="状态" width="78">
         <template #default="{ row }">
           <el-tag :type="row.enabled !== false ? 'success' : 'danger'" size="small">
             {{ row.enabled !== false ? '正常' : '已停用' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="最近登录" min-width="160">
-        <template #default="{ row }">{{ formatDateTime(row.lastLoginAt) }}</template>
+      <el-table-column v-if="filters.accountType !== 'SERVICE'" label="最近登录" width="148">
+        <template #default="{ row }">
+          <span class="time-cell" :title="formatDateTimeFull(row.lastLoginAt)">{{ formatDateTime(row.lastLoginAt) }}</span>
+        </template>
       </el-table-column>
-      <el-table-column label="操作" fixed="right" width="280" class-name="user-actions">
+      <el-table-column label="操作" fixed="right" width="160" class-name="user-actions">
         <template #default="{ row }">
           <el-button type="primary" text size="small" :data-testid="`manage-spaces-${row.id}`" @click="openSpaces(row)">空间</el-button>
           <el-button type="primary" text size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button
-            :type="row.enabled !== false ? 'warning' : 'success'"
-            text
-            size="small"
-            :disabled="saving || (row.enabled !== false && !!getProtectionReason(row, 'disable'))"
-            :title="row.enabled !== false ? getProtectionReason(row, 'disable') : ''"
-            @click="handleToggleEnabled(row)"
-          >
-            {{ row.enabled !== false ? '停用' : '启用' }}
-          </el-button>
-          <el-button v-if="isService(row)" type="primary" text size="small" @click="openTokens(row)">管理 Token</el-button>
-          <el-button
-            v-else
-            type="primary"
-            text
-            size="small"
-            :disabled="!isLocalUser(row)"
-            :title="!isLocalUser(row) ? '非本地账号不支持设置本地密码' : ''"
-            @click="openResetPassword(row)"
-          >
-            重置密码
-          </el-button>
-          <el-button
-            type="danger"
-            text
-            size="small"
-            :disabled="saving || !!getProtectionReason(row, 'delete')"
-            :title="getProtectionReason(row, 'delete')"
-            @click="handleDelete(row)"
-          >
-            删除
-          </el-button>
+          <el-dropdown trigger="click" @command="command => handleMoreCommand(command, row)">
+            <el-button text size="small" :data-testid="`more-actions-${row.id}`">更多</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-if="isService(row)" command="tokens">管理 Token</el-dropdown-item>
+                <el-dropdown-item
+                  v-else
+                  command="resetPassword"
+                  :disabled="!isLocalUser(row)"
+                  :title="!isLocalUser(row) ? '非本地账号不支持设置本地密码' : ''"
+                >
+                  重置密码
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="toggleEnabled"
+                  :disabled="saving || (row.enabled !== false && !!getProtectionReason(row, 'disable'))"
+                  :title="row.enabled !== false ? getProtectionReason(row, 'disable') : ''"
+                >
+                  {{ row.enabled !== false ? '停用' : '启用' }}
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="delete"
+                  divided
+                  :disabled="saving || !!getProtectionReason(row, 'delete')"
+                  :title="getProtectionReason(row, 'delete')"
+                >
+                  <span class="danger-action">删除</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </template>
       </el-table-column>
     </el-table>
@@ -455,7 +458,19 @@ const displayedUsers = computed(() => {
 
 const formatDateTime = (value) => {
   if (!value) return '-'
+  return dayjs(value).format('YYYY-MM-DD HH:mm')
+}
+
+const formatDateTimeFull = (value) => {
+  if (!value) return ''
   return dayjs(value).format('YYYY-MM-DD HH:mm:ss')
+}
+
+function handleMoreCommand(command, row) {
+  if (command === 'tokens') openTokens(row)
+  else if (command === 'resetPassword') openResetPassword(row)
+  else if (command === 'toggleEnabled') handleToggleEnabled(row)
+  else if (command === 'delete') handleDelete(row)
 }
 
 async function loadAllSpaces() {
@@ -723,6 +738,10 @@ onMounted(() => {
 <style scoped>
 .account-tabs { margin-bottom: 8px; }
 .sub-cell { color: var(--el-text-color-secondary); font-size: 12px; }
+.name-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cell-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time-cell { white-space: nowrap; }
+.danger-action { color: var(--el-color-danger); }
 .spaces-cell { all: unset; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .spaces-cell:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .space-tag { max-width: 100%; }
@@ -752,7 +771,8 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-:deep(.user-actions .el-button + .el-button) {
+:deep(.user-actions .el-button + .el-button),
+:deep(.user-actions .el-button + .el-dropdown) {
   margin-left: 2px;
 }
 
@@ -777,7 +797,7 @@ onMounted(() => {
 }
 
 .space-select {
-  width: 180px;
+  width: 200px;
 }
 
 .status-select {

@@ -1,9 +1,10 @@
 <template>
   <div v-click-outside="close" class="global-search" @keydown.esc="close">
     <el-input v-model="keyword" :prefix-icon="Search" clearable aria-label="搜索表或字段"
-      placeholder="搜索表或字段" @focus="open = true" @click="open = true" @input="open = true" />
+      :placeholder="`搜索「${space.name}」`" :title="`在「${space.name}」搜索表或字段`" @focus="open = true" @click="open = true" @input="open = true" />
 
     <section v-if="open && keyword.trim()" class="search-panel" aria-label="全局搜索结果">
+      <div class="search-scope">搜索空间：{{ space.name }}</div>
       <div v-if="rows.length" class="filters">
         <el-select v-model="source" :teleported="false" clearable filterable placeholder="数据源" aria-label="数据源">
           <el-option v-for="[id, name] in sources" :key="id" :label="name" :value="id" />
@@ -26,8 +27,8 @@
               {{ row.dbName }}.{{ row.tableName }}
             </router-link>
             <span class="link-group">
-              <router-link :to="`/tables/${row.tableId}`" @click="close">详情</router-link>
-              <router-link :to="{ path: '/lineage', query: { tableId: row.tableId } }" @click="close">血缘</router-link>
+              <router-link :to="{ path: `/tables/${row.tableId}`, query: { spaceId: space.id } }" @click="close">详情</router-link>
+              <router-link :to="{ path: '/lineage', query: { tableId: row.tableId, spaceId: space.id } }" @click="close">血缘</router-link>
             </span>
           </div>
           <div class="metadata">{{ [row.clusterName, row.layer, row.owner].filter(Boolean).join(' · ') }}</div>
@@ -53,6 +54,7 @@ import { ClickOutside as vClickOutside } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { tableApi } from '@/api/table'
 
+const props = defineProps({ space: { type: Object, required: true } })
 const keyword = ref('')
 const open = ref(false)
 const rows = shallowRef([])
@@ -77,7 +79,7 @@ const status = computed(() => {
   return filtered.value.length ? `找到 ${filtered.value.length} 张表` : '未找到匹配的表'
 })
 const studio = ({ clusterId, dbName, tableId, tableName }) => ({
-  path: '/datastudio', query: { clusterId, database: dbName, tableId, tableName }
+  path: '/datastudio', query: { clusterId, database: dbName, tableId, tableName, spaceId: props.space.id }
 })
 const close = () => { open.value = false }
 
@@ -93,7 +95,7 @@ watch(() => open.value && keyword.value.trim(), (term, _, onCleanup) => {
   const { signal } = controller
   const timer = setTimeout(async () => {
     try {
-      const result = await tableApi.globalSearch(term, signal)
+      const result = await tableApi.globalSearch(term, signal, props.space.id)
       if (!signal.aborted) rows.value = result
     } catch {
       if (!signal.aborted) failed.value = true
@@ -125,7 +127,8 @@ watch(() => open.value && keyword.value.trim(), (term, _, onCleanup) => {
   line-height: 1.7;
 }
 .filters, .links { display: flex; gap: 8px; justify-content: space-between; }
-.filters { margin-bottom: 8px; }
+.filters, .search-scope { margin-bottom: 8px; }
+.search-scope { overflow-wrap: anywhere; }
 .filters > * { min-width: 0; }
 .matches { margin: 0; padding: 0; list-style: none; max-height: min(52vh, 480px); overflow: auto; }
 li { border-top: 1px solid var(--odw-border); padding: 10px 0; overflow-wrap: anywhere; }
