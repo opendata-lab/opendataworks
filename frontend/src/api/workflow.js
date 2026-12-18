@@ -38,6 +38,14 @@ export const createWorkflowApi = request => ({
     return request.put(`/v1/workflows/${id}`, data)
   },
 
+  ownerOptions() {
+    return request.get('/v1/workflows/owner-options')
+  },
+
+  updateOwner(id, ownerUserId) {
+    return request.put(`/v1/workflows/${id}/owner`, { ownerUserId: ownerUserId ?? null })
+  },
+
   switchSchedulerEngine(id, payload) {
     return request.put(`/v1/workflows/${id}/scheduler-engine`, payload)
   },

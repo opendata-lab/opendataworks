@@ -92,6 +92,11 @@ public class WorkflowService {
     }
 
     @Transactional
+    public DataWorkflow updateOwner(Long workflowId, Long ownerUserId, Long requestedSpaceId) {
+        return workflowCommandService.updateOwner(workflowId, ownerUserId, requestedSpaceId);
+    }
+
+    @Transactional
     public DataWorkflow syncCurrentVersion(Long workflowId, String operator, String triggerSource) {
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {

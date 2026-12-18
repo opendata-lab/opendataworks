@@ -163,6 +163,19 @@
                 <span v-else>{{ workflow?.workflow?.workflowCode || '-' }}</span>
               </div>
             </el-descriptions-item>
+            <el-descriptions-item label="负责人">
+              <div v-if="!isEditingOwner" :class="{ 'editable-field': canWrite }" data-testid="workflow-owner-display" @click="canWrite && startEditOwner()">
+                <span>{{ ownerDisplayText }}</span>
+                <el-icon v-if="canWrite" class="edit-icon"><Edit /></el-icon>
+              </div>
+              <div v-else class="edit-field" data-testid="workflow-owner-editor">
+                <el-select v-model="editingOwnerId" size="small" clearable filterable placeholder="未指定（通知空间管理员）" :loading="ownerOptionsLoading" style="width: 200px; margin-right: 8px;">
+                  <el-option v-for="opt in ownerOptions" :key="opt.id" :label="opt.displayName" :value="opt.id" />
+                </el-select>
+                <el-button size="small" type="primary" :loading="savingOwner" @click="saveOwnerField">确认</el-button>
+                <el-button size="small" @click="cancelEditOwner">取消</el-button>
+              </div>
+            </el-descriptions-item>
             <!-- Editable Description Field -->
             <el-descriptions-item label="描述" :span="2">
               <div v-if="!isEditingDescription" :class="{ 'editable-field': canWrite }" @click="canWrite && startEditDescription()">
@@ -1072,6 +1085,40 @@ const {
   loadWorkflowDetail: (...args) => loadWorkflowDetail(...args),
   buildDolphinConfigParams: (...args) => buildDolphinConfigParams(...args),
 })
+
+const isEditingOwner = ref(false), editingOwnerId = ref(null), ownerOptions = ref([]), ownerOptionsLoading = ref(false), savingOwner = ref(false)
+const ownerDisplayText = computed(() => workflow.value?.workflow?.ownerDisplayName || (workflow.value?.workflow?.ownerUserId ? `#${workflow.value.workflow.ownerUserId}` : '未指定'))
+const startEditOwner = async () => {
+  editingOwnerId.value = workflow.value?.workflow?.ownerUserId ?? null
+  isEditingOwner.value = true
+  ownerOptionsLoading.value = true
+  try {
+    ownerOptions.value = (await workflowApi.ownerOptions()) || []
+  } catch (error) {
+    console.error('加载负责人候选失败', error)
+  } finally {
+    ownerOptionsLoading.value = false
+  }
+}
+const cancelEditOwner = () => { isEditingOwner.value = false; editingOwnerId.value = null }
+const saveOwnerField = async () => {
+  const wf = workflow.value?.workflow
+  if (!wf?.id) return
+  savingOwner.value = true
+  try {
+    const updated = await workflowApi.updateOwner(wf.id, editingOwnerId.value ?? null)
+    if (updated && workflow.value?.workflow) {
+      workflow.value.workflow.ownerUserId = updated.ownerUserId ?? null
+      workflow.value.workflow.ownerDisplayName = updated.ownerDisplayName ?? null
+    }
+    ElMessage.success('负责人更新成功')
+    isEditingOwner.value = false
+  } catch (error) {
+    console.error('更新负责人失败', error)
+  } finally {
+    savingOwner.value = false
+  }
+}
 
 const versionList = computed(() => {
   const list = workflow.value?.versions || []

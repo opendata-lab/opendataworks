@@ -1257,6 +1257,11 @@ public class DolphinSchedulerService {
         return instanceTasks(target, instanceId);
     }
 
+    public WorkflowInstanceSummary fetchVerifiedInstanceAtTarget(
+            DolphinConfig target, long workflowCode, long instanceId) {
+        return toSummary(requireInstance(target, workflowCode, instanceId));
+    }
+
     public void executeInstanceAtTarget(DolphinConfig target, long workflowCode, long instanceId,
             WorkflowInstanceAction action, Long taskCode) {
         var instance = requireInstance(target, workflowCode, instanceId);
