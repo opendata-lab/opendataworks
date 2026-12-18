@@ -41,6 +41,22 @@ describe('Dashboard access statistics status', () => {
     listClustersMock.mockClear()
   })
 
+  it('统计与数据源选项来自同一响应，不再读取上次空间的列表', async () => {
+    getDashboardStatisticsMock.mockResolvedValue({ sources: [{ id: 7, name: 'crm' }, { id: 8, name: 'pg' }] })
+    const wrapper = mountDashboard()
+    await flushPromises()
+    expect(wrapper.get('.stat-value').text()).toBe('2')
+    expect(listClustersMock).not.toHaveBeenCalled()
+    expect(getDashboardStatisticsMock).toHaveBeenCalledWith({})
+    const select = wrapper.getComponent({ name: 'ElSelect' })
+    select.vm.$emit('update:modelValue', '8')
+    select.vm.$emit('change', '8')
+    await flushPromises()
+    expect(getDashboardStatisticsMock).toHaveBeenLastCalledWith({ clusterId: 8 })
+    expect(wrapper.get('.stat-value').text()).toBe('1')
+    wrapper.unmount()
+  })
+
   it.each(['BACKFILLING', 'DEGRADED', 'DISABLED', 'UNAVAILABLE'])(
     '%s 状态不展示后端误传的冷表结论',
     async (status) => {

@@ -1,5 +1,7 @@
 package com.onedata.portal.controller;
 
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.DataTableQueryService;
 import com.onedata.portal.service.DataTableService;
@@ -39,6 +41,37 @@ class DataTableControllerTest {
     private TableFreshnessService tableFreshnessService;
 
     private MockMvc mockMvc;
+
+    @Test
+    void restorePassesOptionalNameOnlyAfterVisibilityCheck() throws Exception {
+        mockMvc.perform(post("/v1/tables/8/restore?clusterId=6&newName=copy"))
+                .andExpect(jsonPath("$.code").value(200));
+        var order = org.mockito.Mockito.inOrder(dataTableService);
+        order.verify(dataTableService).requireVisible(8L, 6L);
+        order.verify(dataTableService).restoreTable(8L, 6L, "copy");
+        mockMvc.perform(post("/v1/tables/8/restore?clusterId=6"));
+        verify(dataTableService).restoreTable(8L, 6L, null);
+    }
+
+    @Test
+    void onlyPlatformAdminCanChangeRetention() {
+        var settings = org.mockito.Mockito.mock(com.onedata.portal.service.RecycleBinSettings.class);
+        var factory = new org.springframework.aop.aspectj.annotation.AspectJProxyFactory(
+                new RecycleBinSettingsController(settings));
+        factory.addAspect(new com.onedata.auth.aspect.AuthorizationAspect());
+        RecycleBinSettingsController controller = factory.getProxy();
+        try {
+            PrincipalContextHolder.setContext(new CurrentPrincipal("2", "alice", "user", "local"));
+            controller.get();
+            org.junit.jupiter.api.Assertions.assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                    () -> controller.save(7));
+            PrincipalContextHolder.setContext(new CurrentPrincipal("1", "admin", "admin", "local"));
+            controller.save(7);
+            verify(settings).save(7);
+        } finally {
+            PrincipalContextHolder.clear();
+        }
+    }
 
     @BeforeEach
     void setUp() {

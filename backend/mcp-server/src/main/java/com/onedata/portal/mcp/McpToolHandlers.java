@@ -1,5 +1,6 @@
 package com.onedata.portal.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.*;
 import com.onedata.auth.exception.ForbiddenException;
@@ -33,6 +34,10 @@ public class McpToolHandlers {
     private final SpaceAccessService spaces;
     private final com.onedata.portal.service.permission.SubjectAccessService access;
 
+    private static boolean validSpace(JsonNode id) {
+        return id.isIntegralNumber() && id.canConvertToLong() && id.longValue() > 0;
+    }
+
     // The SDK converts handler exceptions to JSON-RPC tool errors. Check the same
     // persisted parents here while the HTTP status is still under our control.
     void checkSpace(byte[] body) {
@@ -41,7 +46,7 @@ public class McpToolHandlers {
             if (rpc == null || !"tools/call".equals(rpc.path("method").asText())) return;
             var params = rpc.path("params");
             var args = params.path("arguments");
-            if (!args.path("spaceId").isIntegralNumber() || !args.path("spaceId").canConvertToLong()) return;
+            if ("odw_list_my_spaces".equals(params.path("name").asText()) || !validSpace(args.path("spaceId"))) return;
             Long space = args.path("spaceId").longValue();
             spaces.bind(space);
             String name = params.path("name").asText();
@@ -81,11 +86,11 @@ public class McpToolHandlers {
                 throw new IllegalArgumentException("需要服务令牌身份");
             Map<String, Object> safeInput = input == null ? Map.of() : input;
             var tree = mapper.valueToTree(safeInput);
+            if (!"odw_list_my_spaces".equals(name) && !validSpace(tree.path("spaceId")))
+                return error("请先调用 odw_list_my_spaces 获取空间，并在参数中传入正整数 spaceId");
             schemas.validate(name, tree);
             if ("odw_list_my_spaces".equals(name))
                 return ok(Map.of("spaces", access.spaces(Long.valueOf(principal.getUserId()))));
-            if (!tree.path("spaceId").isIntegralNumber() || !tree.path("spaceId").canConvertToLong())
-                throw new IllegalArgumentException("请指定正整数 spaceId");
             spaces.bind(tree.path("spaceId").longValue());
             Map<String, Object> args = new LinkedHashMap<>(safeInput);
             args.remove("description");

@@ -10,7 +10,7 @@
               v-model="assetClusterId"
               size="small"
               class="asset-source-select"
-              @change="handleAssetClusterChange"
+              @change="loadStatistics"
             >
               <el-option value="all" label="全部数据源" />
               <el-option
@@ -21,7 +21,7 @@
               />
             </el-select>
           </div>
-          <el-button type="primary" size="small" :icon="Refresh" :loading="loading" @click="refreshData">刷新</el-button>
+          <el-button type="primary" size="small" :icon="Refresh" :loading="loading" @click="loadStatistics">刷新</el-button>
         </div>
       </div>
       <el-row :gutter="20" class="stats-row">
@@ -279,12 +279,11 @@ import {
   CloseBold
 } from '@element-plus/icons-vue'
 import { getDashboardStatistics } from '@/api/dashboard'
-import { dorisClusterApi } from '@/api/doris'
 
 // 数据定义
 const statistics = ref({})
 const loading = ref(false)
-const clusters = ref([])
+const clusters = computed(() => statistics.value.sources || [])
 const assetClusterId = ref('all')
 
 const assetSourceCount = computed(() => {
@@ -316,53 +315,27 @@ const visibleLongUnusedTables = computed(() => {
   return canShowConclusion ? (statistics.value.longUnusedTables || []) : []
 })
 
-// 页面加载
-onMounted(async () => {
-  await loadClusters()
-  await loadStatistics()
-})
-
-// 加载统计信息
+let requestId = 0
 const loadStatistics = async () => {
+  const mine = ++requestId
   loading.value = true
   try {
-    const params = assetClusterId.value === 'all'
-      ? {}
-      : { clusterId: Number(assetClusterId.value) }
-    const res = await getDashboardStatistics(params)
+    const selected = assetClusterId.value
+    const res = await getDashboardStatistics(selected === 'all' ? {} : { clusterId: Number(selected) })
+    if (mine !== requestId) return
     statistics.value = res
+    if (selected !== 'all' && !clusters.value.some(item => String(item.id) === selected)) {
+      assetClusterId.value = 'all'
+      await loadStatistics()
+    }
   } catch (error) {
     console.error('Failed to load statistics:', error)
   } finally {
-    loading.value = false
+    if (mine === requestId) loading.value = false
   }
 }
 
-// 加载数据源
-const loadClusters = async () => {
-  try {
-    const list = await dorisClusterApi.list()
-    clusters.value = Array.isArray(list) ? list : []
-    const validValues = new Set(['all', ...clusters.value.map((item) => String(item.id))])
-    if (!validValues.has(assetClusterId.value)) {
-      assetClusterId.value = 'all'
-    }
-  } catch (error) {
-    clusters.value = []
-    assetClusterId.value = 'all'
-    console.error('Failed to load clusters:', error)
-  }
-}
-
-const handleAssetClusterChange = async () => {
-  await loadStatistics()
-}
-
-// 刷新数据
-const refreshData = async () => {
-  await loadClusters()
-  await loadStatistics()
-}
+onMounted(loadStatistics)
 
 const formatDateTime = (value) => {
   if (!value) return '-'

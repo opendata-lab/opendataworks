@@ -3,7 +3,7 @@
     <div class="heading">
       <div>
         <h2>回收站</h2>
-        <p class="hint">本空间删除的 Doris 表保留 30 天，期间表结构与数据都可恢复；到期后自动物理删除。MySQL / PostgreSQL 表删除时只移除平台记录，不进入回收站。</p>
+        <p v-if="days" class="hint">新删除的 Doris 表保留 {{ days }} 天，期间可恢复表结构和数据。已有表以剩余天数为准，到期后自动物理删除。MySQL / PostgreSQL 表删除时只移除平台记录，不进入回收站。</p>
       </div>
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
@@ -45,11 +45,13 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { tableApi } from '@/api/table'
+import { restoreTable } from './restoreTable'
 import { useSpaceStore } from '@/stores/spaces'
 
 const route = useRoute()
 const spaces = useSpaceStore()
 const rows = ref([])
+const days = ref()
 const loading = ref(false)
 const failed = ref(false)
 const busyId = ref(null)
@@ -64,8 +66,10 @@ async function load() {
   loading.value = true
   failed.value = false
   try {
-    const data = await tableApi.listPendingDeletion()
-    if (mine === seq) rows.value = Array.isArray(data) ? data : []
+    const [data, retention] = await Promise.all([tableApi.listPendingDeletion(), tableApi.retentionDays()])
+    if (mine !== seq) return
+    rows.value = Array.isArray(data) ? data : []
+    days.value = retention
   } catch {
     if (mine === seq) { rows.value = []; failed.value = true }
   } finally {
@@ -76,8 +80,9 @@ async function load() {
 async function restore(row) {
   busyId.value = row.id
   try {
-    await tableApi.restore(row.id, row.clusterId)
-    ElMessage.success(`已恢复 ${row.dbName}.${originalName(row)}`)
+    const name = await restoreTable(row, row.clusterId)
+    if (!name) return
+    ElMessage.success(`已恢复 ${row.dbName}.${name}`)
     await load()
   } finally {
     busyId.value = null
