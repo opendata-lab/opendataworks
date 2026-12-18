@@ -111,19 +111,19 @@ class PersonalObjectServiceTest {
 
         // 先收藏未访问
         ObjectRef ref1 = ObjectRef.of(ObjectRef.TABLE, 42L, 1L);
-        assertTrue(service.setFavorite(new FavoriteRequest(ref1, null, null, null, true)).favorite());
+        assertTrue(service.setFavorite(new FavoriteRequest(ObjectRef.TABLE, "42", "1", true)).favorite());
         var state1 = service.getState(ObjectRef.TABLE, "42", "1");
         assertTrue(state1.favorite());
         assertNull(state1.lastVisitedAt());
 
         // 取消收藏 -> 两列均空，删除行
-        assertFalse(service.setFavorite(new FavoriteRequest(ref1, null, null, null, false)).favorite());
+        assertFalse(service.setFavorite(new FavoriteRequest(ObjectRef.TABLE, "42", "1", false)).favorite());
         assertNull(userObjectMapper.findOne(5L, 1L, ObjectRef.TABLE, 42L));
 
         // 既访问又收藏 -> 取消收藏保留访问记录
         service.recordVisit(ref1);
-        service.setFavorite(new FavoriteRequest(ref1, null, null, null, true));
-        service.setFavorite(new FavoriteRequest(ref1, null, null, null, false));
+        service.setFavorite(new FavoriteRequest(ObjectRef.TABLE, "42", "1", true));
+        service.setFavorite(new FavoriteRequest(ObjectRef.TABLE, "42", "1", false));
         var row = userObjectMapper.findOne(5L, 1L, ObjectRef.TABLE, 42L);
         assertNotNull(row);
         assertNotNull(row.lastVisitedAt());
@@ -148,7 +148,7 @@ class PersonalObjectServiceTest {
 
         // 查询历史不可收藏
         assertThrows(IllegalArgumentException.class, () -> service.setFavorite(
-                new FavoriteRequest(ObjectRef.of(ObjectRef.QUERY_HISTORY, 900L, 1L), null, null, null, true)));
+                new FavoriteRequest(ObjectRef.QUERY_HISTORY, "900", "1", true)));
 
         // 最近访问列表不含 SQL 文本
         List<PersonalObjectItem> recent = service.listObjects("recent", 10);
@@ -187,7 +187,7 @@ class PersonalObjectServiceTest {
         // 伪造 ID 拒绝
         assertThrows(ForbiddenException.class, () -> service.recordVisit(ObjectRef.of(ObjectRef.TABLE, 999L, 1L)));
         assertThrows(ForbiddenException.class, () -> service.setFavorite(
-                new FavoriteRequest(ObjectRef.of(ObjectRef.WORKFLOW, 888L, 1L), null, null, null, true)));
+                new FavoriteRequest(ObjectRef.WORKFLOW, "888", "1", true)));
         assertThrows(IllegalArgumentException.class, () -> service.recordVisit(new ObjectRef("TABLE", "abc", "1")));
 
         // 有效流程与任务正常返回，删除后自动剔除
@@ -214,5 +214,34 @@ class PersonalObjectServiceTest {
         // SERVICE 账号被个人接口拒绝
         PrincipalContextHolder.setContext(CurrentPrincipal.service(77L));
         assertThrows(ForbiddenException.class, () -> service.listObjects("recent", 10));
+    }
+
+    @Test
+    void leftSpaceAndDeletedRowsDoNotStarveVisibleRecentOrFavoriteObjects() {
+        DataWorkflow wf = new DataWorkflow();
+        wf.setId(11L); wf.setSpaceId(1L); wf.setWorkflowName("昨天的工作流"); wf.setDeleted(0);
+        when(workflowMapper.selectById(11L)).thenReturn(wf);
+        DataTable table = activeTable(42L, 10L, "dw", "dw.orders");
+        when(tableMapper.selectById(42L)).thenReturn(table);
+        when(datasourceAccess.isVisible(10L, "dw", "orders")).thenReturn(true);
+
+        LocalDateTime base = LocalDateTime.of(2026, 12, 17, 12, 0, 0);
+        // 100 条来自已退出空间 99 的更新记录
+        for (int i = 1; i <= 100; i++) {
+            userObjectMapper.insertRow(5L, 99L, ObjectRef.WORKFLOW, (long) i, base.plusMinutes(i), base.plusMinutes(i));
+        }
+        // 25 条可读空间 1 中已删除的工作流记录（迫使跨批次翻页）
+        for (int i = 200; i < 225; i++) {
+            userObjectMapper.insertRow(5L, 1L, ObjectRef.WORKFLOW, (long) i, base.minusSeconds(i - 199), base.minusSeconds(i - 199));
+        }
+        // 2 条更早但仍可见的对象
+        userObjectMapper.insertRow(5L, 1L, ObjectRef.WORKFLOW, 11L, base.minusHours(1), base.minusHours(1));
+        userObjectMapper.insertRow(5L, 1L, ObjectRef.TABLE, 42L, base.minusHours(2), base.minusHours(2));
+
+        List<PersonalObjectItem> recent = service.listObjects("recent", 2);
+        assertEquals(List.of("11", "42"), recent.stream().map(i -> i.ref().id()).toList());
+
+        List<PersonalObjectItem> favs = service.listObjects("favorite", 2);
+        assertEquals(List.of("11", "42"), favs.stream().map(i -> i.ref().id()).toList());
     }
 }

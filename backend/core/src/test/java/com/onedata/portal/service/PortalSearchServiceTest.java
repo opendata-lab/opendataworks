@@ -157,6 +157,18 @@ class PortalSearchServiceTest {
         // 按空间 A 的 sourceId=101 筛选敏感字段 -> 不应泄漏空间 B 的命中
         SearchResponse bySourceA = service.search("results", "敏感毛利", "table", "all", null, "101", null, null, 1, 20);
         assertEquals(0, bySourceA.total());
+
+        // 目录非空关键词时：源/库节点计数、数据源选项与点开列表使用同一逐空间命中规则（仅含空间 B 的 source 102）
+        CatalogTreeResponse filteredTree = service.catalogTree(null, "敏感毛利");
+        assertEquals(1, filteredTree.totalTables());
+        assertEquals(List.of("102"), filteredTree.sources().stream().map(CatalogTreeNode::sourceId).toList());
+        CatalogTablesResponse filteredTables = service.catalogTables(null, null, null, null, null, null, null, "敏感毛利", 1, 20);
+        assertEquals(List.of("102"), filteredTables.facets().sources().stream().map(SourceOption::id).toList());
+
+        // suggest 模式跳过 facets 构建
+        SearchResponse suggest = service.search("suggest", "敏感毛利", "all", "all", null, null, null, null, 1, 20);
+        assertNull(suggest.facets());
+        assertEquals(1, suggest.items().size());
     }
 
     @Test

@@ -11,12 +11,12 @@ public interface PortalSearchMapper {
     record TableSearchCandidate(Long tableId, Long clusterId, Long sourceId, String sourceName,
             String dbName, String tableName, String tableComment, String layer, String businessDomain,
             String dataDomain, String owner, boolean tableNameHit, boolean tableCommentHit,
-            String fieldName, boolean fieldNameHit, String fieldComment) {}
+            String fieldName, String fieldComment) {}
     record CatalogTableCandidate(Long tableId, Long clusterId, Long sourceId, String sourceName,
             String dbName, String tableName, String tableComment, String layer, String businessDomain,
             String dataDomain, String owner) {}
     record WorkflowCandidate(Long id, Long spaceId, String spaceName, String workflowName, String description, String status, String createdBy) {}
-    record TaskCandidate(Long id, Long spaceId, String spaceName, String taskName, String taskDesc, String dolphinNodeType, String owner, String status) {}
+    record TaskCandidate(Long id, Long spaceId, String spaceName, String taskName, String taskDesc, String dolphinNodeType, String owner) {}
     record ActiveSource(Long id, Long spaceId, Long clusterId, String name) {}
     record SpaceNameRow(Long id, String name) {}
 
@@ -25,7 +25,7 @@ public interface PortalSearchMapper {
                    t.db_name, t.table_name, t.table_comment, t.layer, t.business_domain, t.data_domain, t.owner,
                    INSTR(LOWER(t.table_name), #{keyword}) > 0 AS table_name_hit,
                    INSTR(LOWER(COALESCE(t.table_comment, '')), #{keyword}) > 0 AS table_comment_hit,
-                   f.field_name, COALESCE(INSTR(LOWER(f.field_name), #{keyword}), 0) > 0 AS field_name_hit,
+                   f.field_name,
                    CASE WHEN INSTR(LOWER(COALESCE(f.field_comment, '')), #{keyword}) > 0 THEN f.field_comment END AS field_comment
             FROM data_table t
             JOIN doris_cluster c ON c.id = t.cluster_id AND c.deleted = 0
@@ -57,7 +57,7 @@ public interface PortalSearchMapper {
     List<WorkflowCandidate> searchWorkflows(@Param("keyword") String keyword, @Param("spaceIds") List<Long> spaceIds);
 
     @Select("""
-            <script>SELECT t.id, t.space_id, s.name AS space_name, t.task_name, t.task_desc, t.dolphin_node_type, t.owner, t.status
+            <script>SELECT t.id, t.space_id, s.name AS space_name, t.task_name, t.task_desc, t.dolphin_node_type, t.owner
             FROM data_task t JOIN space s ON s.id = t.space_id
             WHERE t.deleted = 0 AND <choose><when test="spaceIds != null and !spaceIds.isEmpty()">
               t.space_id IN <foreach collection="spaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>

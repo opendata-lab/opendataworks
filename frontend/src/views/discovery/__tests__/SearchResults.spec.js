@@ -69,6 +69,27 @@ describe('SearchResults', () => {
     expect(router.currentRoute.value.query).toEqual({ q: '订单', type: 'all', scope: 'all' })
   })
 
+  it('triggers only one navigation on submit while preserving active tab and table filters', async () => {
+    portalSearchApi.search.mockResolvedValue({
+      items: [], counts: { all: 0, table: 0, workflow: 0, task: 0 },
+      total: 0, page: 1, size: 20, facets: { sources: [], layers: [], owners: [] }
+    })
+    await router.push('/search?q=订单&type=table&scope=all&sourceId=101&layer=DWD')
+    const wrapper = mount(SearchResults, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+
+    const pushSpy = vi.spyOn(router, 'push')
+    const input = wrapper.get('input[aria-label="全局搜索"]')
+    await input.setValue('客户')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(pushSpy).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query).toEqual({
+      q: '客户', type: 'table', scope: 'all', sourceId: '101', layer: 'DWD'
+    })
+  })
+
   it('shows contact-admin state when user has no spaces and separates 403 from load errors', async () => {
     const spaces = useSpaceStore()
     spaces.items = []

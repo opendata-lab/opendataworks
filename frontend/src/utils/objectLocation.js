@@ -33,6 +33,28 @@ export function objectLocation(ref, options = {}) {
   }
 }
 
+/** 跨空间表默认打开上下文：优先明确指定空间，其次有命中的当前空间，否则首个命中空间。 */
+export function pickDefaultTableSpace(item, { currentSpaceId = '', preferredSpaceId = '' } = {}) {
+  const list = item?.spaces?.length
+    ? item.spaces
+    : item?.ref
+      ? [{ ref: item.ref, spaceId: String(item.ref.spaceId || ''), spaceName: item.spaceName || '', sourceName: '', favorite: Boolean(item.favorite), hitTypes: [], matchedFields: [] }]
+      : []
+  if (!list.length) return null
+  const pref = String(preferredSpaceId || '')
+  if (pref) {
+    const found = list.find((s) => String(s.spaceId) === pref)
+    if (found) return found
+  }
+  const anyHit = list.some((s) => s.hitTypes?.length > 0)
+  const cur = String(currentSpaceId || '')
+  if (cur) {
+    const curItem = list.find((s) => String(s.spaceId) === cur)
+    if (curItem && (!anyHit || curItem.hitTypes?.length > 0)) return curItem
+  }
+  return (anyHit ? list.find((s) => s.hitTypes?.length > 0) : null) || list[0]
+}
+
 export function tableStudioLocation(item, spaceItem) {
   const id = normalizePositiveId(spaceItem?.ref?.id ?? item?.ref?.id)
   const spaceId = normalizePositiveId(spaceItem?.spaceId ?? item?.ref?.spaceId)

@@ -9,7 +9,7 @@
     <template v-else>
       <div class="search-controls">
         <div class="search-bar-row">
-          <GlobalSearch ref="searchBox" variant="results" :model-value="state.q" :scope="state.scope" :space-id="state.spaceId" @submit="onSearchSubmit" />
+          <GlobalSearch ref="searchBox" variant="results" :model-value="state.q" :scope="state.scope" :space-id="state.spaceId" :current-space-id="spaces.currentSpaceId" :navigate-on-submit="false" @submit="onSearchSubmit" />
           <select class="filter-select scope-select" aria-label="空间范围" :value="scopeSelectValue" @change="onScopeChange($event.target.value)">
             <option value="all">我的全部空间</option>
             <option v-if="spaces.current" value="current">当前空间（{{ spaces.current.name }}）</option>

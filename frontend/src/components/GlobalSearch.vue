@@ -4,9 +4,9 @@
       <span class="odw-search-ico" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" stroke-linecap="round" /></svg>
       </span>
-      <input ref="inputEl" class="odw-search-input" type="text" :value="query" :placeholder="placeholder"
+      <input ref="inputEl" v-model="query" class="odw-search-input" type="text" :placeholder="placeholder"
         autocomplete="off" spellcheck="false" role="combobox" aria-label="全局搜索" aria-autocomplete="list" :aria-expanded="String(open)"
-        @focus="onFocus" @click="onInputClick" @compositionstart="composing = true" @compositionend="onCompositionEnd" @input="onInput" @keydown="onKeydown" />
+        @focus="onFocus" @click="onInputClick" @compositionstart="composing = true" @compositionend="composing = false" @keydown="onKeydown" />
       <button v-if="query" type="button" class="odw-search-clear" title="清空" aria-label="清空搜索" tabindex="-1" @mousedown.prevent @click.stop="clearQuery">×</button>
       <button v-if="showSubmit" type="button" class="odw-search-submit" @mousedown.prevent @click="submitTerm(query)">搜索</button>
     </div>
@@ -59,9 +59,9 @@
                       <template v-if="e.item.spaces?.length"><span v-for="sp in e.item.spaces" :key="sp.spaceId" class="sdd-tag">{{ sp.spaceName }}</span></template>
                       <span v-else class="sdd-tag">{{ e.item.spaceName }}</span>
                     </div>
-                    <div v-if="primaryFieldHits(e.item).length" class="sdd-field-line">
+                    <div v-if="e.fieldHits?.length" class="sdd-field-line">
                       <span class="field-tag">字段命中</span>
-                      <span class="sdd-field-text">{{ primaryFieldHits(e.item).map(f => f.fieldComment ? `${f.fieldName} ${f.fieldComment}` : f.fieldName).join(' · ') }}</span>
+                      <span class="sdd-field-text">{{ e.fieldHits.map(f => f.fieldComment ? `${f.fieldName} ${f.fieldComment}` : f.fieldName).join(' · ') }}</span>
                     </div>
                   </div>
                 </div>
@@ -80,12 +80,13 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { portalSearchApi } from '@/api/portalSearch'
 import { personalObjectsApi } from '@/api/personalObjects'
 import { useAuthStore } from '@/stores/auth'
-import { highlightSegments, objectLocation } from '@/utils/objectLocation'
+import { useSpaceStore } from '@/stores/spaces'
+import { highlightSegments, objectLocation, pickDefaultTableSpace } from '@/utils/objectLocation'
 
 const MAX_TERMS = 5
 const TYPE_LABELS = { TABLE: '表', WORKFLOW: '流程', TASK: '任务', QUERY_HISTORY: '查询' }
@@ -96,22 +97,24 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   scope: { type: String, default: 'all' },
   spaceId: { type: String, default: '' },
+  currentSpaceId: { type: String, default: '' },
   placeholder: { type: String, default: '搜索表、工作流、任务  ⌘K' },
   showSubmit: { type: Boolean, default: false },
+  navigateOnSubmit: { type: Boolean, default: true },
   userId: { type: String, default: '' }
 })
 const emit = defineEmits(['update:modelValue', 'submit', 'select'])
 
-const router = useRouter()
-const auth = useAuthStore()
+const router = useRouter(), auth = useAuthStore(), spaces = useSpaceStore()
 const rootEl = ref(null), inputEl = ref(null)
 const query = ref(props.modelValue || ''), focused = ref(false), open = ref(false), activeIndex = ref(-1)
 const recentTerms = ref([]), recentObjects = ref([]), recentLoading = ref(false), recentError = ref(false)
 const suggestItems = ref([]), suggestCounts = ref({ ...EMPTY_COUNTS }), loading = ref(false), failed = ref(false)
 
-let composing = false, lastComposed = null, timer = null, sugCtrl = null, recCtrl = null, sugSeq = 0, recSeq = 0
+let composing = false, syncingFromProp = false, timer = null, sugCtrl = null, recCtrl = null, sugSeq = 0, recSeq = 0
 
 const effectiveUserId = computed(() => String(props.userId || auth.currentUser?.userId || ''))
+const effectiveCurrentSpaceId = computed(() => String(props.currentSpaceId || spaces.currentSpaceId || ''))
 const trimmedQuery = computed(() => query.value.trim())
 const suggestTotal = computed(() => suggestCounts.value.all || 0)
 const storageKey = (uid) => (uid ? `odw.recentSearches.${uid}` : '')
@@ -136,7 +139,9 @@ const flatModel = computed(() => {
   const entries = []
   if (!trimmedQuery.value) {
     const termEntries = recentTerms.value.map((term) => { const e = { kind: 'recent-search', term, key: `t:${term}`, idx: entries.length }; entries.push(e); return e })
-    const objEntries = recentObjects.value.map((item) => { const e = { kind: 'object', item, ref: item.ref, key: `r:${item.ref.type}:${item.ref.spaceId}:${item.ref.id}`, idx: entries.length }; entries.push(e); return e })
+    const objEntries = (!recentLoading.value && !recentError.value)
+      ? recentObjects.value.map((item) => { const e = { kind: 'object', item, ref: item.ref, key: `r:${item.ref.type}:${item.ref.spaceId}:${item.ref.id}`, idx: entries.length }; entries.push(e); return e })
+      : []
     return { entries, termEntries, objEntries, groups: [], viewAll: null }
   }
   const defs = [
@@ -144,10 +149,23 @@ const flatModel = computed(() => {
     { type: 'WORKFLOW', label: '工作流', short: '流程', count: suggestCounts.value.workflow || 0 },
     { type: 'TASK', label: '任务', short: '任务', count: suggestCounts.value.task || 0 }
   ]
-  const groups = defs.map((d) => {
+  const preferredSpaceId = props.scope === 'all' ? '' : props.spaceId
+  const groups = (loading.value || failed.value) ? [] : defs.map((d) => {
     const matched = suggestItems.value.filter((i) => i.ref?.type === d.type)
     if (!matched.length) return null
-    return { ...d, entries: matched.map((item) => { const e = { kind: 'object', item, ref: item.ref, key: `s:${item.ref.type}:${item.ref.spaceId}:${item.ref.id}`, idx: entries.length }; entries.push(e); return e }) }
+    return {
+      ...d,
+      entries: matched.map((item) => {
+        const sp = d.type === 'TABLE'
+          ? pickDefaultTableSpace(item, { currentSpaceId: effectiveCurrentSpaceId.value, preferredSpaceId })
+          : null
+        const targetRef = sp?.ref || item.ref
+        const fieldHits = sp?.matchedFields?.slice(0, 2) || []
+        const e = { kind: 'object', item, ref: targetRef, fieldHits, key: `s:${targetRef.type}:${targetRef.spaceId}:${targetRef.id}`, idx: entries.length }
+        entries.push(e)
+        return e
+      })
+    }
   }).filter(Boolean)
   const viewAll = { kind: 'view-all', term: trimmedQuery.value, key: 'view-all', idx: entries.length }
   entries.push(viewAll)
@@ -156,13 +174,26 @@ const flatModel = computed(() => {
 
 const displayItemName = (item) => (item.ref?.type === 'TABLE' && item.db ? `${item.db}.${item.name}` : item.name)
 const formatTime = (t) => String(t).replace('T', ' ').slice(5, 16)
-const primaryFieldHits = (item) => ((item.spaces?.find((s) => s.spaceId === item.ref?.spaceId) || item.spaces?.[0])?.matchedFields?.slice(0, 2) || [])
 
-function cancelPending() {
+function cancelSuggest() {
   if (timer) { clearTimeout(timer); timer = null }
   if (sugCtrl) { sugCtrl.abort(); sugCtrl = null }
+  sugSeq++
+}
+
+function resetSuggestions() {
+  cancelSuggest()
+  suggestItems.value = []
+  suggestCounts.value = { ...EMPTY_COUNTS }
+  activeIndex.value = -1
+  loading.value = false
+  failed.value = false
+}
+
+function cancelPending() {
+  cancelSuggest()
   if (recCtrl) { recCtrl.abort(); recCtrl = null }
-  sugSeq++; recSeq++
+  recSeq++
 }
 
 async function loadRecentObjects() {
@@ -181,16 +212,13 @@ async function loadRecentObjects() {
 }
 
 function scheduleSuggest(term) {
-  if (timer) clearTimeout(timer)
-  if (sugCtrl) { sugCtrl.abort(); sugCtrl = null }
-  const seq = ++sugSeq
-  activeIndex.value = -1
+  resetSuggestions()
   if (!term) {
-    suggestItems.value = []; suggestCounts.value = { ...EMPTY_COUNTS }; loading.value = false; failed.value = false
     if (open.value) loadRecentObjects()
     return
   }
-  loading.value = true; failed.value = false
+  const seq = sugSeq
+  loading.value = true
   timer = setTimeout(async () => {
     timer = null
     if (!open.value || seq !== sugSeq) return
@@ -213,23 +241,9 @@ function scheduleSuggest(term) {
 const openPanel = () => { open.value = true; activeIndex.value = -1; trimmedQuery.value ? scheduleSuggest(trimmedQuery.value) : loadRecentObjects() }
 const close = () => { open.value = false; focused.value = false; activeIndex.value = -1; cancelPending() }
 const focus = () => { inputEl.value?.focus(); focused.value = true; if (!open.value) openPanel() }
-const commitQuery = (val) => { query.value = val; emit('update:modelValue', val); open.value = true; scheduleSuggest(val.trim()) }
 const onFocus = () => { focused.value = true; if (!open.value) openPanel() }
 const onInputClick = () => { if (!open.value) openPanel() }
-const onCompositionEnd = (e) => {
-  composing = false
-  const val = e.target.value
-  lastComposed = val
-  commitQuery(val)
-  nextTick(() => { if (lastComposed === val) lastComposed = null })
-}
-const onInput = (e) => {
-  if (composing || e.isComposing) return
-  if (lastComposed !== null && e.target.value === lastComposed) { lastComposed = null; return }
-  lastComposed = null
-  commitQuery(e.target.value)
-}
-const clearQuery = () => { commitQuery(''); inputEl.value?.focus() }
+const clearQuery = () => { query.value = ''; open.value = true; inputEl.value?.focus() }
 
 function submitTerm(raw) {
   const term = String(raw || '').trim()
@@ -238,12 +252,12 @@ function submitTerm(raw) {
   const navQuery = { q: term, type: 'all', scope: props.scope || 'all' }
   if (navQuery.scope !== 'all' && props.spaceId) navQuery.spaceId = props.spaceId
   emit('submit', { q: term, scope: navQuery.scope, spaceId: navQuery.spaceId })
-  if (term) router.push({ path: '/search', query: navQuery })
+  if (props.navigateOnSubmit && term) router.push({ path: '/search', query: navQuery })
 }
 
 function activate(entry) {
   if (!entry) return
-  if (entry.kind === 'recent-search') { commitQuery(entry.term); inputEl.value?.focus() }
+  if (entry.kind === 'recent-search') { query.value = entry.term; open.value = true; inputEl.value?.focus() }
   else if (entry.kind === 'object') { close(); const loc = objectLocation(entry.ref); emit('select', { ref: entry.ref, location: loc }); if (loc) router.push(loc) }
   else if (entry.kind === 'view-all') submitTerm(entry.term)
 }
@@ -258,9 +272,26 @@ function onKeydown(e) {
 }
 
 const onDocMouseDown = (e) => { if (open.value && rootEl.value && !rootEl.value.contains(e.target)) close() }
-watch(() => props.modelValue, (v) => { if (v !== query.value) query.value = v || '' })
-watch(effectiveUserId, (uid) => { cancelPending(); recentObjects.value = []; suggestItems.value = []; loadRecentTerms(uid) }, { immediate: true })
-watch(() => [props.scope, props.spaceId], () => { if (open.value && trimmedQuery.value) scheduleSuggest(trimmedQuery.value) })
+
+watch(query, (val) => {
+  if (syncingFromProp) return
+  emit('update:modelValue', val)
+  open.value = true
+  scheduleSuggest(val.trim())
+}, { flush: 'sync' })
+
+watch(() => props.modelValue, (v) => {
+  const next = v || ''
+  if (next === query.value) return
+  syncingFromProp = true
+  query.value = next
+  syncingFromProp = false
+  resetSuggestions()
+  if (open.value && next.trim()) scheduleSuggest(next.trim())
+})
+
+watch(effectiveUserId, (uid) => { cancelPending(); recentObjects.value = []; resetSuggestions(); loadRecentTerms(uid) }, { immediate: true })
+watch(() => [props.scope, props.spaceId], () => { resetSuggestions(); if (open.value && trimmedQuery.value) scheduleSuggest(trimmedQuery.value) })
 onMounted(() => document.addEventListener('mousedown', onDocMouseDown))
 onBeforeUnmount(() => { document.removeEventListener('mousedown', onDocMouseDown); cancelPending() })
 

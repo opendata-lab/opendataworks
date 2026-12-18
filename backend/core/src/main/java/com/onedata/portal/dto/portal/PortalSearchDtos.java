@@ -6,7 +6,7 @@ import java.util.List;
 public final class PortalSearchDtos {
     private PortalSearchDtos() {}
 
-    public record FieldHit(String fieldName, boolean fieldNameHit, String fieldComment) {}
+    public record FieldHit(String fieldName, String fieldComment) {}
     public record SpaceItem(ObjectRef ref, String spaceId, String spaceName, String sourceId,
             String sourceName, String clusterId, boolean favorite, List<String> hitTypes, List<FieldHit> matchedFields) {}
     public record SearchItem(ObjectRef ref, String name, String comment, String spaceName, boolean favorite,

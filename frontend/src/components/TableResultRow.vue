@@ -13,7 +13,7 @@
       <div class="result-actions">
         <router-link v-if="studioLink" class="action-link" :to="studioLink">Studio</router-link>
         <router-link v-if="lineageLink" class="action-link" :to="lineageLink">血缘</router-link>
-        <FavoriteButton v-if="activeSpace" :object-ref="activeSpace.ref" :model-value="Boolean(activeSpace.favorite)" @update:model-value="onFavoriteUpdate" />
+        <FavoriteButton v-if="activeSpace" :object-ref="activeSpace.ref" :model-value="Boolean(activeSpace.favorite)" @change="onFavoriteChange" />
       </div>
     </div>
 
@@ -57,7 +57,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import FavoriteButton from './FavoriteButton.vue'
-import { highlightSegments, objectLocation, tableLineageLocation, tableStudioLocation } from '@/utils/objectLocation'
+import {
+  highlightSegments,
+  objectLocation,
+  pickDefaultTableSpace,
+  tableLineageLocation,
+  tableStudioLocation
+} from '@/utils/objectLocation'
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -72,33 +78,21 @@ const spaceList = computed(() => {
   return props.item.ref ? [{ ref: props.item.ref, spaceId: String(props.item.ref.spaceId || ''), spaceName: props.item.spaceName || '', sourceName: '', favorite: Boolean(props.item.favorite), hitTypes: [], matchedFields: [] }] : []
 })
 
-function pickDefaultSpaceId() {
-  const list = spaceList.value
-  if (!list.length) return ''
-  const pref = String(props.preferredSpaceId || '')
-  if (pref && list.some((s) => String(s.spaceId) === pref)) return pref
-  const anyHit = list.some((s) => s.hitTypes?.length > 0)
-  const cur = String(props.currentSpaceId || '')
-  if (cur) {
-    const curItem = list.find((s) => String(s.spaceId) === cur)
-    if (curItem && (!anyHit || curItem.hitTypes?.length > 0)) return String(curItem.spaceId)
-  }
-  const firstHit = anyHit ? list.find((s) => s.hitTypes?.length > 0) : null
-  return String((firstHit || list[0]).spaceId)
-}
+const defaultSpaceId = () =>
+  String(pickDefaultTableSpace(props.item, { currentSpaceId: props.currentSpaceId, preferredSpaceId: props.preferredSpaceId })?.spaceId || '')
 
-const selectedSpaceId = ref(pickDefaultSpaceId())
+const selectedSpaceId = ref(defaultSpaceId())
 const favoriteOverrides = ref({})
 
 watch(() => [props.item, props.preferredSpaceId, props.currentSpaceId], () => {
-  selectedSpaceId.value = pickDefaultSpaceId()
+  selectedSpaceId.value = defaultSpaceId()
   favoriteOverrides.value = {}
 })
 
 const activeSpace = computed(() => {
   const sp = spaceList.value.find((s) => String(s.spaceId) === String(selectedSpaceId.value)) || spaceList.value[0]
   if (!sp) return null
-  const ov = favoriteOverrides.value[sp.spaceId]
+  const ov = favoriteOverrides.value[String(sp.spaceId)]
   return ov === undefined ? sp : { ...sp, favorite: ov }
 })
 
@@ -110,10 +104,10 @@ const studioLink = computed(() => (activeSpace.value ? tableStudioLocation(props
 const lineageLink = computed(() => (activeSpace.value ? tableLineageLocation(props.item, activeSpace.value) : null))
 
 const selectSpace = (spaceId) => { selectedSpaceId.value = String(spaceId); emit('select-space', String(spaceId)) }
-const onFavoriteUpdate = (value) => {
-  if (!activeSpace.value) return
-  favoriteOverrides.value = { ...favoriteOverrides.value, [activeSpace.value.spaceId]: value }
-  emit('favorite-change', { ref: activeSpace.value.ref, favorite: value })
+const onFavoriteChange = ({ ref, favorite }) => {
+  if (!ref?.spaceId) return
+  favoriteOverrides.value = { ...favoriteOverrides.value, [String(ref.spaceId)]: favorite }
+  emit('favorite-change', { ref, favorite })
 }
 </script>
 

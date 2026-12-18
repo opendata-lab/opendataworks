@@ -82,4 +82,25 @@ describe('TableResultRow', () => {
       '/lineage?spaceId=1&tableId=42'
     ])
   })
+
+  it('persists confirmed favorite update for original space after switching card space', async () => {
+    let resolveUnstarB
+    personalObjectsApi.setFavorite.mockImplementationOnce(() => new Promise((r) => { resolveUnstarB = r }))
+    const wrapper = mount(TableResultRow, {
+      props: { item: sharedTable, keyword: '敏感毛利', currentSpaceId: '1' },
+      global: { plugins: [router] }
+    })
+
+    // 在空间 B（当前已收藏）点击取消收藏，响应前切到空间 A
+    await wrapper.get('.favorite-btn').trigger('click')
+    const [chipA, chipB] = wrapper.findAll('.space-chip')
+    await chipA.trigger('click')
+    expect(wrapper.get('.favorite-btn').classes()).not.toContain('starred')
+
+    // 空间 B 的取消收藏成功返回后切回空间 B，B 保持已取消收藏
+    resolveUnstarB({ ref: { type: 'TABLE', id: '42', spaceId: '2' }, favorite: false })
+    await flushPromises()
+    await chipB.trigger('click')
+    expect(wrapper.get('.favorite-btn').classes()).not.toContain('starred')
+  })
 })

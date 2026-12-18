@@ -43,24 +43,28 @@ public class PersonalObjectService {
 
         List<Long> readableSpaces = spaces.readable(null).stream().sorted().toList();
         if (readableSpaces.isEmpty()) return List.of();
-        Set<Long> readableSet = new HashSet<>(readableSpaces);
         Map<Long, String> spaceNames = searchMapper.selectSpaceNames(readableSpaces).stream()
                 .collect(Collectors.toMap(SpaceNameRow::id, SpaceNameRow::name, (a, b) -> a, LinkedHashMap::new));
-        int fetchLimit = Math.max(limit * 5, 100);
-        List<UserObjectMapper.Row> rows = "recent".equals(kind)
-                ? userObjectMapper.listRecent(userId, fetchLimit) : userObjectMapper.listFavorites(userId, fetchLimit);
 
+        int batchSize = Math.max(limit * 2, 20), offset = 0;
         List<PersonalObjectItem> items = new ArrayList<>();
-        for (UserObjectMapper.Row row : rows) {
-            if (items.size() >= limit) break;
-            if (!readableSet.contains(row.spaceId())) continue;
-            if ("favorite".equals(kind) && !ObjectRef.FAVORITABLE_TYPES.contains(row.objectType())) continue;
-            Resolved resolved = resolveIfVisible(userId, row.objectType(), row.objectId(), row.spaceId());
-            if (resolved == null) continue;
-            boolean fav = ObjectRef.FAVORITABLE_TYPES.contains(row.objectType()) && row.favoritedAt() != null;
-            items.add(new PersonalObjectItem(ObjectRef.of(row.objectType(), row.objectId(), row.spaceId()),
-                    resolved.name(), spaceNames.getOrDefault(row.spaceId(), "空间#" + row.spaceId()),
-                    "recent".equals(kind) ? row.lastVisitedAt() : row.favoritedAt(), fav, resolved.sub()));
+        while (items.size() < limit) {
+            List<UserObjectMapper.Row> rows = "recent".equals(kind)
+                    ? userObjectMapper.listRecent(userId, readableSpaces, batchSize, offset)
+                    : userObjectMapper.listFavorites(userId, readableSpaces, batchSize, offset);
+            if (rows.isEmpty()) break;
+            for (UserObjectMapper.Row row : rows) {
+                if (items.size() >= limit) break;
+                if ("favorite".equals(kind) && !ObjectRef.FAVORITABLE_TYPES.contains(row.objectType())) continue;
+                Resolved resolved = resolveIfVisible(userId, row.objectType(), row.objectId(), row.spaceId());
+                if (resolved == null) continue;
+                boolean fav = ObjectRef.FAVORITABLE_TYPES.contains(row.objectType()) && row.favoritedAt() != null;
+                items.add(new PersonalObjectItem(ObjectRef.of(row.objectType(), row.objectId(), row.spaceId()),
+                        resolved.name(), spaceNames.getOrDefault(row.spaceId(), "空间#" + row.spaceId()),
+                        "recent".equals(kind) ? row.lastVisitedAt() : row.favoritedAt(), fav, resolved.sub()));
+            }
+            if (rows.size() < batchSize) break;
+            offset += rows.size();
         }
         return items;
     }
@@ -87,8 +91,7 @@ public class PersonalObjectService {
     public FavoriteResponse setFavorite(FavoriteRequest request) {
         Long userId = requireUserId();
         if (request == null || request.enabled() == null) throw new IllegalArgumentException("缺少 enabled 参数");
-        ObjectRef ref = request.resolveRef();
-        if (ref == null) throw new IllegalArgumentException("缺少对象引用");
+        ObjectRef ref = request.toRef();
         String type = requireType(ref.type(), ObjectRef.FAVORITABLE_TYPES);
         Long id = ref.requireId(), spaceId = ref.requireSpaceId();
         if (request.enabled()) {

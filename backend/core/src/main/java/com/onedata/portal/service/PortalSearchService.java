@@ -52,7 +52,6 @@ public class PortalSearchService {
         Map<Long, String> spaceNames = loadSpaceNames(allowedSpaces);
         Set<String> favKeys = loadFavoriteKeys(principal, allowedSpaces);
         List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, spaceNames, favKeys);
-        SearchFacets facets = buildFacets(allTables);
         List<SearchItem> tables = filterTables(allTables, sourceId, null, layer, null, null, owner, true);
         List<SearchItem> workflows = loadWorkflows(allowedSpaces, kw, favKeys);
         List<SearchItem> tasks = loadTasks(allowedSpaces, kw, favKeys);
@@ -64,7 +63,7 @@ public class PortalSearchService {
             if ("all".equals(type) || "workflow".equals(type)) items.addAll(workflows.stream().limit(3).toList());
             if ("all".equals(type) || "task".equals(type)) items.addAll(tasks.stream().limit(3).toList());
             int total = switch (type) { case "table" -> counts.table(); case "workflow" -> counts.workflow(); case "task" -> counts.task(); default -> counts.all(); };
-            return new SearchResponse(items, counts, total, 1, items.size(), facets);
+            return new SearchResponse(items, counts, total, 1, items.size(), null);
         }
         List<SearchItem> selected = switch (type) {
             case "table" -> tables;
@@ -72,7 +71,7 @@ public class PortalSearchService {
             case "task" -> tasks;
             default -> { var all = new ArrayList<SearchItem>(counts.all()); all.addAll(tables); all.addAll(workflows); all.addAll(tasks); yield all; }
         };
-        return new SearchResponse(paginate(selected, page, size), counts, selected.size(), page, size, facets);
+        return new SearchResponse(paginate(selected, page, size), counts, selected.size(), page, size, buildFacets(allTables, true));
     }
 
     public CatalogTreeResponse catalogTree(String spaceIdRaw, String q) {
@@ -80,7 +79,7 @@ public class PortalSearchService {
         List<Long> allowedSpaces = spaces.readable(ObjectRef.parseOptionalPositiveId(spaceIdRaw, "spaceId")).stream().sorted().toList();
         if (allowedSpaces.isEmpty()) return new CatalogTreeResponse(0, List.of(), List.of(), List.of());
         String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
-        return buildCatalogTree(loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces)));
+        return buildCatalogTree(loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces)), !kw.isEmpty());
     }
 
     public CatalogTablesResponse catalogTables(String spaceIdRaw, String sourceIdRaw, String db, String layer,
@@ -92,9 +91,10 @@ public class PortalSearchService {
         int page = normPage(pageRaw), size = normSize(sizeRaw);
         if (allowedSpaces.isEmpty()) return new CatalogTablesResponse(List.of(), 0, page, size, EMPTY_FACETS);
         String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
+        boolean requireHit = !kw.isEmpty();
         List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces));
-        List<SearchItem> filtered = filterTables(allTables, sourceId, db, layer, businessDomain, dataDomain, owner, !kw.isEmpty());
-        return new CatalogTablesResponse(paginate(filtered, page, size), filtered.size(), page, size, buildFacets(allTables));
+        List<SearchItem> filtered = filterTables(allTables, sourceId, db, layer, businessDomain, dataDomain, owner, requireHit);
+        return new CatalogTablesResponse(paginate(filtered, page, size), filtered.size(), page, size, buildFacets(allTables, requireHit));
     }
 
     private List<SearchItem> loadVisibleTables(List<Long> allowedSpaces, String kw, Map<Long, String> spaceNames, Set<String> favKeys) {
@@ -115,16 +115,12 @@ public class PortalSearchService {
                         List<String> hitTypes = new ArrayList<>();
                         if (f.tableNameHit()) hitTypes.add("TABLE_NAME");
                         if (f.tableCommentHit()) hitTypes.add("TABLE_COMMENT");
-                        boolean fnHit = false, fcHit = false;
                         for (TableSearchCandidate h : hits) {
                             if (h.fieldName() != null && datasourceAccess.isColumnVisible(f.clusterId(), f.dbName(), physical, h.fieldName())) {
-                                fields.add(new FieldHit(h.fieldName(), h.fieldNameHit(), h.fieldComment()));
-                                fnHit |= h.fieldNameHit();
-                                fcHit |= h.fieldComment() != null;
+                                fields.add(new FieldHit(h.fieldName(), h.fieldComment()));
                             }
                         }
-                        if (fnHit) hitTypes.add("FIELD_NAME");
-                        if (fcHit) hitTypes.add("FIELD_COMMENT");
+                        if (!fields.isEmpty()) hitTypes.add("FIELD");
                         addTableSpace(byTable, f.tableId(), f.clusterId(), f.sourceId(), f.sourceName(), f.dbName(),
                                 physical, f.tableComment(), f.layer(), f.businessDomain(), f.dataDomain(), f.owner(),
                                 spaceId, spaceName, favKeys, hitTypes, fields);
@@ -182,7 +178,7 @@ public class PortalSearchService {
         return unique.values().stream().sorted(NON_TABLE_ORDER).toList();
     }
 
-    private CatalogTreeResponse buildCatalogTree(List<SearchItem> tables) {
+    private CatalogTreeResponse buildCatalogTree(List<SearchItem> tables, boolean requireHit) {
         record SrcKey(Long spaceId, Long sourceId, String name) {}
         Map<Long, SrcKey> srcMeta = new LinkedHashMap<>();
         Map<Long, Set<String>> srcTables = new LinkedHashMap<>();
@@ -191,6 +187,7 @@ public class PortalSearchService {
         Map<String, Map<String, Integer>> ddomCounts = new LinkedHashMap<>();
         for (SearchItem t : tables) {
             for (SpaceItem sp : t.spaces()) {
+                if (requireHit && sp.hitTypes().isEmpty()) continue;
                 Long sid = Long.valueOf(sp.sourceId());
                 srcMeta.putIfAbsent(sid, new SrcKey(Long.valueOf(sp.spaceId()), sid, sp.sourceName()));
                 srcTables.computeIfAbsent(sid, k -> new LinkedHashSet<>()).add(t.ref().id());
@@ -241,11 +238,14 @@ public class PortalSearchService {
         return out;
     }
 
-    private SearchFacets buildFacets(List<SearchItem> tables) {
+    private SearchFacets buildFacets(List<SearchItem> tables, boolean requireHit) {
         Map<String, SourceOption> sources = new LinkedHashMap<>();
         Set<String> layers = new LinkedHashSet<>(), owners = new TreeSet<>();
         for (SearchItem t : tables) {
-            for (SpaceItem sp : t.spaces()) sources.putIfAbsent(sp.sourceId(), new SourceOption(sp.sourceId(), sp.sourceName(), sp.spaceId(), sp.spaceName()));
+            for (SpaceItem sp : t.spaces()) {
+                if (requireHit && sp.hitTypes().isEmpty()) continue;
+                sources.putIfAbsent(sp.sourceId(), new SourceOption(sp.sourceId(), sp.sourceName(), sp.spaceId(), sp.spaceName()));
+            }
             layers.add(normCat(t.layer()));
             if (StringUtils.hasText(t.owner())) owners.add(t.owner());
         }

@@ -44,15 +44,27 @@ public interface UserObjectMapper {
     Row findOne(@Param("userId") Long userId, @Param("spaceId") Long spaceId,
             @Param("objectType") String objectType, @Param("objectId") Long objectId);
 
-    @Select("SELECT user_id, space_id, object_type, object_id, last_visited_at, favorited_at FROM user_object_rel "
-            + "WHERE user_id = #{userId} AND last_visited_at IS NOT NULL "
-            + "ORDER BY last_visited_at DESC, object_type ASC, object_id ASC, space_id ASC LIMIT #{limit}")
-    List<Row> listRecent(@Param("userId") Long userId, @Param("limit") int limit);
+    @Select("""
+            <script>SELECT user_id, space_id, object_type, object_id, last_visited_at, favorited_at FROM user_object_rel
+            WHERE user_id = #{userId} AND last_visited_at IS NOT NULL AND <choose>
+              <when test="spaceIds != null and !spaceIds.isEmpty()">
+                space_id IN <foreach collection="spaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+              </when><otherwise>1 = 0</otherwise></choose>
+            ORDER BY last_visited_at DESC, object_type ASC, object_id ASC, space_id ASC
+            LIMIT #{limit} OFFSET #{offset}</script>""")
+    List<Row> listRecent(@Param("userId") Long userId, @Param("spaceIds") List<Long> spaceIds,
+            @Param("limit") int limit, @Param("offset") int offset);
 
-    @Select("SELECT user_id, space_id, object_type, object_id, last_visited_at, favorited_at FROM user_object_rel "
-            + "WHERE user_id = #{userId} AND favorited_at IS NOT NULL "
-            + "ORDER BY favorited_at DESC, object_type ASC, object_id ASC, space_id ASC LIMIT #{limit}")
-    List<Row> listFavorites(@Param("userId") Long userId, @Param("limit") int limit);
+    @Select("""
+            <script>SELECT user_id, space_id, object_type, object_id, last_visited_at, favorited_at FROM user_object_rel
+            WHERE user_id = #{userId} AND favorited_at IS NOT NULL AND <choose>
+              <when test="spaceIds != null and !spaceIds.isEmpty()">
+                space_id IN <foreach collection="spaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+              </when><otherwise>1 = 0</otherwise></choose>
+            ORDER BY favorited_at DESC, object_type ASC, object_id ASC, space_id ASC
+            LIMIT #{limit} OFFSET #{offset}</script>""")
+    List<Row> listFavorites(@Param("userId") Long userId, @Param("spaceIds") List<Long> spaceIds,
+            @Param("limit") int limit, @Param("offset") int offset);
 
     @Select("""
             <script>SELECT user_id, space_id, object_type, object_id, last_visited_at, favorited_at FROM user_object_rel

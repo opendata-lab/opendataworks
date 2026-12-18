@@ -83,12 +83,22 @@ class UserObjectMapperSqlTest {
     void listRecentFavoritesAndSpaceFilterExpandDynamicSql() {
         LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 9, 0, 0);
         LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 10, 0, 0);
+        LocalDateTime t3 = LocalDateTime.of(2026, 12, 17, 11, 0, 0);
         mapper.insertRow(5L, 1L, "TABLE", 10L, t1, t2);
         mapper.insertRow(5L, 2L, "TABLE", 20L, t2, t1);
+        mapper.insertRow(5L, 99L, "TABLE", 99L, t3, t3); // 已退出空间，不应出现在可读空间分页内
         mapper.insertRow(6L, 1L, "TABLE", 30L, t2, t2);
 
-        assertEquals(List.of(20L, 10L), mapper.listRecent(5L, 10).stream().map(UserObjectMapper.Row::objectId).toList());
-        assertEquals(List.of(10L, 20L), mapper.listFavorites(5L, 10).stream().map(UserObjectMapper.Row::objectId).toList());
+        BoundSql emptyRecentSql = config.getMappedStatement(UserObjectMapper.class.getName() + ".listRecent")
+                .getBoundSql(Map.of("userId", 5L, "spaceIds", List.of(), "limit", 10, "offset", 0));
+        assertTrue(emptyRecentSql.getSql().contains("1 = 0"));
+        assertTrue(mapper.listRecent(5L, List.of(), 10, 0).isEmpty());
+        assertTrue(mapper.listFavorites(5L, List.of(), 10, 0).isEmpty());
+
+        assertEquals(List.of(20L, 10L), mapper.listRecent(5L, List.of(1L, 2L), 10, 0).stream().map(UserObjectMapper.Row::objectId).toList());
+        assertEquals(List.of(10L), mapper.listRecent(5L, List.of(1L, 2L), 1, 1).stream().map(UserObjectMapper.Row::objectId).toList());
+        assertEquals(List.of(10L, 20L), mapper.listFavorites(5L, List.of(1L, 2L), 10, 0).stream().map(UserObjectMapper.Row::objectId).toList());
+        assertEquals(List.of(20L), mapper.listFavorites(5L, List.of(1L, 2L), 1, 1).stream().map(UserObjectMapper.Row::objectId).toList());
 
         BoundSql emptySql = config.getMappedStatement(UserObjectMapper.class.getName() + ".listFavoritesInSpaces")
                 .getBoundSql(Map.of("userId", 5L, "spaceIds", List.of()));

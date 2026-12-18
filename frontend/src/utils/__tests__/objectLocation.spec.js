@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   highlightSegments,
   objectLocation,
+  pickDefaultTableSpace,
   refKey,
   tableLineageLocation,
   tableStudioLocation
@@ -53,5 +54,16 @@ describe('objectLocation', () => {
       { text: 'orders', match: true },
       { text: '_1', match: false }
     ])
+
+    const multi = {
+      ref: { type: 'TABLE', id: '42', spaceId: '1' },
+      spaces: [
+        { ref: { type: 'TABLE', id: '42', spaceId: '1' }, spaceId: '1', hitTypes: ['TABLE_NAME'] },
+        { ref: { type: 'TABLE', id: '42', spaceId: '2' }, spaceId: '2', hitTypes: ['TABLE_NAME'] }
+      ]
+    }
+    expect(pickDefaultTableSpace(multi, { currentSpaceId: '2' })?.spaceId).toBe('2')
+    expect(pickDefaultTableSpace(multi, { currentSpaceId: '9' })?.spaceId).toBe('1')
+    expect(pickDefaultTableSpace(multi, { currentSpaceId: '2', preferredSpaceId: '1' })?.spaceId).toBe('1')
   })
 })

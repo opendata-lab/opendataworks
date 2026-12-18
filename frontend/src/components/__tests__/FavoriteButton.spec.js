@@ -37,18 +37,26 @@ describe('FavoriteButton', () => {
     expect(wrapper.emitted('error')).toHaveLength(1)
   })
 
-  it('ignores stale in-flight response when objectRef switches space', async () => {
-    let resolveFirst
-    personalObjectsApi.setFavorite.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+  it('keeps per-ref pending and confirmed state across space switches', async () => {
+    let resolveA
+    personalObjectsApi.setFavorite.mockImplementationOnce(() => new Promise((r) => { resolveA = r }))
     const refA = { type: 'TABLE', id: '42', spaceId: '1' }
     const refB = { type: 'TABLE', id: '42', spaceId: '2' }
-    const wrapper = mount(FavoriteButton, { props: { objectRef: refA, modelValue: false } })
+    const wrapper = mount(FavoriteButton, { props: { objectRef: refA, modelValue: true } })
 
+    // 在 A 取消收藏，响应前切到 B
     await wrapper.get('button').trigger('click')
     await wrapper.setProps({ objectRef: refB, modelValue: false })
-    resolveFirst({ ref: refA, favorite: true })
+    expect(wrapper.get('button').classes()).not.toContain('starred')
+
+    // A 成功回写后，B 保持独立不变，切回 A 能看到 A 已取消收藏
+    resolveA({ ref: refA, favorite: false })
     await flushPromises()
     expect(wrapper.get('button').classes()).not.toContain('starred')
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.emitted('change')?.[0]?.[0]).toEqual({ ref: refA, favorite: false })
+
+    await wrapper.setProps({ objectRef: refA, modelValue: true })
+    expect(wrapper.get('button').classes()).not.toContain('starred')
   })
 })

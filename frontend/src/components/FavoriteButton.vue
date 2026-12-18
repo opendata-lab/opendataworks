@@ -1,15 +1,15 @@
 <template>
-  <button type="button" class="favorite-btn" :class="{ starred: localValue, pending }"
-    :disabled="disabled || pending" :aria-pressed="String(localValue)" :aria-label="label" :title="label" @click="toggle">
+  <button type="button" class="favorite-btn" :class="{ starred: currentValue, pending: currentPending }"
+    :disabled="disabled || currentPending" :aria-pressed="String(currentValue)" :aria-label="label" :title="label" @click="toggle">
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
       <path d="M12 2.5l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.4l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.5z"
-        :fill="localValue ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        :fill="currentValue ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
     </svg>
   </button>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { personalObjectsApi } from '@/api/personalObjects'
 import { refKey } from '@/utils/objectLocation'
 
@@ -21,38 +21,41 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'change', 'error'])
 
-const localValue = ref(props.modelValue)
-const pending = ref(false)
-let seq = 0
+const valueByKey = reactive({})
+const pendingByKey = reactive({})
+const seqByKey = {}
 
-watch(() => [refKey(props.objectRef), props.modelValue], () => {
-  seq++
-  pending.value = false
-  localValue.value = props.modelValue
+const currentKey = computed(() => refKey(props.objectRef))
+const currentValue = computed(() => (currentKey.value in valueByKey ? valueByKey[currentKey.value] : props.modelValue))
+const currentPending = computed(() => Boolean(pendingByKey[currentKey.value]))
+const label = computed(() => (currentValue.value ? '取消收藏' : '收藏（不订阅通知）'))
+
+watch([currentKey, () => props.modelValue], ([k, val], [prevKey]) => {
+  if (k && k === prevKey && !pendingByKey[k]) valueByKey[k] = val
 })
-
-const label = computed(() => (localValue.value ? '取消收藏' : '收藏（不订阅通知）'))
 
 async function toggle(event) {
   if (props.stopPropagation) event?.stopPropagation?.()
-  if (props.disabled || pending.value) return
+  const key = currentKey.value
+  if (!key || props.disabled || pendingByKey[key]) return
   const targetRef = { ...props.objectRef }
-  const prev = localValue.value, next = !prev, callSeq = ++seq
-  localValue.value = next
-  pending.value = true
+  const prev = currentValue.value, next = !prev
+  const callSeq = (seqByKey[key] = (seqByKey[key] || 0) + 1)
+  valueByKey[key] = next
+  pendingByKey[key] = true
   try {
     const res = await personalObjectsApi.setFavorite(targetRef, next)
-    if (callSeq !== seq) return
+    if (seqByKey[key] !== callSeq) return
     const confirmed = Boolean(res?.favorite ?? next)
-    localValue.value = confirmed
-    emit('update:modelValue', confirmed)
+    valueByKey[key] = confirmed
+    if (currentKey.value === key) emit('update:modelValue', confirmed)
     emit('change', { ref: targetRef, favorite: confirmed })
   } catch (err) {
-    if (callSeq !== seq) return
-    localValue.value = prev
+    if (seqByKey[key] !== callSeq) return
+    valueByKey[key] = prev
     emit('error', err)
   } finally {
-    if (callSeq === seq) pending.value = false
+    if (seqByKey[key] === callSeq) pendingByKey[key] = false
   }
 }
 </script>
