@@ -3,6 +3,8 @@ package com.onedata.portal.service;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
@@ -12,10 +14,16 @@ import com.onedata.portal.dto.workflow.*;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import java.util.List;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class SpaceAccessServiceTest {
+    @BeforeAll
+    static void initLambdaCache() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysUser.class);
+    }
     private final SpaceMapper catalog = mock(SpaceMapper.class);
     private final SpaceMemberMapper members = mock(SpaceMemberMapper.class);
     private final SysUserMapper users = mock(SysUserMapper.class);
@@ -203,5 +211,92 @@ class SpaceAccessServiceTest {
                 () -> access.saveMember(1L, "SERVICE", 2L, "OWNER", true));
         access.saveMember(1L, "SERVICE", 2L, "VIEWER", true);
         verify(members).insert(any(SpaceMember.class));
+    }
+
+    @Test
+    void ownerOptionsAndValidationEnforceEnabledSpaceDeveloperOrAdminUser() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
+        var devMember = role(1, "DEVELOPER");
+        devMember.setSubjectType("USER");
+        devMember.setSubjectId(5L);
+        var adminMember = role(1, "ADMIN");
+        adminMember.setSubjectType("USER");
+        adminMember.setSubjectId(6L);
+        var viewerMember = role(1, "VIEWER");
+        viewerMember.setSubjectType("USER");
+        viewerMember.setSubjectId(7L);
+
+        when(members.selectList(any())).thenReturn(List.of(devMember), List.of(devMember, adminMember));
+
+        SysUser devUser = new SysUser();
+        devUser.setId(5L);
+        devUser.setUsername("alice");
+        devUser.setNickname("Alice Dev");
+        devUser.setAccountType("USER");
+        devUser.setEnabled(true);
+
+        SysUser adminUser = new SysUser();
+        adminUser.setId(6L);
+        adminUser.setUsername("bob");
+        adminUser.setNickname("");
+        adminUser.setAccountType("USER");
+        adminUser.setEnabled(true);
+
+        SysUser disabledUser = new SysUser();
+        disabledUser.setId(8L);
+        disabledUser.setUsername("disabled");
+        disabledUser.setAccountType("USER");
+        disabledUser.setEnabled(false);
+
+        SysUser serviceAccount = new SysUser();
+        serviceAccount.setId(9L);
+        serviceAccount.setUsername("svc");
+        serviceAccount.setAccountType("SERVICE");
+        serviceAccount.setEnabled(true);
+
+        SysUser viewerUser = new SysUser();
+        viewerUser.setId(7L);
+        viewerUser.setUsername("viewer");
+        viewerUser.setAccountType("USER");
+        viewerUser.setEnabled(true);
+
+        SysUser otherSpaceUser = new SysUser();
+        otherSpaceUser.setId(10L);
+        otherSpaceUser.setUsername("outsider");
+        otherSpaceUser.setAccountType("USER");
+        otherSpaceUser.setEnabled(true);
+
+        when(users.selectList(any())).thenReturn(List.of(devUser, adminUser));
+        when(users.selectById(5L)).thenReturn(devUser);
+        when(users.selectById(6L)).thenReturn(adminUser);
+        when(users.selectById(7L)).thenReturn(viewerUser);
+        when(users.selectById(8L)).thenReturn(disabledUser);
+        when(users.selectById(9L)).thenReturn(serviceAccount);
+        when(users.selectById(10L)).thenReturn(otherSpaceUser);
+        when(members.selectOne(any())).thenReturn(devMember, adminMember, viewerMember, null);
+
+        PrincipalContextHolder.setContext(alice);
+        var options = access.ownerOptions(1L);
+        assertEquals(List.of(
+                new SpaceAccessService.OwnerOption(5L, "Alice Dev"),
+                new SpaceAccessService.OwnerOption(6L, "bob")), options);
+        assertThrows(ForbiddenException.class, () -> access.ownerOptions(2L));
+
+        // null (empty/cleared) is allowed
+        access.requireValidOwner(1L, null);
+        // enabled DEVELOPER / ADMIN USER in this space is allowed
+        access.requireValidOwner(1L, 5L);
+        access.requireValidOwner(1L, 6L);
+        // VIEWER, cross-space user, disabled user, SERVICE account, invalid id are rejected
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 7L));
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 10L));
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 8L));
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 9L));
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 0L));
+        assertThrows(IllegalArgumentException.class, () -> access.requireValidOwner(1L, 999L));
+
+        assertEquals(5L, access.defaultOwnerForCurrentUser(1L));
+        PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
+        assertNull(access.defaultOwnerForCurrentUser(1L));
     }
 }

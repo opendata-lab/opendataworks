@@ -1,9 +1,11 @@
 package com.onedata.portal.controller;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
+import java.util.List;
 import com.onedata.portal.dto.WorkflowFreshnessResponse;
 import com.onedata.portal.dto.workflow.WorkflowBackfillRequest;
 import com.onedata.portal.dto.workflow.WorkflowExportJsonResponse;
@@ -137,6 +139,24 @@ public class WorkflowController {
     @PostMapping("/import/commit")
     public Result<WorkflowImportCommitResponse> commitImport(@RequestBody WorkflowImportCommitRequest request) {
         return Result.success(workflowDefinitionLifecycleService.commit(request));
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record OwnerUpdateRequest(Long ownerUserId, Long spaceId) {}
+
+    @GetMapping("/owner-options")
+    public Result<List<SpaceAccessService.OwnerOption>> ownerOptions(
+            @RequestParam(required = false) Long spaceId) {
+        Long resolvedSpaceId = spaceId != null ? spaceId : spaces.current();
+        return Result.success(spaces.ownerOptions(resolvedSpaceId));
+    }
+
+    @PutMapping("/{id}/owner")
+    public Result<DataWorkflow> updateOwner(@PathVariable Long id,
+                                            @RequestBody(required = false) OwnerUpdateRequest request) {
+        Long ownerUserId = request == null ? null : request.ownerUserId();
+        Long requestedSpaceId = request == null ? null : request.spaceId();
+        return Result.success(workflowService.updateOwner(id, ownerUserId, requestedSpaceId));
     }
 
     @PutMapping("/{id}")

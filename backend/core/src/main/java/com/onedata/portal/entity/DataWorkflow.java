@@ -1,6 +1,7 @@
 package com.onedata.portal.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -48,6 +49,9 @@ public class DataWorkflow {
     private String description;
 
     private String createdBy;
+
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Long ownerUserId;
 
     private String updatedBy;
 
@@ -143,4 +147,7 @@ public class DataWorkflow {
 
     @TableField(exist = false)
     private Integer currentVersionNo;
+
+    @TableField(exist = false)
+    private String ownerDisplayName;
 }

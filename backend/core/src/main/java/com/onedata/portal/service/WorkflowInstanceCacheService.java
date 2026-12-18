@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.mapper.WorkflowInstanceCacheMapper;
 import java.time.LocalDateTime;
@@ -11,8 +12,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
@@ -24,15 +25,33 @@ import org.springframework.util.CollectionUtils;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class WorkflowInstanceCacheService {
 
     private static final DateTimeFormatter DEFAULT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final WorkflowInstanceCacheMapper cacheMapper;
+    private final WorkflowRunService workflowRunService;
+
+    public WorkflowInstanceCacheService(WorkflowInstanceCacheMapper cacheMapper) {
+        this(cacheMapper, null);
+    }
+
+    @Autowired
+    public WorkflowInstanceCacheService(WorkflowInstanceCacheMapper cacheMapper,
+                                        WorkflowRunService workflowRunService) {
+        this.cacheMapper = cacheMapper;
+        this.workflowRunService = workflowRunService;
+    }
 
     public void replaceCache(DataWorkflow workflow,
                              List<WorkflowInstanceSummary> instances) {
+        replaceCache(workflow, null, instances, null);
+    }
+
+    public void replaceCache(DataWorkflow workflow,
+                             DolphinConfig target,
+                             List<WorkflowInstanceSummary> instances,
+                             LocalDateTime observedAt) {
         cacheMapper.delete(Wrappers.<WorkflowInstanceCache>lambdaQuery()
             .eq(WorkflowInstanceCache::getWorkflowId, workflow.getId()));
         if (CollectionUtils.isEmpty(instances)) {
@@ -42,6 +61,9 @@ public class WorkflowInstanceCacheService {
             .map(instance -> buildCache(workflow, instance))
             .collect(Collectors.toList());
         caches.forEach(cacheMapper::insert);
+        if (workflowRunService != null) {
+            workflowRunService.recordObservations(workflow, target, instances, observedAt);
+        }
     }
 
     public List<WorkflowInstanceCache> listRecent(DataWorkflow workflow, int limit) {

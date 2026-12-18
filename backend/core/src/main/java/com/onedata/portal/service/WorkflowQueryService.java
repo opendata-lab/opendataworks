@@ -7,6 +7,7 @@ import com.onedata.portal.dto.workflow.WorkflowDetailResponse;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.dto.workflow.WorkflowQueryRequest;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.entity.WorkflowPublishRecord;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -26,7 +27,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -39,7 +39,6 @@ import org.springframework.util.StringUtils;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class WorkflowQueryService {
 
     private final SpaceAccessService spaces;
@@ -57,6 +56,27 @@ public class WorkflowQueryService {
     private final WorkflowVersionMapper workflowVersionMapper;
     private final WorkflowInstanceCacheService workflowInstanceCacheService;
     private final DolphinSchedulerService dolphinSchedulerService;
+    private final WorkflowRunService workflowRunService;
+
+    public WorkflowQueryService(SpaceAccessService spaces,
+                                DataWorkflowMapper dataWorkflowMapper,
+                                WorkflowTaskRelationMapper workflowTaskRelationMapper,
+                                WorkflowPublishRecordMapper workflowPublishRecordMapper,
+                                WorkflowVersionService workflowVersionService,
+                                WorkflowVersionMapper workflowVersionMapper,
+                                WorkflowInstanceCacheService workflowInstanceCacheService,
+                                DolphinSchedulerService dolphinSchedulerService,
+                                WorkflowRunService workflowRunService) {
+        this.spaces = spaces;
+        this.dataWorkflowMapper = dataWorkflowMapper;
+        this.workflowTaskRelationMapper = workflowTaskRelationMapper;
+        this.workflowPublishRecordMapper = workflowPublishRecordMapper;
+        this.workflowVersionService = workflowVersionService;
+        this.workflowVersionMapper = workflowVersionMapper;
+        this.workflowInstanceCacheService = workflowInstanceCacheService;
+        this.dolphinSchedulerService = dolphinSchedulerService;
+        this.workflowRunService = workflowRunService;
+    }
 
     public Page<DataWorkflow> list(WorkflowQueryRequest request) {
         Set<Long> allowed = spaces.readable(request.getSpaceId());
@@ -74,6 +94,7 @@ public class WorkflowQueryService {
         Page<DataWorkflow> result = dataWorkflowMapper.selectPage(page, wrapper);
         attachLatestInstanceInfo(result.getRecords());
         attachCurrentVersionInfo(result.getRecords());
+        attachOwnerDisplayNames(result.getRecords());
         return result;
     }
 
@@ -83,6 +104,7 @@ public class WorkflowQueryService {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
         spaces.require(workflow.getSpaceId(), false);
+        workflow.setOwnerDisplayName(spaces.resolveUserDisplayName(workflow.getOwnerUserId()));
         List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId)
@@ -152,9 +174,11 @@ public class WorkflowQueryService {
             return workflowInstanceCacheService.listRecent(workflow, limit);
         }
         try {
+            DolphinConfig target = dolphinSchedulerService.target(workflow);
+            LocalDateTime observedAt = workflowRunService.now();
             List<WorkflowInstanceSummary> realtimeSummaries = dolphinSchedulerService
-                    .listWorkflowInstancesAtTarget(dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), limit);
-            workflowInstanceCacheService.replaceCache(workflow, realtimeSummaries);
+                    .listWorkflowInstancesAtTarget(target, workflow.getWorkflowCode(), limit);
+            workflowInstanceCacheService.replaceCache(workflow, target, realtimeSummaries, observedAt);
             return mapSummariesToCaches(workflow, realtimeSummaries);
         } catch (Exception ex) {
             log.warn("Failed to fetch realtime instances for workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
@@ -176,6 +200,14 @@ public class WorkflowQueryService {
         Map<Long, Integer> versionNoById = workflowVersionMapper.selectBatchIds(versionIds).stream()
                 .collect(Collectors.toMap(WorkflowVersion::getId, WorkflowVersion::getVersionNo, (left, right) -> left));
         workflows.forEach(workflow -> workflow.setCurrentVersionNo(versionNoById.get(workflow.getCurrentVersionId())));
+    }
+
+    private void attachOwnerDisplayNames(List<DataWorkflow> workflows) {
+        if (CollectionUtils.isEmpty(workflows)) return;
+        List<Long> ownerIds = workflows.stream().map(DataWorkflow::getOwnerUserId).filter(Objects::nonNull).distinct().toList();
+        if (ownerIds.isEmpty()) return;
+        Map<Long, String> names = spaces.resolveUserDisplayNames(ownerIds);
+        workflows.forEach(w -> w.setOwnerDisplayName(names.get(w.getOwnerUserId())));
     }
 
     private void attachLatestInstanceInfo(List<DataWorkflow> workflows) {
