@@ -3,6 +3,7 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.service.datasource.adapters.doris.DorisPermissionAdapter;
@@ -14,13 +15,17 @@ import com.onedata.portal.service.permission.PermissionModels.Identity;
 import com.onedata.portal.util.JdbcUrlParts;
 import java.security.SecureRandom;
 import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SpaceDatasourceService {
@@ -216,6 +221,15 @@ public class SpaceDatasourceService {
             isolated = false;
         }
         row.setRoIsolated(isolated);
+        LocalDateTime unisolatedSince = null;
+        if (!isolated) {
+            unisolatedSince = (old != null && Boolean.FALSE.equals(old.getRoIsolated()) && old.getRoUnisolatedSince() != null)
+                    ? old.getRoUnisolatedSince()
+                    : LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+            row.setRoUnisolatedSince(unisolatedSince);
+        } else {
+            row.setRoUnisolatedSince(null);
+        }
         row.setClusterId(doris ? endpoint.getId() : clusters.reuseOrInsertEndpoint(endpoint));
         if (sources.exists(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)
                 .eq(SpaceDatasource::getClusterId, row.getClusterId()).ne(id != null, SpaceDatasource::getId, id)))
@@ -229,6 +243,7 @@ public class SpaceDatasourceService {
         if (old == null) sources.insert(row);
         else {
             sources.updateById(row);
+            sources.updateRoIsolationState(row.getId(), isolated ? 1 : 0, unisolatedSince);
             accounts.delete(Wrappers.<SpaceDatasourceAccount>lambdaQuery().eq(SpaceDatasourceAccount::getSpaceDatasourceId, id));
         }
         for (var account : verified) {
@@ -237,6 +252,14 @@ public class SpaceDatasourceService {
         }
         if ((old == null || moved) && "active".equals(row.getStatus()) && !doris)
             events.publishEvent(new MetadataRefresh(row.getClusterId(), null, null, false, spaceId));
+        if (!isolated && (old == null || !Boolean.FALSE.equals(old.getRoIsolated()) || old.getRoUnisolatedSince() == null)) {
+            try {
+                events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=RO_ISOLATION sourceId={}: {}",
+                        row.getId(), ex.getMessage());
+            }
+        }
         events.publishEvent(new SpaceDatasourceSavedEvent(row.getId()));
         return new Saved(row.getId(), isolated, warnings, row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }

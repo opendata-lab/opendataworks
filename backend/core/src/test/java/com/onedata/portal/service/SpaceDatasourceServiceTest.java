@@ -261,4 +261,51 @@ class SpaceDatasourceServiceTest {
         assertFalse(template.toString().contains(template.accounts().get("ADMIN").password()));
         verifyNoInteractions(sources, accounts, connections);
     }
+
+    @Test
+    void roIsolationEventsEmitOnCreateAndReBreakButNotOnRepeatedUnisolatedSave() throws SQLException {
+        when(clusters.endpoint(7L)).thenReturn(dorisComputeSource(7L));
+        sessions("DORIS", "GRANT SELECT_PRIV, LOAD_PRIV ON `internal`.`db`.* TO 'VIEWER'@'%'");
+        doAnswer(inv -> {
+            ((SpaceDatasource) inv.getArgument(0)).setId(42L);
+            return 1;
+        }).when(sources).insert(any(SpaceDatasource.class));
+
+        // 1. Create unisolated -> publishes SpaceDatasourceRoUnisolatedEvent
+        published.clear();
+        var created = service.save(1L, null, request("DORIS", "pwd", true));
+        assertFalse(created.roIsolated());
+        var roEvents = published.stream()
+                .filter(e -> e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent)
+                .map(e -> (com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent) e)
+                .toList();
+        assertEquals(1, roEvents.size());
+        java.time.LocalDateTime firstSince = roEvents.get(0).since();
+
+        // 2. Repeated save while still unisolated -> preserves since, does NOT publish new RO event
+        SpaceDatasource existing = new SpaceDatasource();
+        existing.setId(42L); existing.setSpaceId(1L); existing.setClusterId(7L);
+        existing.setRoIsolated(false); existing.setRoUnisolatedSince(firstSince);
+        when(sources.selectById(42L)).thenReturn(existing);
+        published.clear();
+        service.save(1L, 42L, request("DORIS", "pwd", true));
+        assertTrue(published.stream().noneMatch(e -> e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent));
+        verify(sources).updateRoIsolationState(eq(42L), eq(0), eq(firstSince));
+
+        // 3. Re-break from true -> false -> emits new event
+        existing.setRoIsolated(true); existing.setRoUnisolatedSince(null);
+        published.clear();
+        service.save(1L, 42L, request("DORIS", "pwd", true));
+        assertEquals(1, published.stream()
+                .filter(e -> e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent).count());
+
+        // 4. Publish failure on RO event never fails save
+        var failing = new SpaceDatasourceService(access, sources, accounts, clusters,
+                DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()), connections, cipher, e -> {
+            if (e instanceof com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent) {
+                throw new RuntimeException("bus down");
+            }
+        });
+        assertDoesNotThrow(() -> failing.save(1L, 42L, request("DORIS", "pwd", true)));
+    }
 }

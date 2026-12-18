@@ -68,7 +68,8 @@ class SpaceDatasourceImportRunnerTest {
     @Test
     void importsPendingClusterWithThreeIdenticalEncryptedSlotsAndNotIsolated() {
         var cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
@@ -111,7 +112,8 @@ class SpaceDatasourceImportRunnerTest {
     @Test
     void skipsAlreadyBoundClusterAndDeletesPendingRow() {
         var cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(sources.exists(any())).thenReturn(true);
@@ -128,7 +130,8 @@ class SpaceDatasourceImportRunnerTest {
     void encryptionFailureStopsStartupAndLeavesPendingRows() {
         var missingKeyCipher = mock(PermissionCredentialCipher.class);
         when(missingKeyCipher.encrypt(any())).thenThrow(new IllegalStateException("encryption failed"));
-        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx);
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, missingKeyCipher, tx,
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L, 11L));
         when(spaces.selectOne(any())).thenReturn(defaultSpace());
         when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
@@ -139,5 +142,34 @@ class SpaceDatasourceImportRunnerTest {
         verify(accounts, never()).insert(any());
         verify(sources, never()).deletePendingImport(any());
         verify(clusters, never()).pendingImport(11L);
+    }
+
+    @Test
+    void importPublishesRoUnisolatedEventWithTimestamp() {
+        var cipher = new PermissionCredentialCipher(Base64.getEncoder().encodeToString(new byte[32]));
+        var published = new java.util.ArrayList<Object>();
+        var runner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx, published::add);
+        when(sources.selectPendingImportClusterIds()).thenReturn(List.of(10L));
+        when(spaces.selectOne(any())).thenReturn(defaultSpace());
+        when(sources.exists(any())).thenReturn(false);
+        when(clusters.pendingImport(10L)).thenReturn(cluster(10L));
+        doAnswer(inv -> {
+            ((SpaceDatasource) inv.getArgument(0)).setId(55L);
+            return 1;
+        }).when(sources).insert(any(SpaceDatasource.class));
+
+        runner.run(new DefaultApplicationArguments());
+
+        assertEquals(1, published.size());
+        var ev = assertInstanceOf(com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent.class, published.get(0));
+        assertEquals(1L, ev.spaceId());
+        assertEquals(55L, ev.spaceDatasourceId());
+        assertNotNull(ev.since());
+
+        // Publish failure must not fail or roll back import
+        var failingRunner = new SpaceDatasourceImportRunner(spaces, clusters, sources, accounts, cipher, tx, e -> {
+            throw new RuntimeException("publish boom");
+        });
+        assertDoesNotThrow(() -> failingRunner.run(new DefaultApplicationArguments()));
     }
 }

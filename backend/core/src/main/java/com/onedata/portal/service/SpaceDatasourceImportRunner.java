@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceRoUnisolatedEvent;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.Space;
 import com.onedata.portal.entity.SpaceDatasource;
@@ -10,6 +11,8 @@ import com.onedata.portal.mapper.SpaceDatasourceAccountMapper;
 import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,6 +40,7 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
     private final SpaceDatasourceAccountMapper accounts;
     private final PermissionCredentialCipher cipher;
     private final TransactionTemplate transactionTemplate;
+    private final ApplicationEventPublisher events;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -84,7 +89,9 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
         row.setAutoSync(cluster.getAutoSync() == null ? 1 : cluster.getAutoSync());
         row.setSyncCron(cluster.getSyncCron());
         row.setLastSyncTime(cluster.getLastSyncTime());
+        LocalDateTime unisolatedSince = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         row.setRoIsolated(Boolean.FALSE);
+        row.setRoUnisolatedSince(unisolatedSince);
         sources.insert(row);
 
         String username = cluster.getUsername().trim();
@@ -98,6 +105,14 @@ public class SpaceDatasourceImportRunner implements ApplicationRunner {
             accounts.insert(account);
         }
         sources.deletePendingImport(clusterId);
+        if (row.getId() != null) {
+            try {
+                events.publishEvent(new SpaceDatasourceRoUnisolatedEvent(spaceId, row.getId(), unisolatedSince));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=RO_ISOLATION sourceId={}: {}",
+                        row.getId(), ex.getMessage());
+            }
+        }
         log.info("Imported legacy datasource clusterId={} into default spaceId={} as spaceDatasourceId={} (ro_isolated=false)",
                 clusterId, spaceId, row.getId());
     }

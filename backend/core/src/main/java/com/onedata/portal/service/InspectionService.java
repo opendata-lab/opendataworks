@@ -161,7 +161,7 @@ public class InspectionService {
         return visibleIssues(issues);
     }
 
-    List<InspectionIssue> visibleIssues(List<InspectionIssue> issues) {
+    public List<InspectionIssue> visibleIssues(List<InspectionIssue> issues) {
         Set<Long> taskIds = new HashSet<>();
         for (var issue : issues) {
             if ("task".equals(issue.getResourceType()) && issue.getResourceId() != null)
@@ -171,6 +171,10 @@ public class InspectionService {
         return issues.stream().filter(issue -> "task".equals(issue.getResourceType())
                 ? issue.getResourceId() != null && visible.contains(issue.getResourceId())
                 : visibleIssue(issue)).toList();
+    }
+
+    public InspectionIssue getVisibleIssue(Long issueId) {
+        return requireVisibleIssue(issueId);
     }
 
     private boolean visibleIssue(InspectionIssue issue) {
@@ -735,7 +739,21 @@ public class InspectionService {
             wrapper.eq(InspectionRule::getEnabled, enabled);
         }
         wrapper.orderByAsc(InspectionRule::getRuleType).orderByAsc(InspectionRule::getId);
-        return inspectionRuleMapper.selectList(wrapper);
+        List<InspectionRule> rules = inspectionRuleMapper.selectList(wrapper);
+        if (spaces != null && rules != null && !rules.isEmpty()) {
+            List<Long> ownerIds = rules.stream().map(InspectionRule::getOwnerUserId).filter(Objects::nonNull).toList();
+            if (!ownerIds.isEmpty()) {
+                Map<Long, String> names = spaces.resolveUserDisplayNames(ownerIds);
+                for (InspectionRule r : rules) {
+                    if (r.getOwnerUserId() != null) r.setOwnerName(names.get(r.getOwnerUserId()));
+                }
+            }
+        }
+        return rules;
+    }
+
+    public List<SpaceAccessService.OwnerOption> ruleOwnerOptions() {
+        return spaces == null ? List.of() : spaces.allEnabledHumanUsers();
     }
 
     /** 更新巡检规则启用状态 */
@@ -761,25 +779,26 @@ public class InspectionService {
     @Transactional
     public void updateRule(
             Long ruleId, String ruleName, String description, String severity, String ruleConfig) {
-        if (ruleId == null) {
-            throw new IllegalArgumentException("ruleId is required");
-        }
+        updateRule(ruleId, ruleName, description, severity, ruleConfig, null, false);
+    }
+
+    /** 更新规则配置及可选责任人（允许清空）。 */
+    @Transactional
+    public void updateRule(Long ruleId, String ruleName, String description, String severity, String ruleConfig,
+            Long ownerUserId, boolean updateOwner) {
+        if (ruleId == null) throw new IllegalArgumentException("ruleId is required");
         InspectionRule rule = inspectionRuleMapper.selectById(ruleId);
-        if (rule == null) {
-            throw new IllegalArgumentException("Rule not found: " + ruleId);
-        }
-        if (StringUtils.hasText(ruleName)) {
-            rule.setRuleName(ruleName);
-        }
-        if (description != null) {
-            rule.setDescription(description);
-        }
-        if (StringUtils.hasText(severity)) {
-            rule.setSeverity(severity);
-        }
-        if (ruleConfig != null) {
-            rule.setRuleConfig(ruleConfig);
-        }
+        if (rule == null) throw new IllegalArgumentException("Rule not found: " + ruleId);
+        if (updateOwner && spaces != null) spaces.requireValidPlatformUser(ownerUserId);
+        if (StringUtils.hasText(ruleName)) rule.setRuleName(ruleName);
+        if (description != null) rule.setDescription(description);
+        if (StringUtils.hasText(severity)) rule.setSeverity(severity);
+        if (ruleConfig != null) rule.setRuleConfig(ruleConfig);
+        if (updateOwner) rule.setOwnerUserId(ownerUserId);
         inspectionRuleMapper.updateById(rule);
+        if (updateOwner && ownerUserId == null) {
+            inspectionRuleMapper.update(null, com.baomidou.mybatisplus.core.toolkit.Wrappers.<InspectionRule>lambdaUpdate()
+                    .eq(InspectionRule::getId, ruleId).set(InspectionRule::getOwnerUserId, null));
+        }
     }
 }

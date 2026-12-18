@@ -1,0 +1,401 @@
+package com.onedata.portal.service;
+
+import static com.onedata.portal.dto.portal.NotificationModels.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.auth.user.SysUser;
+import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.dto.portal.ObjectRef;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import com.onedata.portal.mapper.NotificationMapper.InboxRow;
+import com.onedata.portal.mapper.PendingMapper.MetadataSyncRow;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+
+class NotificationServiceTest {
+
+    private NotificationMapper notifications;
+    private PendingMapper pendingMapper;
+    private SpaceAccessService spaces;
+    private SpaceMemberMapper members;
+    private SysUserMapper users;
+    private DataWorkflowMapper workflows;
+    private WorkflowRunMapper runs;
+    private DataTaskMapper tasks;
+    private InspectionIssueMapper issues;
+    private InspectionRuleMapper rules;
+    private InspectionService inspectionService;
+    private SpaceDatasourceMapper sources;
+    private DorisClusterMapper clusters;
+    private MetadataSyncHistoryMapper syncHistories;
+    private NotificationService service;
+
+    private final Map<String, NotificationEvent> eventsByKey = new LinkedHashMap<>();
+    private final Map<Long, NotificationEvent> eventsById = new LinkedHashMap<>();
+    private final List<long[]> recipients = new ArrayList<>();
+    private final Map<String, LocalDateTime> readMap = new HashMap<>();
+    private final Map<String, Boolean> prefMap = new HashMap<>();
+    private long nextEventId = 100L;
+
+    @BeforeEach
+    void setUp() {
+        notifications = mock(NotificationMapper.class);
+        pendingMapper = mock(PendingMapper.class);
+        spaces = mock(SpaceAccessService.class);
+        members = mock(SpaceMemberMapper.class);
+        users = mock(SysUserMapper.class);
+        workflows = mock(DataWorkflowMapper.class);
+        runs = mock(WorkflowRunMapper.class);
+        tasks = mock(DataTaskMapper.class);
+        issues = mock(InspectionIssueMapper.class);
+        rules = mock(InspectionRuleMapper.class);
+        inspectionService = mock(InspectionService.class);
+        sources = mock(SpaceDatasourceMapper.class);
+        clusters = mock(DorisClusterMapper.class);
+        syncHistories = mock(MetadataSyncHistoryMapper.class);
+
+        service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
+                runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
+
+        // In-memory stub for notification_event / recipient / preference
+        when(notifications.selectEventByOccurrenceKey(anyString())).thenAnswer(inv -> eventsByKey.get(inv.getArgument(0)));
+        when(notifications.insert(any(NotificationEvent.class))).thenAnswer(inv -> {
+            NotificationEvent ev = inv.getArgument(0);
+            ev.setId(nextEventId++);
+            eventsByKey.put(ev.getOccurrenceKey(), ev);
+            eventsById.put(ev.getId(), ev);
+            return 1;
+        });
+        when(notifications.insertRecipient(anyLong(), anyLong())).thenAnswer(inv -> {
+            recipients.add(new long[]{inv.getArgument(0), inv.getArgument(1)});
+            return 1;
+        });
+        when(notifications.selectDisabledUserIds(anyString(), anyCollection())).thenAnswer(inv -> {
+            String cat = inv.getArgument(0);
+            Collection<Long> ids = inv.getArgument(1);
+            return ids.stream().filter(id -> Boolean.FALSE.equals(prefMap.get(id + ":" + cat))).toList();
+        });
+        when(notifications.selectInboxRows(anyLong())).thenAnswer(inv -> {
+            Long uid = inv.getArgument(0);
+            return recipients.stream().filter(r -> r[1] == uid)
+                    .map(r -> toInboxRow(eventsById.get(r[0]), uid))
+                    .sorted(Comparator.comparing(InboxRow::getOccurredAt).reversed()
+                            .thenComparing(InboxRow::getEventId, Comparator.reverseOrder()))
+                    .toList();
+        });
+        when(notifications.selectInboxRowByEventId(anyLong(), anyLong())).thenAnswer(inv -> {
+            Long uid = inv.getArgument(0), eid = inv.getArgument(1);
+            return recipients.stream().filter(r -> r[0] == eid && r[1] == uid).findFirst()
+                    .map(r -> toInboxRow(eventsById.get(eid), uid)).orElse(null);
+        });
+        when(notifications.markRead(anyLong(), anyLong(), any(LocalDateTime.class))).thenAnswer(inv -> {
+            readMap.putIfAbsent(inv.getArgument(0) + ":" + inv.getArgument(1), inv.getArgument(2));
+            return 1;
+        });
+        when(notifications.markReadBatch(anyLong(), anyCollection(), any(LocalDateTime.class))).thenAnswer(inv -> {
+            Long uid = inv.getArgument(0);
+            Collection<Long> ids = inv.getArgument(1);
+            LocalDateTime ts = inv.getArgument(2);
+            int c = 0;
+            for (Long id : ids) if (readMap.putIfAbsent(id + ":" + uid, ts) == null) c++;
+            return c;
+        });
+        when(notifications.updatePreference(anyLong(), anyString(), anyInt())).thenAnswer(inv -> {
+            String k = inv.getArgument(0) + ":" + inv.getArgument(1);
+            if (!prefMap.containsKey(k)) return 0;
+            prefMap.put(k, Integer.valueOf(1).equals(inv.getArgument(2)));
+            return 1;
+        });
+        when(notifications.insertPreference(anyLong(), anyString(), anyInt())).thenAnswer(inv -> {
+            prefMap.put(inv.getArgument(0) + ":" + inv.getArgument(1), Integer.valueOf(1).equals(inv.getArgument(2)));
+            return 1;
+        });
+        when(notifications.selectPreferences(anyLong())).thenAnswer(inv -> {
+            Long uid = inv.getArgument(0);
+            return prefMap.entrySet().stream().filter(e -> e.getKey().startsWith(uid + ":"))
+                    .map(e -> {
+                        var p = new NotificationPreference();
+                        p.setUserId(uid); p.setCategory(e.getKey().substring((uid + ":").length())); p.setEnabled(e.getValue());
+                        return p;
+                    }).toList();
+        });
+    }
+
+    @AfterEach
+    void tearDown() { PrincipalContextHolder.clear(); }
+
+    private InboxRow toInboxRow(NotificationEvent ev, Long uid) {
+        InboxRow r = new InboxRow();
+        r.setEventId(ev.getId()); r.setCategory(ev.getCategory()); r.setObjectType(ev.getObjectType());
+        r.setObjectId(ev.getObjectId()); r.setSpaceId(ev.getSpaceId());
+        r.setOccurredAt(ev.getOccurredAt()); r.setDetailCode(ev.getDetailCode()); r.setHistoryId(ev.getHistoryId());
+        r.setReadAt(readMap.get(ev.getId() + ":" + uid));
+        return r;
+    }
+
+    private SysUser user(long id, String name, String type, String role, boolean enabled) {
+        SysUser u = new SysUser();
+        u.setId(id); u.setUsername(name); u.setAccountType(type); u.setRole(role); u.setEnabled(enabled); u.setDeleted(0);
+        return u;
+    }
+
+    private SpaceMember member(long spaceId, long uid, String role) {
+        SpaceMember m = new SpaceMember();
+        m.setSpaceId(spaceId); m.setSubjectType("USER"); m.setSubjectId(uid); m.setRole(role);
+        return m;
+    }
+
+    @Test
+    void runFailedDeliversToOwnerOrFallsBackToAdminDeduplicatesAndTracksRecoveryWithoutResettingReadAt() {
+        SysUser dev = user(5L, "dev", "USER", "user", true);
+        SysUser admin = user(6L, "sadmin", "USER", "user", true);
+        when(users.selectById(5L)).thenReturn(dev);
+        when(users.selectList(any())).thenReturn(List.of(admin));
+        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+
+        DataWorkflow wf = new DataWorkflow();
+        wf.setId(10L); wf.setSpaceId(1L); wf.setWorkflowName("order_daily"); wf.setOwnerUserId(5L);
+        when(workflows.selectById(10L)).thenReturn(wf);
+
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 1, 0);
+        WorkflowRun run = new WorkflowRun();
+        run.setId(50L); run.setSpaceId(1L); run.setWorkflowId(10L); run.setInstanceId(9001L);
+        run.setState("failed"); run.setFirstFailedAt(t1);
+        when(runs.selectById(50L)).thenReturn(run);
+
+        // First failure delivers to dev (5) only; duplicate with same firstFailedAt is ignored
+        service.onRunFailed(new WorkflowRunService.RunFailedEvent(50L, 1L, 10L, 9001L, t1));
+        service.onRunFailed(new WorkflowRunService.RunFailedEvent(50L, 1L, 10L, 9001L, t1));
+        assertEquals(1, eventsById.size());
+        assertEquals(List.of(5L), recipients.stream().map(r -> r[1]).toList());
+
+        // Dev reads it; forged read by another user (6) is rejected
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "DEVELOPER"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
+        assertThrows(ForbiddenException.class, () -> service.markRead(100L));
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("5", "dev", "user", "local"));
+        var page1 = service.listNotifications(null, null, null, 1, 20);
+        assertEquals(1, page1.unreadCount());
+        assertFalse(page1.items().get(0).recovered());
+
+        var readRes = service.markRead(100L);
+        assertEquals(0, readRes.unreadCount());
+        LocalDateTime firstReadAt = readRes.readAt();
+
+        // Recovery marks recovered=true without altering readAt
+        run.setState("success");
+        run.setRecoveredAt(LocalDateTime.of(2026, 12, 17, 2, 0));
+        var page2 = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(page2.items().get(0).recovered());
+        assertEquals(firstReadAt, page2.items().get(0).readAt());
+        assertEquals(0, page2.unreadCount());
+
+        // Demoting to VIEWER hides RUN_FAILED and drops unread count
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
+        var demotedPage = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(demotedPage.items().isEmpty());
+        assertEquals(0, demotedPage.unreadCount());
+        assertThrows(ForbiddenException.class, () -> service.markRead(100L));
+
+        // Revoking space access hides item and removes it from inbox
+        when(spaces.currentUserRoles()).thenReturn(Map.of());
+        var page3 = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(page3.items().isEmpty());
+        assertEquals(0, page3.unreadCount());
+        assertThrows(ForbiddenException.class, () -> service.markRead(100L));
+    }
+
+    @Test
+    void disablingCategoryBlocksNewDeliveryWithoutAffectingExistingNotificationsAndBackupHasNoProducer() {
+        SysUser admin = user(6L, "sadmin", "USER", "user", true);
+        when(users.selectList(any())).thenReturn(List.of(admin));
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "财务空间"));
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
+        var settings = service.getSettings();
+        assertEquals(7, settings.size());
+        assertTrue(settings.stream().anyMatch(s -> CAT_BACKUP.equals(s.category()) && s.comingSoon()));
+
+        // Existing RO_ISOLATION notification delivered while enabled
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(301L); sd.setSpaceId(1L); sd.setName("fin_mysql"); sd.setRoIsolated(false);
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 1, 0);
+        sd.setRoUnisolatedSince(t1);
+        when(sources.selectById(301L)).thenReturn(sd);
+        service.deliverRoUnisolated(1L, 301L, t1);
+        assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
+
+        // Disable RO_ISOLATION: existing stays, new re-broken isolation persists event key with 0 recipients
+        service.updateSetting(CAT_RO_ISOLATION, false);
+        LocalDateTime t2 = LocalDateTime.of(2026, 12, 17, 3, 0);
+        sd.setRoUnisolatedSince(t2);
+        service.deliverRoUnisolated(1L, 301L, t2);
+        assertEquals(2, eventsById.size());
+        assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
+
+        // Re-enabling and restarting startup scan does NOT backfill the already-recorded fault
+        service.updateSetting(CAT_RO_ISOLATION, true);
+        when(sources.selectList(any())).thenReturn(List.of(sd));
+        service.backfillExistingUnisolatedSources();
+        assertEquals(2, eventsById.size());
+        assertEquals(1, service.listNotifications(null, null, null, 1, 20).total());
+    }
+
+    @Test
+    void sourceSyncUnboundDoesNotRecoverAndMetadataSeparatesScopeInventoryAndSpaceEndpoint() {
+        SysUser spaceAdmin = user(6L, "sadmin", "USER", "user", true);
+        SysUser platformAdmin = user(1L, "root", "USER", "admin", true);
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+        when(users.selectList(any())).thenReturn(List.of(spaceAdmin), List.of(spaceAdmin), List.of(platformAdmin));
+
+        // SOURCE_SYNC: FAILED -> UNBOUND stays unrecovered -> SYNCED recovers
+        SpaceDatasource sd1 = new SpaceDatasource();
+        sd1.setId(301L); sd1.setSpaceId(1L); sd1.setName("sales_mysql");
+        sd1.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_FAILED);
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 17, 1, 0);
+        sd1.setSyncFailedSince(t1);
+        when(sources.selectById(301L)).thenReturn(sd1);
+        service.onSourceSyncFailed(new SpaceDatasourceSyncFailedEvent(1L, 301L, t1));
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        sd1.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_UNBOUND);
+        var unboundItem = service.listNotifications(null, null, CAT_SOURCE_SYNC, 1, 20).items().get(0);
+        assertFalse(unboundItem.recovered());
+        assertTrue(unboundItem.hasPending());
+        sd1.setDolphinSyncStatus(DolphinDatasourceSyncService.STATUS_SYNCED);
+        sd1.setSyncFailedSince(null);
+        assertTrue(service.listNotifications(null, null, CAT_SOURCE_SYNC, 1, 20).items().get(0).recovered());
+
+        // METADATA: PARTIAL -> inventory SUCCESS does NOT recover all-metadata; same-key SUCCESS recovers
+        MetadataSyncHistory hPartial = new MetadataSyncHistory();
+        hPartial.setId(501L); hPartial.setSpaceDatasourceId(301L); hPartial.setClusterId(7L);
+        hPartial.setSourceType("MYSQL"); hPartial.setScopeType("all"); hPartial.setScopeTarget(null);
+        hPartial.setStatus("PARTIAL"); hPartial.setFinishedAt(t1);
+        when(syncHistories.selectById(501L)).thenReturn(hPartial);
+
+        MetadataSyncRow rowPartial = syncRow(501L, 301L, 7L, "MYSQL", "all", null, "PARTIAL", t1);
+        MetadataSyncRow rowInvOk = syncRow(502L, 301L, 7L, "MYSQL", "all", "inventory", "SUCCESS", t1.plusMinutes(5));
+        when(pendingMapper.selectMetadataHistoriesBySpaceDatasource(301L)).thenReturn(List.of(rowPartial, rowInvOk));
+        service.onMetadataSyncRecorded(new MetadataSyncRecordedEvent(501L));
+        assertFalse(service.listNotifications(null, null, CAT_METADATA, 1, 20).items().get(0).recovered());
+
+        MetadataSyncRow rowAllOk = syncRow(503L, 301L, 7L, "MYSQL", "all", null, "SUCCESS", t1.plusMinutes(10));
+        when(pendingMapper.selectMetadataHistoriesBySpaceDatasource(301L)).thenReturn(List.of(rowPartial, rowInvOk, rowAllOk));
+        assertTrue(service.listNotifications(null, null, CAT_METADATA, 1, 20).items().get(0).recovered());
+
+        // Platform Doris compute-source METADATA delivers to platform admin only
+        MetadataSyncHistory hDoris = new MetadataSyncHistory();
+        hDoris.setId(601L); hDoris.setClusterId(9L); hDoris.setSourceType("DORIS");
+        hDoris.setScopeType("all"); hDoris.setStatus("FAILED"); hDoris.setFinishedAt(t1);
+        when(syncHistories.selectById(601L)).thenReturn(hDoris);
+        when(pendingMapper.selectMetadataHistoriesByComputeSource(9L))
+                .thenReturn(List.of(syncRow(601L, null, 9L, "DORIS", "all", null, "FAILED", t1)));
+        DorisCluster doris = new DorisCluster();
+        doris.setId(9L); doris.setClusterName("prod_doris"); doris.setSourceType("DORIS");
+        when(clusters.selectById(9L)).thenReturn(doris);
+        service.onMetadataSyncRecorded(new MetadataSyncRecordedEvent(601L));
+
+        PrincipalContextHolder.setContext(new CurrentPrincipal("1", "root", "admin", "local"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of());
+        var platPage = service.listNotifications(null, "platform", CAT_METADATA, 1, 20);
+        assertEquals(1, platPage.total());
+        assertEquals(ObjectRef.COMPUTE_SOURCE, platPage.items().get(0).ref().type());
+        assertNull(platPage.items().get(0).ref().spaceId());
+    }
+
+    @Test
+    void membershipSanitizesRevokedSpaceShowsAllViewerFallbackAndRejectsServicePrincipal() {
+        SysUser alice = user(5L, "alice", "USER", "user", true);
+        when(users.selectById(5L)).thenReturn(alice);
+        service.onMembershipChanged(new MembershipChangedEvent("chg-1", 1L, 5L, "REMOVED_ALL_VIEWER"));
+
+        // Still has ALL read-only -> shows space name and link
+        PrincipalContextHolder.setContext(new CurrentPrincipal("5", "alice", "user", "local"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        var withAll = service.listNotifications(null, null, null, 1, 20).items().get(0);
+        assertNotNull(withAll.ref());
+        assertEquals("销售空间", withAll.spaceName());
+        assertTrue(withAll.summary().contains("只读"));
+
+        // Completely revoked -> sanitized without spaceName, spaceId, or link
+        when(spaces.currentUserRoles()).thenReturn(Map.of());
+        var revoked = service.listNotifications(null, null, null, 1, 20).items().get(0);
+        assertNull(revoked.ref());
+        assertNull(revoked.spaceName());
+        assertFalse(revoked.title().contains("销售空间"));
+
+        // SERVICE principal rejected on personal inbox
+        PrincipalContextHolder.setContext(CurrentPrincipal.service(99L));
+        assertThrows(ForbiddenException.class, () -> service.listNotifications(null, null, null, 1, 20));
+    }
+
+    @Test
+    void startupRoIsolationBackfillIsIdempotentAcrossRestarts() {
+        SysUser admin = user(6L, "sadmin", "USER", "user", true);
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+        when(users.selectList(any())).thenReturn(List.of(admin));
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(301L); sd.setSpaceId(1L); sd.setRoIsolated(false);
+        sd.setRoUnisolatedSince(LocalDateTime.of(2026, 12, 17, 0, 0));
+        when(sources.selectList(any())).thenReturn(List.of(sd));
+
+        service.backfillExistingUnisolatedSources();
+        service.backfillExistingUnisolatedSources();
+        assertEquals(1, eventsById.size());
+    }
+
+    @Test
+    void qualityMessageIsHiddenWhenDemotedToViewer() {
+        SysUser dev = user(5L, "dev", "USER", "user", true);
+        when(users.selectById(5L)).thenReturn(dev);
+        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(301L); sd.setSpaceId(1L); sd.setClusterId(7L); sd.setStatus("active");
+        when(sources.selectList(any())).thenReturn(List.of(sd));
+        InspectionRule rule = new InspectionRule(); rule.setId(12L); rule.setOwnerUserId(5L);
+        when(rules.selectById(12L)).thenReturn(rule);
+        InspectionIssue issue = new InspectionIssue();
+        issue.setId(88L); issue.setRuleId(12L); issue.setClusterId(7L); issue.setDbName("sales");
+        issue.setResourceType("table"); issue.setResourceId(1L); issue.setResourceName("orders"); issue.setStatus("open");
+        when(issues.selectById(88L)).thenReturn(issue);
+        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+        when(inspectionService.visibleIssues(anyList())).thenReturn(List.of(issue));
+
+        service.onInspectionIssueCreated(new InspectionIssueCreatedEvent(88L));
+        PrincipalContextHolder.setContext(new CurrentPrincipal("5", "dev", "user", "local"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "DEVELOPER"));
+        assertEquals(1, service.listNotifications(null, null, CAT_QUALITY, 1, 20).total());
+
+        // Demoted to VIEWER (or ALL read-only fallback) -> QUALITY message hidden and unread = 0
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
+        var page = service.listNotifications(null, null, null, 1, 20);
+        assertTrue(page.items().isEmpty());
+        assertEquals(0, page.unreadCount());
+    }
+
+    private static MetadataSyncRow syncRow(Long id, Long sdId, Long clusterId, String srcType,
+                                           String scopeType, String scopeTarget, String status, LocalDateTime ts) {
+        MetadataSyncRow r = new MetadataSyncRow();
+        r.setId(id); r.setSpaceDatasourceId(sdId); r.setClusterId(clusterId); r.setSourceType(srcType);
+        r.setScopeType(scopeType); r.setScopeTarget(scopeTarget); r.setStatus(status); r.setFinishedAt(ts);
+        return r;
+    }
+}

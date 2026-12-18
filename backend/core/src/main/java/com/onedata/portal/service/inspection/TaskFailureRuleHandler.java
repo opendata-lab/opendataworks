@@ -63,6 +63,7 @@ public class TaskFailureRuleHandler implements InspectionRuleHandler {
                 if (task != null) {
                     InspectionIssue issue = new InspectionIssue();
                     issue.setRecordId(recordId);
+                    issue.setRuleId(rule.getId());
                     issue.setIssueType(rule.getRuleType());
                     issue.setSeverity("critical");
                     issue.setResourceType("task");

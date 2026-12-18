@@ -3,6 +3,7 @@ package com.onedata.portal.service.inspection;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.dto.portal.NotificationModels.InspectionIssueCreatedEvent;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DorisCluster;
@@ -21,9 +22,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -41,21 +44,49 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class InspectionSupport {
 
+    private static final ThreadLocal<Long> CURRENT_RULE_ID = new ThreadLocal<>();
+
     private final DatasourceAdapterRegistry adapterRegistry;
     private final InspectionIssueMapper inspectionIssueMapper;
     private final DataLineageMapper dataLineageMapper;
     private final DorisClusterMapper dorisClusterMapper;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher events;
 
     private static final Pattern CREATE_VIEW_DDL_PATTERN = Pattern.compile(
         "^CREATE\\s+(OR\\s+REPLACE\\s+)?VIEW\\b",
         Pattern.CASE_INSENSITIVE);
 
+    public static <T> T withRule(InspectionRule rule, Supplier<T> action) {
+        Long previous = CURRENT_RULE_ID.get();
+        Long ruleId = rule != null ? rule.getId() : null;
+        if (ruleId == null) CURRENT_RULE_ID.remove();
+        else CURRENT_RULE_ID.set(ruleId);
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) CURRENT_RULE_ID.remove();
+            else CURRENT_RULE_ID.set(previous);
+        }
+    }
+
     /**
      * 持久化问题记录（统一入库入口）。
      */
     public void insertIssue(InspectionIssue issue) {
+        if (issue != null && issue.getRuleId() == null) {
+            issue.setRuleId(CURRENT_RULE_ID.get());
+        }
         inspectionIssueMapper.insert(issue);
+        if (issue != null && issue.getId() != null
+                && ("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))) {
+            try {
+                events.publishEvent(new InspectionIssueCreatedEvent(issue.getId()));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=QUALITY issueId={}: {}",
+                        issue.getId(), ex.getMessage());
+            }
+        }
     }
 
     /**
@@ -64,6 +95,7 @@ public class InspectionSupport {
     public InspectionIssue createIssue(Long recordId, InspectionRule rule, DataTable table) {
         InspectionIssue issue = new InspectionIssue();
         issue.setRecordId(recordId);
+        issue.setRuleId(rule != null ? rule.getId() : null);
         issue.setClusterId(table.getClusterId());
         issue.setDbName(table.getDbName());
         issue.setIssueType(rule.getRuleType());

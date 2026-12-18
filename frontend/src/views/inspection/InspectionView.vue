@@ -93,6 +93,11 @@
             </template>
           </el-table-column>
           <el-table-column prop="description" label="规则说明" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="ownerName" label="责任人" width="140">
+            <template #default="{ row }">
+              <span>{{ row.ownerName || '空间管理员（默认）' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="enabled" label="启用" width="110" fixed="right">
             <template #default="{ row }">
               <el-switch
@@ -202,6 +207,18 @@
             <el-option label="高危" value="high" />
             <el-option label="中等" value="medium" />
             <el-option label="低危" value="low" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="责任人">
+          <el-select
+            v-model="editRuleForm.ownerUserId"
+            clearable
+            filterable
+            placeholder="留空则通知空间管理员"
+            data-testid="rule-owner-select"
+            style="width: 240px"
+          >
+            <el-option v-for="opt in ruleOwnerOptions" :key="opt.id" :label="opt.displayName" :value="opt.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="规则配置 (JSON)" :error="editRuleError">
@@ -333,6 +350,7 @@
         <el-table
           v-loading="issuesLoading"
           :data="sortedIssuesList"
+          :row-class-name="issueRowClass"
           stripe
           max-height="500"
           style="width: 100%"
@@ -517,7 +535,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getActivePinia } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -535,6 +553,8 @@ import {
   getInspectionOverview,
   getInspectionRules,
   getInspectionIssues,
+  getInspectionIssue,
+  getInspectionRuleOwnerOptions,
   getIssueFixPlan,
   fixInspectionIssue,
   updateRule,
@@ -566,9 +586,14 @@ const editRuleDialogVisible = ref(false)
 const editingRule = ref(null)
 const savingRule = ref(false)
 const editRuleError = ref('')
+const ruleOwnerOptions = ref([])
+const highlightedIssueId = ref(null)
+let locateIssueSeq = 0
+let refreshTimer = null
 const editRuleForm = reactive({
   severity: 'medium',
-  ruleConfig: '{}'
+  ruleConfig: '{}',
+  ownerUserId: null
 })
 
 // 对话框控制
@@ -669,8 +694,70 @@ onMounted(() => {
   loadRecords()
   loadRules()
   loadClusters()
-  openFilteredIssuesFromRoute()
+  if (route?.query?.issueId) {
+    void locateIssueByQuery(route.query.issueId)
+  } else {
+    openFilteredIssuesFromRoute()
+  }
 })
+
+onBeforeUnmount(() => {
+  locateIssueSeq++
+  clearTimeout(refreshTimer)
+  refreshTimer = null
+  highlightedIssueId.value = null
+  issuesDialogVisible.value = false
+  issuesList.value = []
+})
+
+const issueRowClass = ({ row }) => (
+  highlightedIssueId.value && String(row?.id) === String(highlightedIssueId.value) ? 'is-target-row' : ''
+)
+
+const locateIssueByQuery = async (rawIssueId) => {
+  const seq = ++locateIssueSeq
+  highlightedIssueId.value = null
+  if (!rawIssueId) return
+  try {
+    const issue = await getInspectionIssue(rawIssueId, { errorNotification: 'silent' })
+    if (seq !== locateIssueSeq || !issue?.recordId) return
+    activeTab.value = 'records'
+    highlightedIssueId.value = String(issue.id)
+    await handleViewIssues({ id: issue.recordId })
+  } catch {
+    if (seq !== locateIssueSeq) return
+    issuesDialogVisible.value = false
+    issuesList.value = []
+    highlightedIssueId.value = null
+    ElMessage.warning('该巡检问题不存在或无权查看')
+  }
+}
+
+watch(
+  [() => route?.query?.issueId, () => route?.query?.spaceId],
+  ([nextIssueId]) => {
+    locateIssueSeq++
+    if (!nextIssueId) {
+      highlightedIssueId.value = null
+      return
+    }
+    void locateIssueByQuery(nextIssueId)
+  }
+)
+
+watch(
+  () => authStore?.currentUser?.userId,
+  () => {
+    locateIssueSeq++
+    clearTimeout(refreshTimer)
+    refreshTimer = null
+    highlightedIssueId.value = null
+    issuesDialogVisible.value = false
+    editRuleDialogVisible.value = false
+    issuesList.value = []
+    ruleOwnerOptions.value = []
+  }
+)
 
 watch(
   () => [route?.query?.status, route?.query?.severity],
@@ -825,13 +912,22 @@ const parseRuleConfigJson = (raw) => {
 }
 
 // 打开规则编辑对话框
-const handleEditRule = (rule) => {
+const handleEditRule = async (rule) => {
   if (!isAdmin.value || !rule?.id) return
   editingRule.value = rule
   editRuleForm.severity = rule.severity || 'medium'
   editRuleForm.ruleConfig = formatRuleConfigForEdit(rule.ruleConfig)
+  editRuleForm.ownerUserId = rule.ownerUserId ?? null
   editRuleError.value = ''
   editRuleDialogVisible.value = true
+  if (!ruleOwnerOptions.value.length) {
+    try {
+      const opts = await getInspectionRuleOwnerOptions()
+      ruleOwnerOptions.value = Array.isArray(opts) ? opts : []
+    } catch {
+      ruleOwnerOptions.value = []
+    }
+  }
 }
 
 // 保存规则配置
@@ -845,10 +941,17 @@ const handleSaveRule = async () => {
 
   savingRule.value = true
   try {
-    await updateRule(editingRule.value.id, {
+    const payload = {
       severity: editRuleForm.severity,
       ruleConfig: parsed.value
-    })
+    }
+    const prevOwner = editingRule.value.ownerUserId ?? null
+    const nextOwner = editRuleForm.ownerUserId ?? null
+    if (nextOwner !== prevOwner) {
+      payload.ownerUserId = nextOwner
+      payload.updateOwner = true
+    }
+    await updateRule(editingRule.value.id, payload)
     ElMessage.success('规则更新成功')
     editRuleDialogVisible.value = false
     await loadRules()
@@ -899,7 +1002,8 @@ const handleRunInspection = async () => {
     ElMessage.success('巡检已启动,请稍后查看结果')
 
     // 3秒后刷新数据
-    setTimeout(() => {
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
       refreshData()
     }, 3000)
   } catch (error) {
@@ -1332,5 +1436,9 @@ const getClusterName = (clusterId) => {
 
 .filter-form {
   margin-bottom: 15px;
+}
+
+:deep(.is-target-row > td) {
+  background-color: #ecf5ff !important;
 }
 </style>

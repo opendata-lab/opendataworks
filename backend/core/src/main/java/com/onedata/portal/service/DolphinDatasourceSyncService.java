@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.dolphin.DolphinDatasource;
+import com.onedata.portal.dto.portal.NotificationModels.SpaceDatasourceSyncFailedEvent;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.Space;
@@ -14,11 +15,13 @@ import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -50,31 +53,18 @@ public class DolphinDatasourceSyncService {
     private final DolphinOpenApiClient openApiClient;
     private final PermissionCredentialCipher cipher;
     private final TransactionTemplate requiresNewTx;
+    private final ApplicationEventPublisher events;
 
-    @Autowired
-    public DolphinDatasourceSyncService(
-            SpaceDatasourceMapper sources,
-            SpaceDatasourceAccountMapper accounts,
-            SpaceMapper spaces,
-            DorisClusterMapper clusters,
-            DolphinConfigService dolphinConfigService,
-            DolphinOpenApiClient openApiClient,
-            PermissionCredentialCipher cipher,
-            @Autowired(required = false) PlatformTransactionManager transactionManager) {
-        this.sources = sources;
-        this.accounts = accounts;
-        this.spaces = spaces;
-        this.clusters = clusters;
-        this.dolphinConfigService = dolphinConfigService;
-        this.openApiClient = openApiClient;
-        this.cipher = cipher;
-        if (transactionManager != null) {
-            TransactionTemplate tpl = new TransactionTemplate(transactionManager);
-            tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            this.requiresNewTx = tpl;
-        } else {
-            this.requiresNewTx = null;
-        }
+    public DolphinDatasourceSyncService(SpaceDatasourceMapper sources, SpaceDatasourceAccountMapper accounts,
+            SpaceMapper spaces, DorisClusterMapper clusters, DolphinConfigService dolphinConfigService,
+            DolphinOpenApiClient openApiClient, PermissionCredentialCipher cipher,
+            PlatformTransactionManager txManager, ApplicationEventPublisher events) {
+        this.sources = sources; this.accounts = accounts; this.spaces = spaces; this.clusters = clusters;
+        this.dolphinConfigService = dolphinConfigService; this.openApiClient = openApiClient;
+        this.cipher = cipher; this.events = events;
+        TransactionTemplate tpl = new TransactionTemplate(txManager);
+        tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNewTx = tpl;
     }
 
     public static String dolphinDatasourceName(Long spaceId, Long spaceDatasourceId) {
@@ -127,7 +117,7 @@ public class DolphinDatasourceSyncService {
             DolphinConfig targetConfig = dolphinConfigService.resolveActiveOrTargetConfig(space.getDolphinConfigId());
             DorisCluster endpoint = clusters.selectById(source.getClusterId());
             if (endpoint == null) {
-                recordFailure(spaceDatasourceId, "数据源连接端点不存在");
+                recordFailure(source, "数据源连接端点不存在");
                 return false;
             }
             SpaceDatasourceAccount schedulerAccount = accounts.selectOne(
@@ -135,7 +125,7 @@ public class DolphinDatasourceSyncService {
                             .eq(SpaceDatasourceAccount::getSpaceDatasourceId, spaceDatasourceId)
                             .eq(SpaceDatasourceAccount::getRole, ROLE_SCHEDULER));
             if (schedulerAccount == null || !StringUtils.hasText(schedulerAccount.getUsername())) {
-                recordFailure(spaceDatasourceId, "缺少调度账号配置");
+                recordFailure(source, "缺少调度账号配置");
                 return false;
             }
             decryptedPassword = cipher.decrypt(schedulerAccount.getPasswordCipher());
@@ -176,7 +166,7 @@ public class DolphinDatasourceSyncService {
             } else {
                 DolphinDatasource existing = openApiClient.findDatasourceByName(targetConfig, dolphinName);
                 if (existing != null) {
-                    recordFailure(spaceDatasourceId, MSG_NAME_CONFLICT);
+                    recordFailure(source, MSG_NAME_CONFLICT);
                     log.warn("Refusing to adopt pre-existing Dolphin datasource {} for space datasource {} (spaceId={})",
                             dolphinName, spaceDatasourceId, source.getSpaceId());
                     return false;
@@ -199,7 +189,7 @@ public class DolphinDatasourceSyncService {
             String sanitized = sanitizeError(ex, decryptedPassword);
             log.warn("Failed to sync space datasource {} (spaceId={}, name={}) to Dolphin: {}",
                     spaceDatasourceId, source.getSpaceId(), source.getName(), sanitized);
-            recordFailure(spaceDatasourceId, sanitized);
+            recordFailure(source, sanitized);
             return false;
         }
     }
@@ -283,11 +273,32 @@ public class DolphinDatasourceSyncService {
                         .eq(SpaceDatasource::getId, spaceDatasourceId)
                         .set(SpaceDatasource::getDolphinDatasourceId, dolphinDatasourceId)
                         .set(SpaceDatasource::getDolphinSyncStatus, STATUS_SYNCED)
-                        .set(SpaceDatasource::getDolphinSyncError, null)));
+                        .set(SpaceDatasource::getDolphinSyncError, null)
+                        .set(SpaceDatasource::getSyncFailedSince, null)));
     }
 
-    private void recordFailure(Long spaceDatasourceId, String errorMessage) {
-        recordStatus(spaceDatasourceId, STATUS_FAILED, errorMessage);
+    private void recordFailure(SpaceDatasource source, String errorMessage) {
+        LocalDateTime since = source.getSyncFailedSince() != null
+                ? source.getSyncFailedSince()
+                : LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        runInNewTx(() -> {
+            var upd = Wrappers.<SpaceDatasource>lambdaUpdate()
+                    .eq(SpaceDatasource::getId, source.getId())
+                    .set(SpaceDatasource::getDolphinSyncStatus, STATUS_FAILED)
+                    .set(SpaceDatasource::getDolphinSyncError, truncate(errorMessage, MAX_ERROR_LENGTH));
+            if (source.getSyncFailedSince() == null) {
+                upd.set(SpaceDatasource::getSyncFailedSince, since);
+            }
+            sources.update(null, upd);
+        });
+        if (source.getSpaceId() != null && source.getId() != null) {
+            try {
+                events.publishEvent(new SpaceDatasourceSyncFailedEvent(source.getSpaceId(), source.getId(), since));
+            } catch (Exception ex) {
+                log.warn("Failed to publish notification event category=SOURCE_SYNC sourceId={}: {}",
+                        source.getId(), ex.getMessage());
+            }
+        }
     }
 
     private void recordStatus(Long spaceDatasourceId, String status, String errorMessage) {
@@ -300,11 +311,7 @@ public class DolphinDatasourceSyncService {
     }
 
     private void runInNewTx(Runnable action) {
-        if (requiresNewTx != null) {
-            requiresNewTx.executeWithoutResult(status -> action.run());
-        } else {
-            action.run();
-        }
+        requiresNewTx.executeWithoutResult(status -> action.run());
     }
 
     private static String sanitizeError(Throwable error, String password) {

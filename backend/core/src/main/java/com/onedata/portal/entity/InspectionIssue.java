@@ -22,6 +22,11 @@ public class InspectionIssue {
     private Long recordId;
 
     /**
+     * 巡检规则ID
+     */
+    private Long ruleId;
+
+    /**
      * 数据源ID(集群)
      */
     private Long clusterId;

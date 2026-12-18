@@ -6,6 +6,7 @@ import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.InspectionRecord;
 import com.onedata.portal.entity.InspectionRule;
 import com.onedata.portal.service.InspectionService;
+import com.onedata.portal.service.SpaceAccessService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -107,6 +108,14 @@ public class InspectionController {
                 recordId, status, severity, clusterId, dbName, tableName);
         List<InspectionIssue> issues = inspectionService.getInspectionIssues(recordId, status, severity, clusterId, dbName, tableName);
         return Result.success(issues);
+    }
+
+    /**
+     * 按 ID 获取当前空间获准查看的单条巡检问题（供消息/待处理深链定位）。
+     */
+    @GetMapping("/issues/{issueId}")
+    public Result<InspectionIssue> getInspectionIssue(@PathVariable Long issueId) {
+        return Result.success(inspectionService.getVisibleIssue(issueId));
     }
 
     /**
@@ -223,7 +232,16 @@ public class InspectionController {
     }
 
     /**
-     * 更新巡检规则配置（rule_config / severity / 名称 / 描述）。ruleType 与 ruleCode 不可改。
+     * 获取巡检规则可选责任人列表（仅平台管理员）。
+     */
+    @RequireRole("admin")
+    @GetMapping("/rules/owner-options")
+    public Result<List<SpaceAccessService.OwnerOption>> getRuleOwnerOptions() {
+        return Result.success(inspectionService.ruleOwnerOptions());
+    }
+
+    /**
+     * 更新巡检规则配置（rule_config / severity / 名称 / 描述 / 责任人）。ruleType 与 ruleCode 不可改。
      */
     @RequireRole("admin")
     @PutMapping("/rules/{ruleId}")
@@ -231,8 +249,14 @@ public class InspectionController {
             @PathVariable Long ruleId,
             @RequestBody UpdateRuleRequest request) {
         try {
-            inspectionService.updateRule(ruleId, request.getRuleName(), request.getDescription(),
-                request.getSeverity(), request.getRuleConfig());
+            boolean updateOwner = Boolean.TRUE.equals(request.getUpdateOwner()) || request.getOwnerUserId() != null;
+            if (updateOwner) {
+                inspectionService.updateRule(ruleId, request.getRuleName(), request.getDescription(),
+                    request.getSeverity(), request.getRuleConfig(), request.getOwnerUserId(), true);
+            } else {
+                inspectionService.updateRule(ruleId, request.getRuleName(), request.getDescription(),
+                    request.getSeverity(), request.getRuleConfig());
+            }
             Map<String, Object> result = new HashMap<>();
             result.put("success", true);
             return Result.success(result, "规则更新成功");
@@ -276,6 +300,8 @@ public class InspectionController {
         private String description;
         private String severity;
         private String ruleConfig;
+        private Long ownerUserId;
+        private Boolean updateOwner;
     }
 
     /**

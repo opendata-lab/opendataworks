@@ -29,7 +29,8 @@ class SpaceAccessServiceTest {
     private final SysUserMapper users = mock(SysUserMapper.class);
     private final DataTaskMapper tasks = mock(DataTaskMapper.class);
     private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
-    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, tasks, null);
+    private final SpaceAccessService access = new SpaceAccessService(catalog, members, users, workflows, tasks, null,
+            mock(org.springframework.context.ApplicationEventPublisher.class));
     private final CurrentPrincipal alice = new CurrentPrincipal("5", "alice", "user", "local");
     private final CurrentPrincipal admin = new CurrentPrincipal("1", "admin", "admin", "local");
 
@@ -298,5 +299,61 @@ class SpaceAccessServiceTest {
         assertEquals(5L, access.defaultOwnerForCurrentUser(1L));
         PrincipalContextHolder.setContext(CurrentPrincipal.service(9L));
         assertNull(access.defaultOwnerForCurrentUser(1L));
+    }
+
+    @Test
+    void membershipChangesEmitOnlyForActualHumanUserTransitionsNeverAllServiceOrNoOp() {
+        var published = new java.util.ArrayList<Object>();
+        var svc = new SpaceAccessService(catalog, members, users, workflows, tasks, null, published::add);
+        PrincipalContextHolder.setContext(admin);
+        when(catalog.selectList(any())).thenReturn(List.of(space(1)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN")));
+
+        SysUser human = new SysUser();
+        human.setId(5L); human.setAccountType("USER"); human.setEnabled(true);
+        SysUser serviceAcct = new SysUser();
+        serviceAcct.setId(9L); serviceAcct.setAccountType("SERVICE"); serviceAcct.setEnabled(true);
+        when(users.selectById(5L)).thenReturn(human);
+        when(users.selectById(9L)).thenReturn(serviceAcct);
+
+        // ALL and SERVICE never emit
+        svc.saveMember(1L, SpaceMember.ALL, 0L, "VIEWER", true);
+        svc.saveMember(1L, "SERVICE", 9L, "VIEWER", true);
+        assertTrue(published.isEmpty());
+
+        // USER add emits ADDED:DEVELOPER
+        svc.saveMember(1L, "USER", 5L, "DEVELOPER", true);
+        assertEquals(1, published.size());
+        var added = assertInstanceOf(com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent.class, published.get(0));
+        assertEquals("ADDED:DEVELOPER", added.detailCode());
+
+        // No-op role save does NOT emit
+        SpaceMember existing = role(1, "DEVELOPER");
+        existing.setSubjectType("USER"); existing.setSubjectId(5L);
+        when(members.selectOne(any())).thenReturn(existing);
+        svc.saveMember(1L, "USER", 5L, "DEVELOPER", false);
+        assertEquals(1, published.size());
+
+        // Role demotion emits ROLE_CHANGED:DEVELOPER:VIEWER
+        when(members.update(any(), any())).thenReturn(1);
+        svc.saveMember(1L, "USER", 5L, "VIEWER", false);
+        assertEquals(2, published.size());
+        assertEquals("ROLE_CHANGED:DEVELOPER:VIEWER",
+                ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(1)).detailCode());
+
+        // Remove emits REMOVED without extra ALL query; remove when absent emits nothing
+        when(members.delete(any())).thenReturn(1, 0);
+        svc.removeMember(1L, "USER", 5L);
+        svc.removeMember(1L, "USER", 5L);
+        assertEquals(3, published.size());
+        assertEquals("REMOVED",
+                ((com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent) published.get(2)).detailCode());
+        verify(members, times(2)).selectOne(any()); // only from the two saveMember(update) calls above, never removeMember
+
+        // Publish exception never fails the membership write
+        var failingSvc = new SpaceAccessService(catalog, members, users, workflows, tasks, null, e -> {
+            throw new RuntimeException("bus down");
+        });
+        assertDoesNotThrow(() -> failingSvc.saveMember(1L, "USER", 5L, "DEVELOPER", true));
     }
 }

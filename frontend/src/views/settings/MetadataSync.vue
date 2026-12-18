@@ -60,7 +60,7 @@
         <el-alert v-if="spaceSourcesFailed" title="空间数据源加载失败" type="error" :closable="false" show-icon>
           <el-button text @click="loadSpaceSources">重试</el-button>
         </el-alert>
-        <el-table v-else v-loading="spaceSourcesLoading" :data="filteredSpaceSources" empty-text="暂无空间数据源" data-testid="space-source-table">
+        <el-table v-else v-loading="spaceSourcesLoading" :data="filteredSpaceSources" :row-class-name="spaceSourceRowClass" empty-text="暂无空间数据源" data-testid="space-source-table">
           <el-table-column prop="name" label="数据源" min-width="180">
             <template #default="{ row }">
               <span>{{ row.name }}</span>
@@ -398,7 +398,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -742,7 +742,9 @@ const spaceSources = ref([])
 const spaceSourcesLoading = ref(false)
 const spaceSourcesFailed = ref(false)
 const spaceFilter = ref(null)
+const highlightedSpaceSourceId = ref(null)
 const collectingId = ref(null)
+let spaceSourcesSeq = 0
 const spaceOptions = computed(() => {
   const seen = new Map()
   for (const row of spaceSources.value) if (!seen.has(row.spaceId)) seen.set(row.spaceId, { id: row.spaceId, name: row.spaceName })
@@ -751,20 +753,50 @@ const spaceOptions = computed(() => {
 const filteredSpaceSources = computed(() => spaceFilter.value == null || spaceFilter.value === ''
   ? spaceSources.value
   : spaceSources.value.filter(row => String(row.spaceId) === String(spaceFilter.value)))
+const spaceSourceRowClass = ({ row }) => (
+  highlightedSpaceSourceId.value && String(row?.id) === String(highlightedSpaceSourceId.value) ? 'is-target-row' : ''
+)
+function applySpaceSourceTarget() {
+  highlightedSpaceSourceId.value = null
+  const qSpace = route?.query?.spaceId
+  const qSource = route?.query?.spaceDatasourceId
+  if (!qSpace && !qSource) return
+  if (qSpace) {
+    const spaceMatch = spaceSources.value.find(r => String(r.spaceId) === String(qSpace))
+    if (!spaceMatch) {
+      spaceFilter.value = null
+      return
+    }
+    spaceFilter.value = spaceMatch.spaceId
+  }
+  if (qSource) {
+    const matched = filteredSpaceSources.value.find(r =>
+      String(r.id) === String(qSource) && (!qSpace || String(r.spaceId) === String(qSpace))
+    )
+    highlightedSpaceSourceId.value = matched ? String(matched.id) : null
+  }
+}
 const syncStatusText = status => statusLabels[status] || status || '未知'
 const formatTime = value => value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
 async function loadSpaceSources() {
+  const reqSeq = ++spaceSourcesSeq
   spaceSourcesLoading.value = true
   spaceSourcesFailed.value = false
   try {
     const rows = isAdmin.value
       ? await computeSourceApi.spaceDatasources()
       : (await Promise.all(manageableSpaceIds.value.map(id => spaceDatasourceApi(id).collection()))).flat()
+    if (reqSeq !== spaceSourcesSeq) return
     spaceSources.value = Array.isArray(rows) ? rows.filter(Boolean) : []
+    applySpaceSourceTarget()
   } catch (error) {
+    if (reqSeq !== spaceSourcesSeq) return
     spaceSources.value = []
+    highlightedSpaceSourceId.value = null
     spaceSourcesFailed.value = true
-  } finally { spaceSourcesLoading.value = false }
+  } finally {
+    if (reqSeq === spaceSourcesSeq) spaceSourcesLoading.value = false
+  }
 }
 async function collectSpaceSource(row) {
   collectingId.value = row.id
@@ -773,6 +805,25 @@ async function collectSpaceSource(row) {
     ElMessage.success('已提交采集，可点击「刷新」查看最新结果')
   } finally { collectingId.value = null }
 }
+watch([() => route?.query?.spaceId, () => route?.query?.spaceDatasourceId], applySpaceSourceTarget)
+watch(() => authStore?.currentUser?.userId, () => {
+  spaceSourcesSeq++
+  historyRequest++
+  spaceSources.value = []
+  clusters.value = []
+  spaceFilter.value = null
+  highlightedSpaceSourceId.value = null
+  syncHistoryList.value = []
+  syncHistoryDetail.value = null
+  syncHistoryDetailVisible.value = false
+  if (authStore?.currentUser?.userId) void initialize()
+})
+onBeforeUnmount(() => {
+  spaceSourcesSeq++
+  historyRequest++
+  highlightedSpaceSourceId.value = null
+  syncHistoryDetailVisible.value = false
+})
 async function initialize() {
   loading.value = true
   sourceLoadError.value = ''
@@ -841,4 +892,5 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
   .collection-identity { flex: 1; }
   .pending-deletion-action { margin-left: 0; }
 }
+:deep(.is-target-row > td) { background-color: #ecf5ff !important; }
 </style>
