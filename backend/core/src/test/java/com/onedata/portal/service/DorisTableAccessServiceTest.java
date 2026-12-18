@@ -215,12 +215,69 @@ class DorisTableAccessServiceTest {
     }
 
     private DashboardTableAccessAggregate aggregate(Long count, LocalDateTime lastAccess) {
+        return aggregate(1L, "dw", "orders", count, lastAccess);
+    }
+
+    private DashboardTableAccessAggregate aggregate(Long clusterId, String db, String tableName,
+            Long count, LocalDateTime lastAccess) {
         DashboardTableAccessAggregate aggregate = new DashboardTableAccessAggregate();
-        aggregate.setClusterId(1L);
-        aggregate.setDbName("dw");
-        aggregate.setTableName("orders");
+        aggregate.setClusterId(clusterId);
+        aggregate.setDbName(db);
+        aggregate.setTableName(tableName);
         aggregate.setAccessCount(count);
         aggregate.setLastAccessTime(lastAccess);
         return aggregate;
+    }
+
+    @Test
+    void visibleSetFiltersBeforeTop10AndIsolatesCacheBetweenAlternatingUsers() {
+        // 10 invisible tables with higher counts would crowd out global Top10; user A's visible table must still rank!
+        java.util.List<DataTable> allTables = new java.util.ArrayList<>();
+        java.util.List<DashboardTableAccessAggregate> allAggs = new java.util.ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        for (int i = 1; i <= 10; i++) {
+            DataTable hidden = new DataTable();
+            hidden.setId(100L + i);
+            hidden.setClusterId(2L);
+            hidden.setDbName("secret");
+            hidden.setTableName("t_" + i);
+            hidden.setDorisCreateTime(now.minusDays(180));
+            allTables.add(hidden);
+            allAggs.add(aggregate(2L, "secret", "t_" + i, 1000L - i, now.minusDays(1)));
+        }
+        allTables.add(table); // id=10L, cluster=1L, dw.orders
+        allAggs.add(aggregate(1L, "dw", "orders", 5L, now.minusDays(120)));
+
+        when(dataTableMapper.selectList(any())).thenReturn(allTables);
+
+        DorisAuditAccessCheckpoint c1 = checkpoint("READY", now.minusDays(120), now.minusMinutes(5));
+        DorisAuditAccessCheckpoint c2 = checkpoint("READY", now.minusDays(10), now.minusMinutes(5));
+        c2.setClusterId(2L);
+
+        // User A only sees table 10L (cluster 1, complete coverage -> cold table shown)
+        when(checkpointMapper.selectList(any())).thenReturn(Collections.singletonList(c1));
+        when(dailyMapper.selectDashboardAggregates(anyList(), any(), any())).thenReturn(allAggs);
+
+        DashboardTableAccessSummary userA = service.getDashboardAccessSummary(
+                null, Collections.singleton(10L), 30, 10, 90, 10);
+        assertEquals(1, userA.getHotTables().size());
+        assertEquals(10L, userA.getHotTables().get(0).getTableId());
+        assertTrue(userA.getTableAccessCoverageComplete());
+        assertEquals(1, userA.getLongUnusedTables().size());
+
+        // User B only sees hidden tables (cluster 2, incomplete coverage -> NO cold table, NO cache leak from user A)
+        when(checkpointMapper.selectList(any())).thenReturn(Collections.singletonList(c2));
+        DashboardTableAccessSummary userB = service.getDashboardAccessSummary(
+                null, java.util.Set.of(101L, 102L), 30, 10, 90, 10);
+        assertEquals(2, userB.getHotTables().size());
+        assertEquals(101L, userB.getHotTables().get(0).getTableId());
+        assertFalse(userB.getTableAccessCoverageComplete());
+        assertTrue(userB.getLongUnusedTables().isEmpty());
+
+        // Empty visible set returns empty without cache leak
+        DashboardTableAccessSummary emptyUser = service.getDashboardAccessSummary(
+                null, Collections.emptySet(), 30, 10, 90, 10);
+        assertTrue(emptyUser.getHotTables().isEmpty());
+        assertFalse(emptyUser.getTableAccessCoverageComplete());
     }
 }

@@ -45,7 +45,7 @@ describe('Layout demo mode', () => {
     })
     await flushPromises()
 
-    expect(wrapper.find('.portal-page-header h1').text()).toBe('数据开发')
+    expect(wrapper.find('.portal-page-header').exists()).toBe(false)
     expect(wrapper.find('.ai-assistant-trigger').exists()).toBe(false)
     expect(document.querySelector('script[data-odw-dataagent-widget-script]')).toBeNull()
     expect(getAgentSettings).not.toHaveBeenCalled()

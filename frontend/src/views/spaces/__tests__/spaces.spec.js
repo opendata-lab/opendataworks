@@ -11,10 +11,9 @@ import Layout from '../../Layout.vue'
 import SpaceAdmin from '../SpaceAdmin.vue'
 import SpaceList from '../SpaceList.vue'
 import ConfigurationManagement from '../../settings/ConfigurationManagement.vue'
-import WorkflowManagement from '../../workflows/WorkflowManagement.vue'
-import ExecutionMonitor from '../../executions/ExecutionMonitor.vue'
 import WorkflowDetail from '../../workflows/WorkflowDetail.vue'
 import WorkflowList from '../../workflows/WorkflowList.vue'
+import TaskList from '../../tasks/TaskList.vue'
 import TaskLink from '../TaskLink.vue'
 
 vi.mock('@/router/routeWarmup', () => ({ scheduleRouteWarmup: vi.fn(), preloadRouteComponents: vi.fn() }))
@@ -55,7 +54,8 @@ beforeEach(() => {
     { path: '/spaces', redirect: '/datastudio' },
     { path: '/settings', name: 'Settings', component: ConfigurationManagement },
     { path: '/workflows/:id', name: 'WorkflowDetail', component: WorkflowDetail, meta: { space: true } },
-    { path: '/workflows', name: 'Workflows', component: WorkflowManagement, meta: { space: true } },
+    { path: '/workflows', name: 'Workflows', component: WorkflowList, meta: { space: true } },
+    { path: '/tasks', name: 'Tasks', component: TaskList, meta: { space: true } },
     { path: '/datastudio', name: 'DataStudio', component: { template: '<p>SQL</p>' }, meta: { space: true } }
   ] })
   router.beforeResolve(checkSpaces)
@@ -106,19 +106,19 @@ it('pins requests to the validated route across tab refresh and keeps one run in
   expect(requests.at(-1).params?.spaceId).toBeUndefined()
 })
 
-it('switches via top-bar switcher, aborts old monitoring and hides writes in a viewer space', async () => {
+it('switches via top-bar switcher, aborts old requests and hides writes in a viewer space', async () => {
   await start('/workflows?spaceId=1')
   expect(router.currentRoute.value.query.spaceId).toBe('1')
   expect(wrapper.find('[data-testid="space-switcher"]').exists()).toBe(true)
   expect(wrapper.vm.currentSpaceId).toBe('1')
   expect(wrapper.text()).toContain('新建工作流')
-  const monitor = wrapper.getComponent(ExecutionMonitor).vm
-  monitor.queryParams.pageNum = 3
+  const listVm = wrapper.getComponent(WorkflowList).vm
+  listVm.pagination.pageNum = 3
   let finish
   const normal = respond
-  respond = c => c.url.endsWith('workflow-instances') && c.params.pageNum === 3
+  respond = c => c.url === '/v1/workflows' && c.params.pageNum === 3
     ? new Promise(resolve => { finish = resolve }) : normal(c)
-  monitor.loadExecutionList()
+  listVm.loadWorkflows()
   await flushPromises()
   const old = requests.find(c => c.params?.pageNum === 3)
   expect(old.params.spaceId).toBe(1)
@@ -127,38 +127,43 @@ it('switches via top-bar switcher, aborts old monitoring and hides writes in a v
   expect(old.signal.aborted).toBe(true)
   expect(router.currentRoute.value.query.spaceId).toBe('2')
   expect(spaces.lastId).toBe('2')
-  finish({ records: [{ workflowName: '过期任务' }], total: 15 })
+  finish({ records: [{ id: 99, workflowName: '过期流程' }], total: 15 })
   await flushPromises()
-  expect(wrapper.getComponent(ExecutionMonitor).vm.queryParams.pageNum).toBe(1)
-  expect(wrapper.getComponent(ExecutionMonitor).vm.total).toBe(0)
+  expect(wrapper.getComponent(WorkflowList).vm.pagination.pageNum).toBe(1)
   expect(wrapper.vm.currentSpaceId).toBe('2')
   expect(wrapper.text()).not.toContain('新建工作流')
-  expect(wrapper.text()).not.toContain('新建任务')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
   // In 财务 (VIEWER) nothing is writable even though the user develops in 研发.
   expect(spaces.canWriteTables).toBe(false)
   expect(spaces.canDevelop).toBe(false)
-  for (const url of ['/v1/tasks', '/v1/workflows', '/v1/executions/workflow-instances'])
-    expect(requests.filter(c => c.url === url).at(-1).params.spaceId).toBe(2)
+  expect(requests.filter(c => c.url === '/v1/workflows').at(-1).params.spaceId).toBe(2)
   rows = [B]
   await spaces.refresh()
   expect(spaces.canWriteTables).toBe(false)
   rows = []
   await spaces.refresh()
-  expect(wrapper.findComponent(WorkflowManagement).exists()).toBe(false)
+  expect(wrapper.findComponent(WorkflowList).exists()).toBe(false)
   expect(wrapper.text()).toContain('你还没有加入任何空间，请联系空间管理员')
 })
 
-it('marks data routes space-scoped, leaves platform and intelligent-query routes unscoped, and keeps /spaces as a redirect', () => {
+it('marks data routes space-scoped, leaves cross-space/platform routes unscoped, and keeps legacy redirects', () => {
   const byName = Object.fromEntries(appRouter.getRoutes().filter(r => r.name).map(r => [r.name, r]))
-  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Inspection', 'Workflows', 'WorkflowDetail', 'Integration']) {
+  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Inspection', 'Workflows', 'WorkflowDetail', 'Tasks', 'Integration']) {
     expect(byName[name]?.meta?.space, name).toBe(true)
   }
-  for (const name of ['Settings', 'MetadataSync', 'Dashboard', 'Domains', 'IntelligentQuery']) {
+  for (const name of ['Settings', 'MetadataSync', 'Dashboard', 'DataOverview', 'OpsOverview', 'Runs', 'Domains', 'IntelligentQuery']) {
     expect(byName[name]?.meta?.space, name).toBeFalsy()
   }
   const spacesRecord = appRouter.getRoutes().find(r => r.path === '/spaces')
   expect(spacesRecord?.redirect).toBeTruthy()
+  const monitorRecord = appRouter.getRoutes().find(r => r.path === '/monitor')
+  expect(monitorRecord?.redirect).toBeTruthy()
+  expect(byName.Workflows.beforeEnter({ query: { tab: 'tasks', spaceId: '2', taskId: '9' } }))
+    .toEqual({ path: '/tasks', query: { spaceId: '2', taskId: '9' }, replace: true })
+  expect(byName.Workflows.beforeEnter({ query: { tab: 'monitor', spaceId: '2' } }))
+    .toEqual({ path: '/runs', query: { spaceId: '2' }, replace: true })
+  expect(byName.Workflows.beforeEnter({ query: { tab: 'workflows', spaceId: '2' } }))
+    .toEqual({ path: '/workflows', query: { spaceId: '2' }, replace: true })
 })
 
 it('opens the only space, scopes task and workflow bodies, and never puts the Studio draft in the URL', async () => {
@@ -210,7 +215,8 @@ it('links a readable task to the correct viewer space and redacts the link on re
   expect(link.text()).toBe('财务 · 汇总')
   await link.get('a').trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.query).toMatchObject({ spaceId: '2', tab: 'tasks' })
+  expect(router.currentRoute.value.path).toBe('/tasks')
+  expect(router.currentRoute.value.query).toMatchObject({ spaceId: '2' })
   expect(requests.find(c => c.url === '/v1/tasks/23').params.spaceId).toBe(2)
   expect(wrapper.text()).toContain('任务详情')
   expect(wrapper.findAll('button').some(b => b.text() === '保存')).toBe(false)
@@ -232,11 +238,11 @@ it('reads the workflow binding without admin settings and clears the detail on a
     .toMatchObject({ workflowId: 5, dolphinConfigId: 8, spaceId: 1 })
   expect(requests.some(c => c.url.startsWith('/v1/settings'))).toBe(false)
   const detail = wrapper.getComponent(WorkflowDetail).vm
-  detail.executionQuery.pageNum = 3
+  detail.activeTab = 'executions'
   rows = [{ ...A, role: 'VIEWER' }]
   await spaces.refresh()
   await flushPromises()
-  expect(wrapper.getComponent(WorkflowDetail).vm.executionQuery.pageNum).toBe(1)
+  expect(wrapper.getComponent(WorkflowDetail).vm.activeTab).toBe('tasks')
   expect(wrapper.findAll('button').some(b => ['发布', '执行', '上线'].includes(b.text()))).toBe(false)
 }, 15000) // mounts the full layout and admin settings; takes just over 5 s on CI runners
 

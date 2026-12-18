@@ -77,9 +77,9 @@ export const useSpaceStore = defineStore('spaces', () => {
     draft.value = initialData
     const target = current.value
     const query = target
-      ? { spaceId: String(target.id), tab: 'tasks', createTask: '1' }
-      : { tab: 'tasks', createTask: '1' }
-    router.push({ path: '/workflows', query })
+      ? { spaceId: String(target.id), createTask: '1' }
+      : { createTask: '1' }
+    router.push({ path: '/tasks', query })
   }
 
   return {
@@ -92,7 +92,7 @@ export const useSpaceStore = defineStore('spaces', () => {
 
 export function destination(space, query = {}) {
   const spaceId = String(space.id)
-  if (query.createTask) return { path: '/workflows', query: { spaceId, tab: 'tasks', createTask: '1' } }
+  if (query.createTask) return { path: '/tasks', query: { spaceId, createTask: '1' } }
   if (query.integration) return { path: '/integration', query: { spaceId } }
   if (typeof query.redirect === 'string' && query.redirect.startsWith('/') && !query.redirect.startsWith('//')) {
     try {

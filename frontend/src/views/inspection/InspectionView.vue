@@ -1,23 +1,5 @@
 <template>
   <div class="inspection-view">
-    <div class="inspection-toolbar">
-      <div class="toolbar-title">
-        <h2>数据巡检</h2>
-      </div>
-      <div class="header-actions">
-        <el-button
-          v-if="isAdmin"
-          type="primary"
-          :icon="VideoPlay"
-          @click="handleRunInspection"
-          :loading="runningInspection"
-        >
-          执行巡检
-        </el-button>
-        <el-button :icon="Refresh" @click="refreshData">刷新</el-button>
-      </div>
-    </div>
-
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row">
       <el-col :span="6">
@@ -66,7 +48,21 @@
       </el-col>
     </el-row>
 
-    <el-tabs v-model="activeTab" class="inspection-tabs">
+    <div class="inspection-tabs-bar">
+      <div class="header-actions">
+        <el-button
+          v-if="isAdmin"
+          type="primary"
+          size="small"
+          :icon="VideoPlay"
+          @click="handleRunInspection"
+          :loading="runningInspection"
+        >
+          执行巡检
+        </el-button>
+        <el-button size="small" :icon="Refresh" @click="refreshData">刷新</el-button>
+      </div>
+      <el-tabs v-model="activeTab" class="inspection-tabs">
       <el-tab-pane :label="`巡检规则 (${rulesList.length})`" name="rules">
         <el-alert
           type="info"
@@ -188,6 +184,7 @@
         </el-table>
       </el-tab-pane>
     </el-tabs>
+    </div>
 
     <!-- 编辑巡检规则对话框 -->
     <el-dialog
@@ -248,7 +245,7 @@
       width="1200px"
       top="5vh"
     >
-      <div v-if="currentRecordId">
+      <div v-if="currentRecordId || crossRecordIssueMode">
         <!-- 问题统计 -->
         <el-row :gutter="20" style="margin-bottom: 20px">
           <el-col :span="6">
@@ -604,6 +601,7 @@ const issuesDialogVisible = ref(false)
 const suggestionDialogVisible = ref(false)
 const fixPlanDialogVisible = ref(false)
 const currentRecordId = ref(null)
+const crossRecordIssueMode = ref(false)
 const issuesLoading = ref(false)
 const issuesList = ref([])
 const currentIssue = ref(null)
@@ -670,6 +668,26 @@ const sortedIssuesList = computed(() => {
 const isReplicaFixPlan = computed(() => currentFixPlan.value?.issueType === 'replica_count')
 const isTabletFixPlan = computed(() => ['tablet_count', 'tablet_size'].includes(currentFixPlan.value?.issueType))
 
+const VALID_ISSUE_STATUSES = ['open', 'acknowledged', 'resolved', 'ignored']
+const VALID_ISSUE_SEVERITIES = ['critical', 'high', 'medium', 'low']
+
+const openFilteredIssuesFromRoute = () => {
+  const rawStatus = typeof route?.query?.status === 'string' ? route.query.status : ''
+  const rawSeverity = typeof route?.query?.severity === 'string' ? route.query.severity : ''
+  const status = VALID_ISSUE_STATUSES.includes(rawStatus) ? rawStatus : null
+  const severity = VALID_ISSUE_SEVERITIES.includes(rawSeverity) ? rawSeverity : null
+  if (!status && !severity) return
+  currentRecordId.value = null
+  crossRecordIssueMode.value = true
+  issueFilter.status = status
+  issueFilter.severity = severity
+  issueFilter.clusterId = null
+  issueFilter.dbName = ''
+  issueFilter.tableName = ''
+  issuesDialogVisible.value = true
+  void loadIssues()
+}
+
 // 页面加载
 onMounted(() => {
   loadOverview()
@@ -678,6 +696,8 @@ onMounted(() => {
   loadClusters()
   if (route?.query?.issueId) {
     void locateIssueByQuery(route.query.issueId)
+  } else {
+    openFilteredIssuesFromRoute()
   }
 })
 
@@ -736,6 +756,13 @@ watch(
     editRuleDialogVisible.value = false
     issuesList.value = []
     ruleOwnerOptions.value = []
+  }
+)
+
+watch(
+  () => [route?.query?.status, route?.query?.severity],
+  () => {
+    openFilteredIssuesFromRoute()
   }
 )
 
@@ -840,11 +867,11 @@ const loadRecords = async () => {
 
 // 加载问题列表
 const loadIssues = async () => {
-  if (!currentRecordId.value) return
+  if (!currentRecordId.value && !crossRecordIssueMode.value) return
   issuesLoading.value = true
   try {
     const params = {
-      recordId: currentRecordId.value,
+      recordId: currentRecordId.value || undefined,
       severity: issueFilter.severity || undefined,
       status: issueFilter.status || undefined,
       clusterId: issueFilter.clusterId || undefined,
@@ -989,6 +1016,7 @@ const handleRunInspection = async () => {
 // 查看问题详情
 const handleViewIssues = async (row) => {
   try {
+    crossRecordIssueMode.value = false
     currentRecordId.value = row.id
     issueFilter.severity = null
     issueFilter.status = null
@@ -1391,6 +1419,19 @@ const getClusterName = (clusterId) => {
 
 .mini-stat .value.low {
   color: #52c41a;
+}
+
+.inspection-tabs-bar {
+  position: relative;
+}
+
+.inspection-tabs-bar > .header-actions {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
 }
 
 .filter-form {

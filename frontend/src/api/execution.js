@@ -15,18 +15,19 @@ export function createExecutionApi(request) {
   /**
    * 懒加载一次工作流运行中的 Dolphin 任务实例。
    */
-  function getWorkflowExecutionTasks(workflowId, instanceId) {
+  function getWorkflowExecutionTasks(workflowId, instanceId, params) {
     return request({
       url: `/v1/executions/workflows/${workflowId}/instances/${instanceId}/tasks`,
-      method: 'get'
+      method: 'get',
+      ...(params ? { params } : {})
     })
   }
 
-  function executeWorkflowInstance(workflowId, instanceId, action, taskCode) {
+  function executeWorkflowInstance(workflowId, instanceId, action, taskCode, extraParams) {
     return request({
       url: `/v1/executions/workflows/${workflowId}/instances/${instanceId}/execute`,
       method: 'post',
-      params: { action, taskCode }
+      params: { ...extraParams, action, taskCode }
     })
   }
 
@@ -39,6 +40,16 @@ export function createExecutionApi(request) {
     })
   }
   return { getWorkflowExecutionInstances, getWorkflowExecutionTasks, executeWorkflowInstance, getTaskInstanceLog }
+}
+
+export function createSpaceExecutionApi(spaceId, signal) {
+  return createExecutionApi((config) =>
+    request({
+      ...config,
+      ...(signal ? { signal } : {}),
+      params: { ...config.params, ...(spaceId != null && spaceId !== '' ? { spaceId } : {}) }
+    })
+  )
 }
 
 export const { getWorkflowExecutionInstances, getWorkflowExecutionTasks, executeWorkflowInstance, getTaskInstanceLog } = createExecutionApi(request)

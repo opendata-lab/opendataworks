@@ -11,11 +11,17 @@ export const moduleMenus = {
     { key: 'studio', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
     { key: 'integration', label: '数据集成', icon: 'Link', target: '/integration', demo: false },
     { key: 'modeling', label: '数据建模', icon: 'Collection', target: '/domains' },
-    { key: 'scheduling', label: '任务调度', icon: 'Share', target: '/workflows' },
+    { key: 'scheduling', label: '任务调度', icon: 'Share', children: [
+      { key: 'ops-overview', label: '运维概览', icon: 'DataBoard', target: '/ops-overview' },
+      { key: 'workflows', label: '工作流', icon: 'Share', target: '/workflows' },
+      { key: 'tasks', label: '任务', icon: 'List', target: '/tasks' },
+      { key: 'runs', label: '运行记录', icon: 'Monitor', target: '/runs' }
+    ] },
     { key: 'recycle', label: '回收站', icon: 'Delete', target: '/recycle-bin', demo: false }
   ],
   governance: [
     { key: 'map', label: '数据地图', icon: 'Connection', children: [
+      { key: 'data-overview', label: '数据总览', icon: 'DataBoard', target: '/data-overview' },
       { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false },
       { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' }
     ] },
@@ -62,7 +68,11 @@ export function resolveNavigation(route) {
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/recycle-bin') { moduleKey = 'development'; key = 'recycle' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
-  else if (/^\/(workflows|tasks|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'scheduling' }
+  else if (path === '/ops-overview') { moduleKey = 'development'; key = 'ops-overview' }
+  else if (/^\/workflows(\/|$)/.test(path)) { moduleKey = 'development'; key = 'workflows' }
+  else if (/^\/tasks(\/|$)/.test(path)) { moduleKey = 'development'; key = 'tasks' }
+  else if (/^\/(runs|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'runs' }
+  else if (path === '/data-overview') { moduleKey = 'governance'; key = 'data-overview' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
   else if (path === '/lineage') { moduleKey = 'governance'; key = 'lineage' }
   else if (path === '/inspection') { moduleKey = 'governance'; key = 'quality' }

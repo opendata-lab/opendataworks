@@ -28,9 +28,9 @@
             <span>{{ item.label }}</span>
           </el-menu-item>
         </el-menu>
-        <div v-if="!isDemoMode && authStore.currentUser" class="user-area">
+        <div v-if="!isDemoMode" class="user-area">
           <el-select
-            v-if="showSpaceSwitcher"
+            v-if="authStore.currentUser && showSpaceSwitcher"
             :model-value="currentSpaceId"
             size="small"
             class="space-switcher"
@@ -51,8 +51,9 @@
               </el-button>
             </template>
           </el-select>
-          <GlobalTableSearch v-if="searchSpace" :space="searchSpace" :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
-          <el-dropdown trigger="click" @command="handleUserCommand">
+          <AiAssistantTrigger class="topbar-assistant" :prompts="assistantPrompts" />
+          <GlobalTableSearch v-if="authStore.currentUser && searchSpace" :space="searchSpace" :key="`${authStore.currentUser.userId}:${currentSpaceId}`" />
+          <el-dropdown v-if="authStore.currentUser" trigger="click" @command="handleUserCommand">
             <span class="user-trigger" aria-label="用户菜单">
               <el-icon><User /></el-icon>
               <span class="user-name">{{ authStore.currentUser.nickname || authStore.currentUser.username }}</span>
@@ -76,7 +77,7 @@
           <el-icon><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
           <span v-if="!sidebarCollapsed">{{ activeModuleLabel }}</span>
         </el-button>
-        <el-menu :key="activeMenu" class="module-menu" :default-active="activeLeaf" :default-openeds="['map']" :collapse="sidebarCollapsed" @select="navigateLeaf">
+        <el-menu :key="activeMenu" class="module-menu" :default-active="activeLeaf" :default-openeds="['map', 'scheduling']" :collapse="sidebarCollapsed" @select="navigateLeaf">
           <template v-for="item in sidebarItems" :key="item.key">
             <el-menu-item-group v-if="item.group" :title="sidebarCollapsed ? '' : item.label" :data-group="item.key">
               <el-menu-item v-for="child in item.children" :key="child.key" :index="child.key"><el-icon><component :is="navigationIcons[child.icon]" /></el-icon><span>{{ child.label }}</span></el-menu-item>
@@ -90,10 +91,6 @@
         </el-menu>
       </aside>
     <el-main>
-      <header class="portal-page-header">
-        <h1>{{ pageTitle }}</h1>
-        <AiAssistantTrigger v-if="!isDemoMode" :prompts="assistantPrompts" />
-      </header>
       <div class="portal-page-content">
         <DevelopmentScope v-if="space" :key="scopeKey" :space="space"><router-view /></DevelopmentScope>
         <router-view v-else-if="isDemoMode || canRenderGlobalPage" :key="authStore.currentUser?.userId" />
@@ -136,7 +133,7 @@
 import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold, Delete } from '@element-plus/icons-vue'
+import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold, Delete } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
 import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
@@ -271,7 +268,7 @@ const submitChangePassword = async () => {
     passwordSubmitting.value = false
   }
 }
-const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick, Delete }
+const navigationIcons = { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick, Delete }
 const navigation = computed(() => resolveNavigation(route))
 const menuItems = computed(() => getNavigationModules({
   isAdmin: authStore.isAdmin,
@@ -298,6 +295,10 @@ const navigateLeaf = key => {
 const pageTitle = computed(() => navigation.value.title)
 const pagePrompts = {
   '/dashboard': ['帮我汇总平台数据资产概况', '帮我查看工作流运行趋势', '帮我梳理数据质量问题'],
+  '/data-overview': ['帮我汇总可见数据资产概况', '帮我分析存储增长和热点表', '帮我排查缺少表说明的资产'],
+  '/ops-overview': ['帮我分析近期失败最多的工作流', '帮我查看今日运行完成趋势', '帮我排查耗时最慢的运行记录'],
+  '/runs': workflowPrompts.monitor,
+  '/tasks': workflowPrompts.tasks,
   '/domains': ['帮我设计业务域和数据域划分', '帮我解释数仓分层的设计方法', '帮我梳理数据建模流程'],
   '/lineage': ['帮我分析表的上下游依赖', '帮我评估表结构变更的影响范围', '帮我解释数据血缘关系'],
   '/inspection': ['帮我分析数据质量问题', '帮我设计数据巡检规则', '帮我排查数据异常的原因'],
@@ -583,23 +584,18 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.portal-page-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 44px;
-  padding: 6px 16px;
-  box-sizing: border-box;
-  flex: none;
-  background: var(--odw-bg-card);
-  border-bottom: 1px solid var(--odw-border);
+.topbar-assistant {
+  --ai-paper: rgba(255, 255, 255, 0.14);
+  --ai-ink: var(--odw-text-on-dark);
+  --ai-border: rgba(255, 255, 255, 0.24);
+  --ai-accent: #e0f2fe;
+  --ai-hover: rgba(255, 255, 255, 0.22);
+  --ai-active: rgba(255, 255, 255, 0.28);
 }
-.portal-page-header h1 { margin: 0; font: inherit; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--odw-text-primary); }
-.portal-page-content { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 4px; }
+.portal-page-content { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 16px; }
 
-@media (max-width: 520px) {
-  .portal-page-header :deep(.ai-assistant-prompt-window) { display: none; }
+@media (max-width: 960px) {
+  .topbar-assistant :deep(.ai-assistant-prompt-window) { display: none; }
 }
 
 @container (max-width: 1300px) {

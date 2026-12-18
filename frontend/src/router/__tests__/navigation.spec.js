@@ -17,17 +17,25 @@ describe('门户导航', () => {
     expect(getNavigationModules({ isAdmin: true, isSpaceAdmin: true, demo: true }).map(m => m.key)).toEqual(['development', 'governance', 'query'])
   })
 
-  it('工作流详情仍属于任务调度，管理子页由 query 高亮', () => {
-    expect(resolveNavigation({ path: '/workflows/42' })).toMatchObject({ moduleKey: 'development', key: 'scheduling' })
+  it('任务调度拆为可展开四子项，工作流详情归工作流，管理子页由 query 高亮', () => {
+    const devMenus = getModuleMenus('development')
+    const scheduling = devMenus.find(m => m.key === 'scheduling')
+    expect(scheduling.children.map(c => c.key)).toEqual(['ops-overview', 'workflows', 'tasks', 'runs'])
+    expect(resolveNavigation({ path: '/ops-overview' })).toMatchObject({ moduleKey: 'development', key: 'ops-overview', title: '运维概览' })
+    expect(resolveNavigation({ path: '/workflows' })).toMatchObject({ moduleKey: 'development', key: 'workflows', title: '工作流' })
+    expect(resolveNavigation({ path: '/workflows/42' })).toMatchObject({ moduleKey: 'development', key: 'workflows', title: '工作流详情' })
+    expect(resolveNavigation({ path: '/tasks' })).toMatchObject({ moduleKey: 'development', key: 'tasks', title: '任务' })
+    expect(resolveNavigation({ path: '/runs' })).toMatchObject({ moduleKey: 'development', key: 'runs', title: '运行记录' })
+    expect(resolveNavigation({ path: '/data-overview' })).toMatchObject({ moduleKey: 'governance', key: 'data-overview', title: '数据总览' })
     expect(resolveNavigation({ path: '/settings' })).toMatchObject({ moduleKey: 'management', key: 'members', title: '成员' })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'spaces' } })).toMatchObject({ moduleKey: 'management', key: 'spaces', title: '空间' })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'compute' } })).toMatchObject({ moduleKey: 'management', key: 'compute', title: '计算源' })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'minio' } })).toMatchObject({ moduleKey: 'management', key: 'minio', title: 'MinIO' })
   })
 
-  it('采集只对平台管理员显示，不显示未实现功能', () => {
-    expect(getModuleMenus('governance')[0].children.map(n => n.key)).toEqual(['lineage'])
-    expect(getModuleMenus('governance', { isAdmin: true })[0].children.map(n => n.key)).toEqual(['metadata', 'lineage'])
+  it('采集只对管理员显示，数据地图包含数据总览与数据血缘', () => {
+    expect(getModuleMenus('governance')[0].children.map(n => n.key)).toEqual(['data-overview', 'lineage'])
+    expect(getModuleMenus('governance', { isAdmin: true })[0].children.map(n => n.key)).toEqual(['data-overview', 'metadata', 'lineage'])
   })
 
   it('管理中心左侧按空间设置与平台设置分组并控制可见性', () => {
@@ -51,6 +59,6 @@ describe('门户导航', () => {
 
   it('演示模式不显示管理和采集', () => {
     expect(getModuleMenus('management', { demo: true, isAdmin: true, isSpaceAdmin: true })).toEqual([])
-    expect(getModuleMenus('governance', { demo: true, isAdmin: true })[0].children.map(n => n.key)).toEqual(['lineage'])
+    expect(getModuleMenus('governance', { demo: true, isAdmin: true })[0].children.map(n => n.key)).toEqual(['data-overview', 'lineage'])
   })
 })

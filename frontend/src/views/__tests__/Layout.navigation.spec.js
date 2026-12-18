@@ -32,11 +32,15 @@ async function mountLayout({ role = 'user', spaceItems = [], initialPath = '/dat
     history: createMemoryHistory(),
     routes: [
       { path: '/dashboard', component: dummy },
+      { path: '/data-overview', component: dummy },
+      { path: '/ops-overview', component: dummy },
+      { path: '/runs', component: dummy },
       { path: '/datastudio', component: dummy, meta: { space: true } },
       { path: '/integration', component: dummy, meta: { space: true } },
       { path: '/domains', component: dummy },
       { path: '/workflows', component: dummy, meta: { space: true } },
       { path: '/workflows/:id', component: dummy, meta: { space: true } },
+      { path: '/tasks', component: dummy, meta: { space: true } },
       { path: '/tables/:id', component: dummy, meta: { space: true } },
       { path: '/lineage', component: dummy, meta: { space: true } },
       { path: '/inspection', component: dummy, meta: { space: true } },
@@ -160,13 +164,13 @@ describe('Layout 导航与空间切换器可见性', () => {
     })
     expect(wrapper.find('[data-testid="space-switcher"]').exists()).toBe(true)
 
-    for (const path of ['/integration?spaceId=1', '/workflows?spaceId=1', '/workflows/5?spaceId=1', '/tables/9?spaceId=1', '/lineage?spaceId=1', '/inspection?spaceId=1']) {
+    for (const path of ['/integration?spaceId=1', '/workflows?spaceId=1', '/workflows/5?spaceId=1', '/tasks?spaceId=1', '/tables/9?spaceId=1', '/lineage?spaceId=1', '/inspection?spaceId=1']) {
       await router.push(path)
       await flushPromises()
       expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(true)
     }
 
-    for (const path of ['/intelligent-query', '/settings?tab=members', '/dashboard', '/domains', '/metadata-sync']) {
+    for (const path of ['/intelligent-query', '/settings?tab=members', '/dashboard', '/data-overview', '/ops-overview', '/runs', '/domains', '/metadata-sync']) {
       await router.push(path)
       await flushPromises()
       expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(false)

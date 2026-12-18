@@ -2184,7 +2184,7 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
           cancelButtonText: '稍后处理'
         }
       )
-      if (!signal?.aborted) router.push({ path: '/workflows', query: { spaceId: space.id, tab: 'tasks' } })
+      if (!signal?.aborted) router.push({ path: '/tasks', query: { spaceId: space.id } })
     } catch (error) {
       // 用户选择稍后处理。
     }

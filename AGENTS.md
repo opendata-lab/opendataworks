@@ -55,6 +55,7 @@ When working in this repository, optimize for:
 - Use the available horizontal space. A key-value block that fills its container should render multiple columns (`el-descriptions` with `:column="2"` or more) instead of one narrow column; give long text items a full-width span.
 - For panes inside a user-resizable pane, pick the column count from the measured container width and fall back to fewer columns when it gets narrow, instead of hardcoding a count that only works at one width.
 - When changing the visual structure of one tab or pane, apply the same treatment to its sibling tabs or panes in the same container. Do not leave one surface flat and its neighbors nested.
+- Do not add page title cards or title rows. Avoid repeating the selected menu, tab, current space, obvious labels, or links already offered by the sidebar. Keep object names and headings that distinguish sibling content. Place list actions at the right end of the filter row. Omit refresh buttons on overview pages.
 
 ### Node / nvm baseline
 
