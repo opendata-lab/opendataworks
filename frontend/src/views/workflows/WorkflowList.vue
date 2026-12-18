@@ -1,7 +1,6 @@
 <template>
   <div class="workflow-list">
-    <el-card>
-      <div class="toolbar">
+    <div class="toolbar">
         <div class="filters">
           <el-input
             v-model="query.keyword"
@@ -215,7 +214,6 @@
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />
-    </el-card>
 
     <!-- Detail Drawer Removed -->
 

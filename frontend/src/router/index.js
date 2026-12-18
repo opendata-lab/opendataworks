@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isDemoMode } from '@/demo/runtime'
 import { lazyView } from '@/router/lazyView'
+import { resolveNavigation } from '@/router/navigation'
 import { checkSpaces } from '@/stores/spaces'
 import { useAuthStore } from '@/stores/auth'
 
@@ -26,6 +27,24 @@ const routes = [
         meta: { title: '控制台' }
       },
       {
+        path: '/data-overview',
+        name: 'DataOverview',
+        component: lazyView(() => import('@/views/dashboard/DataOverview.vue')),
+        meta: { title: '数据总览' }
+      },
+      {
+        path: '/ops-overview',
+        name: 'OpsOverview',
+        component: lazyView(() => import('@/views/dashboard/OpsOverview.vue')),
+        meta: { title: '运维概览' }
+      },
+      {
+        path: '/runs',
+        name: 'Runs',
+        component: lazyView(() => import('@/views/executions/ExecutionMonitor.vue')),
+        meta: { title: '运行记录' }
+      },
+      {
         path: '/datastudio',
         name: 'DataStudio',
         component: lazyView(() => import('@/views/datastudio/DataStudioNew.vue')),
@@ -44,7 +63,7 @@ const routes = [
       {
         path: '/spaces',
         redirect: (to) => {
-          if (to.query?.createTask) return { path: '/workflows', query: { tab: 'tasks', createTask: '1' } }
+          if (to.query?.createTask) return { path: '/tasks', query: { createTask: '1' } }
           if (to.query?.integration) return { path: '/integration' }
           if (typeof to.query?.redirect === 'string' && to.query.redirect.startsWith('/') && !to.query.redirect.startsWith('//')) {
             return to.query.redirect
@@ -55,8 +74,15 @@ const routes = [
       {
         path: '/workflows',
         name: 'Workflows',
-        component: lazyView(() => import('@/views/workflows/WorkflowManagement.vue')),
-        meta: { title: '工作流', space: true }
+        component: lazyView(() => import('@/views/workflows/WorkflowList.vue')),
+        meta: { title: '工作流', space: true },
+        beforeEnter: (to) => {
+          const { tab, ...rest } = to.query || {}
+          if (tab === 'tasks') return { path: '/tasks', query: rest, replace: true }
+          if (tab === 'monitor') return { path: '/runs', query: rest, replace: true }
+          if (tab === 'workflows') return { path: '/workflows', query: rest, replace: true }
+          return true
+        }
       },
       {
         path: '/workflows/:id(\\d+)',
@@ -66,7 +92,9 @@ const routes = [
       },
       {
         path: '/tasks',
-        redirect: { path: '/workflows', query: { tab: 'tasks' } }
+        name: 'Tasks',
+        component: lazyView(() => import('@/views/tasks/TaskList.vue')),
+        meta: { title: '任务', space: true }
       },
 
       {
@@ -95,7 +123,7 @@ const routes = [
       },
       {
         path: '/monitor',
-        redirect: { path: '/workflows', query: { tab: 'monitor' } }
+        redirect: (to) => ({ path: '/runs', query: to.query, hash: to.hash })
       },
       {
         path: '/inspection',
@@ -194,6 +222,9 @@ if (!isDemoMode) {
 if (isDemoMode) {
   const allowedPrefixes = [
     '/dashboard',
+    '/data-overview',
+    '/ops-overview',
+    '/runs',
     '/domains',
     '/workflows',
     '/tasks',
@@ -215,5 +246,12 @@ if (isDemoMode) {
     return { path: demoHomePath }
   })
 }
+
+router.afterEach((to) => {
+  if (typeof document !== 'undefined') {
+    const title = resolveNavigation(to).title || to.meta?.title || '数据门户'
+    document.title = `${title} - 数据门户`
+  }
+})
 
 export default router

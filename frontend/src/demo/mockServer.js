@@ -2403,6 +2403,175 @@ export const demoAdapter = async (config) => {
   if (method === 'get' && pathname === '/v1/dashboard/statistics') {
     return createResponse(config, handleDashboardStatistics(params))
   }
+  if (method === 'get' && pathname === '/v1/portal/overview/data') {
+    const base = handleDashboardStatistics({})
+    const tables = getTables()
+    const layerCounts = ['ODS', 'DWD', 'DIM', 'DWS', 'ADS', '未分层'].map((name) => ({
+      name,
+      count: tables.filter((t) => (t.layer || '未分层') === name).length
+    }))
+    const bizMap = new Map()
+    tables.forEach((t) => {
+      const key = t.businessDomain || '未归类'
+      bizMap.set(key, (bizMap.get(key) || 0) + 1)
+    })
+    const now = '2026-03-11T16:00:00'
+    const totalBytes = tables.reduce((s, t) => s + Number(t.storageSize || 0), 0)
+    const totalRows = tables.reduce((s, t) => s + Number(t.rowCount || 0), 0)
+    return createResponse(config, {
+      asOf: now,
+      assetAsOfNote: '截至本次查询',
+      sourceCount: base.sources.length,
+      totalTables: tables.length,
+      totalDomains: new Set(tables.map((t) => t.dataDomain).filter(Boolean)).size,
+      layerDistribution: layerCounts,
+      businessDomainDistribution: [...bizMap.entries()].map(([name, count]) => ({ name, count })),
+      hotWindowDays: 30,
+      coldWindowDays: 90,
+      hotTables: base.hotTables.map((item, idx) => ({ ...item, tableId: String(idx + 1), spaceId: '1' })),
+      longUnusedTables: base.longUnusedTables.map((item, idx) => ({ ...item, tableId: String(idx + 1), spaceId: '1' })),
+      dorisAuditEnabled: true,
+      tableAccessSyncStatus: 'READY',
+      tableAccessCoverageComplete: true,
+      tableAccessLastSyncedAt: now,
+      tableAccessNote: base.tableAccessNote,
+      storage: {
+        totalBytes,
+        totalRows,
+        topTables: tables.slice(0, 10).map((t) => ({
+          tableId: String(t.id), spaceId: '1', dbName: t.dbName, tableName: t.tableName,
+          layer: t.layer, storageSize: Number(t.storageSize || 0), rowCount: Number(t.rowCount || 0)
+        })),
+        asOf: now
+      },
+      storageTrend: {
+        windowDays: 30,
+        points: [
+          { date: '2026-03-09', totalBytes: Math.round(totalBytes * 0.92) },
+          { date: '2026-03-10', totalBytes: Math.round(totalBytes * 0.96) },
+          { date: '2026-03-11', totalBytes }
+        ],
+        asOf: now
+      },
+      completeness: {
+        totalTables: tables.length,
+        withCommentCount: tables.filter((t) => t.tableComment).length,
+        withCommentRate: tables.length ? Math.round((tables.filter((t) => t.tableComment).length / tables.length) * 100) : 0,
+        withOwnerCount: tables.filter((t) => t.owner).length,
+        withOwnerRate: tables.length ? Math.round((tables.filter((t) => t.owner).length / tables.length) * 100) : 0,
+        withLayerCount: tables.filter((t) => t.layer).length,
+        withLayerRate: tables.length ? Math.round((tables.filter((t) => t.layer).length / tables.length) * 100) : 0,
+        leastCompleteTables: [],
+        asOf: now
+      }
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/overview/ops') {
+    const runs = getDemoWorkflowExecutions()
+    const success = runs.filter((r) => r.status === 'success').length
+    const failed = runs.filter((r) => r.status === 'failed').length
+    const running = runs.filter((r) => r.status === 'running').length
+    const rate = runs.length ? Number(((success / runs.length) * 100).toFixed(2)) : 0
+    return createResponse(config, {
+      scope: params.scope === 'all' ? 'all' : 'current',
+      spaceId: params.scope === 'all' ? null : '1',
+      updatedAt: '2026-03-11T16:00:00',
+      lastSyncedAt: '2026-03-11T15:55:00',
+      coverageStart: '2026-03-01T00:00:00',
+      unlinkedLocalLogCount: 0,
+      hasRunData: runs.length > 0,
+      todayFrom: '2026-03-11T00:00:00',
+      todayTo: '2026-03-12T00:00:00',
+      recent7dFrom: '2026-03-05T00:00:00',
+      recent7dTo: '2026-03-12T00:00:00',
+      totalTasks: getTasks().length,
+      tasksBySpace: [{ spaceId: '1', spaceName: '演示空间', count: getTasks().length }],
+      openIssues: 2,
+      criticalIssues: 1,
+      issuesBySpace: [{ spaceId: '1', spaceName: '演示空间', openCount: 2, criticalCount: 1 }],
+      totalExecutions: runs.length,
+      runningExecutions: running,
+      successExecutions: success,
+      failedExecutions: failed,
+      killedExecutions: 0,
+      executionSuccessRate: rate,
+      todayExecutions: runs.length,
+      todaySuccessExecutions: success,
+      todayFailedExecutions: failed,
+      todayRunningExecutions: running,
+      todayKilledExecutions: 0,
+      todaySuccessRate: rate,
+      recent7dExecutions: runs.length,
+      recent7dSuccessExecutions: success,
+      recent7dFailedExecutions: failed,
+      recent7dRunningExecutions: running,
+      recent7dKilledExecutions: 0,
+      recent7dSuccessRate: rate,
+      completionTrend: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        todayCompleted: hour <= 16 ? Math.min(runs.length, Math.floor((hour / 16) * runs.length)) : null,
+        avg7dCompleted: Number(((hour / 23) * runs.length).toFixed(1))
+      })),
+      slowestRuns: runs
+        .filter((r) => r.durationSeconds)
+        .sort((a, b) => (b.durationSeconds || 0) - (a.durationSeconds || 0))
+        .slice(0, 10)
+        .map((r, idx) => ({
+          runId: String(r.instanceId || idx + 1), spaceId: '1', spaceName: '演示空间',
+          workflowId: String(r.workflowId), workflowName: r.workflowName, instanceId: r.instanceId,
+          status: r.status, durationMs: (r.durationSeconds || 0) * 1000, durationSeconds: r.durationSeconds,
+          startTime: r.startTime
+        })),
+      topFailedWorkflows: runs
+        .filter((r) => r.status === 'failed')
+        .slice(0, 5)
+        .map((r) => ({
+          workflowId: String(r.workflowId), workflowName: r.workflowName, spaceId: '1', spaceName: '演示空间',
+          failedCount: 1, latestFailedRunId: String(r.instanceId || ''), latestFailedAt: r.startTime
+        }))
+    })
+  }
+  if (method === 'get' && pathname === '/v1/portal/runs') {
+    let base = getDemoWorkflowExecutions().map((r) => ({
+      ...r,
+      id: r.instanceId ? String(r.instanceId) : null,
+      ref: r.instanceId ? { type: 'RUN', id: String(r.instanceId), spaceId: '1' } : null,
+      spaceId: '1',
+      spaceName: '演示空间',
+      workflowId: String(r.workflowId),
+      ownerId: '1',
+      ownerName: '演示用户',
+      canOperate: false,
+      submitFailed: !r.instanceId
+    }))
+    if (params.workflowId) base = base.filter((r) => Number(r.workflowId) === Number(params.workflowId))
+    if (params.runId) base = base.filter((r) => String(r.id) === String(params.runId))
+    const counts = {
+      all: base.length,
+      success: base.filter((r) => r.status === 'success').length,
+      failed: base.filter((r) => r.status === 'failed').length,
+      running: base.filter((r) => r.status === 'running').length,
+      killed: base.filter((r) => r.status === 'killed').length,
+      paused: 0,
+      pending: 0
+    }
+    const filtered = params.status && params.status !== 'all'
+      ? base.filter((r) => r.status === params.status)
+      : base
+    const paged = toPaged(filtered, params.page || 1, params.size || 20)
+    return createResponse(config, {
+      records: paged.records,
+      counts,
+      total: paged.total,
+      page: Number(params.page || 1),
+      size: Number(params.size || 20),
+      updatedAt: '2026-03-11T16:00:00',
+      coverageStart: '2026-03-01T00:00:00',
+      unlinkedLocalLogCount: 0,
+      workflowOptions: getWorkflows().map((w) => ({ id: String(w.id), name: w.workflowName, spaceId: '1', spaceName: '演示空间' })),
+      ownerOptions: [{ id: '1', displayName: '演示用户' }]
+    })
+  }
   if (method === 'get' && pathname === '/v1/workflows') {
     return createResponse(config, handleWorkflowList(params))
   }

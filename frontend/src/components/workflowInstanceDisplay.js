@@ -4,6 +4,8 @@ import dayjs from 'dayjs'
 
 export const getInstanceRowKey = (row) => {
   const instanceKey = row.instanceId ?? `local-${row.localExecutionLogId}`
+  if (row.id != null) return `run-${row.id}`
+  if (row.spaceId != null) return `${row.spaceId}-${row.workflowId}-${instanceKey}`
   return `${row.workflowId}-${instanceKey}`
 }
 

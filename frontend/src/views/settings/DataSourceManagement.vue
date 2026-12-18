@@ -1,23 +1,12 @@
 <template>
   <div class="datasource-page">
-    <div class="source-heading">
-        <div class="card-header">
-          <div>
-            <template v-if="spaceId">
-              <span class="sub-title">按空间角色配置管理员、开发、只读和调度四个账号。保存时逐个连接并核验身份。</span>
-            </template>
-            <template v-else>
-              <h3 class="page-title">计算源</h3>
-              <span class="sub-title">平台账号只用于元数据采集、巡检、审计、备份等后台作业</span>
-            </template>
-          </div>
-          <div v-if="canManage" class="actions">
-            <el-button type="primary" :disabled="!availableTypes.length" @click="openCreate">
-              <el-icon><Plus /></el-icon>
-              {{ spaceId ? '新增数据源' : '新增计算源' }}
-            </el-button>
-          </div>
-        </div>
+    <div v-if="canManage" class="source-heading">
+      <div class="actions">
+        <el-button type="primary" :disabled="!availableTypes.length" @click="openCreate">
+          <el-icon><Plus /></el-icon>
+          {{ spaceId ? '新增数据源' : '新增计算源' }}
+        </el-button>
+      </div>
     </div>
 
       <el-alert v-if="typeError" :title="typeError" type="error" :closable="false" />
@@ -224,7 +213,7 @@
             </div>
             <div v-if="accountRoleHelp[role]" class="cron-tip">{{ accountRoleHelp[role] }}</div>
           </el-form-item>
-          <p class="account-tip">允许使用同一登录。更换计算源或地址须重填全部密码，变更用户名须重填对应密码。</p>
+          <p class="account-tip">按空间角色配置管理员、开发、只读和调度四个账号，保存时逐个连接并核验身份。允许使用同一登录；更换计算源或地址须重填全部密码，变更用户名须重填对应密码。</p>
         </template>
         <p v-else class="account-tip">平台账号只用于元数据采集、巡检、审计、备份等后台作业，不给任何用户查询数据。</p>
         <el-alert v-if="selectedDefinition && selectedDefinition.driverStatus !== 'AVAILABLE'" title="所需 JDBC 驱动不可用，请联系管理员" type="error" :closable="false" />
@@ -789,6 +778,12 @@ initialize()
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
   background: var(--el-fill-color-lighter);
+}
+
+.source-heading {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
 }
 
 .sync-secret-code {

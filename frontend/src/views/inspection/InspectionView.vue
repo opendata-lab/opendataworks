@@ -1,23 +1,5 @@
 <template>
   <div class="inspection-view">
-    <div class="inspection-toolbar">
-      <div class="toolbar-title">
-        <h2>数据巡检</h2>
-      </div>
-      <div class="header-actions">
-        <el-button
-          v-if="isAdmin"
-          type="primary"
-          :icon="VideoPlay"
-          @click="handleRunInspection"
-          :loading="runningInspection"
-        >
-          执行巡检
-        </el-button>
-        <el-button :icon="Refresh" @click="refreshData">刷新</el-button>
-      </div>
-    </div>
-
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row">
       <el-col :span="6">
@@ -66,7 +48,21 @@
       </el-col>
     </el-row>
 
-    <el-tabs v-model="activeTab" class="inspection-tabs">
+    <div class="inspection-tabs-bar">
+      <div class="header-actions">
+        <el-button
+          v-if="isAdmin"
+          type="primary"
+          size="small"
+          :icon="VideoPlay"
+          @click="handleRunInspection"
+          :loading="runningInspection"
+        >
+          执行巡检
+        </el-button>
+        <el-button size="small" :icon="Refresh" @click="refreshData">刷新</el-button>
+      </div>
+      <el-tabs v-model="activeTab" class="inspection-tabs">
       <el-tab-pane :label="`巡检规则 (${rulesList.length})`" name="rules">
         <el-alert
           type="info"
@@ -183,6 +179,7 @@
         </el-table>
       </el-tab-pane>
     </el-tabs>
+    </div>
 
     <!-- 编辑巡检规则对话框 -->
     <el-dialog
@@ -1286,6 +1283,19 @@ const getClusterName = (clusterId) => {
 
 .mini-stat .value.low {
   color: #52c41a;
+}
+
+.inspection-tabs-bar {
+  position: relative;
+}
+
+.inspection-tabs-bar > .header-actions {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
 }
 
 .filter-form {

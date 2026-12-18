@@ -54,6 +54,7 @@ import request from '@/utils/request'
 import WorkflowDetail from '../WorkflowDetail.vue'
 import WorkflowList from '../WorkflowList.vue'
 import WorkflowBackfillDialog from '../WorkflowBackfillDialog.vue'
+import RunsPanel from '@/views/executions/RunsPanel.vue'
 
 class NoopObserver {
   observe() {}
@@ -68,11 +69,14 @@ const mountDetail = () =>
   shallowMount(WorkflowDetail, {
     global: {
       stubs: {
+        ElCard: { template: '<div><slot name="header" /><slot /></div>' },
+        ElTabs: { template: '<div><slot /></div>' },
+        ElTabPane: { template: '<div><slot /></div>' },
         WorkflowTaskManager: true,
         WorkflowBackfillDialog: true,
         WorkflowVersionComparePanel: true,
         WorkflowPublishPreviewDialog: true,
-        WorkflowInstanceTable: true,
+        RunsPanel: true,
         QuartzCronBuilder: true,
       },
       config: { warnHandler: () => {} },
@@ -107,22 +111,23 @@ describe('WorkflowDetail runtime mount smoke', () => {
     wrapper.unmount()
   })
 
-  it('does not fetch execution history until the tab is opened', () => {
+  it('does not mount RunsPanel until the executions tab is opened', () => {
     const wrapper = mountDetail()
-    expect(getWorkflowExecutionInstances).not.toHaveBeenCalled()
+    expect(wrapper.findComponent(RunsPanel).exists()).toBe(false)
     wrapper.unmount()
   })
 
-  // 作用域断言：执行历史只看当前工作流，请求必须带 workflowId。
-  // 若后续误改成不传 workflowId，就会拉到全量实例，这里应当失败。
-  it('scopes execution history to the current workflow', async () => {
+  // 作用域断言：运行记录页签固定锁定当前工作流，切到 executions 时才挂载 RunsPanel 并传 fixedWorkflowId。
+  it('scopes execution history to the current workflow via RunsPanel', async () => {
     const wrapper = mountDetail()
     wrapper.vm.workflow = { workflow: { id: 42 } }
     wrapper.vm.activeTab = 'executions'
     await wrapper.vm.$nextTick()
 
-    expect(getWorkflowExecutionInstances).toHaveBeenCalledTimes(1)
-    expect(getWorkflowExecutionInstances.mock.calls[0][0]).toMatchObject({ workflowId: 42 })
+    const panel = wrapper.findComponent(RunsPanel)
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('mode')).toBe('workflow')
+    expect(panel.props('fixedWorkflowId')).toBe(42)
     wrapper.unmount()
   })
 })

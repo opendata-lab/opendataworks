@@ -3,6 +3,7 @@
     v-loading="loading"
     :data="instances"
     :row-key="getInstanceRowKey"
+    :row-class-name="getRowClassName"
     :expand-row-keys="expandedRowKeys"
     stripe
     :empty-text="emptyText"
@@ -84,7 +85,7 @@
                   v-if="task.taskInstanceId != null"
                   link
                   type="primary"
-                  @click="selectedLog = { workflowId: row.workflowId, instanceId: row.instanceId, task }"
+                  @click="selectedLog = { workflowId: row.workflowId, instanceId: row.instanceId, spaceId: row.spaceId, task }"
                 >日志</el-button>
                 <el-button
                   v-if="canRerun(row) && task.flag !== 'NO' && task.dolphinTaskCode > 0"
@@ -104,8 +105,27 @@
       label="工作流"
       min-width="180"
       show-overflow-tooltip
-    />
-    <el-table-column prop="instanceId" label="实例ID" width="130">
+    >
+      <template #default="{ row }">
+        <router-link
+          v-if="row.workflowId && row.spaceId"
+          class="workflow-link"
+          :to="{ path: `/workflows/${row.workflowId}`, query: { spaceId: String(row.spaceId), tab: 'executions' } }"
+        >
+          {{ row.workflowName }}
+        </router-link>
+        <span v-else>{{ row.workflowName }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column v-if="showSpace" prop="spaceName" label="空间" width="120" show-overflow-tooltip>
+      <template #default="{ row }">
+        <el-tag size="small" type="info" effect="plain">{{ row.spaceName || '-' }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column v-if="showOwner" prop="ownerName" label="负责人" width="110" show-overflow-tooltip>
+      <template #default="{ row }">{{ row.ownerName || '-' }}</template>
+    </el-table-column>
+    <el-table-column prop="instanceId" label="实例ID" width="140">
       <template #default="{ row }">
         <el-link
           v-if="row.instanceId && row.dolphinInstanceUrl"
@@ -114,25 +134,28 @@
         >
           #{{ row.instanceId }}
         </el-link>
-        <span v-else>{{ row.instanceId || '-' }}</span>
+        <span v-else-if="row.instanceId">#{{ row.instanceId }}</span>
+        <el-tag v-else-if="row.submitFailed" type="danger" size="small" effect="plain">提交失败</el-tag>
+        <span v-else>-</span>
+        <el-tag v-if="isHighlighted(row)" type="warning" size="small" class="highlight-tag">已定位</el-tag>
       </template>
     </el-table-column>
-    <el-table-column prop="scheduleTime" label="调度日期" min-width="170">
+    <el-table-column prop="scheduleTime" label="调度日期" min-width="165">
       <template #default="{ row }">{{ formatInstanceDateTime(row.scheduleTime) }}</template>
     </el-table-column>
-    <el-table-column prop="status" label="状态" width="110">
+    <el-table-column prop="status" label="状态" width="100">
       <template #default="{ row }">
         <el-tag :type="getInstanceStatusType(row.status)" size="small">
           {{ getInstanceStatusText(row.status) }}
         </el-tag>
       </template>
     </el-table-column>
-    <el-table-column prop="triggerType" label="触发方式" width="100">
+    <el-table-column prop="triggerType" label="触发方式" width="95">
       <template #default="{ row }">
         <el-tag size="small" effect="plain">{{ getTriggerTypeText(row.triggerType) }}</el-tag>
       </template>
     </el-table-column>
-    <el-table-column v-if="showSource" prop="source" label="来源" width="100">
+    <el-table-column v-if="showSource" prop="source" label="来源" width="90">
       <template #default="{ row }">
         <el-tooltip
           :content="row.executionSource === 'cache' ? 'Dolphin 暂不可用，当前展示缓存数据' : ''"
@@ -144,28 +167,28 @@
         </el-tooltip>
       </template>
     </el-table-column>
-    <el-table-column prop="startTime" label="开始时间" min-width="170">
+    <el-table-column prop="startTime" label="开始时间" min-width="165">
       <template #default="{ row }">{{ formatInstanceDateTime(row.startTime) }}</template>
     </el-table-column>
-    <el-table-column prop="endTime" label="结束时间" min-width="170">
+    <el-table-column prop="endTime" label="结束时间" min-width="165">
       <template #default="{ row }">{{ formatInstanceDateTime(row.endTime) }}</template>
     </el-table-column>
-    <el-table-column prop="durationSeconds" label="时长" width="100">
+    <el-table-column prop="durationSeconds" label="时长" width="95">
       <template #default="{ row }">{{ formatDurationSeconds(row.durationSeconds) }}</template>
     </el-table-column>
     <el-table-column
       v-if="showErrorMessage"
       prop="errorMessage"
       label="错误信息"
-      min-width="180"
+      min-width="170"
       show-overflow-tooltip
     >
-      <template #default="{ row }">{{ row.errorMessage || '-' }}</template>
+      <template #default="{ row }">{{ row.errorMessage || (row.submitFailed ? '提交失败' : '-') }}</template>
     </el-table-column>
-    <el-table-column v-if="canWrite && expandable" label="操作" width="176" fixed="right">
+    <el-table-column v-if="showActionColumn" label="操作" width="176" fixed="right">
       <template #default="{ row }">
         <el-button
-          v-if="row.expandable && row.status === 'running'"
+          v-if="canStop(row)"
           link type="danger"
           @click="pending = { row, action: 'STOP', label: '停止' }"
         >停止</el-button>
@@ -213,23 +236,18 @@
     v-if="selectedLog"
     :workflow-id="selectedLog.workflowId"
     :instance-id="selectedLog.instanceId"
+    :space-id="selectedLog.spaceId"
     :task="selectedLog.task"
     @closed="selectedLog = null"
   />
 </template>
 
 <script setup>
-import { useDevelopment } from '@/views/spaces/development'
-/**
- * 工作流实例表格，供「执行监控」与工作流详情「执行历史」共用。
- *
- * 组件只负责渲染一行实例，不持有任何列表查询逻辑：查哪些实例（全部工作流还是
- * 某一个）完全由调用方决定并通过 instances 传入。展开行时懒加载任务实例，
- * 点击日志后由弹窗按需加载日志。
- */
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
+import * as defaultExecutionApi from '@/api/execution'
+import { isDemoMode } from '@/demo/runtime'
 import { notifyError } from '@/utils/errorNotification'
 import TaskInstanceLogDialog from './TaskInstanceLogDialog.vue'
 import {
@@ -242,44 +260,53 @@ import {
   getTriggerTypeText
 } from './workflowInstanceDisplay'
 
-const { execution: { executeWorkflowInstance, getWorkflowExecutionTasks }, canWrite, signal } = useDevelopment()
+const dev = inject('development', null)
 const props = defineProps({
-  instances: {
-    type: Array,
-    default: () => []
-  },
-  loading: {
-    type: Boolean,
-    default: false
-  },
-  emptyText: {
-    type: String,
-    default: '暂无执行记录'
-  },
-  showWorkflowName: {
-    type: Boolean,
-    default: false
-  },
-  showSource: {
-    type: Boolean,
-    default: false
-  },
-  showErrorMessage: {
-    type: Boolean,
-    default: false
-  },
-  expandable: {
-    type: Boolean,
-    default: false
-  }
+  instances: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+  emptyText: { type: String, default: '暂无执行记录' },
+  showWorkflowName: { type: Boolean, default: false },
+  showSpace: { type: Boolean, default: false },
+  showOwner: { type: Boolean, default: false },
+  showSource: { type: Boolean, default: false },
+  showErrorMessage: { type: Boolean, default: false },
+  expandable: { type: Boolean, default: false },
+  highlightRunId: { type: [String, Number], default: '' },
+  rowScopedPermissions: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['refresh'])
 const pending = ref(null)
 const submitting = ref(false)
-const canRerun = row => canWrite && row.expandable && row.workflowOnline && ['success', 'failed', 'killed'].includes(row.status)
+const localController = new AbortController()
+onBeforeUnmount(() => localController.abort())
 
-// Dolphin 异步处理命令。首次刷新仍为原记录或正在停止时，再查一次。
+const rowCanWrite = (row) => {
+  if (props.rowScopedPermissions || typeof row?.canOperate === 'boolean') {
+    return Boolean(row?.canOperate)
+  }
+  return dev ? Boolean(dev.canWrite) : true
+}
+const showActionColumn = computed(() => {
+  if (!props.expandable) return false
+  if (props.rowScopedPermissions) return props.instances.some(row => rowCanWrite(row))
+  return dev ? Boolean(dev.canWrite) : true
+})
+const canStop = (row) => rowCanWrite(row) && row.expandable && row.status === 'running'
+const canRerun = (row) => rowCanWrite(row) && row.expandable && row.workflowOnline && ['success', 'failed', 'killed'].includes(row.status)
+
+const isHighlighted = (row) =>
+  props.highlightRunId !== '' && props.highlightRunId != null && row?.id != null && String(row.id) === String(props.highlightRunId)
+
+const getRowClassName = ({ row }) => (isHighlighted(row) ? 'inst-row-highlight' : '')
+
+const executionClientFor = (row) => {
+  if (!isDemoMode && (props.rowScopedPermissions || (row?.spaceId != null && !dev)) && typeof defaultExecutionApi.createSpaceExecutionApi === 'function') {
+    return defaultExecutionApi.createSpaceExecutionApi(row.spaceId, dev?.signal || localController.signal)
+  }
+  return dev?.execution || defaultExecutionApi
+}
+
 let refreshTimer
 onBeforeUnmount(() => clearTimeout(refreshTimer))
 const refreshAfterSubmit = row => {
@@ -299,8 +326,8 @@ const submit = async () => {
   const { row, action, task, label } = pending.value
   submitting.value = true
   try {
-    await executeWorkflowInstance(row.workflowId, row.instanceId, action, task?.dolphinTaskCode)
-    if (signal?.aborted) return
+    await executionClientFor(row).executeWorkflowInstance(row.workflowId, row.instanceId, action, task?.dolphinTaskCode)
+    if (dev?.signal?.aborted || localController.signal.aborted) return
     ElMessage.success(`${label}请求已提交`)
     pending.value = null
     refreshAfterSubmit(row)
@@ -347,7 +374,7 @@ const loadTaskInstances = async (row) => {
   const state = reactive({ loading: true, showHistory: false })
   taskInstances.value[getInstanceRowKey(row)] = state
   try {
-    state.records = await getWorkflowExecutionTasks(row.workflowId, row.instanceId)
+    state.records = await executionClientFor(row).getWorkflowExecutionTasks(row.workflowId, row.instanceId)
     state.historyCount = state.records.filter(task => task.flag === 'NO').length
   } catch (error) {
     state.error = `任务实例加载失败：${error.message}`
@@ -377,5 +404,27 @@ const openDolphinInstance = (row) => {
   min-height: 90px;
   gap: 8px;
   color: #909399;
+}
+
+.workflow-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.workflow-link:hover {
+  text-decoration: underline;
+}
+
+.highlight-tag {
+  margin-left: 6px;
+}
+
+:deep(.inst-row-highlight td) {
+  background: #fffbe6 !important;
+}
+
+:deep(.inst-row-highlight td:first-child) {
+  box-shadow: inset 3px 0 0 #fa8c16;
 }
 </style>

@@ -201,6 +201,7 @@
 <script setup>
 import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { isDemoMode, showDemoReadonlyMessage } from '@/demo/runtime'
@@ -581,12 +582,22 @@ const openDolphinTask = (row) => {
   }
 }
 
+const route = useRoute()
 onMounted(() => {
   if (!props.workflowId && !props.nodeType) taskEntry?.(drawerRef.value)
   if (!space.id || space.projectCode || props.dolphinConfigId) loadDolphinConfig()
   loadWorkflowOptions()
   loadData()
 })
+
+watch(
+  () => [route?.query?.taskId, route?.query?.createTask],
+  ([taskId, createTask]) => {
+    if (!props.workflowId && !props.nodeType && (taskId || createTask)) {
+      taskEntry?.(drawerRef.value)
+    }
+  }
+)
 
 watch(() => props.workflowId, () => {
   loadData()
