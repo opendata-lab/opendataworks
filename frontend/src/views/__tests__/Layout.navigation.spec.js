@@ -95,11 +95,18 @@ describe('Layout 导航与空间切换器可见性', () => {
     expect(wrapper.find('notification-bell-stub').exists()).toBe(true)
     expect(wrapper.get('.portal-page-content').text()).toContain('content')
 
+    // 搜索结果页有自己的搜索框，顶栏不再重复显示
     await router.push('/search?q=订单')
     await flushPromises()
-    const topSearch = wrapper.find('.global-search-stub')
-    expect(topSearch.exists()).toBe(true)
-    expect(topSearch.attributes('data-q')).toBe('订单')
+    expect(wrapper.find('.global-search-stub').exists()).toBe(false)
+
+    await router.push('/catalog')
+    await flushPromises()
+    expect(wrapper.find('.global-search-stub').exists()).toBe(true)
+
+    // ⌘⇧K 留给 SQL 编辑器（删除整行），不抢焦点
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', metaKey: true, shiftKey: true, cancelable: true }))
+    expect(focusSpy).not.toHaveBeenCalled()
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, cancelable: true }))
     expect(focusSpy).toHaveBeenCalledTimes(1)

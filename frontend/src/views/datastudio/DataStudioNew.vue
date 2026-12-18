@@ -770,8 +770,12 @@ const consumeQueryEntryParams = async (expectedSeq = workspaceLoadSeq) => {
   await router.replace({ path: route.path, query: nextQuery })
   if (expectedSeq !== workspaceLoadSeq) return
   if (newQuery) {
+    const storageKey = workspaceStorageKey.value
     await handleTabAdd()
-    if (workspaceHydrated && workspaceStorageKey.value) flushPersistTabs(workspaceStorageKey.value)
+    // The page may have been left (or the workspace reloaded) while schemas were loading:
+    // never flush stale tabs over a workspace saved since then.
+    if (!isMounted || expectedSeq !== workspaceLoadSeq || storageKey !== workspaceStorageKey.value) return
+    if (workspaceHydrated && storageKey) flushPersistTabs(storageKey)
     return
   }
   if (historyId) {

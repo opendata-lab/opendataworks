@@ -2948,6 +2948,20 @@ export const demoAdapter = async (config) => {
     return createResponse(config, getTableTasks(tableId))
   }
 
+  if (method === 'get' && pathname.match(/^\/v1\/tables\/\d+\/detail$/)) {
+    const tableId = Number(pathname.split('/')[3])
+    const table = getTableById(tableId)
+    if (!table) return createRejectedResponse(config, '表不存在', 404)
+    const lineage = getLineageForTable(tableId)
+    return createResponse(config, {
+      ...table,
+      fields: getTableFields(tableId),
+      lineage,
+      accessCount: null,
+      partialAccessStats: false
+    })
+  }
+
   if (method === 'get' && pathname.match(/^\/v1\/tables\/\d+\/lineage$/)) {
     const tableId = Number(pathname.split('/')[3])
     const lineage = getLineageForTable(tableId)

@@ -1,6 +1,6 @@
 <template>
   <div class="home-container">
-    <section class="home-hero">
+    <section v-if="!noSpaces" class="home-hero">
       <h2 class="home-hero-title">你好，{{ displayName }}</h2>
       <GlobalSearch ref="heroSearchRef" variant="hero" :show-submit="true" placeholder="搜索表、工作流、任务  ⌘K" />
       <div v-if="!spaces.failed && visibleSpaces.length" class="quick-actions">
@@ -15,16 +15,19 @@
       <el-button type="primary" size="small" @click="retrySpaces">重试</el-button>
     </div>
 
-    <div v-else-if="!isDemoMode && spaces.loaded && !visibleSpaces.length" class="state-card" data-testid="no-spaces-empty">
+    <div v-else-if="noSpaces" class="state-card state-card--empty" data-testid="no-spaces-empty">
+      <div class="empty-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke-linejoin="round" /></svg>
+      </div>
       <h3>你还没有加入任何空间，请联系空间管理员</h3>
-      <p class="state-sub">加入空间后即可使用数据目录、数据开发和工作流调度。</p>
+      <p class="state-sub">加入空间后即可使用全局搜索、数据目录、数据开发和工作流调度。</p>
       <router-link to="/my-access"><el-button type="primary" size="small">查看我的权限</el-button></router-link>
     </div>
 
     <template v-else-if="visibleSpaces.length">
       <div class="home-two-col">
         <section class="home-section" data-testid="recent-section">
-          <div class="sec-head"><h3 class="sec-title">最近访问</h3></div>
+          <div class="sec-head"><h3 class="sec-title">最近访问</h3><router-link class="text-link" to="/me/recent">查看全部</router-link></div>
           <div class="surface-box">
             <div v-if="sec.recent.error" class="box-state box-state--error">
               <span>最近访问加载失败</span><button type="button" class="text-link" @click="loadRecent">重试</button>
@@ -50,7 +53,7 @@
         </section>
 
         <section class="home-section" data-testid="favorites-section">
-          <div class="sec-head"><h3 class="sec-title">我的收藏</h3></div>
+          <div class="sec-head"><h3 class="sec-title">我的收藏</h3><router-link class="text-link" to="/me/favorites">查看全部</router-link></div>
           <div class="surface-box">
             <div v-if="sec.favorite.error" class="box-state box-state--error">
               <span>我的收藏加载失败</span><button type="button" class="text-link" @click="loadFavorites">重试</button>
@@ -196,6 +199,7 @@ let pollTimer = null, unsubFav = null
 
 const displayName = computed(() => authStore.currentUser?.nickname || authStore.currentUser?.username || (isDemoMode ? '演示用户' : '用户'))
 const visibleSpaces = computed(() => (isDemoMode && !spaces.items.length ? [{ id: 1, name: '演示空间', role: 'VIEWER' }] : spaces.items))
+const noSpaces = computed(() => !isDemoMode && spaces.loaded && !spaces.failed && !visibleSpaces.value.length)
 const developableSpaces = computed(() => visibleSpaces.value.filter((s) => canWriteSpace(s)))
 const pickerOptions = computed(() => (pickerKind.value === 'workflow' ? developableSpaces.value : visibleSpaces.value))
 
@@ -346,6 +350,8 @@ onBeforeUnmount(() => {
 .sec-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--odw-text-primary, #1a202c); }
 .text-link { border: none; background: transparent; color: #409eff; font-size: 12.5px; cursor: pointer; text-decoration: none; padding: 0; }
 .text-link:hover { text-decoration: underline; }
+.state-card--empty { max-width: 560px; margin: 40px auto; padding: 44px 24px; text-align: center; }
+.empty-ico { width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 50%; background: #edf2f7; color: #718096; display: flex; align-items: center; justify-content: center; }
 .home-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .surface-box { background: #fff; border: 1px solid var(--odw-border, #e2e8f0); border-radius: 8px; overflow: hidden; }
 .box-state { padding: 22px 16px; text-align: center; font-size: 13px; color: var(--odw-text-secondary, #718096); display: flex; align-items: center; justify-content: center; gap: 8px; }

@@ -105,10 +105,10 @@ afterEach(() => {
 })
 
 describe('HomeView', () => {
-  it('shows contact-admin empty state, hero search, and hides quick actions when user has 0 spaces (A8)', async () => {
+  it('shows only the contact-admin box (no greeting, no search) when user has 0 spaces (A8)', async () => {
     const { wrapper } = await mountHome({ spaceItems: [] })
-    expect(wrapper.text()).toContain('你好，Alice')
-    expect(wrapper.find('.global-search-stub').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('你好，Alice')
+    expect(wrapper.find('.global-search-stub').exists()).toBe(false)
     expect(wrapper.get('[data-testid="no-spaces-empty"]').text()).toContain('你还没有加入任何空间，请联系空间管理员')
     expect(wrapper.find('[data-testid="quick-new-query"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="quick-create-workflow"]').exists()).toBe(false)

@@ -36,7 +36,6 @@
         class="tag space-chip"
         :class="String(sp.spaceId) === String(currentSpaceId) ? 'tag-blue' : 'tag-gray'"
         :title="`在「${sp.spaceName}」打开此表`"
-        @click="recordSpaceVisit(sp)"
       >
         {{ sp.spaceName }}<template v-if="String(sp.spaceId) === String(currentSpaceId)">（当前）</template>
       </router-link>
@@ -63,7 +62,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import FavoriteButton from './FavoriteButton.vue'
-import { personalObjectsApi } from '@/api/personalObjects'
 import {
   highlightSegments,
   objectLocation,
@@ -107,11 +105,6 @@ const tableLink = computed(() => (defaultSpace.value ? objectLocation(defaultSpa
 const studioLink = computed(() => (defaultSpace.value ? tableStudioLocation(props.item, defaultSpace.value) : null))
 const lineageLink = computed(() => (defaultSpace.value ? tableLineageLocation(props.item, defaultSpace.value) : null))
 
-const recordSpaceVisit = (sp) => {
-  if (sp?.ref) {
-    Promise.resolve().then(() => personalObjectsApi.recordVisit(sp.ref)).catch(() => {})
-  }
-}
 const onFavoriteChange = ({ ref, favorite }) => {
   if (!ref?.spaceId) return
   favoriteOverrides.value = { ...favoriteOverrides.value, [String(ref.spaceId)]: favorite }

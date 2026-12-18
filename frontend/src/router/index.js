@@ -32,6 +32,18 @@ const routes = [
         meta: { title: '首页' }
       },
       {
+        path: '/me/recent',
+        name: 'PersonalRecent',
+        component: lazyView(() => import('@/views/home/PersonalList.vue')),
+        meta: { title: '全部最近访问', personalKind: 'recent' }
+      },
+      {
+        path: '/me/favorites',
+        name: 'PersonalFavorites',
+        component: lazyView(() => import('@/views/home/PersonalList.vue')),
+        meta: { title: '我的全部收藏', personalKind: 'favorite' }
+      },
+      {
         path: '/dashboard',
         redirect: '/home'
       },
@@ -233,6 +245,8 @@ if (!isDemoMode) {
 if (isDemoMode) {
   const allowedPrefixes = [
     '/home',
+    '/me/recent',
+    '/me/favorites',
     '/dashboard',
     '/search',
     '/catalog',

@@ -3,7 +3,7 @@
     <header>
       <div class="title-row">
         <h2>{{ qualifiedName }}</h2>
-        <FavoriteButton v-if="tableRef" :object-ref="tableRef" v-model="favorite" />
+        <FavoriteButton v-if="tableRef" :object-ref="tableRef" v-model="favorite" :disabled="!favoriteReady" />
       </div>
       <el-button v-if="spaces.canWriteTables" link type="primary" @click="openStudio">在 Data Studio 中编辑</el-button>
       <p>{{ detail.tableComment || '暂无表描述' }}</p>
@@ -93,6 +93,7 @@ async function openStudio() {
 const detail = ref(null)
 const error = ref('')
 const favorite = ref(false)
+const favoriteReady = ref(false)
 const directions = { upstreamTables: '直接上游', downstreamTables: '直接下游' }
 const qualifiedName = computed(() => {
   const { dbName, tableName } = detail.value
@@ -121,20 +122,21 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
   detail.value = null
   error.value = ''
   favorite.value = false
+  favoriteReady.value = false
   try {
     const data = await tableApi.getDetail(id)
     if (!active) return
     detail.value = data
-    const related = await tableApi.getTasks(id).catch(() => null)
-    if (!active) return
-    tasks.value = related
     const refObj = tableRef.value
     if (refObj) {
-      Promise.resolve().then(() => personalObjectsApi.recordVisit(refObj)).catch(() => {})
-      Promise.resolve().then(() => personalObjectsApi.getState(refObj)).then((state) => {
-        if (active && state) favorite.value = Boolean(state.favorite)
-      }).catch(() => {})
+      personalObjectsApi.recordVisit(refObj).catch(() => {})
+      personalObjectsApi.getState(refObj).then((state) => {
+        if (!active) return
+        if (state) favorite.value = Boolean(state.favorite)
+        favoriteReady.value = true
+      }).catch(() => { if (active) favoriteReady.value = true })
     }
+    tableApi.getTasks(id).then((related) => { if (active) tasks.value = related }).catch(() => {})
   } catch (err) {
     if (active) error.value = err.response?.data?.code === 403 || err.response?.status === 403 ? '无权查看' : '表详情加载失败'
   }

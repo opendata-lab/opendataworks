@@ -8,7 +8,7 @@
             <el-tag v-if="workflow?.workflow?.status" :type="getWorkflowStatusType(workflow.workflow.status)" size="small">
               {{ getWorkflowStatusText(workflow.workflow.status) }}
             </el-tag>
-            <FavoriteButton v-if="workflowRef && workflow?.workflow" :object-ref="workflowRef" v-model="workflowFavorite" />
+            <FavoriteButton v-if="workflowRef && workflow?.workflow" :object-ref="workflowRef" v-model="workflowFavorite" :disabled="!workflowFavoriteReady" />
           </div>
           <div class="actions">
             <el-button
@@ -892,6 +892,8 @@ const router = useRouter()
 const loading = ref(false)
 const workflow = ref(null)
 const workflowFavorite = ref(false)
+const workflowFavoriteReady = ref(false)
+let favoriteStateKey = null
 const workflowRef = computed(() => {
   const id = normalizePositiveId(workflow.value?.workflow?.id || route.params.id)
   const spaceId = normalizePositiveId(route.query?.spaceId || space?.id)
@@ -1322,11 +1324,15 @@ const loadWorkflowDetail = async () => {
         recordedWorkflowKey = key
         Promise.resolve().then(() => personalObjectsApi.recordVisit(refObj)).catch(() => {})
       }
-      Promise.resolve().then(() => personalObjectsApi.getState(refObj)).then((state) => {
-        if (workflowRef.value && refKey(workflowRef.value) === key && state) {
-          workflowFavorite.value = Boolean(state.favorite)
-        }
-      }).catch(() => {})
+      if (key !== favoriteStateKey) {
+        favoriteStateKey = key
+        workflowFavoriteReady.value = false
+        personalObjectsApi.getState(refObj).then((state) => {
+          if (!workflowRef.value || refKey(workflowRef.value) !== key) return
+          if (state) workflowFavorite.value = Boolean(state.favorite)
+          workflowFavoriteReady.value = true
+        }).catch(() => { if (workflowRef.value && refKey(workflowRef.value) === key) workflowFavoriteReady.value = true })
+      }
     }
   } catch (error) {
     console.error('加载工作流详情失败', error)

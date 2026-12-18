@@ -173,7 +173,7 @@ const space = computed(() => route.meta?.space && !isDemoMode &&
 const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
 const currentSpaceId = computed(() => route.meta?.space ? String(space.value?.id ?? '') : spaces.currentSpaceId)
 const canRenderGlobalPage = computed(() => !route.meta?.space)
-const showTopbarSearch = computed(() => route.path !== '/home')
+const showTopbarSearch = computed(() => route.path !== '/home' && route.path !== '/search')
 const topbarSearchQuery = computed(() => (route.path === '/search' ? String(route.query?.q || '') : ''))
 const topbarSearchRef = ref(null)
 let pageSearchFocus = null
@@ -182,7 +182,7 @@ provide(PORTAL_SEARCH_FOCUS_KEY, {
   unregister() { pageSearchFocus = null }
 })
 const onGlobalKeydown = (e) => {
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key || '').toLowerCase() === 'k') {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 'k') {
     if (!authStore.currentUser && !isDemoMode) return
     e.preventDefault()
     e.stopPropagation()

@@ -11,7 +11,7 @@
     <template #header>
       <div class="task-drawer-header">
         <span>{{ !canWrite ? '任务详情' : isEdit ? '编辑任务' : '创建任务' }}</span>
-        <FavoriteButton v-if="isEdit && taskObjectRef" :object-ref="taskObjectRef" v-model="taskFavorite" />
+        <FavoriteButton v-if="isEdit && taskObjectRef" :object-ref="taskObjectRef" v-model="taskFavorite" :disabled="!taskFavoriteReady" />
       </div>
     </template>
     <el-form
@@ -798,6 +798,7 @@ const drawerOpening = ref(false)
 let drawerOpenSeq = 0
 const isEdit = ref(false)
 const taskFavorite = ref(false)
+const taskFavoriteReady = ref(false)
 const taskObjectRef = computed(() => {
   const id = normalizePositiveId(form.task.id)
   const spaceId = normalizePositiveId(space?.id)
@@ -2035,11 +2036,12 @@ const open = async (id = null, initialData = {}) => {
         const refObj = taskObjectRef.value
         if (refObj) {
           Promise.resolve().then(() => personalObjectsApi.recordVisit(refObj)).catch(() => {})
-          Promise.resolve().then(() => personalObjectsApi.getState(refObj)).then((state) => {
-            if (seq === drawerOpenSeq && visible.value && state) {
-              taskFavorite.value = Boolean(state.favorite)
-            }
-          }).catch(() => {})
+          taskFavoriteReady.value = false
+          personalObjectsApi.getState(refObj).then((state) => {
+            if (seq !== drawerOpenSeq || !visible.value) return
+            if (state) taskFavorite.value = Boolean(state.favorite)
+            taskFavoriteReady.value = true
+          }).catch(() => { if (seq === drawerOpenSeq) taskFavoriteReady.value = true })
         }
 
         if (isBatchSyncNode.value) {

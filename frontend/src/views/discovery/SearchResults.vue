@@ -78,7 +78,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { portalSearchApi } from '@/api/portalSearch'
 import { useAuthStore } from '@/stores/auth'
@@ -87,6 +87,7 @@ import { highlightSegments, objectLocation } from '@/utils/objectLocation'
 import GlobalSearch from '@/components/GlobalSearch.vue'
 import TableResultRow from '@/components/TableResultRow.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
+import { PORTAL_SEARCH_FOCUS_KEY } from '@/utils/portalSearchFocus'
 
 const route = useRoute(), router = useRouter(), auth = useAuthStore(), spaces = useSpaceStore()
 const searchBox = ref(null), items = ref([]), total = ref(0), loading = ref(false), errorState = ref(null)
@@ -160,7 +161,9 @@ async function fetchResults() {
 }
 
 watch(() => [route.fullPath, auth.currentUser?.userId, noSpaces.value], fetchResults, { immediate: true })
-onBeforeUnmount(() => { if (controller) controller.abort(); seq++ })
+const searchFocusRegistry = inject(PORTAL_SEARCH_FOCUS_KEY, null)
+onMounted(() => searchFocusRegistry?.register(() => searchBox.value?.focus?.()))
+onBeforeUnmount(() => { searchFocusRegistry?.unregister(); if (controller) controller.abort(); seq++ })
 </script>
 
 <style scoped>

@@ -57,7 +57,7 @@ describe('TableResultRow', () => {
     await router.push('/')
   })
 
-  it('uses pickDefaultTableSpace for star/links/fields and opens table in clicked space while recording visit', async () => {
+  it('uses pickDefaultTableSpace for star/links/fields and opens table in clicked space without recording a visit early', async () => {
     // 当前空间是 1，但只有空间 2 有敏感字段命中 -> 默认上下文选空间 2；当前空间标签为蓝色且带「（当前）」
     const wrapper = mount(TableResultRow, {
       props: { item: sharedTable, keyword: '敏感毛利', currentSpaceId: '1' },
@@ -84,10 +84,10 @@ describe('TableResultRow', () => {
     expect(chipB.attributes('title')).toBe('在「空间B」打开此表')
     expect(chipB.attributes('href')).toBe('/tables/42?spaceId=2')
 
-    // 点击空间 A 标签直接以空间 A 打开表详情并记录访问
+    // 点击空间 A 标签直接以空间 A 打开表详情；访问在详情加载成功后才记录
     await chipA.trigger('click')
     await flushPromises()
-    expect(personalObjectsApi.recordVisit).toHaveBeenCalledWith({ type: 'TABLE', id: '42', spaceId: '1' })
+    expect(personalObjectsApi.recordVisit).not.toHaveBeenCalled()
     expect(router.currentRoute.value.fullPath).toBe('/tables/42?spaceId=1')
   })
 
