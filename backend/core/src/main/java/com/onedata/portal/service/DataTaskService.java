@@ -11,9 +11,12 @@ import com.onedata.portal.dto.TaskExecutionStatus;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
 import com.onedata.portal.dto.task.TaskLineageResponse;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.TaskExecutionLog;
 import com.onedata.portal.entity.WorkflowTaskRelation;
@@ -21,6 +24,8 @@ import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
@@ -77,6 +82,17 @@ public class DataTaskService {
     private final TaskLineageWriteService taskLineageWriteService;
     private final TaskLineageConsistencyChecker taskLineageConsistencyChecker;
     private final BatchSyncConfigService batchSyncConfigService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DorisClusterMapper dorisClusterMapper;
+
+    void setSpaceDatasourceDependencies(SpaceDatasourceMapper spaceDatasourceMapper, DorisClusterMapper dorisClusterMapper) {
+        this.spaceDatasourceMapper = spaceDatasourceMapper;
+        this.dorisClusterMapper = dorisClusterMapper;
+    }
 
     /** 分页查询任务列表 */
     public Page<DataTask> list(
@@ -215,8 +231,12 @@ public class DataTaskService {
             validateCallerLineageAgainstDerived(
                     inputTableIds, outputTableIds, effectiveInputTableIds, effectiveOutputTableIds);
             task.setSyncConfigJson(resolvedBatchSync.getCanonicalJson());
+            task.setSpaceDatasourceId(null);
+            task.setDatasourceName(null);
+            task.setDatasourceType(null);
         } else {
             task.setSyncConfigJson(null);
+            resolveAndApplySqlSpaceDatasource(task, null, task.getSpaceId());
         }
 
         validateTask(task, effectiveInputTableIds, effectiveOutputTableIds, validationMode);
@@ -373,6 +393,7 @@ public class DataTaskService {
         boolean shouldWriteLineage;
         BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
         boolean clearStoredSyncConfig = false;
+        boolean clearStoredSpaceDatasource = false;
 
         if (isBatchSyncNodeType(effectiveNodeType)) {
             if (task.getDolphinNodeType() != null) {
@@ -399,6 +420,12 @@ public class DataTaskService {
                                     currentLineage.getInputTableIds(), finalInputTableIds)
                             || !sameTableIdSet(
                                     currentLineage.getOutputTableIds(), finalOutputTableIds);
+            task.setSpaceDatasourceId(null);
+            task.setDatasourceName(null);
+            task.setDatasourceType(null);
+            clearStoredSpaceDatasource = exists.getSpaceDatasourceId() != null
+                    || StringUtils.hasText(exists.getDatasourceName())
+                    || StringUtils.hasText(exists.getDatasourceType());
         } else {
             // 先按侧合并出最终血缘，再用最终结果校验。
             // 只传一侧时，另一侧必须沿用库里的既有值，否则"只替换输入"会被误判成"输出为空"。
@@ -418,6 +445,11 @@ public class DataTaskService {
             }
             task.setSyncConfigJson(null);
             clearStoredSyncConfig = StringUtils.hasText(exists.getSyncConfigJson());
+            resolveAndApplySqlSpaceDatasource(task, exists, exists.getSpaceId());
+            clearStoredSpaceDatasource = !"SQL".equalsIgnoreCase(effectiveNodeType)
+                    && (exists.getSpaceDatasourceId() != null
+                            || StringUtils.hasText(exists.getDatasourceName())
+                            || StringUtils.hasText(exists.getDatasourceType()));
         }
 
         validateTask(task, finalInputTableIds, finalOutputTableIds, validationMode, exists);
@@ -438,6 +470,15 @@ public class DataTaskService {
                     Wrappers.<DataTask>lambdaUpdate()
                             .eq(DataTask::getId, task.getId())
                             .set(DataTask::getSyncConfigJson, null));
+        }
+        if (clearStoredSpaceDatasource) {
+            dataTaskMapper.update(
+                    null,
+                    Wrappers.<DataTask>lambdaUpdate()
+                            .eq(DataTask::getId, task.getId())
+                            .set(DataTask::getSpaceDatasourceId, null)
+                            .set(DataTask::getDatasourceName, null)
+                            .set(DataTask::getDatasourceType, null));
         }
         log.info("Updated task: {}", task.getTaskName());
 
@@ -561,7 +602,8 @@ public class DataTaskService {
                                         (v1, v2) -> v1));
         Map<String, DolphinDatasourceOption> datasourceByName =
                 dolphinTasks.stream()
-                                .anyMatch(task -> StringUtils.hasText(task.getDatasourceName()))
+                                .anyMatch(task -> task.getSpaceDatasourceId() == null
+                                        && StringUtils.hasText(task.getDatasourceName()))
                         ? loadDatasourceCatalogByName(project)
                         : Collections.emptyMap();
 
@@ -571,13 +613,32 @@ public class DataTaskService {
             int version = dataTask.getDolphinTaskVersion();
             String nodeType = dataTask.getDolphinNodeType().trim();
             Long datasourceId = null;
-            if (StringUtils.hasText(dataTask.getDatasourceName())) {
-                // For SQL, only get source datasource
+            String resolvedDatasourceType = dataTask.getDatasourceType();
+            if ("SQL".equalsIgnoreCase(nodeType) && dataTask.getSpaceDatasourceId() != null) {
+                SpaceDatasource sd = spaceDatasourceMapper == null
+                        ? null
+                        : spaceDatasourceMapper.selectById(dataTask.getSpaceDatasourceId());
+                if (sd == null || !Objects.equals(sd.getSpaceId(), dataTask.getSpaceId())) {
+                    throw new ForbiddenException("数据源不属于当前空间");
+                }
+                if (!DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
+                        || sd.getDolphinDatasourceId() == null
+                        || sd.getDolphinDatasourceId() <= 0) {
+                    throw new BusinessException("数据源未同步到 Dolphin，请在数据源页重新保存");
+                }
+                datasourceId = sd.getDolphinDatasourceId();
+                DorisCluster endpoint = dorisClusterMapper == null ? null : dorisClusterMapper.selectById(sd.getClusterId());
+                if (endpoint != null && StringUtils.hasText(endpoint.getSourceType())) {
+                    resolvedDatasourceType = DolphinDatasourceSyncService.dolphinDatasourceType(endpoint.getSourceType());
+                }
+            } else if (StringUtils.hasText(dataTask.getDatasourceName())) {
+                // Legacy unmigrated SQL task: resolve by name from Dolphin catalog
                 DolphinDatasourceOption datasourceOption =
                         resolveDatasourceOptionByName(
                                 datasourceByName, dataTask.getDatasourceName());
                 datasourceId = datasourceOption != null ? datasourceOption.getId() : null;
                 syncTaskDatasourceTypeFromCatalog(dataTask, datasourceOption);
+                resolvedDatasourceType = resolveDatasourceType(datasourceOption, dataTask.getDatasourceType());
             }
             if ("SQL".equalsIgnoreCase(nodeType) && datasourceId == null) {
                 throw new IllegalStateException(
@@ -622,10 +683,7 @@ public class DataTaskService {
                             dataTask.getTimeoutSeconds(),
                             nodeType,
                             datasourceId,
-                            resolveDatasourceType(
-                                    resolveDatasourceOptionByName(
-                                            datasourceByName, dataTask.getDatasourceName()),
-                                    dataTask.getDatasourceType()),
+                            resolvedDatasourceType,
                             dataTask.getDolphinFlag(),
                             taskGroupId,
                             null);
@@ -818,6 +876,7 @@ public class DataTaskService {
                 missingFields.add("timeoutSeconds");
             }
             if ("SQL".equalsIgnoreCase(nodeType)
+                    && task.getSpaceDatasourceId() == null
                     && !StringUtils.hasText(task.getDatasourceName())) {
                 missingFields.add("datasourceName");
             }
@@ -1698,6 +1757,7 @@ public class DataTaskService {
     public Object createFromDefinition(TaskDefinitionRequest request, String operator) {
         DataTask task = toTask(request);
         applyAuditDefaults(task, operator, true);
+        resolveMcpSpaceDatasourceName(task, null);
         return this.create(
                 task,
                 request.getInputTableIds(),
@@ -1713,26 +1773,35 @@ public class DataTaskService {
      */
     @Transactional
     public DataTask updateFromRequest(Long taskId, TaskDefinitionRequest request) {
-        return updateWithDefinition(taskId, request, null, LineageValidationMode.LENIENT);
+        return updateWithDefinition(taskId, request, null, LineageValidationMode.LENIENT, false);
     }
 
     @Transactional
     public Object updateFromDefinition(
             Long taskId, TaskDefinitionRequest request, String operator) {
-        return updateWithDefinition(taskId, request, operator, LineageValidationMode.STRICT);
+        return updateWithDefinition(taskId, request, operator, LineageValidationMode.STRICT, true);
     }
 
     private DataTask updateWithDefinition(
             Long taskId,
             TaskDefinitionRequest request,
             String operator,
-            LineageValidationMode validationMode) {
+            LineageValidationMode validationMode,
+            boolean resolveSpaceDatasourceByName) {
         if (request == null || request.getTask() == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
         DataTask task = toTask(request);
         SpaceAccessService.match(taskId, task.getId());
         task.setId(taskId);
+        if (resolveSpaceDatasourceByName && request.getTask().containsKey("datasourceName")) {
+            DataTask existing = dataTaskMapper.selectById(taskId);
+            if (existing == null) {
+                throw new BusinessException("任务不存在");
+            }
+            spaces.require(existing.getSpaceId(), true);
+            resolveMcpSpaceDatasourceName(task, existing);
+        }
         // DataTask.workflowId is a relation-management field, not a persisted
         // column: DataTaskService.update() treats a null value as "detach the
         // task from its workflow" when workflowIdProvided is true. Preserve the
@@ -1749,6 +1818,70 @@ public class DataTaskService {
                 validationMode,
                 true,
                 workflowIdProvided);
+    }
+
+    private void resolveMcpSpaceDatasourceName(DataTask task, DataTask existing) {
+        if (task == null || task.getSpaceDatasourceId() != null) {
+            return;
+        }
+        String effectiveNodeType = normalizeText(
+                task.getDolphinNodeType() != null
+                        ? task.getDolphinNodeType()
+                        : (existing != null ? existing.getDolphinNodeType() : null));
+        if (!"SQL".equalsIgnoreCase(effectiveNodeType)) {
+            return;
+        }
+        String requestedName = normalizeText(task.getDatasourceName());
+        if (!StringUtils.hasText(requestedName)) {
+            return;
+        }
+        Long spaceId = existing != null
+                ? existing.getSpaceId()
+                : spaces.target(task.getSpaceId(), true);
+        if (spaceDatasourceMapper == null) {
+            throw new IllegalStateException("空间数据源服务未初始化");
+        }
+        SpaceDatasource sd = spaceDatasourceMapper.selectOne(
+                Wrappers.<SpaceDatasource>lambdaQuery()
+                        .eq(SpaceDatasource::getSpaceId, spaceId)
+                        .eq(SpaceDatasource::getName, requestedName));
+        if (sd == null) {
+            throw new IllegalArgumentException("当前空间数据源不存在: " + requestedName);
+        }
+        task.setSpaceDatasourceId(sd.getId());
+    }
+
+    private void resolveAndApplySqlSpaceDatasource(DataTask task, DataTask exists, Long spaceId) {
+        String effectiveNodeType = normalizeText(
+                task.getDolphinNodeType() != null
+                        ? task.getDolphinNodeType()
+                        : (exists != null ? exists.getDolphinNodeType() : null));
+        if (!"SQL".equalsIgnoreCase(effectiveNodeType)) {
+            task.setSpaceDatasourceId(null);
+            task.setDatasourceName(null);
+            task.setDatasourceType(null);
+            return;
+        }
+        Long targetSpaceDatasourceId = task.getSpaceDatasourceId() != null
+                ? task.getSpaceDatasourceId()
+                : (exists != null ? exists.getSpaceDatasourceId() : null);
+        if (targetSpaceDatasourceId == null) {
+            throw new IllegalArgumentException("SQL 任务必须选择本空间数据源");
+        }
+        if (spaceDatasourceMapper == null || dorisClusterMapper == null) {
+            throw new IllegalStateException("空间数据源服务未初始化");
+        }
+        SpaceDatasource sd = spaceDatasourceMapper.selectById(targetSpaceDatasourceId);
+        if (sd == null || !Objects.equals(sd.getSpaceId(), spaceId)) {
+            throw new ForbiddenException("数据源不属于当前空间");
+        }
+        DorisCluster endpoint = dorisClusterMapper.selectById(sd.getClusterId());
+        if (endpoint == null) {
+            throw new IllegalArgumentException("数据源连接端点不存在");
+        }
+        task.setSpaceDatasourceId(sd.getId());
+        task.setDatasourceName(DolphinDatasourceSyncService.dolphinDatasourceName(sd.getSpaceId(), sd.getId()));
+        task.setDatasourceType(DolphinDatasourceSyncService.dolphinDatasourceType(endpoint.getSourceType()));
     }
 
     public Object getTaskOrThrow(Long taskId) {

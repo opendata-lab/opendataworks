@@ -13,9 +13,13 @@ import static org.mockito.Mockito.when;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.portal.entity.DataLineage;
 import com.onedata.portal.entity.DataTask;
+import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
@@ -61,6 +65,8 @@ class DataTaskServiceLineageMergeTest {
     @Mock private TaskLineageWriteService taskLineageWriteService;
     @Mock private TaskLineageConsistencyChecker taskLineageConsistencyChecker;
     @Mock private BatchSyncConfigService batchSyncConfigService;
+    @Mock private SpaceDatasourceMapper spaceDatasourceMapper;
+    @Mock private DorisClusterMapper dorisClusterMapper;
 
     private DataTaskService service;
 
@@ -87,9 +93,23 @@ class DataTaskServiceLineageMergeTest {
                         checker,
                         batchSyncConfigService,
                         new com.fasterxml.jackson.databind.ObjectMapper());
+        service.setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper);
+
+        SpaceDatasource sd = new SpaceDatasource();
+        sd.setId(50L);
+        sd.setSpaceId(1L);
+        sd.setClusterId(60L);
+        sd.setName("dw");
+        DorisCluster cluster = new DorisCluster();
+        cluster.setId(60L);
+        cluster.setSourceType("DORIS");
+        when(spaceDatasourceMapper.selectById(50L)).thenReturn(sd);
+        when(dorisClusterMapper.selectById(60L)).thenReturn(cluster);
 
         DataTask existing = new DataTask();
         existing.setId(TASK_ID);
+        existing.setSpaceId(1L);
+        existing.setSpaceDatasourceId(50L);
         existing.setTaskName("task-a");
         existing.setDolphinNodeType("SQL");
         existing.setTaskSql("insert into dws.a select * from ods.b");

@@ -3,17 +3,23 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.workflow.runtime.RuntimeSyncIssue;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.Space;
+import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.entity.TableTaskRelation;
 import com.onedata.portal.entity.WorkflowTaskRelation;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
+import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.SpaceDatasourceMapper;
+import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
@@ -52,6 +58,11 @@ public class WorkflowDeployService {
 
     public static final String CODE_BATCH_SYNC_PRECHECK_FAILED = "PUBLISH_BATCH_SYNC_PRECHECK_FAILED";
     static final String CODE_BATCH_SYNC_PRECHECK_ERROR = "PUBLISH_BATCH_SYNC_PRECHECK_ERROR";
+    public static final String CODE_SPACE_DATASOURCE_UNSYNCED = "PUBLISH_SPACE_DATASOURCE_UNSYNCED";
+    public static final String CODE_SPACE_DATASOURCE_FORBIDDEN = "PUBLISH_SPACE_DATASOURCE_FORBIDDEN";
+    public static final String CODE_SPACE_DATASOURCE_ENV_MISMATCH = "PUBLISH_SPACE_DATASOURCE_ENV_MISMATCH";
+    public static final String MSG_DATASOURCE_NOT_SYNCED = "数据源未同步到 Dolphin，请在数据源页重新保存";
+    public static final String MSG_DATASOURCE_ENV_MISMATCH = "工作流目标 Dolphin 环境与空间数据源同步环境不一致，无法发布";
     private static final String RESERVED_PARAM_PREFIX = "ODW_";
 
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
@@ -64,6 +75,95 @@ public class WorkflowDeployService {
     private final SeaTunnelConfigRenderer seaTunnelConfigRenderer;
     private final DorisConnectionService dorisConnectionService;
     private final ThreadLocal<PrecheckCache> scopedPrecheckCache = new ThreadLocal<>();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceDatasourceMapper spaceDatasourceMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DorisClusterMapper dorisClusterMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SpaceMapper spaceMapper;
+
+    void setSpaceDatasourceDependencies(
+            SpaceDatasourceMapper spaceDatasourceMapper,
+            DorisClusterMapper dorisClusterMapper) {
+        setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper, null);
+    }
+
+    void setSpaceDatasourceDependencies(
+            SpaceDatasourceMapper spaceDatasourceMapper,
+            DorisClusterMapper dorisClusterMapper,
+            SpaceMapper spaceMapper) {
+        this.spaceDatasourceMapper = spaceDatasourceMapper;
+        this.dorisClusterMapper = dorisClusterMapper;
+        this.spaceMapper = spaceMapper;
+    }
+
+    /**
+     * SQL 节点空间数据源发布预检：核验归属空间、Dolphin 环境一致与同步状态。
+     */
+    public List<RuntimeSyncIssue> precheckSqlSpaceDatasources(DataWorkflow workflow, List<DataTask> tasks) {
+        if (workflow == null || CollectionUtils.isEmpty(tasks)) {
+            return Collections.emptyList();
+        }
+        Map<Long, WorkflowTaskRelation> bindingByTaskId = loadBindingMap(workflow.getId());
+        DolphinConfig targetConfig = null;
+        try {
+            targetConfig = resolveDeployConfig(workflow);
+        } catch (RuntimeException ignored) {
+            // Unbound Dolphin config is reported via space sync status / deploy check.
+        }
+        List<RuntimeSyncIssue> issues = new ArrayList<>();
+        for (DataTask task : tasks) {
+            if (task == null || task.getSpaceDatasourceId() == null) {
+                continue;
+            }
+            NodeAttr attr = parseNodeAttr(bindingByTaskId.get(task.getId()));
+            String nodeType = resolveEffectiveNodeType(task, attr);
+            if (!"SQL".equalsIgnoreCase(nodeType)) {
+                continue;
+            }
+            SpaceDatasource sd = spaceDatasourceMapper == null
+                    ? null
+                    : spaceDatasourceMapper.selectById(task.getSpaceDatasourceId());
+            if (sd == null
+                    || (workflow.getSpaceId() != null && !Objects.equals(sd.getSpaceId(), workflow.getSpaceId()))
+                    || (task.getSpaceId() != null && !Objects.equals(sd.getSpaceId(), task.getSpaceId()))) {
+                RuntimeSyncIssue issue = RuntimeSyncIssue.error(CODE_SPACE_DATASOURCE_FORBIDDEN, "数据源不属于当前空间");
+                issue.setTaskCode(task.getDolphinTaskCode());
+                issue.setTaskName(task.getTaskName());
+                issues.add(issue);
+                continue;
+            }
+            if (isEnvironmentMismatch(sd, targetConfig)) {
+                RuntimeSyncIssue issue = RuntimeSyncIssue.error(CODE_SPACE_DATASOURCE_ENV_MISMATCH, MSG_DATASOURCE_ENV_MISMATCH);
+                issue.setTaskCode(task.getDolphinTaskCode());
+                issue.setTaskName(task.getTaskName());
+                issues.add(issue);
+                continue;
+            }
+            if (!DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
+                    || sd.getDolphinDatasourceId() == null
+                    || sd.getDolphinDatasourceId() <= 0) {
+                RuntimeSyncIssue issue = RuntimeSyncIssue.error(CODE_SPACE_DATASOURCE_UNSYNCED, MSG_DATASOURCE_NOT_SYNCED);
+                issue.setTaskCode(task.getDolphinTaskCode());
+                issue.setTaskName(task.getTaskName());
+                issues.add(issue);
+            }
+        }
+        return issues;
+    }
+
+    private boolean isEnvironmentMismatch(SpaceDatasource sd, DolphinConfig targetConfig) {
+        if (sd == null || targetConfig == null || targetConfig.getId() == null || spaceMapper == null) {
+            return false;
+        }
+        Space space = spaceMapper.selectById(sd.getSpaceId());
+        return space != null
+                && space.getDolphinConfigId() != null
+                && !Objects.equals(space.getDolphinConfigId(), targetConfig.getId());
+    }
 
     /**
      * 在单次 publish(deploy) 或 previewPublish 调用内复用物理表存在性与目标 Doris 时区探测缓存，
@@ -295,20 +395,44 @@ public class WorkflowDeployService {
             }
 
             Long datasourceId = deployMetadata.getDatasourceId();
-            if ("SQL".equalsIgnoreCase(nodeType) && (datasourceId == null || datasourceId <= 0)) {
-                String datasourceName = normalizeText(task.getDatasourceName());
-                if (StringUtils.hasText(datasourceName)) {
-                    throw new BusinessException(String.format(
-                            "Task '%s' 缺少 datasourceId 元数据(数据源=%s)，请确认目标 Dolphin 环境存在同名数据源或先执行“修复元数据”后再发布",
-                            taskLabel(task), datasourceName));
-                }
-                throw new BusinessException(String.format(
-                        "Task '%s' 缺少 datasourceId 元数据，请先执行“修复元数据”后再发布",
-                        taskLabel(task)));
-            }
             String realDatasourceType = StringUtils.hasText(deployMetadata.getDatasourceType())
                     ? deployMetadata.getDatasourceType()
                     : task.getDatasourceType();
+            if ("SQL".equalsIgnoreCase(nodeType)) {
+                if (task.getSpaceDatasourceId() != null) {
+                    SpaceDatasource sd = spaceDatasourceMapper == null
+                            ? null
+                            : spaceDatasourceMapper.selectById(task.getSpaceDatasourceId());
+                    if (sd == null
+                            || (workflow.getSpaceId() != null && !Objects.equals(sd.getSpaceId(), workflow.getSpaceId()))
+                            || (task.getSpaceId() != null && !Objects.equals(sd.getSpaceId(), task.getSpaceId()))) {
+                        throw new ForbiddenException("数据源不属于当前空间");
+                    }
+                    if (isEnvironmentMismatch(sd, deployConfig)) {
+                        throw new BusinessException(MSG_DATASOURCE_ENV_MISMATCH);
+                    }
+                    if (!DolphinDatasourceSyncService.STATUS_SYNCED.equals(sd.getDolphinSyncStatus())
+                            || sd.getDolphinDatasourceId() == null
+                            || sd.getDolphinDatasourceId() <= 0) {
+                        throw new BusinessException(MSG_DATASOURCE_NOT_SYNCED);
+                    }
+                    datasourceId = sd.getDolphinDatasourceId();
+                    DorisCluster endpoint = dorisClusterMapper == null ? null : dorisClusterMapper.selectById(sd.getClusterId());
+                    if (endpoint != null && StringUtils.hasText(endpoint.getSourceType())) {
+                        realDatasourceType = DolphinDatasourceSyncService.dolphinDatasourceType(endpoint.getSourceType());
+                    }
+                } else if (datasourceId == null || datasourceId <= 0) {
+                    String datasourceName = normalizeText(task.getDatasourceName());
+                    if (StringUtils.hasText(datasourceName)) {
+                        throw new BusinessException(String.format(
+                                "Task '%s' 缺少 datasourceId 元数据(数据源=%s)，请确认目标 Dolphin 环境存在同名数据源或先执行“修复元数据”后再发布",
+                                taskLabel(task), datasourceName));
+                    }
+                    throw new BusinessException(String.format(
+                            "Task '%s' 缺少 datasourceId 元数据，请先执行“修复元数据”后再发布",
+                            taskLabel(task)));
+                }
+            }
 
             String groupName = StringUtils.hasText(task.getTaskGroupName())
                     ? task.getTaskGroupName()

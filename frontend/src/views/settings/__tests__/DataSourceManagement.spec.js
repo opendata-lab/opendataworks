@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
   types: vi.fn(), options: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(),
   testConnection: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
 }))
-const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 const scoped = vi.hoisted(() => vi.fn(() => api))
 const alert = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@/api/doris', () => ({ dorisClusterApi: api, computeSourceApi: api, spaceDatasourceApi: scoped }))
@@ -46,13 +46,14 @@ describe('DataSourceManagement', () => {
   it('空间管理员可生成 Doris SQL、选计算源且无主机字段、同号保存并显示只读未隔离，切换 MySQL 显示主机字段', async () => {
     const pinia = createPinia()
     useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
-    const roles = ['ADMIN', 'DEVELOPER', 'VIEWER']
+    const roles = ['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER']
     const same = Object.fromEntries(roles.map(key => [key, { username: 'shared', password: 'secret' }]))
     api.accountSql.mockResolvedValue({ accounts: same, sql: 'CREATE USER ...' })
-    api.create.mockResolvedValue({ warnings: ['三个账号位均使用 shared，只读未隔离'] })
+    api.create.mockResolvedValue({ warnings: ['四个账号位均使用 shared，只读未隔离'], dolphinSyncStatus: 'FAILED', dolphinSyncError: 'Dolphin 不可达' })
     api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{
       id: 9, clusterId: 7, computeSourceName: '生产 Doris', clusterName: '生产', sourceType: 'DORIS',
-      roIsolated: false, accounts: { VIEWER: { user: 'shared' } }
+      roIsolated: false, dolphinSyncStatus: 'FAILED', dolphinSyncError: 'Dolphin 不可达',
+      accounts: { VIEWER: { user: 'shared' } }
     }])
     const wrapper = mount(DataSourceManagement, {
       props: { spaceId: 4 },
@@ -87,24 +88,28 @@ describe('DataSourceManagement', () => {
     Object.assign(vm.form, { clusterId: 7, clusterName: '生产' })
     await vm.generate()
     expect(vm.sql).toContain('CREATE USER')
-    expect(wrapper.findAll('input[type=password]')).toHaveLength(3)
+    expect(wrapper.text()).toContain('Dolphin 定时运行使用')
+    expect(wrapper.findAll('input[type=password]')).toHaveLength(4)
     await vm.handleSubmit()
     await flushPromises()
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ clusterId: 7, sourceType: 'DORIS', accounts: same }))
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('feHost')
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('fePort')
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('password')
+    expect(messages.warning).toHaveBeenCalled()
     expect(alert).toHaveBeenCalled()
     expect(wrapper.text()).toContain('只读未隔离')
+    expect(wrapper.text()).toContain('调度未同步')
     expect(vm.sql).toBe('')
     expect(vm.slots.VIEWER.password).toBe('')
+    expect(vm.slots.SCHEDULER.password).toBe('')
     wrapper.unmount()
     setActivePinia(undefined)
   })
 
   it('编辑时不回填密码，跨空间 403 后不关闭或误报成功', async () => {
     api.getById.mockResolvedValue({
-      id: 9, sourceType: 'MYSQL', accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' } }
+      id: 9, sourceType: 'MYSQL', accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' }, SCHEDULER: { user: 'd' } }
     })
     api.update.mockRejectedValueOnce({ response: { status: 403 } })
     const wrapper = shallowMount(DataSourceManagement, {
@@ -473,6 +478,71 @@ describe('DataSourceManagement', () => {
     expect(api.create.mock.calls[0][0].connectionOptions.feHttpPort).toBe(8031)
 
     wrapper.unmount()
+  })
+
+  it('空间数据源展示默认数据库列与表单项（含提示文案），支持新增、回填编辑与清空', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).currentUser = { userId: '5', role: 'user' }
+    api.list.mockResolvedValue([
+      {
+        id: 11, clusterId: 7, computeSourceName: '生产 Doris', clusterName: 'sales_doris',
+        sourceType: 'DORIS', defaultDatabase: 'sales_dw', roIsolated: true, status: 'active', isDefault: 1,
+        accounts: { VIEWER: { user: 'ro_u' } }
+      },
+      {
+        id: 12, clusterId: 8, clusterName: 'crm_mysql', sourceType: 'MYSQL',
+        feHost: '10.0.0.2', fePort: 3306, defaultDatabase: null, roIsolated: true, status: 'active', isDefault: 0,
+        accounts: { VIEWER: { user: 'ro_m' } }
+      }
+    ])
+    api.getById.mockResolvedValue({
+      id: 11, clusterId: 7, clusterName: 'sales_doris', sourceType: 'DORIS',
+      defaultDatabase: 'sales_dw', isDefault: 1, status: 'active',
+      accounts: {
+        ADMIN: { user: 'adm' }, DEVELOPER: { user: 'dev' },
+        VIEWER: { user: 'ro_u' }, SCHEDULER: { user: 'sched' }
+      }
+    })
+    const wrapper = mount(DataSourceManagement, {
+      props: { spaceId: 4 },
+      global: {
+        plugins: [pinia],
+        stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } }
+      }
+    })
+    await flushPromises()
+
+    // List shows defaultDatabase column with value and '-' fallback
+    const cells = wrapper.findAll('[data-testid="default-database-cell"]').map(c => c.text().trim())
+    expect(cells).toEqual(['sales_dw', '-'])
+
+    // Create dialog shows optional 默认数据库 field and hint
+    wrapper.vm.openCreate()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="field-defaultDatabase"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('默认数据库')
+    expect(wrapper.text()).toContain('定时调度的 SQL 默认在这个库执行；不填时 SQL 需写 库名.表名')
+
+    Object.assign(wrapper.vm.form, { clusterId: 7, clusterName: 'new_doris', defaultDatabase: '  ods_sales  ' })
+    for (const role of ['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER']) {
+      wrapper.vm.slots[role] = { username: role.toLowerCase(), password: 'pwd' }
+    }
+    await wrapper.vm.handleSubmit()
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ defaultDatabase: 'ods_sales' }))
+
+    // Edit dialog restores defaultDatabase and sends null when cleared
+    await wrapper.vm.openEdit(11)
+    await flushPromises()
+    expect(wrapper.vm.form.defaultDatabase).toBe('sales_dw')
+
+    wrapper.vm.form.defaultDatabase = '   '
+    await wrapper.vm.handleSubmit()
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(11, expect.objectContaining({ defaultDatabase: null }))
+
+    wrapper.unmount()
+    setActivePinia(undefined)
   })
 
   it('展示空间/计算源专属空状态、加载失败重试、Doris 计算源选项空/失败提示及紧凑时间格式（UI 8 & UI 11）', async () => {

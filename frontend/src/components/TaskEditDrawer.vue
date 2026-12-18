@@ -95,29 +95,55 @@
         <el-form-item v-if="queryTarget" label="查询目标" data-test="query-target">
           <div class="query-target">
             <span class="query-target-value">{{ queryTargetLabel }}</span>
-            <span class="query-target-hint">门户连接与调度数据源暂无映射，请选择该目标对应的调度数据源；系统不会按名称自动匹配。</span>
           </div>
         </el-form-item>
-        <el-form-item label="数据源" prop="task.datasourceName">
+        <el-form-item label="数据源" prop="task.spaceDatasourceId">
           <el-select
-            v-model="form.task.datasourceName"
-            placeholder="请选择数据源"
+            v-model="form.task.spaceDatasourceId"
+            placeholder="请选择本空间数据源"
             :loading="datasourceLoading"
             filterable
             style="width: 100%"
+            data-test="sql-space-datasource"
           >
             <el-option
               v-for="item in datasourceOptions"
-              :key="item.name"
+              :key="item.id"
               :label="item.name"
-              :value="item.name"
+              :value="item.id"
             >
               <span>{{ item.name }}</span>
-              <span style="float: right; color: #8492a6; font-size: 13px; margin-left: 10px">{{ item.dbName }}</span>
+              <span style="float: right; color: #8492a6; font-size: 13px; margin-left: 10px">
+                {{ item.sourceType }}
+                <template v-if="item.schedulable === false">
+                  · {{ item.dolphinSyncStatus === 'UNBOUND' ? '尚未绑定调度环境' : '调度未同步' }}
+                </template>
+              </span>
             </el-option>
           </el-select>
+          <div class="query-target-hint" data-test="datasource-scheduler-hint">使用调度账号运行</div>
+          <div
+            v-if="selectedSpaceDatasource && selectedSpaceDatasource.schedulable === false"
+            class="error-text"
+            data-test="datasource-unsynced-warning"
+          >
+            <template v-if="isSpaceManager">
+              数据源 {{ selectedSpaceDatasource.name }} 未同步到 Dolphin，请在数据源页重新保存（可先保存草稿，发布前须完成同步）。
+              <el-button link type="primary" size="small" @click="goToSpaceDatasources">前往数据源页</el-button>
+            </template>
+            <template v-else>
+              数据源 {{ selectedSpaceDatasource.name }} 未同步到 Dolphin，请联系空间管理员
+            </template>
+          </div>
+          <div
+            v-if="isEdit && !form.task.spaceDatasourceId && form.task.datasourceName"
+            class="query-target-hint"
+            data-test="legacy-datasource-hint"
+          >
+            原 Dolphin 数据源：{{ form.task.datasourceName }}（未自动匹配，请重新选择本空间数据源）
+          </div>
           <div v-if="!datasourceLoading && (datasourceError || !datasourceOptions.length)" class="query-target-hint" data-test="datasource-status">
-            {{ datasourceError || '暂无可用调度数据源，请检查调度连接配置' }}
+            {{ datasourceError || '本空间暂无可用数据源，请先在数据源页配置' }}
             <el-button link type="primary" size="small" @click="fetchDatasourceOptions">重试</el-button>
           </div>
         </el-form-item>
@@ -786,6 +812,15 @@ const datasourceOptions = ref([])
 const datasourceLoading = ref(false)
 const datasourceError = ref('')
 let datasourceSeq = 0
+const isSpaceManager = computed(() => Boolean(authStore.isAdmin || space?.role === 'ADMIN'))
+const selectedSpaceDatasource = computed(() => (
+  datasourceOptions.value.find((item) => Number(item?.id) === Number(form.task.spaceDatasourceId)) || null
+))
+const goToSpaceDatasources = () => {
+  const query = { tab: 'datasource' }
+  if (space?.id) query.spaceId = space.id
+  router.push({ path: '/settings', query })
+}
 const tableOptions = ref([])
 const tableLoading = ref(false)
 const tableOptionCache = reactive({})
@@ -1529,38 +1564,28 @@ const fetchWorkflowOptions = async () => {
 
 const fetchDatasourceOptions = async () => {
   const seq = ++datasourceSeq
-  const configId = effectiveDolphinConfigId.value
   datasourceLoading.value = true
   datasourceError.value = ''
   datasourceOptions.value = []
-  if (space.id && !space.projectCode && !configId && !form.task.workflowId) {
-    datasourceLoading.value = false
-    datasourceError.value = '请联系管理员绑定调度环境'
-    return
-  }
   try {
-    const params = configId ? { dolphinConfigId: configId } : {}
-    const res = await taskApi.fetchDatasources({ ...params, workflowId: form.task.workflowId || undefined })
+    const res = await taskApi.fetchSpaceDatasources(space?.id)
     if (seq !== datasourceSeq || !visible.value) return
     datasourceOptions.value = Array.isArray(res) ? res : []
-    syncSqlDatasourceType()
+    if (!isEdit.value && !form.task.spaceDatasourceId && queryTarget.value?.sourceId != null) {
+      const matched = datasourceOptions.value.find(
+        (item) => Number(item?.clusterId) === Number(queryTarget.value.sourceId)
+      )
+      if (matched?.id != null) {
+        form.task.spaceDatasourceId = matched.id
+      }
+    }
   } catch (error) {
     if (seq !== datasourceSeq || !visible.value) return
-    console.error('获取数据源失败:', error)
-    datasourceError.value = '调度数据源加载失败，请检查连接配置后重试'
+    console.error('获取空间数据源失败:', error)
+    datasourceError.value = '空间数据源加载失败，请稍后重试'
   } finally {
     if (seq === datasourceSeq) datasourceLoading.value = false
   }
-}
-
-const syncSqlDatasourceType = () => {
-  if (form.task.dolphinNodeType !== 'SQL') {
-    if (!form.task.datasourceName) {
-      form.task.datasourceType = null
-    }
-    return null
-  }
-  return syncTaskDatasourceType(form.task, datasourceOptions.value)
 }
 
 const outputTableRule = [{ type: 'array', required: true, min: 1, message: '请选择至少一个输出表', trigger: 'change' }]
@@ -1598,10 +1623,8 @@ const rules = computed(() => {
   if (form.task.dolphinNodeType === 'SQL') {
     return {
       ...nonBatchSyncBase,
-      'task.taskSql': [{ required: true, message: 'SQL 脚本不能为空', trigger: 'blur' }],
-      ...(queryTarget.value
-        ? { 'task.datasourceName': [{ required: true, message: '请选择查询目标对应的调度数据源', trigger: 'change' }] }
-        : {})
+      'task.spaceDatasourceId': [{ required: true, message: '请选择数据源', trigger: 'change' }],
+      'task.taskSql': [{ required: true, message: 'SQL 脚本不能为空', trigger: 'blur' }]
     }
   }
 
@@ -2013,7 +2036,6 @@ const open = async (id = null, initialData = {}) => {
           ])
           if (seq !== drawerOpenSeq || !visible.value) return
         } else {
-          syncSqlDatasourceType()
           await fetchDatasourceOptions()
           if (seq !== drawerOpenSeq || !visible.value) return
 
@@ -2312,6 +2334,7 @@ const resetForm = () => {
 
 const handleNodeTypeChange = async (newType) => {
   if (newType !== 'SQL') {
+    form.task.spaceDatasourceId = null
     form.task.datasourceName = ''
     form.task.datasourceType = null
     clearSqlAnalysis()
@@ -2335,17 +2358,6 @@ const handleNodeTypeChange = async (newType) => {
 
   scheduleSqlAnalyze()
 }
-
-watch(
-  () => form.task.datasourceName,
-  () => {
-    if (form.task.dolphinNodeType === 'SQL') {
-      syncSqlDatasourceType()
-    } else if (!form.task.datasourceName) {
-      form.task.datasourceType = null
-    }
-  }
-)
 
 watch(
   () => [...(form.inputTableIds || [])],
@@ -2379,18 +2391,6 @@ watch(
   }
 )
 
-watch(effectiveDolphinConfigId, async (nextId, prevId) => {
-  if (!visible.value || nextId === prevId || isBatchSyncNode.value) {
-    return
-  }
-  // 切换工作流所属调度实例后，原实例的数据源不能继续使用。
-  if (!drawerOpening.value) {
-    form.task.datasourceName = ''
-    form.task.datasourceType = null
-  }
-  await fetchDatasourceOptions()
-})
-
 onBeforeUnmount(() => {
   drawerOpenSeq++
   datasourceSeq++
@@ -2419,6 +2419,7 @@ defineExpose({
   color: var(--el-text-color-primary);
 }
 .query-target-hint {
+  width: 100%;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
@@ -2633,6 +2634,7 @@ defineExpose({
 }
 
 .error-text {
+  width: 100%;
   color: #f56c6c;
   font-size: 12px;
   margin-top: 4px;

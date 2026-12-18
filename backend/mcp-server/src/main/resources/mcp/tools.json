@@ -804,10 +804,12 @@
               "type": "string"
             },
             "datasourceName": {
-              "type": "string"
+              "type": "string",
+              "description": "SQL 节点必填：当前空间的数据源名称（本空间数据源名，由服务端解析为 spaceDatasourceId 并映射为 Dolphin 数据源）"
             },
             "datasourceType": {
-              "type": "string"
+              "type": "string",
+              "description": "由服务端按所选空间数据源自动写入，客户端传入值将被忽略"
             },
             "taskGroupName": {
               "type": "string"
@@ -1045,10 +1047,12 @@
               "type": "string"
             },
             "datasourceName": {
-              "type": "string"
+              "type": "string",
+              "description": "SQL 节点必填：当前空间的数据源名称（本空间数据源名，由服务端解析为 spaceDatasourceId 并映射为 Dolphin 数据源）"
             },
             "datasourceType": {
-              "type": "string"
+              "type": "string",
+              "description": "由服务端按所选空间数据源自动写入，客户端传入值将被忽略"
             },
             "taskGroupName": {
               "type": "string"

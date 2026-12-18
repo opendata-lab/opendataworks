@@ -22,4 +22,9 @@ public class SpaceDatasource {
     private String syncCron;
     private LocalDateTime lastSyncTime;
     private Boolean roIsolated;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String defaultDatabase;
+    private Long dolphinDatasourceId;
+    private String dolphinSyncStatus;
+    private String dolphinSyncError;
 }
