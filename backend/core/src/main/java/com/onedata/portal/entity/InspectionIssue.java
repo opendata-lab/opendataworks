@@ -34,6 +34,7 @@ public class InspectionIssue {
     /**
      * Schema/数据库名
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String dbName;
 
     /**
@@ -59,29 +60,35 @@ public class InspectionIssue {
     /**
      * 资源名称
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String resourceName;
 
     /** Audit login, independent of the query ID in resourceName. */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String executionUser;
 
     /**
      * 问题描述
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String issueDescription;
 
     /**
      * 当前值
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String currentValue;
 
     /**
      * 期望值
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String expectedValue;
 
     /**
      * 建议
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String suggestion;
 
     /**

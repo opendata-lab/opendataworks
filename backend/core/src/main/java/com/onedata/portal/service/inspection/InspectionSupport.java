@@ -13,6 +13,7 @@ import com.onedata.portal.mapper.DataLineageMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.InspectionIssueMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -36,8 +37,7 @@ import org.springframework.util.StringUtils;
  * 巡检规则共享支撑。
  *
  * <p>承载被多个规则 handler 复用的辅助逻辑（问题构造与入库、规则配置解析、表范围过滤、
- * 视图判定、Doris 集群解析、血缘判定、字节格式化等）。方法体由原 {@code InspectionService}
- * 逐字迁移，保持行为不变。规则**专属**的辅助逻辑不放在此处，随对应 handler 维护。
+ * 视图判定、Doris 集群解析、血缘判定、字节格式化等）。规则**专属**的辅助逻辑随对应 handler 维护。
  */
 @Slf4j
 @Component
@@ -45,6 +45,7 @@ import org.springframework.util.StringUtils;
 public class InspectionSupport {
 
     private static final ThreadLocal<Long> CURRENT_RULE_ID = new ThreadLocal<>();
+    private final ThreadLocal<RuleRunContext> currentRuleRun = new ThreadLocal<>();
 
     private final DatasourceAdapterRegistry adapterRegistry;
     private final InspectionIssueMapper inspectionIssueMapper;
@@ -70,6 +71,62 @@ public class InspectionSupport {
         }
     }
 
+    public <T> T withRuleRun(List<InspectionIssue> existing, Supplier<T> action) {
+        RuleRunContext previous = currentRuleRun.get();
+        currentRuleRun.set(new RuleRunContext(existing));
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) currentRuleRun.remove();
+            else currentRuleRun.set(previous);
+        }
+    }
+
+    public Collection<InspectionIssue> unseenActiveIssues() {
+        return currentRuleRun.get().unseenActive.values();
+    }
+
+    static Fingerprint fingerprint(InspectionIssue issue) {
+        String issueType = trimmed(issue.getIssueType()).toLowerCase(Locale.ROOT);
+        String resource = issue.getResourceId() != null
+                ? "id:" + issue.getResourceId()
+                : "name:" + trimmed(issue.getResourceName());
+        String metric = "";
+        if ("doris_node_resources".equals(issueType) && issue.getIssueDescription() != null) {
+            if (issue.getIssueDescription().contains("磁盘")) metric = "disk";
+            else if (issue.getIssueDescription().contains("内存")) metric = "memory";
+        }
+        return new Fingerprint(issueType, issue.getClusterId() == null ? 0L : issue.getClusterId(),
+                trimmed(issue.getDbName()), trimmed(issue.getResourceType()).toLowerCase(Locale.ROOT),
+                resource, metric);
+    }
+
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    record Fingerprint(String issueType, long clusterId, String database, String resourceType,
+            String resource, String metric) {}
+
+    static final class RuleRunContext {
+        private final Map<Fingerprint, InspectionIssue> issues = new HashMap<>();
+        private final Map<Long, InspectionIssue> unseenActive = new HashMap<>();
+
+        private RuleRunContext(List<InspectionIssue> existing) {
+            // Rows arrive in descending ID order. A manual ignore takes precedence over active history.
+            for (InspectionIssue issue : existing) {
+                Fingerprint key = fingerprint(issue);
+                if ("ignored".equals(issue.getStatus())) {
+                    issues.merge(key, issue, (first, ignored) ->
+                            "ignored".equals(first.getStatus()) ? first : ignored);
+                } else if ("open".equals(issue.getStatus()) || "acknowledged".equals(issue.getStatus())) {
+                    issues.putIfAbsent(key, issue);
+                    unseenActive.put(issue.getId(), issue);
+                }
+            }
+        }
+    }
+
     /**
      * 持久化问题记录（统一入库入口）。
      */
@@ -77,7 +134,24 @@ public class InspectionSupport {
         if (issue != null && issue.getRuleId() == null) {
             issue.setRuleId(CURRENT_RULE_ID.get());
         }
+        RuleRunContext run = currentRuleRun.get();
+        Fingerprint key = run != null && issue != null ? fingerprint(issue) : null;
+        if (key != null) {
+            InspectionIssue existing = run.issues.get(key);
+            if (existing != null) {
+                if (!"ignored".equals(existing.getStatus())) {
+                    refreshIssue(existing, issue);
+                    run.unseenActive.remove(existing.getId());
+                }
+                issue.setId(existing.getId());
+                issue.setStatus(existing.getStatus());
+                return;
+            }
+        }
         inspectionIssueMapper.insert(issue);
+        if (key != null) {
+            run.issues.put(key, issue);
+        }
         if (issue != null && issue.getId() != null
                 && ("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))
                 // Task failures already reach the workflow owner as RUN_FAILED; don't notify twice.
@@ -89,6 +163,21 @@ public class InspectionSupport {
                         issue.getId(), ex.getMessage());
             }
         }
+    }
+
+    private void refreshIssue(InspectionIssue existing, InspectionIssue issue) {
+        existing.setRecordId(issue.getRecordId());
+        existing.setRuleId(issue.getRuleId());
+        existing.setSeverity(issue.getSeverity());
+        existing.setDbName(issue.getDbName());
+        existing.setResourceName(issue.getResourceName());
+        existing.setExecutionUser(issue.getExecutionUser());
+        existing.setIssueDescription(issue.getIssueDescription());
+        existing.setCurrentValue(issue.getCurrentValue());
+        existing.setExpectedValue(issue.getExpectedValue());
+        existing.setSuggestion(issue.getSuggestion());
+        existing.setUpdatedTime(LocalDateTime.now());
+        inspectionIssueMapper.updateById(existing);
     }
 
     /**
