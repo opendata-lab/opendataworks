@@ -84,7 +84,7 @@ onBeforeUnmount(() => { seq++; abortInFlight() })
 </script>
 
 <style scoped>
-.pending-page { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
+.pending-page { width: 100%; }
 .control-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .control-left { display: flex; align-items: center; gap: 12px; }
 .pending-count { font-size: 13px; color: var(--el-text-color-secondary, #909399); }

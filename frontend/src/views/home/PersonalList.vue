@@ -78,7 +78,7 @@ onBeforeUnmount(() => { ctrl?.abort(); unsub?.() })
 </script>
 
 <style scoped>
-.personal-list { max-width: 880px; margin: 0 auto; padding: 4px 0 24px; }
+.personal-list { padding: 4px 0 24px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .sec-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--odw-text-primary, #1a202c); }
 .surface-box { background: #fff; border: 1px solid var(--odw-border, #e2e8f0); border-radius: 8px; overflow: hidden; }

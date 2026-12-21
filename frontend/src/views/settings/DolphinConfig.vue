@@ -475,8 +475,7 @@ loadConfigs()
 
 <style scoped>
 .dolphin-config {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .environment-picker-field {
