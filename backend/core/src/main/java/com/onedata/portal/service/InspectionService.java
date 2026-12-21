@@ -68,19 +68,20 @@ public class InspectionService {
         int totalIssues = 0;
 
         try {
-            // 获取所有启用的巡检规则
+            // Serialize manual and scheduled runs before checking for existing issues.
             List<InspectionRule> rules =
                     inspectionRuleMapper.selectList(
                             new LambdaQueryWrapper<InspectionRule>()
-                                    .eq(InspectionRule::getEnabled, true));
+                                    .eq(InspectionRule::getEnabled, true)
+                                    .orderByAsc(InspectionRule::getId)
+                                    .last("FOR UPDATE"));
 
             totalIssues = DatasourceSubjectAccessService.platform(
                     DatasourceSubjectAccessService.ANY_COMPUTE_SOURCE,
                     () -> {
                         int count = 0;
                         for (InspectionRule rule : rules) {
-                            List<InspectionIssue> issues = ruleRegistry.dispatch(record.getId(), rule);
-                            count += issues.size();
+                            count += runRule(record.getId(), rule);
                         }
                         return count;
                     });
@@ -108,6 +109,35 @@ public class InspectionService {
         }
 
         return record;
+    }
+
+    private int runRule(Long recordId, InspectionRule rule) {
+        String ruleType = rule.getRuleType();
+        List<InspectionIssue> existing = inspectionIssueMapper.selectList(
+                new LambdaQueryWrapper<InspectionIssue>()
+                        .eq(InspectionIssue::getIssueType, ruleType)
+                        .in(InspectionIssue::getStatus, "open", "acknowledged", "ignored")
+                        .orderByDesc(InspectionIssue::getId)
+                        .last("FOR UPDATE"));
+        return support.withRuleRun(existing, () -> {
+            List<InspectionIssue> issues = ruleRegistry.dispatch(recordId, rule);
+            if (!"slow_large_query".equals(ruleType)) {
+                LocalDateTime resolvedTime = LocalDateTime.now();
+                for (InspectionIssue issue : support.unseenActiveIssues()) {
+                    issue.setStatus("resolved");
+                    issue.setResolvedBy("system");
+                    issue.setResolvedTime(resolvedTime);
+                    issue.setResolutionNote("巡检复查已消除");
+                    issue.setUpdatedTime(resolvedTime);
+                    inspectionIssueMapper.updateById(issue);
+                }
+            }
+            return (int) issues.stream()
+                    .filter(issue -> !"ignored".equals(issue.getStatus()))
+                    .map(InspectionIssue::getId)
+                    .distinct()
+                    .count();
+        });
     }
 
     /** 获取巡检记录列表 */
