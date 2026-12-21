@@ -352,7 +352,7 @@ const formatBytes = (bytes) => {
 </script>
 
 <style scoped>
-.page-flow { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.page-flow { display: flex; flex-direction: column; gap: 18px; }
 .control-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .freshness-note { font-size: 12px; color: #94a3b8; font-weight: 400; }
 .kpi-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }

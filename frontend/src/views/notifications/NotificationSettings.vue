@@ -64,7 +64,7 @@ onBeforeUnmount(() => { seq++; abortInFlight() })
 </script>
 
 <style scoped>
-.settings-page { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
+.settings-page { width: 100%; }
 .control-row { margin-bottom: 12px; display: flex; align-items: center; }
 .settings-alert { margin-bottom: 12px; }
 .settings-surface { background: #fff; border: 1px solid var(--el-border-color-light, #e4e7ed); border-radius: 6px; padding: 4px 16px; }

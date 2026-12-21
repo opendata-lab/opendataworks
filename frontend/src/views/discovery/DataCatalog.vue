@@ -176,7 +176,7 @@ onBeforeUnmount(() => { if (kwTimer) clearTimeout(kwTimer); if (controller) cont
 </script>
 
 <style scoped>
-.catalog-page { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.catalog-page { display: flex; flex-direction: column; gap: 14px; }
 .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .catalog-filter-input { height: 32px; width: 220px; padding: 0 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; font-size: 12.5px; outline: none; }
 .catalog-filter-input:focus { border-color: #409eff; }

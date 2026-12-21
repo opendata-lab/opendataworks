@@ -167,7 +167,7 @@ onBeforeUnmount(() => { searchFocusRegistry?.unregister(); if (controller) contr
 </script>
 
 <style scoped>
-.search-page { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.search-page { display: flex; flex-direction: column; gap: 14px; }
 .search-controls { display: flex; flex-direction: column; gap: 10px; }
 .search-bar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .search-btn { height: 36px; padding: 0 14px; border: 1px solid #2c5282; border-radius: 4px; background: #2c5282; color: #fff; font-size: 13px; cursor: pointer; }

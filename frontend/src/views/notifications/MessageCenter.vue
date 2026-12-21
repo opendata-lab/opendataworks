@@ -150,7 +150,7 @@ onBeforeUnmount(() => { seq++; abortInFlight() })
 </script>
 
 <style scoped>
-.msg-page { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
+.msg-page { width: 100%; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5); padding-bottom: 10px; margin-bottom: 14px; }
 .control-left, .control-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tab-group { display: inline-flex; gap: 4px; }

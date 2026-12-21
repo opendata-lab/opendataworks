@@ -531,7 +531,7 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 
 <style scoped>
-.page-flow { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.page-flow { display: flex; flex-direction: column; gap: 16px; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .freshness-note { font-size: 12px; color: #94a3b8; font-weight: 400; }
 .seg-switch { display: inline-flex; align-items: center; background: #edf2f7; padding: 2px; border-radius: 6px; border: 1px solid var(--odw-border, #e2e8f0); }
