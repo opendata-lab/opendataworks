@@ -28,7 +28,8 @@ public final class NotificationModels {
             CAT_RUN_FAILED, CAT_QUALITY, CAT_SOURCE_SYNC, CAT_METADATA, CAT_RO_ISOLATION, CAT_MEMBERSHIP, CAT_BACKUP);
 
     public record NotificationItem(String eventId, String category, LocalDateTime occurredAt, ObjectRef ref, String spaceName,
-            String title, String summary, LocalDateTime readAt, boolean recovered, String status, boolean hasPending) {}
+            String title, String summary, LocalDateTime readAt, boolean recovered, String status, boolean hasPending,
+            String historyId) {}
     public record NotificationPage(List<NotificationItem> items, long total, long unreadCount, int page, int size) {}
     public record ReadResult(String eventId, LocalDateTime readAt, long unreadCount) {}
     public record ReadAllResult(int updatedCount, long unreadCount) {}

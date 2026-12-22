@@ -105,4 +105,44 @@ describe('元数据采集列表与详情交互', () => {
     expect(wrapper.find('#pane-history').text()).toContain('warehouse.events')
     expect(wrapper.find('#pane-history').text()).not.toContain('retail.orders')
   })
+
+  it('从异常通知跳转自动按异常筛选、高亮并打开对应采集历史详情，支持切换状态筛选', async () => {
+    dorisClusterApi.getSyncHistory.mockResolvedValue({
+      records: [
+        { id: 7, status: 'PARTIAL', scopeTarget: 'retail.orders', errorSummary: '表同步失败' },
+        { id: 8, status: 'FAILED', scopeTarget: 'all', errorSummary: '连接超时' }
+      ],
+      total: 2
+    })
+    dorisClusterApi.getSyncHistoryDetail.mockResolvedValue({
+      id: 7,
+      status: 'PARTIAL',
+      scopeTarget: 'retail.orders',
+      errorCount: 1,
+      errorSummary: '表同步失败',
+      errorDetails: '["表 retail.orders 同步失败"]'
+    })
+    const { wrapper, router } = await setup('/metadata-sync?sourceId=1&tab=history&status=ABNORMAL&historyId=7')
+    expect(dorisClusterApi.getSyncHistory).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 20, status: 'FAILED,PARTIAL' })
+    expect(dorisClusterApi.getSyncHistoryDetail).toHaveBeenCalledWith(1, 7)
+    const rows = wrapper.findAll('[data-testid="sync-history-table"] tbody tr')
+    expect(rows[0].classes()).toContain('is-target-row')
+    expect(rows[1].classes()).not.toContain('is-target-row')
+
+    // Change status filter to FAILED via ElSelect
+    const select = wrapper.findComponent({ name: 'ElSelect' })
+    await select.vm.$emit('update:modelValue', 'FAILED')
+    await select.vm.$emit('change', 'FAILED')
+    await flushPromises()
+    expect(dorisClusterApi.getSyncHistory).toHaveBeenLastCalledWith(1, { pageNum: 1, pageSize: 20, status: 'FAILED' })
+    expect(router.currentRoute.value.query.status).toBe('FAILED')
+    expect(router.currentRoute.value.query.historyId).toBeUndefined()
+
+    // Reset filter to all ('')
+    await select.vm.$emit('update:modelValue', '')
+    await select.vm.$emit('change', '')
+    await flushPromises()
+    expect(dorisClusterApi.getSyncHistory).toHaveBeenLastCalledWith(1, { pageNum: 1, pageSize: 20 })
+    expect(router.currentRoute.value.query.status).toBeUndefined()
+  })
 })

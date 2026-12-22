@@ -23,7 +23,7 @@
           <div v-if="item.summary" class="pending-summary">{{ item.summary }}</div>
           <div v-if="item.openedAt" class="pending-meta">发现时间：{{ formatNotificationTime(item.openedAt) }}</div>
         </div>
-        <el-button v-if="objectLocation(item.ref, { category: item.category })" size="small" type="primary" data-testid="pending-action" @click="handleOpen(item)">
+        <el-button v-if="objectLocation(item.ref, { category: item.category, historyId: item.historyId })" size="small" type="primary" data-testid="pending-action" @click="handleOpen(item)">
           {{ item.actionLabel || '去处理' }}
         </el-button>
       </div>
@@ -74,7 +74,7 @@ async function loadPending() {
 }
 const handleSpaceChange = () => { page.value = 1; void loadPending() }
 const handlePageChange = next => { page.value = next; void loadPending() }
-const handleOpen = item => { const t = objectLocation(item.ref, { category: item.category }); if (t) router.push(t) }
+const handleOpen = item => { const t = objectLocation(item.ref, { category: item.category, historyId: item.historyId }); if (t) router.push(t) }
 watch(() => authStore?.currentUser?.userId, () => {
   seq++; abortInFlight(); items.value = []; total.value = 0; bySpace.value = {}; spaceFilter.value = 'all'; page.value = 1
   if (authStore?.currentUser?.userId) void loadPending()

@@ -1,5 +1,5 @@
 <template>
-  <div class="metadata-sync">
+  <div ref="rootRef" class="metadata-sync">
     <el-alert v-if="sourceLoadError" :title="sourceLoadError" type="error" :closable="false"><el-button text @click="initialize">重新加载计算源</el-button></el-alert>
     <template v-if="!showDetail">
       <el-empty v-if="!isAdmin && !manageableSpaceIds.length && !loading" description="没有元数据采集的访问权限" />
@@ -174,10 +174,26 @@
         <el-tab-pane label="运行记录" name="history" :disabled="busy">
           <div class="history-toolbar">
             <span class="section-description">查看每次采集的状态、范围、耗时和变更明细。</span>
-            <el-button :loading="syncHistoryLoading" @click="loadSyncHistory">刷新记录</el-button>
+            <div class="history-toolbar-actions">
+              <el-select
+                v-model="syncHistoryStatusFilter"
+                placeholder="全部状态"
+                aria-label="运行状态筛选"
+                data-testid="history-status-filter"
+                style="width: 150px"
+                @change="handleSyncHistoryStatusChange"
+              >
+                <el-option label="全部" value="" />
+                <el-option label="仅异常" value="ABNORMAL" />
+                <el-option label="失败" value="FAILED" />
+                <el-option label="部分成功" value="PARTIAL" />
+                <el-option label="成功" value="SUCCESS" />
+              </el-select>
+              <el-button :loading="syncHistoryLoading" @click="loadSyncHistory">刷新记录</el-button>
+            </div>
           </div>
           <el-alert v-if="syncHistoryError" :title="syncHistoryError" type="error" :closable="false" show-icon />
-          <el-table v-if="!syncHistoryError" v-loading="syncHistoryLoading" :data="syncHistoryList" border style="width: 100%">
+          <el-table v-if="!syncHistoryError" v-loading="syncHistoryLoading" :data="syncHistoryList" :row-class-name="syncHistoryRowClass" data-testid="sync-history-table" border style="width: 100%">
             <el-table-column prop="startedAt" label="时间" min-width="170">
               <template #default="{ row }">{{ formatDateTime(row.startedAt) }}</template>
             </el-table-column>
@@ -398,7 +414,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -409,7 +425,10 @@ import { useAuthStore } from '@/stores/auth'
 import { restoreTable } from '@/views/recycle/restoreTable'
 import { useSpaceStore } from '@/stores/spaces'
 import { tableApi } from '@/api/table'
+import { normalizePositiveId } from '@/utils/objectLocation'
 import { useMetadataCollection } from './composables/useMetadataCollection'
+
+const rootRef = ref(null)
 
 const route = useRoute()
 const router = useRouter()
@@ -476,10 +495,26 @@ async function auditMetadata() {
   catch { /* request interceptor reports error */ }
   finally { auditLoading.value = false }
 }
+const HISTORY_STATUS_VALUES = ['', 'ABNORMAL', 'FAILED', 'PARTIAL', 'SUCCESS']
+function normalizeHistoryStatusFilter(raw) {
+  const value = String(raw || '').trim().toUpperCase()
+  if (!value) return ''
+  if (value === 'ABNORMAL' || value === 'FAILED,PARTIAL' || value === 'PARTIAL,FAILED') return 'ABNORMAL'
+  return HISTORY_STATUS_VALUES.includes(value) ? value : ''
+}
+function toHistoryApiStatus(filterValue) {
+  if (filterValue === 'ABNORMAL') return 'FAILED,PARTIAL'
+  return filterValue || undefined
+}
+
 const syncHistoryDetailVisible = ref(false)
 const syncHistoryLoading = ref(false)
 const syncHistoryError = ref('')
 let historyRequest = 0
+let historyDetailRequest = 0
+const syncHistoryStatusFilter = ref(normalizeHistoryStatusFilter(route.query.status))
+const highlightedHistoryId = ref(normalizePositiveId(route.query.historyId) || null)
+const openedRouteHistoryKey = ref('')
 const syncHistoryList = ref([])
 const syncHistoryDetail = ref(null)
 const syncHistoryPager = reactive({
@@ -596,16 +631,72 @@ const formatChangePairs = changes => {
 
 function openSyncHistory(row) { return openCollection(row, 'history') }
 
-watch([() => source.value?.id, activeTab], () => {
-  historyRequest += 1
-  syncHistoryList.value = []
+const syncHistoryRowClass = ({ row }) => (
+  highlightedHistoryId.value && String(row?.id) === String(highlightedHistoryId.value) ? 'is-target-row' : ''
+)
+
+async function scrollToTargetRow(selector) {
+  await nextTick()
+  const target = rootRef.value?.querySelector?.(selector)
+  if (target && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
+
+watch(
+  [() => source.value?.id, activeTab, () => route.query.status, () => route.query.historyId],
+  ([sourceId, tab, qStatus, qHistoryId], [prevSourceId, prevTab, _prevStatus, prevHistoryId] = []) => {
+    const normalizedStatus = normalizeHistoryStatusFilter(qStatus)
+    const statusChanged = syncHistoryStatusFilter.value !== normalizedStatus
+    if (statusChanged) {
+      syncHistoryStatusFilter.value = normalizedStatus
+    }
+    const normalizedHistoryId = normalizePositiveId(qHistoryId)
+    highlightedHistoryId.value = normalizedHistoryId || null
+    if (sourceId !== prevSourceId || tab !== prevTab || qHistoryId !== prevHistoryId) {
+      openedRouteHistoryKey.value = ''
+    }
+    const sourceOrTabChanged = sourceId !== prevSourceId || tab !== prevTab
+    if (sourceOrTabChanged) {
+      historyRequest += 1
+      historyDetailRequest += 1
+      syncHistoryList.value = []
+      syncHistoryPager.pageNum = 1
+      syncHistoryPager.total = 0
+      syncHistoryDetailVisible.value = false
+      syncHistoryError.value = ''
+      syncHistoryLoading.value = false
+    } else if (statusChanged) {
+      syncHistoryPager.pageNum = 1
+    }
+    if (sourceId && tab === 'history') {
+      if (sourceOrTabChanged || statusChanged) {
+        void loadSyncHistory()
+      }
+      if (normalizedHistoryId) {
+        const key = `${sourceId}:${normalizedHistoryId}`
+        if (openedRouteHistoryKey.value !== key) {
+          openedRouteHistoryKey.value = key
+          void viewSyncHistoryDetail({ id: Number(normalizedHistoryId) })
+        }
+      }
+    }
+  }
+)
+
+function handleSyncHistoryStatusChange(value) {
+  const normalized = normalizeHistoryStatusFilter(value)
+  syncHistoryStatusFilter.value = normalized
   syncHistoryPager.pageNum = 1
-  syncHistoryPager.total = 0
-  syncHistoryDetailVisible.value = false
-  syncHistoryError.value = ''
-  syncHistoryLoading.value = false
-  if (source.value && activeTab.value === 'history') loadSyncHistory()
-})
+  highlightedHistoryId.value = null
+  openedRouteHistoryKey.value = ''
+  const nextQuery = { ...route.query }
+  if (normalized) nextQuery.status = normalized
+  else delete nextQuery.status
+  delete nextQuery.historyId
+  void router.replace({ path: '/metadata-sync', query: nextQuery })
+  void loadSyncHistory()
+}
 
 async function loadSyncHistory() {
   const sourceId = source.value?.id
@@ -614,13 +705,19 @@ async function loadSyncHistory() {
   syncHistoryLoading.value = true
   syncHistoryError.value = ''
   try {
-    const data = await computeSourceApi.getSyncHistory(sourceId, {
+    const params = {
       pageNum: syncHistoryPager.pageNum,
       pageSize: syncHistoryPager.pageSize
-    })
+    }
+    const statusParam = toHistoryApiStatus(syncHistoryStatusFilter.value)
+    if (statusParam) params.status = statusParam
+    const data = await computeSourceApi.getSyncHistory(sourceId, params)
     if (request !== historyRequest) return
     syncHistoryList.value = Array.isArray(data?.records) ? data.records : []
     syncHistoryPager.total = Number(data?.total || 0)
+    if (highlightedHistoryId.value) {
+      void scrollToTargetRow('[data-testid="sync-history-table"] .is-target-row')
+    }
   } catch (error) {
     if (request !== historyRequest) return
     syncHistoryList.value = []
@@ -645,14 +742,14 @@ function handleSyncHistorySizeChange(pageSize) {
 async function viewSyncHistoryDetail(row) {
   const sourceId = source.value?.id
   if (!sourceId || !row?.id) return
-  const request = historyRequest
+  const request = ++historyDetailRequest
   try {
     const detail = await computeSourceApi.getSyncHistoryDetail(sourceId, row.id)
-    if (request !== historyRequest) return
+    if (request !== historyDetailRequest) return
     syncHistoryDetail.value = detail
     syncHistoryDetailVisible.value = true
   } catch (error) {
-    if (request !== historyRequest) return
+    if (request !== historyDetailRequest) return
     console.error('加载采集历史详情失败:', error)
   }
 }
@@ -774,6 +871,9 @@ function applySpaceSourceTarget() {
       String(r.id) === String(qSource) && (!qSpace || String(r.spaceId) === String(qSpace))
     )
     highlightedSpaceSourceId.value = matched ? String(matched.id) : null
+    if (matched) {
+      void scrollToTargetRow('[data-testid="space-source-table"] .is-target-row')
+    }
   }
 }
 const syncStatusText = status => statusLabels[status] || status || '未知'
@@ -809,10 +909,13 @@ watch([() => route?.query?.spaceId, () => route?.query?.spaceDatasourceId], appl
 watch(() => authStore?.currentUser?.userId, () => {
   spaceSourcesSeq++
   historyRequest++
+  historyDetailRequest++
   spaceSources.value = []
   clusters.value = []
   spaceFilter.value = null
   highlightedSpaceSourceId.value = null
+  highlightedHistoryId.value = null
+  openedRouteHistoryKey.value = ''
   syncHistoryList.value = []
   syncHistoryDetail.value = null
   syncHistoryDetailVisible.value = false
@@ -821,7 +924,10 @@ watch(() => authStore?.currentUser?.userId, () => {
 onBeforeUnmount(() => {
   spaceSourcesSeq++
   historyRequest++
+  historyDetailRequest++
   highlightedSpaceSourceId.value = null
+  highlightedHistoryId.value = null
+  openedRouteHistoryKey.value = ''
   syncHistoryDetailVisible.value = false
 })
 async function initialize() {
@@ -876,6 +982,7 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
 .cron-help { margin-left: 12px; }
 .history-toolbar { justify-content: space-between; margin-bottom: 16px; }
 .history-toolbar .section-description { margin: 0; }
+.history-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .error-detail { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .history-pagination { margin-top: 16px; display: flex; justify-content: flex-end; overflow-x: auto; }
 .change-group { margin: 16px 0; }

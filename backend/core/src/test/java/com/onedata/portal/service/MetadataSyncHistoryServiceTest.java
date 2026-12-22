@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.portal.NotificationModels.MetadataSyncRecordedEvent;
 import com.onedata.portal.entity.DorisCluster;
@@ -89,6 +91,36 @@ class MetadataSyncHistoryServiceTest {
         verify(historyMapper).deleteBatchIds(deletedCaptor.capture());
         assertEquals(List.of(1L, 2L, 3L), deletedCaptor.getValue());
         verify(notificationMapper).deleteEventsByMetadataHistoryIds(List.of(1L, 2L, 3L));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listByClusterSupportsSingleMultiAndAbnormalStatusFilters() {
+        assertEquals(List.of("FAILED", "PARTIAL"), MetadataSyncHistoryService.parseStatuses("failed, partial, FAILED"));
+        assertEquals(List.of("FAILED", "PARTIAL"), MetadataSyncHistoryService.parseStatuses("ABNORMAL"));
+        assertEquals(List.of("SUCCESS"), MetadataSyncHistoryService.parseStatuses(" success "));
+        assertEquals(List.of(), MetadataSyncHistoryService.parseStatuses(" , "));
+
+        when(historyMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        service.listByCluster(9L, 1, 20, "FAILED,PARTIAL", null);
+        ArgumentCaptor<LambdaQueryWrapper<MetadataSyncHistory>> multiCaptor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(historyMapper).selectPage(any(Page.class), multiCaptor.capture());
+        String multiSql = multiCaptor.getValue().getSqlSegment();
+        assertTrue(multiSql.contains("IN"), "Multi-status filter should generate IN clause: " + multiSql);
+        assertTrue(multiCaptor.getValue().getParamNameValuePairs().containsValue("FAILED"));
+        assertTrue(multiCaptor.getValue().getParamNameValuePairs().containsValue("PARTIAL"));
+
+        reset(historyMapper);
+        when(historyMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        service.listByCluster(9L, 1, 20, "FAILED", null);
+        ArgumentCaptor<LambdaQueryWrapper<MetadataSyncHistory>> singleCaptor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(historyMapper).selectPage(any(Page.class), singleCaptor.capture());
+        String singleSql = singleCaptor.getValue().getSqlSegment();
+        assertFalse(singleSql.contains("IN"), "Single-status filter should generate equality clause: " + singleSql);
+        assertTrue(singleCaptor.getValue().getParamNameValuePairs().containsValue("FAILED"));
     }
 
     private static MetadataSyncHistory hist(Long id, Long sdId, Long clusterId, String srcType,

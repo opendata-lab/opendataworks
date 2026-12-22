@@ -301,7 +301,7 @@ public class NotificationService {
         boolean rec = run.getRecoveredAt() != null || (run.getFirstFailedAt() != null && r.getOccurredAt() != null && run.getFirstFailedAt().isAfter(r.getOccurredAt()));
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_RUN_FAILED, r.getOccurredAt(), ObjectRef.of(ObjectRef.RUN, run.getId(), sid),
                 ctx.spaceNames.get(sid), "工作流「" + wf.getWorkflowName() + "」运行失败",
-                "实例 #" + run.getInstanceId() + (rec ? " 已恢复成功" : " 尚未恢复"), r.getReadAt(), rec, rec ? "recovered" : "active", !rec);
+                "实例 #" + run.getInstanceId() + (rec ? " 已恢复成功" : " 尚未恢复"), r.getReadAt(), rec, rec ? "recovered" : "active", !rec, null);
     }
 
     private NotificationItem resolveQuality(InboxRow r, ResolveCtx ctx) {
@@ -316,7 +316,7 @@ public class NotificationService {
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_QUALITY, r.getOccurredAt(), ObjectRef.of(ObjectRef.ISSUE, issue.getId(), sid),
                 ctx.spaceNames.get(sid), "巡检发现问题：" + target,
                 StringUtils.hasText(issue.getIssueDescription()) ? issue.getIssueDescription() : issue.getIssueType(),
-                r.getReadAt(), rec, rec ? "recovered" : (ign ? "ignored" : "active"), act);
+                r.getReadAt(), rec, rec ? "recovered" : (ign ? "ignored" : "active"), act, null);
     }
 
     private NotificationItem resolveSpaceSourceEvent(InboxRow r, ResolveCtx ctx, boolean roMode) {
@@ -338,7 +338,7 @@ public class NotificationService {
         }
         return new NotificationItem(String.valueOf(r.getEventId()), r.getCategory(), r.getOccurredAt(),
                 ObjectRef.of(ObjectRef.SPACE_SOURCE, sd.getId(), sid), ctx.spaceNames.get(sid), title, summary,
-                r.getReadAt(), rec, rec ? "recovered" : "active", !rec);
+                r.getReadAt(), rec, rec ? "recovered" : "active", !rec, null);
     }
 
     private NotificationItem resolveMetadata(InboxRow r, ResolveCtx ctx) {
@@ -367,7 +367,8 @@ public class NotificationService {
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_METADATA, r.getOccurredAt(), ref, spaceName,
                 "元数据采集异常：" + sourceName + (scope.isEmpty() ? "" : "（" + scope + "）"),
                 rec ? "同范围采集已恢复成功" : ("PARTIAL".equalsIgnoreCase(history.getStatus()) ? "采集部分失败，请查看采集记录" : "采集失败，请查看采集记录"),
-                r.getReadAt(), rec, rec ? "recovered" : "active", spaceLevel && !rec);
+                r.getReadAt(), rec, rec ? "recovered" : "active", spaceLevel && !rec,
+                history.getId() == null ? null : String.valueOf(history.getId()));
     }
 
     private NotificationItem resolveMembership(InboxRow r, ResolveCtx ctx) {
@@ -375,7 +376,7 @@ public class NotificationService {
         String curRole = sid == null ? null : ctx.roles.get(sid), spaceName = sid == null ? null : ctx.spaceNames.get(sid);
         if (curRole == null || !StringUtils.hasText(spaceName))
             return new NotificationItem(String.valueOf(r.getEventId()), CAT_MEMBERSHIP, r.getOccurredAt(), null, null,
-                    "你的空间成员资格已变更", "你已不再具有该空间的访问权限", r.getReadAt(), false, "info", false);
+                    "你的空间成员资格已变更", "你已不再具有该空间的访问权限", r.getReadAt(), false, "info", false, null);
         String code = Objects.requireNonNullElse(r.getDetailCode(), ""), title, summary;
         if (code.startsWith("ADDED:")) {
             title = "你已加入空间「" + spaceName + "」"; summary = "当前空间角色：" + roleLabel(code.substring(6));
@@ -388,7 +389,7 @@ public class NotificationService {
             title = "你在空间「" + spaceName + "」的成员资格已变更"; summary = "当前空间角色：" + roleLabel(curRole);
         }
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_MEMBERSHIP, r.getOccurredAt(),
-                ObjectRef.of(ObjectRef.SPACE, sid, sid), spaceName, title, summary, r.getReadAt(), false, "info", false);
+                ObjectRef.of(ObjectRef.SPACE, sid, sid), spaceName, title, summary, r.getReadAt(), false, "info", false, null);
     }
 
     CurrentPrincipal requireHumanUser() {
