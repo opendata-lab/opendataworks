@@ -456,6 +456,19 @@ public class SchemaBackupService {
 
     private void ensureRepository(SchemaBackupConfig config, MinioProfile profile) {
         String location = buildS3Location(config.getMinioBucket(), config.getMinioBasePath());
+        // Doris 2.0.x does not accept CREATE REPOSITORY IF NOT EXISTS, so check first.
+        for (Map<String, Object> repo : query(config.getClusterId(), null, "SHOW REPOSITORIES")) {
+            if (!config.getRepositoryName().equalsIgnoreCase(firstText(repo, "RepoName", "repo_name"))) {
+                continue;
+            }
+            String existingLocation = firstText(repo, "Location", "location");
+            if (existingLocation != null
+                    && trimTrailingSlash(existingLocation).equals(trimTrailingSlash(location))) {
+                return;
+            }
+            throw new IllegalStateException("Doris Repository " + config.getRepositoryName()
+                    + " 已指向 " + existingLocation + "，与当前备份位置 " + location + " 不一致");
+        }
         String modernSql = buildRepositorySql(config, profile, location, false);
         try {
             DatasourceSubjectAccessService.platform(
@@ -481,7 +494,7 @@ public class SchemaBackupService {
         String regionKey = legacy ? "AWS_REGION" : "s3.region";
         String accessKey = legacy ? "AWS_ACCESS_KEY" : "s3.access_key";
         String secretKey = legacy ? "AWS_SECRET_KEY" : "s3.secret_key";
-        return "CREATE REPOSITORY IF NOT EXISTS `"
+        return "CREATE REPOSITORY `"
                 + config.getRepositoryName()
                 + "`\n"
                 + "WITH S3\n"
