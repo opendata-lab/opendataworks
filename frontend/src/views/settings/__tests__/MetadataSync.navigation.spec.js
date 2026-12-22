@@ -145,4 +145,60 @@ describe('元数据采集列表与详情交互', () => {
     expect(dorisClusterApi.getSyncHistory).toHaveBeenLastCalledWith(1, { pageNum: 1, pageSize: 20 })
     expect(router.currentRoute.value.query.status).toBeUndefined()
   })
+
+  it('采集历史详情将 JSON 数组错误明细渲染为带序号列表，非数组回退展示原文并保留滚动容器类', async () => {
+    dorisClusterApi.getSyncHistory.mockResolvedValue({
+      records: [
+        { id: 11, status: 'PARTIAL', scopeTarget: 'all', errorCount: 3, errorSummary: '第一条错误' },
+        { id: 12, status: 'FAILED', scopeTarget: 'all', errorCount: 1, errorSummary: '原始文本错误' }
+      ],
+      total: 2
+    })
+    dorisClusterApi.getSyncHistoryDetail
+      .mockResolvedValueOnce({
+        id: 11,
+        status: 'PARTIAL',
+        scopeTarget: 'all',
+        errorCount: 3,
+        errorSummary: '表 dw.t1 写入失败',
+        errorDetails: JSON.stringify(['表 dw.t1: Data too long', '表 dw.t2: timeout', '表 dw.t3: permission denied']),
+        changeDetails: '{"added":[],"updated":[],"deleted":[]}'
+      })
+      .mockResolvedValueOnce({
+        id: 12,
+        status: 'FAILED',
+        scopeTarget: 'all',
+        errorCount: 1,
+        errorSummary: '原始文本错误',
+        errorDetails: 'plain raw stacktrace line1\nline2',
+        changeDetails: '{"added":[],"updated":[],"deleted":[]}'
+      })
+
+    const { wrapper } = await setup('/metadata-sync?sourceId=1&tab=history')
+    const detailButtons = wrapper.findAll('#pane-history button').filter(b => b.text() === '详情')
+
+    await detailButtons[0].trigger('click')
+    await flushPromises()
+    const dialog = wrapper.find('.sync-history-detail-dialog').exists()
+      ? wrapper.find('.sync-history-detail-dialog').element
+      : document.body.querySelector('.sync-history-detail-dialog')
+    expect(dialog).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="error-summary-box"]')?.textContent).toContain('表 dw.t1 写入失败')
+    expect(dialog.querySelector('[data-testid="change-detail-section"]')).not.toBeNull()
+    const items = [...dialog.querySelectorAll('[data-testid="error-detail-item"]')]
+    expect(items).toHaveLength(3)
+    expect(items[0].querySelector('.error-detail-index')?.textContent).toBe('1')
+    expect(items[0].textContent).toContain('表 dw.t1: Data too long')
+    expect(items[2].querySelector('.error-detail-index')?.textContent).toBe('3')
+    expect(items[2].textContent).toContain('表 dw.t3: permission denied')
+    expect(dialog.querySelector('[data-testid="error-detail-fallback"]')).toBeNull()
+
+    await detailButtons[1].trigger('click')
+    await flushPromises()
+    const dialogAfter = wrapper.find('.sync-history-detail-dialog').exists()
+      ? wrapper.find('.sync-history-detail-dialog').element
+      : document.body.querySelector('.sync-history-detail-dialog')
+    expect(dialogAfter.querySelector('[data-testid="error-detail-list"]')).toBeNull()
+    expect(dialogAfter.querySelector('[data-testid="error-detail-fallback"]')?.textContent).toBe('plain raw stacktrace line1\nline2')
+  })
 })

@@ -324,6 +324,8 @@
       v-model="syncHistoryDetailVisible"
       title="采集历史详情"
       width="72%"
+      top="8vh"
+      class="sync-history-detail-dialog"
       :close-on-click-modal="false"
     >
       <el-descriptions v-if="syncHistoryDetail" :column="2" border>
@@ -337,12 +339,26 @@
         <el-descriptions-item label="结束时间">{{ formatDateTime(syncHistoryDetail.finishedAt) }}</el-descriptions-item>
         <el-descriptions-item label="耗时">{{ formatDuration(syncHistoryDetail.durationMs) }}</el-descriptions-item>
         <el-descriptions-item label="错误数">{{ syncHistoryDetail.errorCount || 0 }}</el-descriptions-item>
-        <el-descriptions-item label="错误摘要" :span="2">{{ syncHistoryDetail.errorSummary || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="错误摘要" :span="2">
+          <div class="error-summary-box" data-testid="error-summary-box">{{ syncHistoryDetail.errorSummary || '-' }}</div>
+        </el-descriptions-item>
         <el-descriptions-item label="错误明细" :span="2">
-          <pre class="error-detail">{{ formatErrorDetails(syncHistoryDetail.errorDetails) }}</pre>
+          <ol v-if="syncHistoryErrorDetail.items.length" class="error-detail-list" data-testid="error-detail-list">
+            <li
+              v-for="(item, index) in syncHistoryErrorDetail.items"
+              :key="index"
+              class="error-detail-item"
+              data-testid="error-detail-item"
+            >
+              <span class="error-detail-index">{{ index + 1 }}</span>
+              <pre class="error-detail error-detail-text">{{ item }}</pre>
+            </li>
+          </ol>
+          <pre v-else-if="syncHistoryErrorDetail.fallback" class="error-detail error-detail-fallback" data-testid="error-detail-fallback">{{ syncHistoryErrorDetail.fallback }}</pre>
+          <span v-else data-testid="error-detail-empty">-</span>
         </el-descriptions-item>
         <el-descriptions-item label="变更详情" :span="2">
-          <div class="change-detail-section">
+          <div class="change-detail-section" data-testid="change-detail-section">
             <el-empty
               v-if="!syncHistoryChangeGroups.length"
               description="无新增、修改或删除明细"
@@ -554,18 +570,33 @@ const getSyncStatusTagType = status => {
   return 'danger'
 }
 
-const formatErrorDetails = value => {
-  if (!value) return '-'
-  try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value
-    if (Array.isArray(parsed)) {
-      return parsed.length ? parsed.join('\n') : '-'
-    }
-    return JSON.stringify(parsed, null, 2)
-  } catch {
-    return String(value)
+const parseErrorDetails = value => {
+  if (value === null || value === undefined || value === '') {
+    return { items: [], fallback: '' }
   }
+  const normalizeItems = arr => arr
+    .map(item => (item === null || item === undefined ? '' : typeof item === 'object' ? toDisplayText(item) : String(item)))
+    .filter(text => text !== '')
+  if (Array.isArray(value)) {
+    return { items: normalizeItems(value), fallback: '' }
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return { items: [], fallback: '' }
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (Array.isArray(parsed)) {
+        return { items: normalizeItems(parsed), fallback: '' }
+      }
+      return { items: [], fallback: typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2) }
+    } catch {
+      return { items: [], fallback: value }
+    }
+  }
+  return { items: [], fallback: JSON.stringify(value, null, 2) }
 }
+
+const syncHistoryErrorDetail = computed(() => parseErrorDetails(syncHistoryDetail.value?.errorDetails))
 
 const parseChangeDetails = value => {
   if (!value) return { added: [], updated: [], deleted: [] }
@@ -983,7 +1014,17 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
 .history-toolbar { justify-content: space-between; margin-bottom: 16px; }
 .history-toolbar .section-description { margin: 0; }
 .history-toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.error-detail { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.error-summary-box { max-height: 120px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.error-detail { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-family: inherit; line-height: 1.6; }
+.error-detail-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.error-detail-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
+.error-detail-item:first-child { padding-top: 0; }
+.error-detail-item:last-child { padding-bottom: 0; border-bottom: none; }
+.error-detail-index { flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--el-color-danger-light-9); color: var(--el-color-danger); font-size: 12px; font-weight: 600; line-height: 22px; text-align: center; box-sizing: border-box; }
+.error-detail-text { flex: 1; min-width: 0; }
+.error-detail-fallback { max-height: 260px; overflow-y: auto; }
+.change-detail-section { max-height: 320px; overflow-y: auto; }
+:global(.sync-history-detail-dialog .el-dialog__body) { max-height: 70vh; overflow-y: auto; }
 .history-pagination { margin-top: 16px; display: flex; justify-content: flex-end; overflow-x: auto; }
 .change-group { margin: 16px 0; }
 .change-item { margin-top: 12px; }
