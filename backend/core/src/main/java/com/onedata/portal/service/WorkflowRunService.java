@@ -156,10 +156,12 @@ public class WorkflowRunService {
         run.setWorkflowCode(wf.getWorkflowCode());
         run.setInstanceId(s.getInstanceId());
         run.setState(DolphinExecutionMapper.mapStatus(s.getState()));
-        run.setStartTime(DolphinExecutionMapper.parseDateTime(s.getStartTime()));
-        run.setEndTime(DolphinExecutionMapper.parseDateTime(s.getEndTime()));
+        LocalDateTime startTime = DolphinExecutionMapper.parseDateTime(s.getStartTime());
+        LocalDateTime endTime = DolphinExecutionMapper.parseDateTime(s.getEndTime());
+        run.setStartTime(startTime);
+        run.setEndTime(endTime);
         run.setScheduleTime(DolphinExecutionMapper.parseDateTime(s.getScheduleTime()));
-        run.setDurationMs(s.getDurationMs());
+        run.setDurationMs(DolphinExecutionMapper.durationMs(startTime, endTime, s.getDurationMs()));
         run.setTriggerType(DolphinExecutionMapper.mapTriggerType(s.getCommandType()));
         run.setObservedAt(observedAt);
         return run;

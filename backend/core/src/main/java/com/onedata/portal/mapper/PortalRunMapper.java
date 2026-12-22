@@ -389,20 +389,30 @@ public interface PortalRunMapper {
 
     @Select("""
             <script>
-            SELECT r.id AS run_id, r.space_id, r.workflow_id, w.workflow_name, r.duration_ms, r.start_time, r.end_time
-            FROM workflow_run r
-            JOIN data_workflow w ON w.id = r.workflow_id AND w.space_id = r.space_id AND COALESCE(w.deleted, 0) = 0
-            WHERE
-            <choose>
-              <when test="spaceIds != null and !spaceIds.isEmpty()">
-                r.space_id IN
-                <foreach collection="spaceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-              </when>
-              <otherwise>1 = 0</otherwise>
-            </choose>
-              AND r.start_time &gt;= #{from} AND r.start_time &lt; #{to}
-              AND r.duration_ms IS NOT NULL AND r.duration_ms &gt; 0
-            ORDER BY r.duration_ms DESC, r.id DESC
+            SELECT run_id, space_id, workflow_id, workflow_name, duration_ms, start_time, end_time
+            FROM (
+              SELECT r.id AS run_id, r.space_id, r.workflow_id, w.workflow_name,
+                     CASE
+                       WHEN r.duration_ms IS NOT NULL AND r.duration_ms &gt; 0 THEN r.duration_ms
+                       WHEN r.start_time IS NOT NULL AND r.end_time IS NOT NULL AND r.end_time &gt; r.start_time
+                         THEN ROUND((UNIX_TIMESTAMP(r.end_time) - UNIX_TIMESTAMP(r.start_time)) * 1000)
+                       ELSE NULL
+                     END AS duration_ms,
+                     r.start_time, r.end_time
+              FROM workflow_run r
+              JOIN data_workflow w ON w.id = r.workflow_id AND w.space_id = r.space_id AND COALESCE(w.deleted, 0) = 0
+              WHERE
+              <choose>
+                <when test="spaceIds != null and !spaceIds.isEmpty()">
+                  r.space_id IN
+                  <foreach collection="spaceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                </when>
+                <otherwise>1 = 0</otherwise>
+              </choose>
+                AND r.start_time &gt;= #{from} AND r.start_time &lt; #{to}
+            ) s
+            WHERE s.duration_ms IS NOT NULL AND s.duration_ms &gt; 0
+            ORDER BY s.duration_ms DESC, s.run_id DESC
             LIMIT #{limit}
             </script>
             """)

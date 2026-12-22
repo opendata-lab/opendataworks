@@ -118,13 +118,38 @@ public class MetadataSyncHistoryService {
                 .orderByDesc(MetadataSyncHistory::getId);
 
         if (StringUtils.hasText(status)) {
-            wrapper.eq(MetadataSyncHistory::getStatus, status.trim().toUpperCase());
+            List<String> statuses = parseStatuses(status);
+            if (statuses.size() == 1) {
+                wrapper.eq(MetadataSyncHistory::getStatus, statuses.get(0));
+            } else if (statuses.size() > 1) {
+                wrapper.in(MetadataSyncHistory::getStatus, statuses);
+            }
         }
         if (StringUtils.hasText(triggerType)) {
             wrapper.eq(MetadataSyncHistory::getTriggerType, triggerType.trim().toLowerCase());
         }
 
         return metadataSyncHistoryMapper.selectPage(page, wrapper);
+    }
+
+    static List<String> parseStatuses(String status) {
+        if (!StringUtils.hasText(status)) {
+            return Collections.emptyList();
+        }
+        LinkedHashSet<String> parsed = new LinkedHashSet<>();
+        for (String token : status.split(",")) {
+            String normalized = token.trim().toUpperCase(Locale.ROOT);
+            if (normalized.isEmpty()) {
+                continue;
+            }
+            if ("ABNORMAL".equals(normalized)) {
+                parsed.add("FAILED");
+                parsed.add("PARTIAL");
+            } else {
+                parsed.add(normalized);
+            }
+        }
+        return new ArrayList<>(parsed);
     }
 
     public MetadataSyncHistory getById(Long id) {

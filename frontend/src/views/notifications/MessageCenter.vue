@@ -48,7 +48,7 @@
         </div>
         <div class="msg-actions">
           <el-button v-if="!m.readAt" size="small" data-testid="mark-one-read" @click="handleMarkOneRead(m)">标为已读</el-button>
-          <el-button v-if="objectLocation(m.ref, { category: m.category })" size="small" type="primary" data-testid="open-msg-detail" @click="handleOpen(m)">查看详情</el-button>
+          <el-button v-if="objectLocation(m.ref, { category: m.category, historyId: m.historyId })" size="small" type="primary" data-testid="open-msg-detail" @click="handleOpen(m)">查看详情</el-button>
         </div>
       </div>
       <div v-if="!loading && !items.length" class="msg-empty" data-testid="msg-empty">当前筛选下暂无消息</div>
@@ -127,7 +127,7 @@ async function handleOpen(m) {
       syncNotificationUnread(typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1), { readEventId: m.eventId, readAt })
     } catch { /* navigate anyway */ }
   }
-  const target = objectLocation(m.ref, { category: m.category })
+  const target = objectLocation(m.ref, { category: m.category, historyId: m.historyId })
   if (target) router.push(target)
 }
 async function handleMarkAllRead() {

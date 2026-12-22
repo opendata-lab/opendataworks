@@ -103,7 +103,7 @@ async function handleOpenItem(item) {
       syncNotificationUnread(typeof res?.unreadCount === 'number' ? res.unreadCount : Math.max(0, unreadCount.value - 1), { readEventId: item.eventId, readAt })
     } catch { /* navigate anyway */ }
   }
-  const target = objectLocation(item.ref, { category: item.category })
+  const target = objectLocation(item.ref, { category: item.category, historyId: item.historyId })
   open.value = false
   if (target) router.push(target)
 }

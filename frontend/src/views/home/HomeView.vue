@@ -260,7 +260,7 @@ function loadAllData() {
 
 async function retrySpaces() { await spaces.refresh(); loadAllData() }
 const openObject = (refObj) => { const loc = objectLocation(refObj); if (loc) router.push(loc) }
-const openPending = (item) => { const loc = objectLocation(item.ref, { category: item.category }); if (loc) router.push(loc) }
+const openPending = (item) => { const loc = objectLocation(item.ref, { category: item.category, historyId: item.historyId }); if (loc) router.push(loc) }
 const onFavoriteError = (err) => notifyError(err, { fallback: '收藏状态更新失败，请重试' })
 const goSpaceTarget = (spaceId, path, extra = {}) => { spaces.remember(String(spaceId)); router.push({ path, query: { ...extra, spaceId: String(spaceId) } }) }
 

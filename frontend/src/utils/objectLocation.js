@@ -27,7 +27,16 @@ export function objectLocation(ref, options = {}) {
       return (options.intent === 'metadata' || options.category === 'METADATA')
         ? { path: '/metadata-sync', query: { spaceId, spaceDatasourceId: id } }
         : { path: '/settings', query: { tab: 'datasource', spaceId, sourceId: id } }
-    case 'COMPUTE_SOURCE': return id ? { path: '/metadata-sync', query: { sourceId: id, tab: 'history' } } : null
+    case 'COMPUTE_SOURCE': {
+      if (!id) return null
+      const query = { sourceId: id, tab: 'history' }
+      if (options.intent === 'metadata' || options.category === 'METADATA') {
+        query.status = 'ABNORMAL'
+        const historyId = normalizePositiveId(options.historyId)
+        if (historyId) query.historyId = historyId
+      }
+      return { path: '/metadata-sync', query }
+    }
     case 'SPACE': return (id || spaceId) ? { path: '/workflows', query: { spaceId: id || spaceId } } : null
     default: return null
   }

@@ -40,6 +40,7 @@ class PortalRunMapperSqlTest {
         Class.forName("org.duckdb.DuckDBDriver");
         conn = DriverManager.getConnection("jdbc:duckdb:");
         try (Statement st = conn.createStatement()) {
+            st.execute("CREATE MACRO unix_timestamp(ts) AS epoch(CAST(ts AS TIMESTAMP))");
             st.execute("""
                     CREATE TABLE data_workflow (
                         id BIGINT, space_id BIGINT, workflow_name VARCHAR, owner_user_id BIGINT, deleted INTEGER
@@ -215,6 +216,39 @@ class PortalRunMapperSqlTest {
         Method unlinked = PortalRunMapper.class.getMethod("countUnlinkedLocalLogs", Collection.class);
         assertEquals(List.of(0L), queryLongColumn(unlinked, mapOf("spaceIds", List.of()), 1));
         assertEquals(List.of(1L), queryLongColumn(unlinked, mapOf("spaceIds", List.of(1L, 2L)), 1));
+    }
+
+    @Test
+    void slowestRunsFallsBackToStartAndEndTimeWhenDurationMissingOrZero() throws Exception {
+        try (Statement st = conn.createStatement()) {
+            st.execute("""
+                    INSERT INTO workflow_run VALUES
+                        (5, 1, 10, 1, 100, 3001, 505, 'success',
+                         '2026-12-17 10:00:00', '2026-12-17 10:10:00', NULL, 0, 'schedule',
+                         '2026-12-17 10:11:00', NULL, NULL),
+                        (6, 2, 11, 2, 200, 3001, 506, 'success',
+                         '2026-12-17 11:00:00', '2026-12-17 11:03:00', NULL, NULL, 'manual',
+                         '2026-12-17 11:04:00', NULL, NULL),
+                        (7, 1, 10, 1, 100, 3001, 507, 'running',
+                         '2026-12-17 12:00:00', NULL, NULL, 0, 'manual',
+                         '2026-12-17 12:01:00', NULL, NULL),
+                        (8, 1, 10, 1, 100, 3001, 508, 'success',
+                         '2026-12-17 12:05:00', '2026-12-17 12:05:00', NULL, 0, 'manual',
+                         '2026-12-17 12:06:00', NULL, NULL)
+                    """);
+        }
+        LocalDateTime recent7dStart = LocalDateTime.of(2026, 12, 11, 0, 0);
+        LocalDateTime tomorrowStart = LocalDateTime.of(2026, 12, 18, 0, 0);
+        Method slowest = PortalRunMapper.class.getMethod("selectSlowestRuns",
+                Collection.class, LocalDateTime.class, LocalDateTime.class, int.class);
+        Map<String, Object> params = mapOf("spaceIds", List.of(1L, 2L),
+                "from", recent7dStart, "to", tomorrowStart, "limit", 10);
+
+        // Expected order by effective duration_ms DESC:
+        // run 5 (600000ms via start/end fallback from 0), run 1 (300000ms), run 6 (180000ms via fallback from NULL),
+        // run 2 (120000ms), run 3 (61000ms); run 7 (no end_time) & run 8 (0ms) excluded.
+        assertEquals(List.of(5L, 1L, 6L, 2L, 3L), queryLongColumn(slowest, params, "run_id"));
+        assertEquals(List.of(600000L, 300000L, 180000L, 120000L, 61000L), queryLongColumn(slowest, params, "duration_ms"));
     }
 
     @Test

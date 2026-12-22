@@ -336,6 +336,7 @@ class NotificationServiceTest {
         assertEquals(1, platPage.total());
         assertEquals(ObjectRef.COMPUTE_SOURCE, platPage.items().get(0).ref().type());
         assertNull(platPage.items().get(0).ref().spaceId());
+        assertEquals("601", platPage.items().get(0).historyId());
     }
 
     @Test

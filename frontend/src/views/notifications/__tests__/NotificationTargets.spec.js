@@ -95,7 +95,9 @@ describe('Notification deep-link targets', () => {
     expect(objectLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, { category: 'METADATA' }))
       .toEqual({ path: '/metadata-sync', query: { spaceId: '1', spaceDatasourceId: '301' } })
     expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '7', spaceId: null }, { category: 'METADATA' }))
-      .toEqual({ path: '/metadata-sync', query: { sourceId: '7', tab: 'history' } })
+      .toEqual({ path: '/metadata-sync', query: { sourceId: '7', tab: 'history', status: 'ABNORMAL' } })
+    expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '7', spaceId: null }, { category: 'METADATA', historyId: '601' }))
+      .toEqual({ path: '/metadata-sync', query: { sourceId: '7', tab: 'history', status: 'ABNORMAL', historyId: '601' } })
     expect(objectLocation({ type: 'SPACE', id: '1', spaceId: '1' }, { category: 'MEMBERSHIP' }))
       .toEqual({ path: '/workflows', query: { spaceId: '1' } })
     expect(objectLocation(null, { category: 'MEMBERSHIP' })).toBeNull()
@@ -140,15 +142,23 @@ describe('Notification deep-link targets', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/metadata-sync', component: MetadataSync }]
     })
-    await router.push('/metadata-sync?spaceId=2&spaceDatasourceId=22')
-    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [pinia, router, ElementPlus] } })
-    await flushPromises()
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollSpy
+    try {
+      await router.push('/metadata-sync?spaceId=2&spaceDatasourceId=22')
+      const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [pinia, router, ElementPlus] } })
+      await flushPromises()
 
-    const rows = wrapper.findAll('[data-testid="space-source-table"] tbody tr')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].classes()).toContain('is-target-row')
-    expect(rows[0].text()).toContain('fin_mysql')
-    wrapper.unmount()
+      const rows = wrapper.findAll('[data-testid="space-source-table"] tbody tr')
+      expect(rows).toHaveLength(1)
+      expect(rows[0].classes()).toContain('is-target-row')
+      expect(rows[0].text()).toContain('fin_mysql')
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      wrapper.unmount()
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
   })
 
   it('scopes DataSourceManagement sourceId to current spaceId before selecting row and opening edit', async () => {

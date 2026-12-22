@@ -1,6 +1,7 @@
 package com.onedata.portal.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
@@ -9,8 +10,10 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.dto.DolphinTaskGroupOption;
 import com.onedata.portal.dto.dolphin.DolphinPageData;
+import com.onedata.portal.dto.dolphin.DolphinProcessInstance;
 import com.onedata.portal.dto.dolphin.DolphinProject;
 import com.onedata.portal.dto.dolphin.DolphinTaskGroup;
+import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 
@@ -247,6 +250,51 @@ class DolphinSchedulerServiceTest {
                 "102",
                 service.extractWorkflowInstanceId(mapper.readTree("{\"workflowInstanceId\":102}")));
         assertEquals("103", service.extractWorkflowInstanceId(mapper.readTree("103")));
+    }
+
+    @Test
+    void parsesFormattedDurationsAndComputesFromStartEndWithoutStoringZeroOnFailure() {
+        assertEquals(12_345L, DolphinExecutionMapper.parseDurationMs("12345"));
+        assertEquals(65_000L, DolphinExecutionMapper.parseDurationMs("00:01:05"));
+        assertEquals(3_723_250L, DolphinExecutionMapper.parseDurationMs("01:02:03.25"));
+        assertEquals(10_000L, DolphinExecutionMapper.parseDurationMs("10s"));
+        assertEquals(65_000L, DolphinExecutionMapper.parseDurationMs("1m 5s"));
+        assertEquals(3_723_000L, DolphinExecutionMapper.parseDurationMs("1h 2m 3s"));
+        assertEquals(93_784_000L, DolphinExecutionMapper.parseDurationMs("1d 2h 3m 4s"));
+        assertEquals(1_500L, DolphinExecutionMapper.parseDurationMs("1s 500ms"));
+        assertNull(DolphinExecutionMapper.parseDurationMs(null));
+        assertNull(DolphinExecutionMapper.parseDurationMs("   "));
+        assertNull(DolphinExecutionMapper.parseDurationMs("--"));
+        assertNull(DolphinExecutionMapper.parseDurationMs("invalid"));
+
+        // startTime + endTime takes precedence when both present, even if duration text is formatted or unparseable
+        DolphinProcessInstance finished = new DolphinProcessInstance();
+        finished.setId(101L);
+        finished.setProcessDefinitionCode(3001L);
+        finished.setState("SUCCESS");
+        finished.setStartTime("2026-12-17 08:00:00");
+        finished.setEndTime("2026-12-17 08:01:05");
+        finished.setDuration("00:01:05");
+        WorkflowInstanceSummary finishedSummary = service.toSummary(finished);
+        assertEquals(65_000L, finishedSummary.getDurationMs());
+
+        // Running instance with no endTime parses Dolphin formatted duration string
+        DolphinProcessInstance runningFormatted = new DolphinProcessInstance();
+        runningFormatted.setId(102L);
+        runningFormatted.setProcessDefinitionCode(3001L);
+        runningFormatted.setState("RUNNING_EXECUTION");
+        runningFormatted.setStartTime("2026-12-17 08:00:00");
+        runningFormatted.setDuration("2m 15s");
+        assertEquals(135_000L, service.toSummary(runningFormatted).getDurationMs());
+
+        // Running instance with unparseable duration returns null instead of silent 0L
+        DolphinProcessInstance runningInvalid = new DolphinProcessInstance();
+        runningInvalid.setId(103L);
+        runningInvalid.setProcessDefinitionCode(3001L);
+        runningInvalid.setState("RUNNING_EXECUTION");
+        runningInvalid.setStartTime("2026-12-17 08:00:00");
+        runningInvalid.setDuration("--");
+        assertNull(service.toSummary(runningInvalid).getDurationMs());
     }
 
     private DolphinTaskGroup taskGroup(int id, String name, Long projectCode) {
