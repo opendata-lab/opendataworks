@@ -638,6 +638,62 @@ class DorisMetadataSyncServiceTest {
         }
     }
 
+    @Test
+    void syncNormalizesDorisPartitionDdlAndAvoidsSpuriousUpdatesOnRollingPartitions() {
+        String rawDdlDay1 = "CREATE TABLE `ods_events` (\n" +
+                "  `id` bigint,\n" +
+                "  `dt` date\n" +
+                ") ENGINE=OLAP\n" +
+                "DUPLICATE KEY(`id`, `dt`)\n" +
+                "PARTITION BY RANGE(`dt`)\n" +
+                "(PARTITION p20261220 VALUES [('2026-12-20'), ('2026-12-21')))\n" +
+                "DISTRIBUTED BY HASH(`id`) BUCKETS 10\n" +
+                "PROPERTIES (\"dynamic_partition.enable\" = \"true\", \"dynamic_partition.start\" = \"-7\");";
+        String rawDdlDay2 = rawDdlDay1.replace(
+                "PARTITION p20261220 VALUES [('2026-12-20'), ('2026-12-21'))",
+                "PARTITION p20261221 VALUES [('2026-12-21'), ('2026-12-22'))");
+        String expectedTemplate = "CREATE TABLE `ods_events` (\n" +
+                "  `id` bigint,\n" +
+                "  `dt` date\n" +
+                ") ENGINE=OLAP\n" +
+                "DUPLICATE KEY(`id`, `dt`)\n" +
+                "PARTITION BY RANGE(`dt`) ()\n" +
+                "DISTRIBUTED BY HASH(`id`) BUCKETS 10\n" +
+                "PROPERTIES (\"dynamic_partition.enable\" = \"true\", \"dynamic_partition.start\" = \"-7\");";
+
+        // 1. Sync new table stores normalized template DDL
+        when(dorisConnectionService.getTablesInDatabaseAsSystem(1L, "dw"))
+                .thenReturn(List.of(dorisTable("ods_events", "events")));
+        when(dorisConnectionService.getTableCreateInfoAsSystem(1L, "dw", "ods_events"))
+                .thenReturn(Map.of("createTableSql", rawDdlDay1, "partitionColumn", "dt", "bucketNum", 10));
+        when(dataTableMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dataTableMapper.insert(any(DataTable.class))).thenAnswer(inv -> {
+            ((DataTable) inv.getArgument(0)).setId(100L);
+            return 1;
+        });
+
+        DorisMetadataSyncService.SyncResult first = service.syncDatabase(1L, "dw", null);
+        assertEquals(1, first.getNewTables());
+        ArgumentCaptor<DataTable> insertedCaptor = ArgumentCaptor.forClass(DataTable.class);
+        verify(dataTableMapper).insert(insertedCaptor.capture());
+        assertEquals(expectedTemplate, insertedCaptor.getValue().getDorisDdl());
+
+        // 2. Subsequent sync with rolled dynamic partitions produces 0 updated tables
+        DataTable stored = existingTable("dw", "ods_events", "events");
+        stored.setLayer("ODS");
+        stored.setPartitionColumn("dt");
+        stored.setBucketNum(10);
+        stored.setDorisDdl(expectedTemplate);
+        when(dataTableMapper.selectList(any())).thenReturn(List.of(stored));
+        when(dataFieldMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(dorisConnectionService.getTableCreateInfoAsSystem(1L, "dw", "ods_events"))
+                .thenReturn(Map.of("createTableSql", rawDdlDay2, "partitionColumn", "dt", "bucketNum", 10));
+
+        DorisMetadataSyncService.SyncResult second = service.syncDatabase(1L, "dw", null);
+        assertEquals(0, second.getUpdatedTables());
+        assertTrue(second.getChangeDetails().getUpdated().isEmpty());
+    }
+
     private DataTable existingTable(String database, String tableName, String comment) {
         DataTable table = new DataTable();
         table.setId(10L);

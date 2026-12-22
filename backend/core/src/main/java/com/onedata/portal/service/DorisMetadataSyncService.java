@@ -11,6 +11,7 @@ import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.TableStatisticsHistoryMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
+import com.onedata.portal.util.DorisCreateTableUtils;
 import com.onedata.portal.util.TableNameUtils;
 
 import lombok.RequiredArgsConstructor;
@@ -1080,7 +1081,10 @@ public class DorisMetadataSyncService {
             newTable.setTableModel(null);
         }
         if (tableCreateInfo.containsKey("createTableSql")) {
-            newTable.setDorisDdl((String) tableCreateInfo.get("createTableSql"));
+            String createTableSql = (String) tableCreateInfo.get("createTableSql");
+            newTable.setDorisDdl(engineProperties && !viewType
+                    ? DorisCreateTableUtils.normalizeCreateTableDdl(createTableSql)
+                    : createTableSql);
         }
 
         // 从统计信息中获取的信息
@@ -1255,7 +1259,8 @@ public class DorisMetadataSyncService {
 
             // 更新 DDL
             if (tableCreateInfo.containsKey("createTableSql")) {
-                String createTableSql = (String) tableCreateInfo.get("createTableSql");
+                String createTableSql = DorisCreateTableUtils.normalizeCreateTableDdl(
+                        (String) tableCreateInfo.get("createTableSql"));
                 if (!Objects.equals(createTableSql, localTable.getDorisDdl())) {
                     addChangedValue(
                             tableChanges, "dorisDdl", localTable.getDorisDdl(), createTableSql);
