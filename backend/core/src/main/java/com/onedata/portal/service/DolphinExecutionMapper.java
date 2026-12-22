@@ -7,6 +7,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 
 /**
@@ -18,6 +20,11 @@ public final class DolphinExecutionMapper {
             DateTimeFormatter.ISO_LOCAL_DATE_TIME,
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"));
+
+    private static final Pattern PLAIN_NON_NEGATIVE_LONG = Pattern.compile("^\\d+$");
+    private static final Pattern COLON_DURATION = Pattern.compile("^(\\d+):(\\d{1,2}):(\\d{1,2})(?:\\.(\\d{1,3}))?$");
+    private static final Pattern HUMAN_DURATION_FULL = Pattern.compile("^(?:\\d+\\s*(?:ms|d|h|m|s)\\s*)+$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HUMAN_DURATION_TOKEN = Pattern.compile("(\\d+)\\s*(ms|d|h|m|s)", Pattern.CASE_INSENSITIVE);
 
     private DolphinExecutionMapper() {
     }
@@ -139,6 +146,102 @@ public final class DolphinExecutionMapper {
             } catch (NumberFormatException ignored) {
                 return null;
             }
+        }
+        return null;
+    }
+
+    /**
+     * Parse DolphinScheduler duration text into milliseconds.
+     * Supports plain integer milliseconds, {@code HH:mm:ss[.SSS]}, and unit strings like {@code 10s} / {@code 1h 2m 3s}.
+     * Returns {@code null} (never {@code 0L}) when blank or unparseable.
+     */
+    public static Long parseDurationMs(String rawDuration) {
+        if (rawDuration == null || rawDuration.trim().isEmpty()) {
+            return null;
+        }
+        String value = rawDuration.trim();
+        if (PLAIN_NON_NEGATIVE_LONG.matcher(value).matches()) {
+            try {
+                return Long.parseLong(value);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        Matcher colon = COLON_DURATION.matcher(value);
+        if (colon.matches()) {
+            try {
+                long hours = Long.parseLong(colon.group(1));
+                long minutes = Long.parseLong(colon.group(2));
+                long seconds = Long.parseLong(colon.group(3));
+                if (minutes >= 60 || seconds >= 60) {
+                    return null;
+                }
+                long millis = 0L;
+                if (colon.group(4) != null) {
+                    String frac = colon.group(4);
+                    while (frac.length() < 3) {
+                        frac = frac + "0";
+                    }
+                    millis = Long.parseLong(frac);
+                }
+                long total = Math.multiplyExact(hours, 3_600_000L);
+                total = Math.addExact(total, Math.multiplyExact(minutes, 60_000L));
+                total = Math.addExact(total, Math.multiplyExact(seconds, 1_000L));
+                return Math.addExact(total, millis);
+            } catch (NumberFormatException | ArithmeticException ignored) {
+                return null;
+            }
+        }
+        if (HUMAN_DURATION_FULL.matcher(value).matches()) {
+            try {
+                long total = 0L;
+                Matcher token = HUMAN_DURATION_TOKEN.matcher(value);
+                while (token.find()) {
+                    long amount = Long.parseLong(token.group(1));
+                    String unit = token.group(2).toLowerCase(Locale.ROOT);
+                    long factor = switch (unit) {
+                        case "d" -> 86_400_000L;
+                        case "h" -> 3_600_000L;
+                        case "m" -> 60_000L;
+                        case "s" -> 1_000L;
+                        case "ms" -> 1L;
+                        default -> 0L;
+                    };
+                    total = Math.addExact(total, Math.multiplyExact(amount, factor));
+                }
+                return total;
+            } catch (NumberFormatException | ArithmeticException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolve workflow run duration in milliseconds from start/end time and raw Dolphin duration text.
+     * Prefers positive elapsed time from start/end timestamps, falling back to parsed duration text.
+     */
+    public static Long durationMs(LocalDateTime startTime, LocalDateTime endTime, String rawDuration) {
+        Long parsed = parseDurationMs(rawDuration);
+        if (startTime != null && endTime != null && !endTime.isBefore(startTime)) {
+            long betweenMs = Duration.between(startTime, endTime).toMillis();
+            if (betweenMs > 0) {
+                return betweenMs;
+            }
+            return parsed != null && parsed > 0 ? parsed : 0L;
+        }
+        return parsed;
+    }
+
+    /**
+     * Resolve workflow run duration in milliseconds from an existing reported value and start/end timestamps.
+     */
+    public static Long durationMs(LocalDateTime startTime, LocalDateTime endTime, Long reportedDurationMs) {
+        if (reportedDurationMs != null && reportedDurationMs > 0) {
+            return reportedDurationMs;
+        }
+        if (startTime != null && endTime != null && !endTime.isBefore(startTime)) {
+            return Duration.between(startTime, endTime).toMillis();
         }
         return null;
     }

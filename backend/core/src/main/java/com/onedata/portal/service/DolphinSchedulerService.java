@@ -1103,7 +1103,7 @@ public class DolphinSchedulerService {
         return result;
     }
 
-    private WorkflowInstanceSummary toSummary(DolphinProcessInstance instance) {
+    WorkflowInstanceSummary toSummary(DolphinProcessInstance instance) {
         return WorkflowInstanceSummary.builder()
                 .instanceId(instance.getId())
                 .workflowCode(instance.getProcessDefinitionCode())
@@ -1112,7 +1112,10 @@ public class DolphinSchedulerService {
                 .startTime(instance.getStartTime())
                 .endTime(instance.getEndTime())
                 .scheduleTime(instance.getScheduleTime())
-                .durationMs(parseDuration(instance.getDuration()))
+                .durationMs(DolphinExecutionMapper.durationMs(
+                        DolphinExecutionMapper.parseDateTime(instance.getStartTime()),
+                        DolphinExecutionMapper.parseDateTime(instance.getEndTime()),
+                        instance.getDuration()))
                 .build();
     }
 
@@ -2046,16 +2049,6 @@ public class DolphinSchedulerService {
     public List<String> previewScheduleAtTarget(
             DolphinConfig targetConfig, String scheduleJson, Long dolphinConfigId) {
         return previewScheduleAtTarget(targetConfig, scheduleJson);
-    }
-
-    private Long parseDuration(String value) {
-        if (!StringUtils.hasText(value)) return null;
-        // Basic parsing, assuming simple format or ms
-        try {
-            return Long.parseLong(value);
-        } catch (Exception e) {
-            return 0L;
-        }
     }
 
     /** Task relation payload describing dependencies. */

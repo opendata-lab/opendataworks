@@ -409,4 +409,47 @@ class WorkflowRunServiceTest {
         assertEquals(t1, finalRow.getFirstFailedAt());
         assertNull(finalRow.getRecoveredAt());
     }
+
+    @Test
+    void toRunComputesDurationFromStartAndEndWhenReportedDurationMissingOrZero() {
+        DataWorkflow wf = workflow(10L, 1L, 1L, 100L, 3001L);
+        DolphinConfig cfg = target(1L, 100L);
+        LocalDateTime now = LocalDateTime.of(2026, 12, 17, 7, 0, 0);
+
+        WorkflowInstanceSummary zeroReported = WorkflowInstanceSummary.builder()
+                .instanceId(910L)
+                .workflowCode(3001L)
+                .state("SUCCESS")
+                .commandType("SCHEDULER")
+                .startTime("2026-12-17 06:50:00")
+                .endTime("2026-12-17 06:55:00")
+                .durationMs(0L)
+                .build();
+        WorkflowRun fromZero = service.recordObservation(wf, cfg, zeroReported, now).orElseThrow();
+        assertEquals(300_000L, fromZero.getDurationMs());
+
+        WorkflowInstanceSummary nullReported = WorkflowInstanceSummary.builder()
+                .instanceId(911L)
+                .workflowCode(3001L)
+                .state("SUCCESS")
+                .commandType("SCHEDULER")
+                .startTime("2026-12-17 06:50:00")
+                .endTime("2026-12-17 06:51:30")
+                .durationMs(null)
+                .build();
+        WorkflowRun fromNull = service.recordObservation(wf, cfg, nullReported, now).orElseThrow();
+        assertEquals(90_000L, fromNull.getDurationMs());
+
+        WorkflowInstanceSummary runningNoEnd = WorkflowInstanceSummary.builder()
+                .instanceId(912L)
+                .workflowCode(3001L)
+                .state("RUNNING_EXECUTION")
+                .commandType("MANUAL")
+                .startTime("2026-12-17 06:55:00")
+                .endTime(null)
+                .durationMs(0L)
+                .build();
+        WorkflowRun running = service.recordObservation(wf, cfg, runningNoEnd, now).orElseThrow();
+        assertNull(running.getDurationMs());
+    }
 }
