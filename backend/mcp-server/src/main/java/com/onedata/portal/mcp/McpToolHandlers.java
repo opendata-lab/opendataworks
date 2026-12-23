@@ -32,7 +32,6 @@ public class McpToolHandlers {
     private final WorkflowPublishService publish;
     private final WorkflowScheduleService schedules;
     private final SpaceAccessService spaces;
-    private final com.onedata.portal.service.permission.SubjectAccessService access;
 
     private static boolean validSpace(JsonNode id) {
         return id.isIntegralNumber() && id.canConvertToLong() && id.longValue() > 0;
@@ -90,7 +89,7 @@ public class McpToolHandlers {
                 return error("请先调用 odw_list_my_spaces 获取空间，并在参数中传入正整数 spaceId");
             schemas.validate(name, tree);
             if ("odw_list_my_spaces".equals(name))
-                return ok(Map.of("spaces", access.spaces(Long.valueOf(principal.getUserId()))));
+                return ok(Map.of("spaces", spaces.currentMemberships()));
             spaces.bind(tree.path("spaceId").longValue());
             Map<String, Object> args = new LinkedHashMap<>(safeInput);
             args.remove("description");

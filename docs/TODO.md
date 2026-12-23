@@ -61,9 +61,9 @@
 
 ## 待写用例页
 
-### 用管理员签发的用户令牌替代服务账号和个人令牌（2026-12-16）
+### 管理员签发的用户令牌作为个人直连选项（2026-12-16，2026-12-22 更新）
 
-- 来源为 2026-12-16 用户确认的[空间数据源账号设计](design/2026-12-16-space-db-accounts-design.md)与[实施计划](plans/2026-12-16-space-db-accounts-plan.md)。现有 MCP 服务账号及服务令牌仅作过渡。后续移除服务账号，参考 DolphinScheduler，由管理员给用户生成令牌，持令牌的调用以该用户身份执行，统一替代个人令牌方案。另行设计。
+- 参考 DolphinScheduler，另行设计管理员为用户签发令牌的方案，供个人直连 ODW 时选择使用，持令牌的调用以该用户身份执行。DataAgent 助手继续使用各自的服务账号和令牌，显式空间成员关系界定助手范围。来源为 2026-12-16 的[空间数据源账号设计](design/2026-12-16-space-db-accounts-design.md)与 2026-12-22 的[智能体空间范围设计](design/2026-12-22-mcp-agent-space-scope-design.md)。
 
 ### 空间数据源账号的后续需求（2026-12-16）
 
@@ -166,6 +166,8 @@
 
 ### 测试与工程卫生
 
+- **MCP 智能体范围的全套后端验证（2026-12-22）**：聚焦测试已覆盖两种 MCP 路径。离线沙箱拒绝本地 HTTP 监听，完整套件在 Dolphin 兼容测试处受阻。待 CI 复跑包含本地模拟服务及隔离 MySQL 的后端检查。[实施计划](plans/2026-12-22-mcp-agent-space-scope-plan.md#验收)
+
 - **v1.8 发版验收未覆盖项（2026-12-09）**：（1）访问统计写入已于 2026-12-11 在开启 auditloader 的 Doris 2.0.15 上验证，并修复了 2.0 审计表名识别（[#585](https://github.com/opendata-lab/opendataworks/issues/585)）。验证时发现后端不在 Asia/Shanghai 时区运行时同步不到记录，已在 [#604](https://github.com/opendata-lab/opendataworks/issues/604) 修复；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 
 - **OAuth 登录：现场 SSO 与容器挂载未验证**（2026-11-16 发现，2026-12-09 更新）：2026-12-09 已在 Compose 环境中实际只读挂载 `/app/config/application.yml` 并接入 Keycloak 26.0.7 完成浏览器跳转登录、`/api/auth/me` 与本地登录并存验证（见[环境缺口验收报告](reports/2026-12-09-env-gap-verification.md)）。**剩余未验证**：现场真实身份提供方接入；现场 SSO 的用户信息若是包装结构（如 `{"code":0,"data":{"uid":...}}`），按设计（只用标准配置）不能登录，需先确认其格式。历史参考：[2026-11-16 验证报告](reports/2026-11-16-oauth-login-verification.md)。
@@ -174,7 +176,7 @@
 
 - **智能问数浮动按钮遮挡右侧抽屉底部按钮（2026-12-09 v1.8 发版验收发现）**：现状：右下角常驻浮动按钮会盖住抽屉底部右侧的主按钮（如「新建工作流」的「创建」），v1.7.0 已有。用户判断可拖动按钮绕开，暂不处理；以后可在抽屉打开时让开或避开该区域。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)，截图 `bug-floating-widget-blocks-drawer-footer.png`。
 
-- **OAuth 访问令牌模式：聊天中授权后继续问数**（2026-11-09 用户决定，2026-11-16 用户补充流程）：MCP 现只按服务账号 Token 授权，使用同一智能体的所有人看到同一范围（[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)）。要按人隔离，调用方改为传入用户本人的 OAuth 访问令牌，平台验证后以该用户为主体按其角色授权。取代原「签名身份断言／可信自然人委托」方案（[原设计 9.9](design/2026-10-26-dataagent-datasource-identity-design.md#trusted-identity)）。
+- **OAuth 访问令牌模式：聊天中授权后继续问数**（2026-11-09 用户决定，2026-11-16 补充流程，2026-12-22 更新）：目前 MCP 用服务令牌认证助手，用可信内网的用户名头识别用户。后续由平台验证用户本人的 OAuth 访问令牌并识别用户。经助手调用时仍须保留助手的空间上限，最终授权取用户与助手的空间交集及较低角色。[智能体空间范围设计](design/2026-12-22-mcp-agent-space-scope-design.md)
   - **目标流程**：用户在聊天中提问 → 智能体调用 OpenDataWorks MCP，平台返回 401 并指明授权方式 → 聊天中显示“授权 OpenDataWorks”→ 用户在 OpenDataWorks 登录（本地账号或 SSO，见 [OAuth 登录设计](design/2026-11-16-oauth-login-design.md)）并同意授权 → 回到聊天，客户端取得该用户的访问令牌，重试工具调用并继续对话；之后的调用都以该用户身份执行，令牌过期用刷新令牌续期。
   - **待设计**：按 [MCP 授权规范](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)，OpenDataWorks 作为授权服务器（优先评估 Java 标准实现 Spring Authorization Server）与 MCP 资源服务器：受保护资源元数据（RFC 9728）与 `WWW-Authenticate`、授权服务器元数据（RFC 8414）、客户端注册方式、授权码 + PKCE、同意页、访问与刷新令牌、令牌受众绑定 MCP 地址、撤销与用户授权管理；服务账号 Token 继续可用。DataAgent 侧（[opendataagent](https://github.com/opendata-lab/opendataagent)）要实现 MCP 客户端授权：按用户保存令牌、聊天中展示授权入口并在授权后续跑，现有 MCP 配置的 `oauth_required` 与“OAuth 授权”按钮只是占位（`McpConfig.vue` 的 `handleOAuth` 仅弹提示）。与 OntoFoundry SL-16（MCP 客户端浏览器授权，见其外部智能体接入设计）对齐。跨仓库、涉及认证与数据权限，属大型变更，先写设计与计划。
 - **DataAgent 会话归属仍依赖宿主上报的用户**（2026-10-27 发现，2026-11-25 更新）：DataAgent 信任已登记站点 + Origin 白名单 + 纯用户名（不设站点访问密钥），门户 widget 由前端直接发送 `/auth/me` 的 `username`（不再拼 `local:` 前缀）。该请求头可在浏览器中改写，且任何能直连 DataAgent API 的内网调用方都可为已登记站点宣称任意用户名。改为服务令牌模式后它不影响平台数据权限，但 DataAgent 用它区分会话与历史记录，改写后可能看到他人的问数会话；此风险由用户接受、仅限可信内网部署并确保 DataAgent 8900 端口不对外暴露。若后续扩展到非可信网络，仍需由门户可信地提供身份（例如签名断言或统一登录）。见[拆分设计](design/2026-09-14-dataagent-opendataworks-decoupling-design.md)第 5 节。
