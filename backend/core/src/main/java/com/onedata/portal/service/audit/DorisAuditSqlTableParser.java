@@ -22,17 +22,25 @@ import org.springframework.util.StringUtils;
 @Component
 public class DorisAuditSqlTableParser {
 
+    /**
+     * {@code [[catalog.]db.]table}，各段可带反引号。三段时 group1=catalog、group2=db；
+     * 两段时 group1=db、group2 为空。Doris 2.1 的自动统计会写 {@code internal.__internal_schema.xxx}。
+     */
+    private static final String QUALIFIED_NAME =
+            "(?:`?([a-zA-Z0-9_]+)`?\\.)?(?:`?([a-zA-Z0-9_]+)`?\\.)?`?([a-zA-Z0-9_]+)`?";
+    private static final String INTERNAL_CATALOG = "internal";
+
     private static final Pattern FROM_JOIN_PATTERN = Pattern.compile(
-            "\\b(?:FROM|JOIN)\\s+(?:`?([a-zA-Z0-9_]+)`?\\.)?`?([a-zA-Z0-9_]+)`?",
+            "\\b(?:FROM|JOIN)\\s+" + QUALIFIED_NAME,
             Pattern.CASE_INSENSITIVE);
     private static final Pattern INSERT_INTO_PATTERN = Pattern.compile(
-            "\\bINSERT\\s+INTO\\s+(?:`?([a-zA-Z0-9_]+)`?\\.)?`?([a-zA-Z0-9_]+)`?",
+            "\\bINSERT\\s+INTO\\s+" + QUALIFIED_NAME,
             Pattern.CASE_INSENSITIVE);
     private static final Pattern UPDATE_PATTERN = Pattern.compile(
-            "\\bUPDATE\\s+(?:`?([a-zA-Z0-9_]+)`?\\.)?`?([a-zA-Z0-9_]+)`?",
+            "\\bUPDATE\\s+" + QUALIFIED_NAME,
             Pattern.CASE_INSENSITIVE);
     private static final Pattern DELETE_FROM_PATTERN = Pattern.compile(
-            "\\bDELETE\\s+FROM\\s+(?:`?([a-zA-Z0-9_]+)`?\\.)?`?([a-zA-Z0-9_]+)`?",
+            "\\bDELETE\\s+FROM\\s+" + QUALIFIED_NAME,
             Pattern.CASE_INSENSITIVE);
 
     /**
@@ -174,8 +182,17 @@ public class DorisAuditSqlTableParser {
             boolean write) {
         Matcher matcher = pattern.matcher(sql);
         while (matcher.find()) {
-            String database = normalize(matcher.group(1));
-            String table = normalize(matcher.group(2));
+            String first = normalize(matcher.group(1));
+            String second = normalize(matcher.group(2));
+            String table = normalize(matcher.group(3));
+            String database = first;
+            if (StringUtils.hasText(second)) {
+                // 三段名：只统计 Doris 内部 catalog，外部 catalog（Hive 等）不是本平台的表
+                if (!INTERNAL_CATALOG.equals(first)) {
+                    continue;
+                }
+                database = second;
+            }
             if (!StringUtils.hasText(table)) {
                 continue;
             }
