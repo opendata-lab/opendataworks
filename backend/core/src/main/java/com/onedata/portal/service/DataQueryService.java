@@ -1541,7 +1541,8 @@ public class DataQueryService {
     /** Saved quality queries require a SELECT and do not use the lexical parser fallback. */
     public static void validateQualitySelect(String sql) {
         String normalized = maskCommentsAndQuotedText(sql);
-        if (sql.contains("/*") || MUTATING_FALLBACK_KEYWORD_PATTERN.matcher(normalized).find()
+        // 不按关键字拦 REPLACE 等：它也是只读的字符串函数，已有新鲜度查询在用；写语句由下面的解析和只读账号拦住
+        if (sql.contains("/*")
                 || Pattern.compile("\\b(INTO|FOR|LOCK)\\b", Pattern.CASE_INSENSITIVE).matcher(normalized).find()) {
             throw new IllegalArgumentException("仅支持单条只读 SELECT");
         }

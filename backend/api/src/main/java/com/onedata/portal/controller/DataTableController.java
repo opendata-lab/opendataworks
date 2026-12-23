@@ -24,7 +24,6 @@ import com.onedata.portal.entity.TableStatisticsHistory;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.DataTableQueryService;
 import com.onedata.portal.service.DataTableService;
-import com.onedata.portal.service.freshness.FreshnessCheckResult;
 import com.onedata.portal.service.freshness.TableFreshnessService;
 
 import lombok.RequiredArgsConstructor;
@@ -567,20 +566,6 @@ public class DataTableController {
             Map<String, Object> result = new java.util.HashMap<>();
             result.put("success", true);
             return Result.success(result, "新鲜度契约已删除");
-        } catch (Exception e) {
-            return Result.fail(e.getMessage());
-        }
-    }
-
-    /** 立即检查该表新鲜度 */
-    @RequireAuth
-    @PostMapping("/{id}/freshness/check")
-    public Result<FreshnessCheckResult> checkFreshness(@PathVariable Long id) {
-        spaces.requireTableWriter();
-        dataTableService.requireVisibleSchema(id, null);
-        try {
-            return Result.success(
-                    tableFreshnessService.checkNow(id, TableFreshnessService.currentOperator()));
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }

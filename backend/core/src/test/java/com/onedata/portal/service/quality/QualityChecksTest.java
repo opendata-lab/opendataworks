@@ -70,7 +70,7 @@ class QualityChecksTest {
         when(source.probeMaxLoadedAt(eq(2L), eq("db"), eq("orders"), eq("updated_at"), isNull(), anyInt()))
                 .thenReturn(new FreshnessProbe(now.minusDays(2), now), new FreshnessProbe(now.minusHours(1), now));
         var trigger = new QualityAfterRunTrigger(relations, tables, rules, quality, checks,
-                mock(DolphinSchedulerService.class), json, properties);
+                mock(DolphinSchedulerService.class), json, properties, results);
         var workflow = new DataWorkflow();
         workflow.setId(3L); workflow.setSpaceId(4L);
 
@@ -88,6 +88,12 @@ class QualityChecksTest {
         verify(events).publishEvent(new QualityChecks.Failed(4L, 101L));
         verify(results).resolveEarlier(written.getValue());
         verify(legacyResults, times(2)).insert(any(TableFreshnessResult.class));
+
+        // 同一实例再次被同步到：结果表里已有该规则的记录，不重复检查；补数实例不跑新鲜度
+        when(results.countForInstance(5L, 102L)).thenReturn(1L);
+        trigger.onWorkflowSucceeded(workflow, new DolphinConfig(), 102L);
+        trigger.onWorkflowSucceeded(workflow, new DolphinConfig(), 103L, true);
+        verify(results, times(2)).insert(any(TableQualityResult.class));
     }
 
     @Test
@@ -115,7 +121,7 @@ class QualityChecksTest {
                 .thenReturn("[{\"prop\":\"biz_date\",\"value\":\"2026-12-22\"}]");
         when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt())).thenReturn(15L);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        new QualityAfterRunTrigger(relations, tables, rules, quality, checks, scheduler, json, properties)
+        new QualityAfterRunTrigger(relations, tables, rules, quality, checks, scheduler, json, properties, results)
                 .onWorkflowSucceeded(workflow, target, 99L);
         verify(source).qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt());
         verify(results).insert(argThat((TableQualityResult result) -> "PASS".equals(result.getStatus())));
@@ -138,7 +144,13 @@ class QualityChecksTest {
         assertEquals("2", result.getActualValue());
         verifyNoInteractions(results, events);
 
-        for (String sql : List.of("UPDATE orders SET amount = 0", "SELECT 0; SELECT 1", "SHOW TABLES")) {
+        // 业务日期必须带引号；REPLACE() 这类只读函数照常可用
+        var quoted = params.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) quoted).put("sql",
+                "SELECT COUNT(*) FROM orders WHERE dt = '${biz_date}' AND REPLACE(code, '-', '') = ''");
+        measurement.validate(table, "CUSTOM_SQL", "WEAK", quoted);
+        for (String sql : List.of("UPDATE orders SET amount = 0", "SELECT 0; SELECT 1", "SHOW TABLES",
+                "SELECT COUNT(*) FROM orders WHERE dt = ${biz_date}")) {
             var invalid = params.deepCopy();
             ((com.fasterxml.jackson.databind.node.ObjectNode) invalid).put("sql", sql);
             assertThrows(IllegalArgumentException.class, () -> measurement.validate(table, "CUSTOM_SQL", "WEAK", invalid));

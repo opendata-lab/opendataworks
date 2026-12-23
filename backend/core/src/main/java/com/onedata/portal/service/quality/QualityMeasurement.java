@@ -150,6 +150,8 @@ public class QualityMeasurement {
 
     private static void validateSql(String sql) {
         require(sql != null && !sql.isBlank(), "请填写自定义 SQL");
+        // 业务日期按字符串替换进 SQL，必须写成带引号的 '${biz_date}'；裸写 dt = 2026-12-22 会被当成减法
+        require(sql.replace("'" + BIZ_DATE + "'", "").indexOf(BIZ_DATE) < 0, "业务日期请写成带引号的 '${biz_date}'");
         DataQueryService.validateQualitySelect(sql.replace(BIZ_DATE, "2000-01-01"));
     }
 

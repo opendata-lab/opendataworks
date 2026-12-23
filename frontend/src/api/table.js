@@ -180,11 +180,6 @@ export const tableApi = {
     return request.delete(`/v1/tables/${id}/freshness`)
   },
 
-  // 立即检查该表新鲜度
-  checkFreshness(id) {
-    return request.post(`/v1/tables/${id}/freshness/check`)
-  },
-
   // 新鲜度检查结果历史
   freshnessHistory(id, limit = 20) {
     return request.get(`/v1/tables/${id}/freshness/history`, { params: { limit } })

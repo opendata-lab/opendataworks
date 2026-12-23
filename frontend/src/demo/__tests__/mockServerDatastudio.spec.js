@@ -84,7 +84,6 @@ describe('demoAdapter DataStudio endpoints', () => {
     }
     // 演示环境不写入检查记录或配置
     for (const [method, url] of [
-      ['post', '/v1/tables/1234/freshness/check'],
       ['put', '/v1/tables/1234/freshness'],
       ['delete', '/v1/tables/1234/freshness']
     ]) {

@@ -21,6 +21,7 @@ export function valueLabel(result) {
 
 export function ruleDetails(rule) {
   const p = rule.params
+  if (!p) return '规则详情需要该表全部字段的查看权限'
   if (rule.ruleType === 'ROW_COUNT') {
     return `${p.scope === 'TABLE' ? '整表' : BIZ_DATE_PARTITION} · 行数 ≥ ${p.minRows}`
   }
@@ -32,9 +33,9 @@ export function ruleDetails(rule) {
 
 export async function askBizDate(rules) {
   const needsDate = rules.some(({ ruleType, strength, params }) =>
-    (ruleType === 'ROW_COUNT' && params.scope === 'BIZ_DATE_PARTITION') ||
+    (ruleType === 'ROW_COUNT' && params?.scope === 'BIZ_DATE_PARTITION') ||
     (ruleType === 'FRESHNESS' && strength === 'STRONG') ||
-    (ruleType === 'CUSTOM_SQL' && params.sql?.includes('${biz_date}'))
+    (ruleType === 'CUSTOM_SQL' && params?.sql?.includes('${biz_date}'))
   )
   if (!needsDate) return undefined
   const { value } = await ElMessageBox.prompt('请输入业务日期 biz_date', '业务日期', {

@@ -74,4 +74,8 @@ SELECT f.id, q.id, f.table_id, 'FRESHNESS', 'WEAK',
          WHERE p.table_id = f.table_id AND p.status = 'pass'
            AND (p.created_at > f.created_at OR (p.created_at = f.created_at AND p.id > f.id))) END,
     COALESCE(f.created_at, CURRENT_TIMESTAMP)
-FROM table_freshness_result f LEFT JOIN table_quality_rule q ON q.table_id = f.table_id;
+FROM table_freshness_result f
+-- 只挂到当时就存在的配置上；配置删除重建前的旧结果保留为无规则的历史，不进待处理
+LEFT JOIN table_freshness_config c ON c.table_id = f.table_id
+    AND (f.created_at IS NULL OR c.created_at IS NULL OR f.created_at >= c.created_at)
+LEFT JOIN table_quality_rule q ON q.id = c.id;

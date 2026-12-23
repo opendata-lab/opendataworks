@@ -173,7 +173,10 @@ public class TableQualityService {
         Map<Long, String> sourceTypes = new HashMap<>();
         var byRule = history.stream().collect(Collectors.groupingBy(TableQualityResult::getRuleId));
         Map<Long, List<Producer>> producers = new HashMap<>();
-        return rows.stream().map(r -> new Rule(r.getId(), r.getRuleType(), r.getStrength(), params(r),
+        // 规则参数里有列名、过滤条件和 SQL；只能看部分字段的人只看到规则类型和结果，和新鲜度接口一致
+        Map<Long, Boolean> fullSchema = new HashMap<>();
+        return rows.stream().map(r -> new Rule(r.getId(), r.getRuleType(), r.getStrength(),
+                fullSchema.computeIfAbsent(r.getTableId(), id -> schemaVisible(visible.get(id))) ? params(r) : null,
                 Boolean.TRUE.equals(r.getEnabled()), TableRef.of(visible.get(r.getTableId())),
                 sourceTypes.computeIfAbsent(visible.get(r.getTableId()).getClusterId(), id -> {
                     var source = clusters.selectById(id);
@@ -181,6 +184,15 @@ public class TableQualityService {
                 }),
                 producers.computeIfAbsent(r.getTableId(), id -> rules.producers(id, spaceId)),
                 byRule.getOrDefault(r.getId(), List.of()))).toList();
+    }
+
+    private boolean schemaVisible(DataTable table) {
+        try {
+            tables.requireVisibleColumns(table);
+            return true;
+        } catch (com.onedata.auth.exception.ForbiddenException e) {
+            return false;
+        }
     }
 
     private void hideRun(TableQualityResult result, Long spaceId) {

@@ -27,14 +27,16 @@ class QualityMigrationSqlTest {
             st.execute("""
                     INSERT INTO table_freshness_config VALUES
                     (1, 10, 'column', 'loaded_at', NULL, NULL, NULL, 2, 'hour', 4, 'hour', 1, 'alice', 'alice', NULL, NULL),
-                    (2, 20, 'partition', NULL, NULL, 'yyyyMMdd', NULL, NULL, NULL, 3, 'day', 0, NULL, NULL, NULL, NULL)
+                    (2, 20, 'partition', NULL, NULL, 'yyyyMMdd', NULL, NULL, NULL, 3, 'day', 0, NULL, NULL, NULL, NULL),
+                    (3, 30, 'column', 'loaded_at', NULL, NULL, NULL, NULL, NULL, 1, 'day', 1, NULL, NULL, '2026-12-23 00:00:00', NULL)
                     """);
             st.execute("""
                     INSERT INTO table_freshness_result VALUES
                     (1, 10, 'warn', 14401, NULL, NULL, 'workflow', 7, 904, '2026-12-23 02:00:00'),
                     (2, 10, 'pass', 300, NULL, NULL, 'manual', NULL, NULL, '2026-12-23 03:00:00'),
                     (3, 10, 'error', NULL, NULL, 'never_loaded', 'inspection', NULL, NULL, '2026-12-23 04:00:00'),
-                    (4, 99, 'runtime_error', NULL, 'timeout', NULL, 'schedule', NULL, NULL, '2026-12-23 05:00:00')
+                    (4, 99, 'runtime_error', NULL, 'timeout', NULL, 'schedule', NULL, NULL, '2026-12-23 05:00:00'),
+                    (5, 30, 'error', NULL, NULL, 'stale', 'workflow', NULL, NULL, '2026-12-22 06:00:00')
                     """);
             st.execute("""
                     CREATE TABLE table_quality_rule (id BIGINT, table_id BIGINT, rule_type VARCHAR, strength VARCHAR,
@@ -59,6 +61,7 @@ class QualityMigrationSqlTest {
                 assertEquals("column", rows.getString("mode"));
                 assertTrue(rows.next());
                 assertEquals(0, rows.getInt("enabled"));
+                assertTrue(rows.next());
                 assertFalse(rows.next());
             }
             try (var rows = st.executeQuery("SELECT * FROM table_quality_result ORDER BY id")) {
@@ -75,6 +78,10 @@ class QualityMigrationSqlTest {
                 assertNull(rows.getTimestamp("resolved_at"));
                 assertTrue(rows.next());
                 assertEquals("ERROR", rows.getString("status"));
+                assertNull(rows.getObject("rule_id"));
+                // 表 30 的配置 12-23 才建，12-22 的失败属于已删除的旧配置：保留历史但不挂到新规则上
+                assertTrue(rows.next());
+                assertEquals("FAIL", rows.getString("status"));
                 assertNull(rows.getObject("rule_id"));
                 assertFalse(rows.next());
             }

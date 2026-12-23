@@ -76,8 +76,12 @@ public class NotificationService {
             PendingIssueRow failure = pendingMapper.selectQualityFailure(event.resultId());
             if (failure == null) return;
             Long spaceId = event.spaceId();
-            List<Long> recipients = qualityOwners(spaceId, failure).stream()
-                    .filter(id -> canSeeQualityTable(spaceId, id, failure.getTableId())).toList();
+            List<Long> recipients = qualityOwners(spaceId, failure);
+            if (recipients.isEmpty()) {
+                // 没有能看到这张表的负责人时，交给能看到它的空间管理员，和首页待处理一致
+                recipients = findSpaceAdminUsers(spaceId).stream().map(SysUser::getId)
+                        .filter(id -> canSeeQualityTable(spaceId, id, failure.getTableId())).toList();
+            }
             if (recipients.isEmpty()) return;
             deliverEvent(CAT_QUALITY, ObjectRef.QUALITY_RESULT, event.resultId(), spaceId,
                     "quality-result:" + event.resultId(), failure.getCreatedAt(), null, null, recipients);
@@ -482,7 +486,8 @@ public class NotificationService {
                 && findValidSpaceDeveloperOrAdmin(spaceId, failure.getWorkflowOwnerId()) != null) {
             ids.add(failure.getWorkflowOwnerId());
         }
-        return List.copyOf(ids);
+        // 负责人已看不到这张表时不算负责人，让空间管理员兜底
+        return ids.stream().filter(id -> canSeeQualityTable(spaceId, id, failure.getTableId())).toList();
     }
 
     private boolean canSeeQualityTable(Long spaceId, Long userId, Long tableId) {

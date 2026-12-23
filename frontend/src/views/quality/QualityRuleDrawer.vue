@@ -60,7 +60,7 @@
         <template v-else>
           <el-form-item label="SQL（返回一个数字）">
             <el-input v-model="form.params.sql" type="textarea" :rows="5" placeholder="SELECT COUNT(*) FROM orders WHERE amount < 0" />
-            <p class="hint">只能是一条 SELECT，返回一行一列数值。可用 ${biz_date}。</p>
+            <p class="hint">只能是一条 SELECT，返回一行一列数值。业务日期写成带引号的 '${biz_date}'，例如 WHERE dt = '${biz_date}'。</p>
           </el-form-item>
           <el-form-item label="期望">
             <div class="inline-fields">

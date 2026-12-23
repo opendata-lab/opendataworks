@@ -106,19 +106,6 @@ public class TableFreshnessService {
         if (rule != null) qualityRules.deleteById(rule.getId());
     }
 
-    /** 按需检查单表。无可用契约时抛出。 */
-    public FreshnessCheckResult checkNow(Long tableId, String operator) {
-        DataTable table = requireTable(tableId);
-        TableFreshnessConfig config = findConfig(tableId);
-        FreshnessContract contract =
-                contractResolver
-                        .resolve(table, config)
-                        .orElseThrow(
-                                () -> new IllegalArgumentException("该表未配置可用的新鲜度契约，请先设置时间字段与时效阈值"));
-        return freshnessCheckService.check(
-                table, contract, "manual", operator == null ? "manual" : operator);
-    }
-
     public List<TableFreshnessResult> history(Long tableId, int limit) {
         var results = freshnessResultMapper.selectList(
                 new LambdaQueryWrapper<TableFreshnessResult>()

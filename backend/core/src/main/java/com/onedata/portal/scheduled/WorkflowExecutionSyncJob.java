@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.workflow.WorkflowInstanceSummary;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
-import com.onedata.portal.entity.WorkflowInstanceCache;
 import com.onedata.portal.entity.WorkflowRun;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.service.DolphinExecutionMapper;
@@ -18,7 +17,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,8 +70,6 @@ public class WorkflowExecutionSyncJob {
         for (DataWorkflow workflow : workflows) {
             if (workflow.getId() != null) workflowsById.put(workflow.getId(), workflow);
             try {
-                // 同步前记录已成功的实例，用于识别本轮新变为成功的实例
-                Set<Long> priorSuccess = successInstanceIds(cacheService.listRecent(workflow, 10));
                 DolphinConfig target = dolphinSchedulerService.target(workflow);
                 LocalDateTime observedAt = workflowRunService != null ? workflowRunService.now() : LocalDateTime.now();
                 List<WorkflowInstanceSummary> instances =
@@ -81,8 +77,10 @@ public class WorkflowExecutionSyncJob {
                 if (workflowRunService != null) cacheService.replaceCache(workflow, target, instances, observedAt);
                 else cacheService.replaceCache(workflow, instances);
                 recordSyncedKeys(syncedRunKeys, workflow, target, instances);
-                latestNewlySucceeded(instances, priorSuccess).ifPresent(instance ->
-                    qualityAfterRunTrigger.onWorkflowSucceeded(workflow, target, instance.getInstanceId()));
+                for (WorkflowInstanceSummary instance : recentSuccesses(instances, observedAt)) {
+                    qualityAfterRunTrigger.onWorkflowSucceeded(workflow, target, instance.getInstanceId(),
+                        isBackfill(instance.getCommandType()));
+                }
             } catch (Exception ex) {
                 log.warn("Failed to sync workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
             }
@@ -130,43 +128,22 @@ public class WorkflowExecutionSyncJob {
         }
     }
 
-    private Set<Long> successInstanceIds(List<WorkflowInstanceCache> caches) {
-        Set<Long> ids = new HashSet<>();
-        if (caches == null) {
-            return ids;
-        }
-        for (WorkflowInstanceCache cache : caches) {
-            if (isSuccess(cache.getState()) && cache.getInstanceId() != null) {
-                ids.add(cache.getInstanceId());
-            }
-        }
-        return ids;
-    }
-
     /**
-     * 挑出触发新鲜度检查的实例：新变为成功、非补数中，取实例ID 最大者（即最近一次运行）。
-     * 检查反映的是「最新数据多旧」，因此归属到最近那次成功运行，并把其实例ID 落库以便反查执行。
-     *
-     * <p>排除补数（{@code COMPLEMENT_DATA}）：补数写的是过去的调度日期，不改变「最新数据多旧」，
-     * 对当前新鲜度无意义；且在 metadata 模式下其物理写入会推进 {@code UPDATE_TIME} 造成假 pass。
-     * 手动、定时（调度）成功实例照常触发。
+     * 近 24 小时内结束的成功实例，按实例号从小到大。是否已检查由质量结果表按实例去重，
+     * 不再和运行记录缓存比较：打开工作流详情也会刷新那份缓存，会让刚成功的实例被当成「已处理」。
+     * 只看 24 小时内结束的，避免升级后把更早的历史实例补查一遍。
      */
-    Optional<WorkflowInstanceSummary> latestNewlySucceeded(List<WorkflowInstanceSummary> instances,
-                                                           Set<Long> priorSuccess) {
-        if (instances == null) {
-            return Optional.empty();
-        }
-        WorkflowInstanceSummary latest = null;
-        for (WorkflowInstanceSummary instance : instances) {
-            if (isSuccess(instance.getState()) && instance.getInstanceId() != null
-                && !priorSuccess.contains(instance.getInstanceId())
-                && !isBackfill(instance.getCommandType())) {
-                if (latest == null || instance.getInstanceId() > latest.getInstanceId()) {
-                    latest = instance;
-                }
-            }
-        }
-        return Optional.ofNullable(latest);
+    List<WorkflowInstanceSummary> recentSuccesses(List<WorkflowInstanceSummary> instances, LocalDateTime now) {
+        if (instances == null) return List.of();
+        LocalDateTime since = now.minusHours(24);
+        return instances.stream()
+            .filter(i -> i != null && i.getInstanceId() != null && isSuccess(i.getState()))
+            .filter(i -> {
+                LocalDateTime end = DolphinExecutionMapper.parseDateTime(i.getEndTime());
+                return end != null && !end.isBefore(since);
+            })
+            .sorted(java.util.Comparator.comparing(WorkflowInstanceSummary::getInstanceId))
+            .toList();
     }
 
     private boolean isSuccess(String state) {

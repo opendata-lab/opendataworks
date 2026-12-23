@@ -54,4 +54,7 @@ public interface TableQualityResultMapper extends BaseMapper<TableQualityResult>
               AND (created_at < #{createdAt} OR (created_at = #{createdAt} AND id < #{id}))
             """)
     int resolveEarlier(TableQualityResult pass);
+
+    @Select("SELECT COUNT(*) FROM table_quality_result WHERE rule_id = #{ruleId} AND workflow_instance_id = #{instanceId}")
+    long countForInstance(Long ruleId, Long instanceId);
 }

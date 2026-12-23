@@ -8,6 +8,7 @@ import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.TableQualityRule;
 import com.onedata.portal.mapper.DataTableMapper;
+import com.onedata.portal.mapper.TableQualityResultMapper;
 import com.onedata.portal.mapper.TableQualityRuleMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.service.DolphinSchedulerService;
@@ -31,8 +32,29 @@ public class QualityAfterRunTrigger {
     private final ObjectMapper json;
     private final FreshnessCheckProperties freshness;
 
-    @Async
+    private final java.util.Set<String> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final TableQualityResultMapper results;
+
     public void onWorkflowSucceeded(DataWorkflow workflow, DolphinConfig target, Long instanceId) {
+        onWorkflowSucceeded(workflow, target, instanceId, false);
+    }
+
+    /**
+     * 每个成功实例的每条弱规则只检查一次（按结果表里的实例号去重，不依赖运行记录缓存）。
+     * 补数实例只跑与业务日期相关的规则，不跑新鲜度：补数写的是过去的日期，不代表「最新数据多旧」。
+     */
+    @Async
+    public void onWorkflowSucceeded(DataWorkflow workflow, DolphinConfig target, Long instanceId, boolean backfill) {
+        String key = workflow.getId() + ":" + instanceId;
+        if (!running.add(key)) return;
+        try {
+            run(workflow, target, instanceId, backfill);
+        } finally {
+            running.remove(key);
+        }
+    }
+
+    private void run(DataWorkflow workflow, DolphinConfig target, Long instanceId, boolean backfill) {
         var ids = relations.selectWriteTableIdsByWorkflow(workflow.getId());
         if (ids.isEmpty()) return;
         var activeTables = tables.selectBatchIds(ids).stream()
@@ -46,6 +68,8 @@ public class QualityAfterRunTrigger {
         boolean lookedUpDate = false;
         for (var rule : enabled) {
             try {
+                if (backfill && "FRESHNESS".equals(rule.getRuleType())) continue;
+                if (results.countForInstance(rule.getId(), instanceId) > 0) continue;
                 var params = quality.params(rule);
                 if ("FRESHNESS".equals(rule.getRuleType())
                         && (!freshness.isEnabled() || !QualityMeasurement.hasFreshnessThreshold(params))) continue;

@@ -73,7 +73,7 @@ Flyway：备份 PR #698 已在 `origin/main` 占用 V86。表质量规则使用 
 
 ## 弱规则（UC2、UC4）
 
-- **产出后异步检查**。把 `WorkflowFreshnessTrigger` 推广为 `QualityAfterRunTrigger`：工作流成功后，对它写入的表执行全部弱规则（trigger=`AFTER_RUN`）。
+- **产出后异步检查**。把 `WorkflowFreshnessTrigger` 推广为 `QualityAfterRunTrigger`：工作流成功后，对它写入的表执行全部弱规则（trigger=`AFTER_RUN`）。每 5 分钟同步时，把近 24 小时内结束的成功实例都交给它，按「规则 + 实例号」在结果表里去重（不和运行记录缓存比较：打开工作流详情也会刷新缓存）。补数实例只跑与业务日期相关的规则，不跑新鲜度。自定义 SQL 里业务日期必须写成带引号的 `'${biz_date}'`。旧接口 `POST /tables/{id}/freshness/check` 已无页面调用，删除。
 - **到点检查**。新鲜度弱规则设了 `deadline` 时，分钟级任务找出今天已过截止时间、且今天还没有通过记录的规则，执行一次（trigger=`DEADLINE`）。到点仍是旧数据就写 `FAIL`。
 - 同一规则同一天的到点检查只做一次，靠「今天是否已有该规则 trigger=DEADLINE 的结果」判断。
 
