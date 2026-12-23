@@ -140,7 +140,7 @@
 import { computed, onMounted, onBeforeUnmount, provide, readonly, reactive, ref, watch } from 'vue'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, MagicStick, Expand, Fold, Delete, HomeFilled } from '@element-plus/icons-vue'
+import { DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, ArrowDown, Download, Coin, Cpu, FolderOpened, FolderChecked, MagicStick, Expand, Fold, Delete, HomeFilled } from '@element-plus/icons-vue'
 import { isDemoMode } from '@/demo/runtime'
 import { preloadRouteComponents, scheduleRouteWarmup } from '@/router/routeWarmup'
 import { loadDataAgentWidgetScript, loadPortalWidgetConfig, portalWidgetIdentity } from '@/utils/dataagentWidgetLoader'
@@ -293,7 +293,7 @@ const submitChangePassword = async () => {
     passwordSubmitting.value = false
   }
 }
-const navigationIcons = { HomeFilled, DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, MagicStick, Delete }
+const navigationIcons = { HomeFilled, DataBoard, DataLine, Connection, Collection, Warning, Setting, Share, Link, List, ChatDotRound, User, UserFilled, Grid, Monitor, Download, Coin, Cpu, FolderOpened, FolderChecked, MagicStick, Delete }
 const navigation = computed(() => resolveNavigation(route))
 const menuItems = computed(() => getNavigationModules({
   isAdmin: authStore.isAdmin,

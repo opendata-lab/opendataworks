@@ -427,8 +427,7 @@ describe('DataSourceManagement', () => {
       global: {
         stubs: {
           ElDialog: { template: '<div class="dialog-stub"><slot /><slot name="footer" /></div>' },
-          ElTable: { template: '<div />' },
-          SchemaBackupManager: true
+          ElTable: { template: '<div />' }
         },
         config: { warnHandler: () => {} }
       },
@@ -596,7 +595,7 @@ describe('DataSourceManagement', () => {
     }])
     const computeList = mount(DataSourceManagement, {
       props: { spaceId: 0 },
-      global: { stubs: { ElDialog: { template: '<div />' }, SchemaBackupManager: true } }
+      global: { stubs: { ElDialog: { template: '<div />' } } }
     })
     await flushPromises()
     const timeEl = computeList.find('.time-cell')

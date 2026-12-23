@@ -36,7 +36,7 @@ class MetadataCollectionAuthorizationTest {
                         connections,
                         tables,
                         history,
-                        mock(SchemaBackupService.class), mock(SpaceAccessService.class)));
+                        mock(SpaceAccessService.class)));
     }
 
     @AfterEach

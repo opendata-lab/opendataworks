@@ -22,6 +22,7 @@ import ConfigurationManagement from '../ConfigurationManagement.vue'
 
 const stubs = {
   DataSourceManagement: { props: ['spaceId', 'spaceName'], template: '<div data-testid="ds-view" :data-space-id="spaceId" :data-space-name="spaceName">数据源管理内容</div>' },
+  DataBackupSettings: { template: '<div data-testid="backup-view">数据备份设置内容</div>' },
   SpaceAdmin: { props: { space: Object, inline: Boolean }, template: '<div data-testid="members-view" :data-space-id="space?.id" :data-inline="inline">成员管理内容</div>' },
   SpaceList: { template: '<div data-testid="spaces-view">空间列表内容</div>' },
   UserManagement: { template: '<div>用户管理内容</div>' },
@@ -61,6 +62,7 @@ describe('ConfigurationManagement', () => {
 
     expect(mountView({ tab: 'spaces' }, pinia).text()).toContain('空间列表内容')
     expect(mountView({ tab: 'compute' }, pinia).find('[data-testid="ds-view"]').attributes('data-space-id')).toBe('0')
+    expect(mountView({ tab: 'backup' }, pinia).text()).toContain('数据备份设置内容')
     expect(mountView({ tab: 'users' }, pinia).text()).toContain('用户管理内容')
     expect(mountView({ tab: 'dolphin' }, pinia).text()).toContain('Dolphin 配置内容')
     expect(mountView({ tab: 'minio' }, pinia).text()).toContain('MinIO 环境内容')
@@ -77,7 +79,7 @@ describe('ConfigurationManagement', () => {
     spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
     spaces.loaded = true
 
-    for (const tab of ['spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent']) {
+    for (const tab of ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent']) {
       const wrapper = mountView({ tab }, pinia)
       await flushPromises()
       expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)

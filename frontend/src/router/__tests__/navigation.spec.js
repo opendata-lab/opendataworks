@@ -54,7 +54,12 @@ describe('门户导航', () => {
     const platformAdminMenus = getModuleMenus('management', { isAdmin: true, isSpaceAdmin: false })
     expect(platformAdminMenus.map(g => g.label)).toEqual(['空间设置', '平台设置'])
     expect(platformAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource'])
-    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent'])
+    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent'])
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'backup' } })).toMatchObject({
+      moduleKey: 'management',
+      key: 'backup',
+      title: '数据备份'
+    })
 
     expect(resolveNavigation({ path: '/settings', query: { tab: 'users' } })).toMatchObject({
       moduleKey: 'management',

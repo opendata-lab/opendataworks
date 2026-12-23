@@ -168,6 +168,14 @@ public class ComputeSourceService {
         if (dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(exists, cluster)) {
             throw new BusinessException("已有空间引用该计算源，不能修改地址");
         }
+        if (dorisClusterMapper.countBackupRepositories(id) > 0) {
+            if (!dorisClusterService.sameEndpoint(exists, cluster)) {
+                throw new BusinessException("已有数据备份仓库引用该计算源，不能修改地址");
+            }
+            if (!"active".equalsIgnoreCase(cluster.getStatus())) {
+                throw new BusinessException("已有数据备份仓库引用该计算源，不能停用");
+            }
+        }
         verifyPlatformConnection(cluster, plainPassword);
         ensureUniqueActiveEndpoint(cluster, id);
         boolean connectionChanged = connectionConfigChanged(exists, cluster, keepPassword);
@@ -198,6 +206,9 @@ public class ComputeSourceService {
         DorisCluster cluster = requireComputeSource(id);
         if (dorisClusterMapper.countSpaceBindings(id) > 0) {
             throw new BusinessException("已有空间引用该计算源，不能删除");
+        }
+        if (dorisClusterMapper.countBackupRepositories(id) > 0) {
+            throw new BusinessException("已有数据备份仓库引用该计算源，不能删除");
         }
         dorisClusterService.ensureNoTaskReferences(null, id, cluster.getClusterName());
         int deletedFields = dataFieldMapper.softDeleteByClusterId(id);

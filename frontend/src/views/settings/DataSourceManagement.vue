@@ -31,12 +31,6 @@
         <el-button text type="primary" @click="loadClusters">重试</el-button>
       </el-alert>
       <el-table v-else v-loading="loading" :data="clusters" :row-class-name="sourceRowClass" :empty-text="emptyTableText" border style="width: 100%">
-        <el-table-column v-if="platformAdmin" type="expand" width="42">
-          <template #default="{ row }">
-            <SchemaBackupManager v-if="!capabilityReason(row.typeDefinition, 'backup')" :cluster="row" />
-            <el-text v-else type="info">{{ capabilityReason(row.typeDefinition, 'backup') }}</el-text>
-          </template>
-        </el-table-column>
         <el-table-column prop="clusterName" :label="spaceId ? '数据源名称' : '计算源名称'" min-width="140" show-overflow-tooltip />
         <el-table-column label="类型" :width="spaceId ? 104 : 88">
           <template #default="{ row }">
@@ -251,7 +245,6 @@ import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { computeSourceApi, dorisClusterApi, spaceDatasourceApi } from '@/api/doris'
 import { notifyError } from '@/utils/errorNotification'
-import SchemaBackupManager from '@/views/settings/components/SchemaBackupManager.vue'
 
 const route = useRoute()
 const router = useRouter()

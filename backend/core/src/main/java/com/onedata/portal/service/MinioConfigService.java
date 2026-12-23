@@ -3,9 +3,11 @@ package com.onedata.portal.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.onedata.portal.entity.MinioConfig;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.MinioConfigMapper;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -82,6 +84,20 @@ public class MinioConfigService {
             config.setIsDefault(exists.getIsDefault());
         }
         validate(config, false);
+        if (minioConfigMapper.countBackupReferences(id) > 0) {
+            if (!"active".equalsIgnoreCase(config.getStatus())) {
+                throw new BusinessException("已有数据备份仓库或策略引用该 MinIO 环境，不能停用");
+            }
+            if (!Objects.equals(trimTrailingSlash(exists.getEndpoint()), config.getEndpoint())
+                    || !Objects.equals(
+                            StringUtils.hasText(exists.getRegion()) ? exists.getRegion().trim() : DEFAULT_REGION,
+                            config.getRegion())
+                    || !Objects.equals(
+                            exists.getUsePathStyle() != null && exists.getUsePathStyle() == 0 ? 0 : 1,
+                            config.getUsePathStyle())) {
+                throw new BusinessException("已有数据备份仓库或策略引用该 MinIO 环境，不能修改连接地址或路径模式");
+            }
+        }
         config.setId(id);
         handleDefault(config, id);
         minioConfigMapper.updateById(config);
@@ -94,6 +110,9 @@ public class MinioConfigService {
         MinioConfig exists = minioConfigMapper.selectById(id);
         if (exists == null) {
             return;
+        }
+        if (minioConfigMapper.countBackupReferences(id) > 0) {
+            throw new BusinessException("已有数据备份仓库或策略引用该 MinIO 环境，不能删除");
         }
         minioConfigMapper.deleteById(id);
         log.info("Deleted MinIO config: {}({})", id, exists.getConfigName());

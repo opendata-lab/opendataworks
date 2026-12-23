@@ -354,6 +354,36 @@ public class DatasourceSubjectAccessService {
         return List.copyOf(names);
     }
 
+    /**
+     * 反查指定计算源下各 active 空间数据源，以其 ADMIN 账号枚举可见库（不使用平台账号推断空间权限）。
+     */
+    public Map<String, Set<Long>> visibleSpaceIdsByDatabase(Long clusterId) {
+        DorisCluster endpoint = clusterMapper.selectById(clusterId);
+        if (endpoint == null) {
+            return Collections.emptyMap();
+        }
+        List<SpaceDatasource> bound = sources.selectList(new LambdaQueryWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getClusterId, clusterId)
+                .eq(SpaceDatasource::getStatus, "active"));
+        if (bound == null || bound.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Set<Long>> result = new LinkedHashMap<>();
+        DatasourceMetadataReader reader = adapters.require(endpoint.getSourceType()).metadata();
+        for (SpaceDatasource ds : bound) {
+            try (Connection c = open(ds, "ADMIN", null, true)) {
+                for (var ns : reader.namespaces(c)) {
+                    if (StringUtils.hasText(ns.getName())) {
+                        result.computeIfAbsent(ns.getName(), k -> new LinkedHashSet<>()).add(ds.getSpaceId());
+                    }
+                }
+            } catch (SQLException | RuntimeException ignored) {
+                // Skip disconnected or unconfigured space datasource without breaking platform listing.
+            }
+        }
+        return result;
+    }
+
     private List<String> namespaces(Long id) {
         return PrincipalContextHolder.cached(List.of("namespaces", spaces.current(), id, spaces.currentRole()), () -> {
             DorisCluster endpoint = clusterMapper.selectById(id);

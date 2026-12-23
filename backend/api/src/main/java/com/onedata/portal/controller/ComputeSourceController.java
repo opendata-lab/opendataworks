@@ -6,18 +6,11 @@ import com.onedata.auth.annotation.RequireRole;
 import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
-import com.onedata.portal.dto.backup.SchemaBackupConfigRequest;
-import com.onedata.portal.dto.backup.SchemaBackupItem;
-import com.onedata.portal.dto.backup.SchemaBackupRestoreRequest;
-import com.onedata.portal.dto.backup.SchemaBackupRestoreResponse;
-import com.onedata.portal.dto.backup.SchemaBackupSnapshot;
-import com.onedata.portal.dto.backup.SchemaBackupTriggerResponse;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.MetadataSyncHistory;
 import com.onedata.portal.service.ComputeSourceService;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
-import com.onedata.portal.service.SchemaBackupService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +27,6 @@ public class ComputeSourceController {
     private final ComputeSourceService computeSourceService;
     private final DataTableMetadataSyncService dataTableMetadataSyncService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
-    private final SchemaBackupService schemaBackupService;
     private final com.onedata.portal.service.SpaceSourceCollectionService spaceSourceCollection;
 
     /** 元数据采集页：所有空间接入的 MySQL/PostgreSQL 数据源及最近一次采集。 */
@@ -169,57 +161,6 @@ public class ComputeSourceController {
         DorisCluster cluster = computeSourceService.requireComputeSource(id);
         return respondSync(dataTableMetadataSyncService.syncComputeSourceTableByName(cluster, database, tableName),
                 "表元数据同步成功", "表元数据同步完成，但存在部分错误", "表元数据同步失败");
-    }
-
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups")
-    public Result<List<SchemaBackupItem>> listSchemaBackups(@PathVariable Long id) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.listSchemaBackupItems(id));
-    }
-
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups/{schema}")
-    public Result<SchemaBackupItem> getSchemaBackup(
-            @PathVariable Long id, @PathVariable String schema) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.getSchemaBackupItem(id, schema));
-    }
-
-    @RequireRole("admin")
-    @PutMapping("/{id}/schema-backups/{schema}")
-    public Result<SchemaBackupItem> saveSchemaBackup(
-            @PathVariable Long id,
-            @PathVariable String schema,
-            @RequestBody SchemaBackupConfigRequest request) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.upsertConfig(id, schema, request));
-    }
-
-    @RequireRole("admin")
-    @PostMapping("/{id}/schema-backups/{schema}/backup")
-    public Result<SchemaBackupTriggerResponse> triggerSchemaBackup(
-            @PathVariable Long id, @PathVariable String schema) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.triggerBackup(id, schema, "manual"));
-    }
-
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups/{schema}/snapshots")
-    public Result<List<SchemaBackupSnapshot>> listSnapshots(
-            @PathVariable Long id, @PathVariable String schema) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.listSnapshots(id, schema));
-    }
-
-    @RequireRole("admin")
-    @PostMapping("/{id}/schema-backups/{schema}/restore")
-    public Result<SchemaBackupRestoreResponse> restoreSnapshot(
-            @PathVariable Long id,
-            @PathVariable String schema,
-            @RequestBody SchemaBackupRestoreRequest request) {
-        computeSourceService.requireComputeSource(id);
-        return Result.success(schemaBackupService.restoreSnapshot(id, schema, request));
     }
 
     private Result<Map<String, Object>> respondSync(
