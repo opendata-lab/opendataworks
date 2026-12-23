@@ -523,7 +523,8 @@ class McpSpaceHttpTest {
             var sync = new BatchSyncConfigService(clusterService, tableRows, fieldRows, adapters, mapper, tableService);
             var realTasks = new DataTaskService(spaces, taskRows, mock(DataTaskIdentityArchiver.class), lineageRows,
                     null, tableRelations, workflowLinks, workflowRows, null, queries, clusterService,
-                    workflows, writer, checker, sync, tableService, mapper);
+                    workflows, writer, checker, sync, tableService,
+                    new com.onedata.portal.service.WorkflowTableWriterGuard(workflowRows, tableRelations), mapper);
             ReflectionTestUtils.setField(realTasks, "spaceDatasourceMapper", sourceRows);
             ReflectionTestUtils.setField(realTasks, "dorisClusterMapper", clusters);
             var realTables = new DataTableQueryService(tableService, null, null, null, null,

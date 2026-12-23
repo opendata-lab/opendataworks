@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.onedata.portal.entity.DataWorkflow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 
@@ -12,6 +13,9 @@ import org.apache.ibatis.annotations.Update;
  */
 @Mapper
 public interface DataWorkflowMapper extends BaseMapper<DataWorkflow> {
+
+    @Select("SELECT id FROM data_workflow WHERE id = #{workflowId} AND deleted = 0 FOR UPDATE")
+    Long lockForTableWriters(Long workflowId);
 
     @Update("""
             UPDATE data_workflow

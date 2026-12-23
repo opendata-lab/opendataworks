@@ -53,6 +53,7 @@ class DataTaskServiceLineageMergeTest {
 
     private static final long TASK_ID = 7L;
 
+    @Mock private SpaceAccessService spaces;
     @Mock private DataTaskMapper dataTaskMapper;
     @Mock private DataLineageMapper dataLineageMapper;
     @Mock private TaskExecutionLogMapper executionLogMapper;
@@ -78,7 +79,7 @@ class DataTaskServiceLineageMergeTest {
 
     private void initService(TaskLineageConsistencyChecker checker) {
         service =
-                new DataTaskService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class),
+                new DataTaskService(spaces,
                         dataTaskMapper,
                         new DataTaskIdentityArchiver(dataTaskMapper),
                         dataLineageMapper,
@@ -94,6 +95,7 @@ class DataTaskServiceLineageMergeTest {
                         checker,
                         batchSyncConfigService,
                         mock(DataTableService.class),
+                        new WorkflowTableWriterGuard(dataWorkflowMapper, tableTaskRelationMapper),
                         new com.fasterxml.jackson.databind.ObjectMapper());
         service.setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper);
 
@@ -161,6 +163,63 @@ class DataTaskServiceLineageMergeTest {
                 .replaceTaskLineage(eq(TASK_ID), inputs.capture(), outputs.capture());
         assertEquals(expectedInputs, inputs.getValue());
         assertEquals(expectedOutputs, outputs.getValue());
+    }
+
+    @Test
+    void persistsManualFlagOnCreateAndUpdate() {
+        var task = new DataTask();
+        task.setDolphinNodeType("SHELL");
+        task.setTaskCode("manual_shell");
+        task.setLineageManual(1);
+        when(dataTaskMapper.selectOne(any())).thenReturn(null);
+        service.create(task, List.of(), List.of());
+        verify(dataTaskMapper).insert(org.mockito.ArgumentMatchers.argThat(
+                (DataTask row) -> Integer.valueOf(1).equals(row.getLineageManual())));
+        assertEquals(1, task.getLineageManual());
+
+        initService(taskLineageConsistencyChecker);
+        var update = incomingTask();
+        update.setLineageManual(1);
+        service.update(update, List.of(2L), List.of(9L));
+        verify(dataTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(
+                (DataTask row) -> Integer.valueOf(1).equals(row.getLineageManual())));
+        assertPersistedLineage(List.of(2L), List.of(9L));
+    }
+
+    @Test
+    void runtimeSyncKeepsTablesIfTheStoredTaskHasManualLineage() {
+        dataTaskMapper.selectById(TASK_ID).setLineageManual(1);
+        service.updateFromRuntimeSync(incomingTask(), List.of(10L), List.of(20L));
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+    }
+
+    @Test
+    void sameWorkflowWriterFailsBeforeWritingLineage() {
+        var update = incomingTask();
+        update.setWorkflowId(8L);
+        when(spaces.workflow(8L, true)).thenReturn(1L);
+        when(tableTaskRelationMapper.selectWorkflowWriters(8L))
+                .thenReturn(List.of(new TableTaskRelationMapper.Writer(12L, 42L, "dw.orders", "A")));
+        var error = assertThrows(com.onedata.portal.exception.BusinessException.class,
+                () -> service.update(update, null, List.of(42L)));
+        assertEquals("dw.orders 已由任务 A 产出", error.getMessage());
+        verify(taskLineageWriteService, never()).replaceTaskLineage(any(), any(), any());
+        verify(tableTaskRelationMapper, never()).hardDeleteByTaskId(any());
+    }
+
+    @Test
+    void otherWorkflowWriterWarnsAndAnExistingConflictCanBeSaved() {
+        var update = incomingTask();
+        update.setWorkflowId(8L);
+        when(spaces.workflow(8L, true)).thenReturn(1L);
+        when(tableTaskRelationMapper.selectWorkflowWriters(8L)).thenReturn(List.of(
+                new TableTaskRelationMapper.Writer(TASK_ID, 42L, "dw.orders", "task-a"),
+                new TableTaskRelationMapper.Writer(12L, 42L, "dw.orders", "A")));
+        when(tableTaskRelationMapper.selectOtherWorkflowWrittenTables(8L, TASK_ID, List.of(42L, 43L)))
+                .thenReturn(List.of("dw.items"));
+        var saved = service.update(update, null, List.of(42L, 43L));
+        assertEquals(List.of("dw.items 已由其他工作流中的任务产出"), saved.getWarnings());
+        assertPersistedLineage(List.of(1L, 2L), List.of(42L, 43L));
     }
 
     @Test

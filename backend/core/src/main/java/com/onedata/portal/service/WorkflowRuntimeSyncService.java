@@ -616,7 +616,10 @@ public class WorkflowRuntimeSyncService {
             }
 
             SqlTableAnalyzeResponse analyze = sqlTableMatcherService.analyze(task.getSql(), "SQL");
-            if (analyze == null) {
+            boolean manualLineage = existingTask != null && Integer.valueOf(1).equals(existingTask.getLineageManual());
+            if (manualLineage) {
+                keepManualLineage(context, task, existingTask, analyze);
+            } else if (analyze == null) {
                 RuntimeSyncIssue issue =
                         RuntimeSyncIssue.error(
                                 RuntimeSyncErrorCodes.SQL_LINEAGE_INCOMPLETE, "SQL 解析失败");
@@ -625,53 +628,38 @@ public class WorkflowRuntimeSyncService {
                 continue;
             }
 
-            if (!CollectionUtils.isEmpty(analyze.getAmbiguous())) {
-                RuntimeSyncIssue issue =
-                        RuntimeSyncIssue.error(
-                                RuntimeSyncErrorCodes.SQL_TABLE_AMBIGUOUS,
-                                "SQL 表匹配存在歧义: " + String.join(", ", analyze.getAmbiguous()));
-                fillTaskIssue(issue, context.getDefinition(), task);
-                issue.setRawName(String.join(", ", analyze.getAmbiguous()));
-                context.getErrors().add(issue);
-            }
+            if (!manualLineage) {
+                if (!CollectionUtils.isEmpty(analyze.getAmbiguous())) {
+                    RuntimeSyncIssue issue =
+                            RuntimeSyncIssue.error(
+                                    RuntimeSyncErrorCodes.SQL_TABLE_AMBIGUOUS,
+                                    "SQL 表匹配存在歧义: " + String.join(", ", analyze.getAmbiguous()));
+                    fillTaskIssue(issue, context.getDefinition(), task);
+                    issue.setRawName(String.join(", ", analyze.getAmbiguous()));
+                    context.getErrors().add(issue);
+                }
 
-            if (!CollectionUtils.isEmpty(analyze.getUnmatched())) {
-                RuntimeSyncIssue issue =
-                        RuntimeSyncIssue.error(
-                                RuntimeSyncErrorCodes.SQL_TABLE_UNMATCHED,
-                                "SQL 表未匹配到平台元数据: " + String.join(", ", analyze.getUnmatched()));
-                fillTaskIssue(issue, context.getDefinition(), task);
-                issue.setRawName(String.join(", ", analyze.getUnmatched()));
-                context.getErrors().add(issue);
-            }
+                if (!CollectionUtils.isEmpty(analyze.getUnmatched())) {
+                    RuntimeSyncIssue issue =
+                            RuntimeSyncIssue.error(
+                                    RuntimeSyncErrorCodes.SQL_TABLE_UNMATCHED,
+                                    "SQL 表未匹配到平台元数据: " + String.join(", ", analyze.getUnmatched()));
+                    fillTaskIssue(issue, context.getDefinition(), task);
+                    issue.setRawName(String.join(", ", analyze.getUnmatched()));
+                    context.getErrors().add(issue);
+                }
 
-            List<Long> inputTableIds =
-                    analyze.getInputRefs().stream()
-                            .filter(ref -> "matched".equalsIgnoreCase(ref.getMatchStatus()))
-                            .map(SqlTableAnalyzeResponse.TableRefMatch::getChosenTable)
-                            .filter(Objects::nonNull)
-                            .map(SqlTableAnalyzeResponse.TableCandidate::getTableId)
-                            .filter(Objects::nonNull)
-                            .distinct()
-                            .collect(Collectors.toList());
-            List<Long> outputTableIds =
-                    analyze.getOutputRefs().stream()
-                            .filter(ref -> "matched".equalsIgnoreCase(ref.getMatchStatus()))
-                            .map(SqlTableAnalyzeResponse.TableRefMatch::getChosenTable)
-                            .filter(Objects::nonNull)
-                            .map(SqlTableAnalyzeResponse.TableCandidate::getTableId)
-                            .filter(Objects::nonNull)
-                            .distinct()
-                            .collect(Collectors.toList());
-
-            task.setInputTableIds(inputTableIds);
-            task.setOutputTableIds(outputTableIds);
-            if (outputTableIds.isEmpty()) {
-                RuntimeSyncIssue issue =
-                        RuntimeSyncIssue.error(
-                                RuntimeSyncErrorCodes.SQL_LINEAGE_INCOMPLETE, "SQL 任务输出表推断不完整");
-                fillTaskIssue(issue, context.getDefinition(), task);
-                context.getErrors().add(issue);
+                List<Long> inputTableIds = collectMatchedTableIds(analyze.getInputRefs());
+                List<Long> outputTableIds = collectMatchedTableIds(analyze.getOutputRefs());
+                task.setInputTableIds(inputTableIds);
+                task.setOutputTableIds(outputTableIds);
+                if (outputTableIds.isEmpty()) {
+                    RuntimeSyncIssue issue =
+                            RuntimeSyncIssue.error(
+                                    RuntimeSyncErrorCodes.SQL_LINEAGE_INCOMPLETE, "SQL 任务输出表推断不完整");
+                    fillTaskIssue(issue, context.getDefinition(), task);
+                    context.getErrors().add(issue);
+                }
             }
 
             DolphinDatasourceOption datasource =
@@ -690,6 +678,35 @@ public class WorkflowRuntimeSyncService {
                 }
             }
         }
+    }
+
+    private void keepManualLineage(PreviewContext context, RuntimeTaskDefinition task,
+            DataTask existingTask, SqlTableAnalyzeResponse analyze) {
+        var kept = dataTaskService.getTaskLineage(existingTask.getId());
+        task.setInputTableIds(kept.getInputTableIds());
+        task.setOutputTableIds(kept.getOutputTableIds());
+        List<Long> parsedInputs = analyze == null ? List.of() : collectMatchedTableIds(analyze.getInputRefs());
+        List<Long> parsedOutputs = analyze == null ? List.of() : collectMatchedTableIds(analyze.getOutputRefs());
+        if (analyze == null || !CollectionUtils.isEmpty(analyze.getAmbiguous())
+                || !CollectionUtils.isEmpty(analyze.getUnmatched())
+                || !new HashSet<>(kept.getInputTableIds()).equals(new HashSet<>(parsedInputs))
+                || !new HashSet<>(kept.getOutputTableIds()).equals(new HashSet<>(parsedOutputs))) {
+            var issue = RuntimeSyncIssue.warning(RuntimeSyncErrorCodes.SQL_LINEAGE_MANUAL_KEPT,
+                    "已保留手工登记的表。输入表 ID（解析 " + parsedInputs + "，保留 " + kept.getInputTableIds()
+                            + "），输出表 ID（解析 " + parsedOutputs + "，保留 " + kept.getOutputTableIds() + "）");
+            fillTaskIssue(issue, context.getDefinition(), task);
+            context.getWarnings().add(issue);
+        }
+    }
+
+    private List<Long> collectMatchedTableIds(List<SqlTableAnalyzeResponse.TableRefMatch> refs) {
+        return refs.stream()
+                .filter(ref -> "matched".equalsIgnoreCase(ref.getMatchStatus()))
+                .map(SqlTableAnalyzeResponse.TableRefMatch::getChosenTable)
+                .filter(Objects::nonNull)
+                .map(SqlTableAnalyzeResponse.TableCandidate::getTableId)
+                .filter(Objects::nonNull)
+                .distinct().toList();
     }
 
     private void reconcileSeatunnelRuntimeTask(
@@ -1317,11 +1334,8 @@ public class WorkflowRuntimeSyncService {
                     payload.setTaskCode(existingTask.getTaskCode());
                     payload.setWorkflowId(
                             resolveExistingWorkflowBinding(existingTask.getId(), context));
-                    persisted =
-                            dataTaskService.update(
-                                    payload,
-                                    runtimeTask.getInputTableIds(),
-                                    runtimeTask.getOutputTableIds());
+                    persisted = dataTaskService.updateFromRuntimeSync(payload,
+                            runtimeTask.getInputTableIds(), runtimeTask.getOutputTableIds());
                 } else {
                     payload.setTaskCode(
                             generateTaskCode(

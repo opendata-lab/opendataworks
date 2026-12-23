@@ -1,0 +1,1 @@
+ALTER TABLE data_task ADD COLUMN lineage_manual TINYINT NOT NULL DEFAULT 0;

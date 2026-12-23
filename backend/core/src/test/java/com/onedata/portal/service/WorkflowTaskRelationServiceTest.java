@@ -61,7 +61,9 @@ class WorkflowTaskRelationServiceTest {
                 tableTaskRelationMapper,
                 dataTaskMapper,
                 workflowTopologyService,
-                new ObjectMapper());
+                new ObjectMapper(), new WorkflowTableWriterGuard(
+                        org.mockito.Mockito.mock(com.onedata.portal.mapper.DataWorkflowMapper.class),
+                        tableTaskRelationMapper));
     }
 
     @Test
@@ -123,6 +125,37 @@ class WorkflowTaskRelationServiceTest {
         assertEquals(Integer.valueOf(2), inserted.getUpstreamTaskCount());
         assertEquals(Integer.valueOf(3), inserted.getDownstreamTaskCount());
         verify(workflowTopologyService).buildTopology(Collections.singletonList(10L));
+    }
+
+    @Test
+    void bindingASecondWriterIsRejectedBeforeReplacingBindings() {
+        var a = new TableTaskRelationMapper.Writer(10L, 3L, "dw.orders", "A");
+        var b = new TableTaskRelationMapper.Writer(20L, 3L, "dw.orders", "B");
+        when(tableTaskRelationMapper.selectWorkflowWriters(1L)).thenReturn(List.of(a));
+        when(tableTaskRelationMapper.selectProposedWriters(List.of(10L, 20L))).thenReturn(List.of(a, b));
+        var error = org.junit.jupiter.api.Assertions.assertThrows(com.onedata.portal.exception.BusinessException.class,
+                () -> service.persistTaskRelations(1L, List.of(binding(10L), binding(20L)), null, null));
+        assertEquals("dw.orders 已由任务 A 产出", error.getMessage());
+        org.mockito.Mockito.verifyNoInteractions(workflowTaskRelationMapper);
+    }
+
+    @Test
+    void tablelessShellIsAnEntryAndPythonCanFeedTwoReaders() {
+        when(tableTaskRelationMapper.selectList(any())).thenReturn(List.of(
+                tableRelation(20L, 3L, "write"), tableRelation(20L, 4L, "write"),
+                tableRelation(30L, 3L, "read"), tableRelation(40L, 4L, "read")));
+        var result = new WorkflowTopologyService(tableTaskRelationMapper)
+                .buildTopology(List.of(10L, 20L, 30L, 40L));
+        assertEquals(java.util.Set.of(10L, 20L), result.getEntryTaskIds());
+        assertEquals(java.util.Set.of(30L, 40L), result.getDownstreamMap().get(20L));
+    }
+
+    private TableTaskRelation tableRelation(Long taskId, Long tableId, String type) {
+        var row = new TableTaskRelation();
+        row.setTaskId(taskId);
+        row.setTableId(tableId);
+        row.setRelationType(type);
+        return row;
     }
 
     private WorkflowTaskRelation relation(Long workflowId,

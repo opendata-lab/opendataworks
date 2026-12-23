@@ -131,6 +131,8 @@ class DataTaskServiceWorkflowMetadataTest {
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock private WorkflowTableWriterGuard tableWriterGuard;
+
     @InjectMocks
     private DataTaskService dataTaskService;
 

@@ -73,6 +73,7 @@ public class WorkflowVersionOperationService {
     private final WorkflowService workflowService;
     private final BatchSyncConfigService batchSyncConfigService;
     private final ObjectMapper objectMapper;
+    private final WorkflowTableWriterGuard tableWriterGuard;
 
     public WorkflowVersionCompareResponse compare(Long workflowId, WorkflowVersionCompareRequest request) {
         Long spaceId = spaces.workflow(workflowId, false);
@@ -152,6 +153,8 @@ public class WorkflowVersionOperationService {
         spaces.checkTasks(workflow.getSpaceId(), target.getTaskSnapshots().stream()
                 .map(TaskSnapshot::getTaskId).toList());
 
+        tableWriterGuard.lock(workflowId);
+        var previousWriters = tableWriterGuard.currentWriters(workflowId);
         String operator = resolveOperator(request != null ? request.getOperator() : null);
         restoreWorkflowRuntimeFields(workflowId, target.getWorkflow(), target.getSchedule(), operator);
 
@@ -159,6 +162,9 @@ public class WorkflowVersionOperationService {
         if (CollectionUtils.isEmpty(bindings)) {
             throw badRequest(WorkflowVersionErrorCodes.VERSION_SNAPSHOT_UNSUPPORTED, "目标版本快照不包含任务定义");
         }
+        var restoredTaskIds = bindings.stream().map(WorkflowTaskBinding::getTaskId).collect(Collectors.toSet());
+        tableWriterGuard.checkNewWriters(previousWriters, tableWriterGuard.currentWriters(workflowId)
+                .stream().filter(writer -> restoredTaskIds.contains(writer.taskId())).toList());
 
         WorkflowDefinitionRequest definitionRequest = new WorkflowDefinitionRequest();
         definitionRequest.setWorkflowName(readText(target.getWorkflow(), "workflowName", workflow.getWorkflowName()));
@@ -308,19 +314,9 @@ public class WorkflowVersionOperationService {
             payload.setDolphinTaskVersion(existing.getDolphinTaskVersion());
             payload.setWorkflowId(workflowId);
 
-            if (isSeatunnel) {
-                // 批同步血缘由 DataTaskService.update 从恢复后的 syncConfig 推导并通过 replaceTaskLineage 写入；
-                // 回滚最后会通过 updateWorkflow 统一生成唯一的 rollback 版本，这里禁止产生中间 task_save 版本。
-                dataTaskService.update(
-                        payload, null, null, com.onedata.portal.service.lineage.LineageValidationMode.LENIENT, false);
-            } else {
-                dataTaskService.update(
-                        payload,
-                        taskSnapshot.getInputTableIds(),
-                        taskSnapshot.getOutputTableIds(),
-                        com.onedata.portal.service.lineage.LineageValidationMode.LENIENT,
-                        false);
-            }
+            dataTaskService.restoreVersionTask(payload,
+                    isSeatunnel ? null : taskSnapshot.getInputTableIds(),
+                    isSeatunnel ? null : taskSnapshot.getOutputTableIds());
 
             WorkflowTaskBinding binding = new WorkflowTaskBinding();
             binding.setTaskId(taskId);

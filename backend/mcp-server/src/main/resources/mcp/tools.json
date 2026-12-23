@@ -774,7 +774,7 @@
   {
     "name": "odw_create_task",
     "title": "创建任务",
-    "description": "Create a draft data-development task (e.g. a SQL or SEATUNNEL batch-sync task). For non-SEATUNNEL tasks, both inputTableIds and outputTableIds must be provided explicitly (pass [] for no inputs, and at least one output id). For SEATUNNEL tasks, provide task.syncConfig; inputTableIds and outputTableIds may be omitted and are derived from syncConfig.",
+    "description": "Create a draft data-development task (e.g. a SQL or SEATUNNEL batch-sync task). For non-SEATUNNEL tasks, provide inputTableIds (pass [] for no inputs). SQL requires at least one output id. Shell and Python can omit outputTableIds or pass []. For SEATUNNEL tasks, provide task.syncConfig; inputTableIds and outputTableIds may be omitted and are derived from syncConfig.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -961,8 +961,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "输出表 ID 列表(维护血缘);至少一个",
-          "minItems": 1
+          "description": "输出表 ID 列表(维护血缘)；SQL 至少一个，Shell/Python 可省略或传 []"
         },
         "description": {
           "type": "string",
@@ -1002,10 +1001,21 @@
         }
       },
       "else": {
-        "required": [
-          "inputTableIds",
-          "outputTableIds"
-        ]
+        "required": ["inputTableIds"],
+        "if": {
+          "properties": {
+            "task": {
+              "properties": {
+                "dolphinNodeType": { "pattern": "^\\s*[Ss][Qq][Ll]\\s*$" }
+              },
+              "required": ["dolphinNodeType"]
+            }
+          }
+        },
+        "then": {
+          "required": ["outputTableIds"],
+          "properties": { "outputTableIds": { "minItems": 1 } }
+        }
       },
       "additionalProperties": false
     }
@@ -1013,7 +1023,7 @@
   {
     "name": "odw_update_task",
     "title": "更新任务",
-    "description": "Update a draft task definition. For non-SEATUNNEL tasks, lineage lists are full replacements: omit a side to keep its existing lineage, pass a full array to replace it, and never pass a partial list. For SEATUNNEL tasks, lineage is derived from task.syncConfig: updating syncConfig refreshes lineage even when lineage arrays are omitted, and explicit lineage ids conflicting with syncConfig are rejected.",
+    "description": "Update a draft task definition. For non-SEATUNNEL tasks, lineage lists are full replacements: omit a side to keep its existing lineage, pass a full array to replace it, and never pass a partial list. SQL must retain at least one output. Shell and Python can clear outputs with []. For SEATUNNEL tasks, lineage is derived from task.syncConfig: updating syncConfig refreshes lineage even when lineage arrays are omitted, and explicit lineage ids conflicting with syncConfig are rejected.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1204,8 +1214,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "输出表 ID 全量列表;省略表示保留原有输出血缘,传数组表示全量替换;不可清空",
-          "minItems": 1
+          "description": "输出表 ID 全量列表；省略保留原有输出，数组整体替换；SQL 至少保留一个，Shell/Python 可传 [] 清空"
         },
         "description": {
           "type": "string",

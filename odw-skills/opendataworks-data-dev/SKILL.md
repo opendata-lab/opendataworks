@@ -64,6 +64,7 @@ tools: [Bash, Read]
    - 后端建表当前仅执行 Doris；MySQL 等目标表按规范产出 DDL 供落任务或人工执行。
 
 3. **创建任务（DML 加工 / SeaTunnel 同步）**
+   - **Shell/Python 任务**：输出表可省略，或通过 `outputTableIds` 登记多张输出表。未登记输入输出表的任务与工作流入口任务同时开始。
    - **SQL 加工任务**：落任务前 DML SQL 必须验证通过：`odw_analyze_sql` 解析成功、输入/输出表可解析、无 error 级风险；必要时用 `odw_query_readonly` 只读抽样核对 SELECT 逻辑。**验证不通过不建任务、不加入计划**；含写操作的整段 SQL 不试跑，只落任务定义。`task.datasourceName` 必填**当前空间的数据源名称**（服务端解析为 `spaceDatasourceId` 并自动映射为同步后的 Dolphin 数据源名与类型，客户端传入的 `datasourceType` 会被忽略）；传入 analyze 得到的 `inputTableIds` / `outputTableIds`，保持血缘完整。
    - **SeaTunnel 任务（`dolphinNodeType: SEATUNNEL`）**：
      - 通过 `task.syncConfig` 描述同步定义（门户代码视图支持 YAML / JSON 同一模型，MCP 传 JSON 对象），统一使用门户数据源名称与已采集两段表名（MySQL/Doris 为 `库.表`，PG 为 `schema.表`），不使用内部表 ID；仅支持 `MySQL / PostgreSQL → Doris` 与 `Doris → MySQL / PostgreSQL`，两端数据源须支持 `batchSync` 且已配置 `syncUsername`。

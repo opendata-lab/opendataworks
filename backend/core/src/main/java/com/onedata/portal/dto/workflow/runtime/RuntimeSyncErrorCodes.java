@@ -14,6 +14,7 @@ public final class RuntimeSyncErrorCodes {
     public static final String SQL_TABLE_AMBIGUOUS = "SQL_TABLE_AMBIGUOUS";
     public static final String SQL_TABLE_UNMATCHED = "SQL_TABLE_UNMATCHED";
     public static final String SQL_LINEAGE_INCOMPLETE = "SQL_LINEAGE_INCOMPLETE";
+    public static final String SQL_LINEAGE_MANUAL_KEPT = "SQL_LINEAGE_MANUAL_KEPT";
     public static final String DATASOURCE_NOT_FOUND = "DATASOURCE_NOT_FOUND";
     public static final String DEFINITION_FORMAT_UNSUPPORTED = "DEFINITION_FORMAT_UNSUPPORTED";
     public static final String TASK_CODE_DUPLICATE = "TASK_CODE_DUPLICATE";

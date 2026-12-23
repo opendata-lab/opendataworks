@@ -126,20 +126,6 @@ class DataTaskServiceValidationTest {
     }
 
     @Test
-    void validateTaskShouldRejectShellWithoutOutput() {
-        DataTask task = new DataTask();
-        task.setDolphinNodeType("SHELL");
-
-        assertThrows(IllegalArgumentException.class,
-                () -> ReflectionTestUtils.invokeMethod(dataTaskService,
-                        "validateTask",
-                        task,
-                        Collections.singletonList(100L),
-                        Collections.emptyList(),
-                        LineageValidationMode.LENIENT));
-    }
-
-    @Test
     void validateTaskShouldRejectRemovedDataxNodeType() {
         DataTask task = new DataTask();
         task.setDolphinNodeType("DATAX");

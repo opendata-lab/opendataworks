@@ -112,7 +112,7 @@ class WorkflowServiceMetadataPersistenceTest {
                 tableTaskRelationMapper,
                 dataTaskMapper,
                 workflowTopologyService,
-                objectMapper);
+                objectMapper, new WorkflowTableWriterGuard(dataWorkflowMapper, tableTaskRelationMapper));
         workflowDefinitionAssembler = new WorkflowDefinitionAssembler(
                 objectMapper,
                 dolphinSchedulerService,

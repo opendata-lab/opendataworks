@@ -184,19 +184,8 @@ class McpContractTest {
                 "odw_update_task",
                 mapper.valueToTree(
                         Map.of("spaceId", 19, "taskId", 1, "task", Map.of(), "inputTableIds", List.of())));
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        schemas.validate(
-                                "odw_update_task",
-                                mapper.valueToTree(
-                                        Map.of("spaceId", 19,
-                                                "taskId",
-                                                1,
-                                                "task",
-                                                Map.of(),
-                                                "outputTableIds",
-                                                List.of()))));
+        schemas.validate("odw_update_task", mapper.valueToTree(Map.of(
+                "spaceId", 19, "taskId", 1, "task", Map.of(), "outputTableIds", List.of())));
         Map<String, Object> args = new HashMap<>(Map.of("spaceId", 19, "taskId", 1, "task", Map.of()));
         args.put("inputTableIds", null);
         assertThrows(
@@ -305,6 +294,27 @@ class McpContractTest {
         verify(createTable, times(2)).preview(captured.capture());
         assertEquals("data-team", captured.getAllValues().get(0).getOwner());
         assertEquals("7", captured.getAllValues().get(1).getOwner());
+    }
+
+    @Test
+    void sqlRequiresOutputButScriptsAllowOmittedEmptyOrMultipleOutputs() {
+        for (String type : List.of("SHELL", "PYTHON", " sql ")) {
+            var args = new HashMap<String, Object>(Map.of(
+                    "spaceId", 19, "task", Map.of("dolphinNodeType", type), "inputTableIds", List.of()));
+            if (" sql ".equals(type)) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> schemas.validate("odw_create_task", mapper.valueToTree(args)));
+                args.put("outputTableIds", List.of());
+                assertThrows(IllegalArgumentException.class,
+                        () -> schemas.validate("odw_create_task", mapper.valueToTree(args)));
+            } else {
+                schemas.validate("odw_create_task", mapper.valueToTree(args));
+                args.put("outputTableIds", List.of());
+                schemas.validate("odw_create_task", mapper.valueToTree(args));
+            }
+            args.put("outputTableIds", List.of(1, 2));
+            schemas.validate("odw_create_task", mapper.valueToTree(args));
+        }
     }
 
     @Test
