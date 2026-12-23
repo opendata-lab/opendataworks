@@ -24,7 +24,7 @@
 
 ## 门户账表
 
-GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 最高为 `V83__data_table_ddl_mediumtext.sql`，新增 **`V84__data_backup.sql`**，同时删除旧表 `schema_backup_config`（V36/V37 建，无在用数据）。MySQL 8 中 ID、字节数用 BIGINT，物理名按源端大小写精确匹配。以下省略主键和通用时间列。
+GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 最高为 `V85__data_task_lineage_manual.sql`，新增 **`V86__data_backup.sql`**，同时删除旧表 `schema_backup_config`（V36/V37 建，无在用数据）。MySQL 8 中 ID、字节数用 BIGINT，物理名按源端大小写精确匹配。以下省略主键和通用时间列。
 
 | 表 | 关键字段与约束 |
 |---|---|
@@ -78,4 +78,4 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 
 ## 旧功能删除
 
-2026-12-22 用户确认旧「表结构备份」没有在用的数据，不做迁移和旧快照导入。同一变更删除 `SchemaBackupService`、`SchemaBackupAutoTask`、`SchemaBackupConfig` 及其 mapper/DTO、两套 schema-backups 接口、`api/doris.js` 旧方法、`SchemaBackupManager.vue` 和相关测试，V84 删除 `schema_backup_config`。旧命名的 Doris 仓库（`repo_<计算源>_<库>`）不由平台接管，需要时由 DBA 手动处理。
+2026-12-22 用户确认旧「表结构备份」没有在用的数据，不做迁移和旧快照导入。同一变更删除 `SchemaBackupService`、`SchemaBackupAutoTask`、`SchemaBackupConfig` 及其 mapper/DTO、两套 schema-backups 接口、`api/doris.js` 旧方法、`SchemaBackupManager.vue` 和相关测试，V86 删除 `schema_backup_config`。旧命名的 Doris 仓库（`repo_<计算源>_<库>`）不由平台接管，需要时由 DBA 手动处理。

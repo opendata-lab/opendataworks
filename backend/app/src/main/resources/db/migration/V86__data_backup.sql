@@ -1,4 +1,4 @@
--- V84: Doris 数据备份与按日恢复账表，并删除旧 schema_backup_config 表
+-- V86: Doris 数据备份与按日恢复账表，并删除旧 schema_backup_config 表
 
 CREATE TABLE IF NOT EXISTS backup_policy (
     id BIGINT NOT NULL PRIMARY KEY,

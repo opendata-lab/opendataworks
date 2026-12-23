@@ -191,7 +191,14 @@ public class BackupExecutionService {
                 default -> log.warn("Unknown backup step {} for runId={}", step, runId);
             }
         } catch (Exception e) {
-            finishWithStatus(run, BackupRun.STATUS_FAILED, sanitizeError(e));
+            BackupRun latest = runMapper.selectById(runId);
+            String nowStep = latest == null || latest.getStep() == null ? BackupRun.STEP_INIT : latest.getStep();
+            if (BackupRun.STEP_INIT.equals(nowStep)) {
+                finishWithStatus(run, BackupRun.STATUS_FAILED, sanitizeError(e));
+            } else {
+                // 已进入提交/轮询/校验：作业可能已在 Doris 中，保留占用，下一分钟按快照名对账
+                log.warn("Backup run {} step {} hit {}, will reconcile next tick", runId, nowStep, e.getMessage());
+            }
         }
     }
 
@@ -200,6 +207,11 @@ public class BackupExecutionService {
         BackupScope scope = scopeMapper.selectById(run.getScopeId());
         if (policy == null || scope == null) {
             finishWithStatus(run, BackupRun.STATUS_FAILED, "备份策略或库范围不存在");
+            return;
+        }
+        var window = BackupSchedulePlanner.resolveWindow(policy, LocalDateTime.now(clock));
+        if (window.isEmpty() || !Objects.equals(window.get().bizDate(), run.getBizDate())) {
+            finishWithStatus(run, BackupRun.STATUS_SKIPPED, "已过本次备份窗口，未提交，下次窗口补差");
             return;
         }
         BackupRepository repo = repositoryService.ensureActiveRepository(scope.getClusterId(), policy);
@@ -256,6 +268,7 @@ public class BackupExecutionService {
         if (!Boolean.TRUE.equals(claimed)) return;
 
         run.setRepoId(repo.getId());
+        run.setRoundId(BackupRun.TYPE_DELTA.equals(effectiveType) ? baseRoundId : null);
         run.setSnapshotName(snapshotName);
         run.setStep(BackupRun.STEP_SUBMITTING);
         run.setStatus(BackupRun.STATUS_RUNNING);
@@ -265,7 +278,7 @@ public class BackupExecutionService {
     private void submitSnapshot(BackupRun run, String backupSql) {
         if (!StringUtils.hasText(backupSql)) { reconcileSubmitting(run); return; }
         List<Map<String, Object>> backupRows = dorisClient.showBackup(run.getClusterId(), run.getDbName());
-        Map<String, Object> own = findBackupRow(backupRows, run.getSnapshotName(), null);
+        Map<String, Object> own = findBackupRow(backupRows, run.getSnapshotName());
         if (own != null) { adoptDorisJob(run, own); return; }
         if (hasActiveDorisJob(backupRows) || hasActiveDorisJob(dorisClient.showRestore(run.getClusterId(), run.getDbName()))) {
             finishWithStatus(run, BackupRun.STATUS_SKIPPED, "目标库在 Doris 中存在进行中的备份或恢复作业，本次跳过，下次窗口补差");
@@ -273,7 +286,7 @@ public class BackupExecutionService {
         }
         dorisClient.executeDdl(run.getClusterId(), backupSql);
         Map<String, Object> submitted = findBackupRow(
-                dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName(), null);
+                dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName());
         Long jobId = submitted != null ? parseLong(BackupRepositoryService.firstText(submitted, "JobId", "job_id")) : null;
         runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
                 .eq(BackupRun::getId, run.getId()).eq(BackupRun::getStep, BackupRun.STEP_SUBMITTING)
@@ -288,7 +301,7 @@ public class BackupExecutionService {
     private void reconcileSubmitting(BackupRun run) {
         if (StringUtils.hasText(run.getSnapshotName())) {
             Map<String, Object> own = findBackupRow(
-                    dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName(), run.getDorisJobId());
+                    dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName());
             if (own != null) { adoptDorisJob(run, own); return; }
             if (findOkSnapshot(run) != null) {
                 runMapper.advanceStep(run.getId(), BackupRun.STEP_SUBMITTING, BackupRun.STEP_VERIFYING, BackupRun.STATUS_RUNNING);
@@ -297,7 +310,7 @@ public class BackupExecutionService {
                 return;
             }
         }
-        markNeedsAttention(run, "服务重启时无法确认该次备份是否已提交到 Doris，已保留库占用，请人工核实后处理");
+        finishWithStatus(run, BackupRun.STATUS_FAILED, "Doris 中没有该次备份作业，仓库也没有对应快照，按失败处理");
     }
 
     private void adoptDorisJob(BackupRun run, Map<String, Object> row) {
@@ -312,16 +325,22 @@ public class BackupExecutionService {
 
     private void pollDorisBackup(BackupRun run) {
         Map<String, Object> row = findBackupRow(
-                dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName(), run.getDorisJobId());
+                dorisClient.showBackup(run.getClusterId(), run.getDbName()), run.getSnapshotName());
         if (row == null) {
             if (findOkSnapshot(run) != null) {
                 runMapper.advanceStep(run.getId(), BackupRun.STEP_POLLING, BackupRun.STEP_VERIFYING, BackupRun.STATUS_RUNNING);
                 run.setStep(BackupRun.STEP_VERIFYING);
                 verifySnapshot(run);
             } else {
-                markNeedsAttention(run, "SHOW BACKUP 未找到已提交作业且仓库未确认快照，已保留库占用等待核实");
+                finishWithStatus(run, BackupRun.STATUS_FAILED, "SHOW BACKUP 找不到该作业，仓库也没有对应快照，按失败处理");
             }
             return;
+        }
+        Long currentJobId = parseLong(BackupRepositoryService.firstText(row, "JobId", "job_id"));
+        if (currentJobId != null && !Objects.equals(currentJobId, run.getDorisJobId())) {
+            runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
+                    .eq(BackupRun::getId, run.getId()).set(BackupRun::getDorisJobId, currentJobId));
+            run.setDorisJobId(currentJobId);
         }
         String state = BackupRepositoryService.firstText(row, "State", "state");
         if ("FINISHED".equalsIgnoreCase(state)) {
@@ -346,11 +365,11 @@ public class BackupExecutionService {
         tx.executeWithoutResult(s -> {
             if (runMapper.advanceStep(run.getId(), BackupRun.STEP_VERIFYING, BackupRun.STEP_DONE, BackupRun.STATUS_SUCCESS) == 0) return;
             itemMapper.updateStatusByRunId(run.getId(), BackupItem.STATUS_SUCCESS);
-            Long roundId = BackupRun.TYPE_FULL.equals(run.getRunType()) ? run.getId() : run.getRoundId();
-            runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
+            LambdaUpdateWrapper<BackupRun> done = new LambdaUpdateWrapper<BackupRun>()
                     .eq(BackupRun::getId, run.getId()).set(BackupRun::getBackupTimestamp, ts)
-                    .set(BackupRun::getRoundId, roundId).set(BackupRun::getFinishedAt, now)
-                    .set(BackupRun::getErrorMessage, null));
+                    .set(BackupRun::getFinishedAt, now).set(BackupRun::getErrorMessage, null);
+            if (BackupRun.TYPE_FULL.equals(run.getRunType())) done.set(BackupRun::getRoundId, run.getId());
+            runMapper.update(null, done);
             scopeMapper.releaseActiveRun(run.getScopeId(), run.getId());
         });
         try { capacityService.refreshUsage(); }
@@ -372,20 +391,16 @@ public class BackupExecutionService {
     private void finishWithStatus(BackupRun run, String finalStatus, String reason) {
         LocalDateTime now = LocalDateTime.now(clock);
         tx.executeWithoutResult(s -> {
-            itemMapper.updateStatusByRunId(run.getId(), BackupItem.STATUS_FAILED);
-            runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
-                    .eq(BackupRun::getId, run.getId()).set(BackupRun::getStatus, finalStatus)
+            int won = runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
+                    .eq(BackupRun::getId, run.getId())
+                    .in(BackupRun::getStatus, BackupRun.STATUS_PENDING, BackupRun.STATUS_RUNNING)
+                    .set(BackupRun::getStatus, finalStatus)
                     .set(BackupRun::getStep, BackupRun.STEP_DONE).set(BackupRun::getFinishedAt, now)
                     .set(BackupRun::getErrorMessage, reason));
+            if (won == 0) return;
+            itemMapper.updateStatusByRunId(run.getId(), BackupItem.STATUS_FAILED);
             scopeMapper.releaseActiveRun(run.getScopeId(), run.getId());
         });
-    }
-
-    private void markNeedsAttention(BackupRun run, String reason) {
-        runMapper.update(null, new LambdaUpdateWrapper<BackupRun>()
-                .eq(BackupRun::getId, run.getId()).set(BackupRun::getStatus, BackupRun.STATUS_NEEDS_ATTENTION)
-                .set(BackupRun::getErrorMessage, reason));
-        log.warn("Backup run {} marked NEEDS_ATTENTION (occupancy retained): {}", run.getId(), reason);
     }
 
     static boolean hasActiveDorisJob(List<Map<String, Object>> rows) {
@@ -398,13 +413,14 @@ public class BackupExecutionService {
         return StringUtils.hasText(state) && ("FINISHED".equalsIgnoreCase(state.trim()) || "CANCELLED".equalsIgnoreCase(state.trim()));
     }
 
-    private static Map<String, Object> findBackupRow(List<Map<String, Object>> rows, String snapshotName, Long jobId) {
+    /** 快照名 odw_r{runId}_{日期} 每次运行唯一；Doris 离开 PENDING 时会换 JobId，所以只按名字找，取最后一行。 */
+    private static Map<String, Object> findBackupRow(List<Map<String, Object>> rows, String snapshotName) {
         if (rows == null || !StringUtils.hasText(snapshotName)) return null;
+        Map<String, Object> found = null;
         for (Map<String, Object> r : rows) {
-            if (!snapshotName.equals(BackupRepositoryService.firstText(r, "SnapshotName", "snapshot_name"))) continue;
-            if (jobId == null || Objects.equals(jobId, parseLong(BackupRepositoryService.firstText(r, "JobId", "job_id")))) return r;
+            if (snapshotName.equals(BackupRepositoryService.firstText(r, "SnapshotName", "snapshot_name"))) found = r;
         }
-        return null;
+        return found;
     }
 
     private static Long parseLong(String s) {

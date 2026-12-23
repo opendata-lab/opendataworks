@@ -79,20 +79,42 @@ class BackupExecutionServiceTest {
                 doris, mock(BackupCapacityService.class), noopTx(), Runnable::run,
                 Clock.fixed(Instant.parse("2026-12-23T02:00:00Z"), ZoneOffset.UTC));
 
-        // 1. Restart while SUBMITTING with unknown Doris state -> never resubmit, keep occupancy
+        when(runMapper.update(any(), any())).thenReturn(1);
+        when(runMapper.advanceStep(anyLong(), anyString(), anyString(), anyString())).thenReturn(1);
+
+        // 1a. Restart while SUBMITTING; Doris already moved the job past PENDING with a new JobId
+        //     -> adopt it by label, never resubmit, keep occupancy while it runs
         BackupRun stuck = new BackupRun();
         stuck.setId(50L); stuck.setScopeId(10L); stuck.setClusterId(1L); stuck.setDbName("sales");
-        stuck.setRepoId(3L); stuck.setSnapshotName("odw_r50_20261223");
+        stuck.setRepoId(3L); stuck.setSnapshotName("odw_r50_20261223"); stuck.setDorisJobId(900L);
         stuck.setStatus(BackupRun.STATUS_RUNNING); stuck.setStep(BackupRun.STEP_SUBMITTING);
         BackupRepository repo = new BackupRepository(); repo.setId(3L); repo.setRepoName("odw_backup_c1");
         when(runMapper.selectById(50L)).thenReturn(stuck);
         when(repoMapper.selectById(3L)).thenReturn(repo);
-        when(doris.showBackup(1L, "sales")).thenReturn(List.of());
-        when(doris.showSnapshots(1L, "odw_backup_c1", "odw_r50_20261223")).thenReturn(List.of());
+        when(doris.showBackup(1L, "sales")).thenReturn(List.of(Map.of(
+                "JobId", "901", "SnapshotName", "odw_r50_20261223", "State", "UPLOADING")));
 
         exec.advanceRun(50L, true);
         verify(doris, never()).executeDdl(anyLong(), anyString());
         verify(scopeMapper, never()).releaseActiveRun(anyLong(), anyLong());
+        assertEquals(901L, stuck.getDorisJobId());
+
+        // 1b. Neither SHOW BACKUP nor the repository knows the label -> definite failure, occupancy released
+        when(doris.showBackup(1L, "sales")).thenReturn(List.of());
+        when(doris.showSnapshots(1L, "odw_backup_c1", "odw_r50_20261223")).thenReturn(List.of());
+        stuck.setStep(BackupRun.STEP_SUBMITTING);
+        exec.advanceRun(50L, true);
+        verify(doris, never()).executeDdl(anyLong(), anyString());
+        verify(scopeMapper).releaseActiveRun(10L, 50L);
+
+        // 1c. A transient error while polling keeps the run (and occupancy) for the next tick
+        BackupRun flaky = new BackupRun();
+        flaky.setId(55L); flaky.setScopeId(11L); flaky.setClusterId(1L); flaky.setDbName("hr");
+        flaky.setSnapshotName("odw_r55_20261223"); flaky.setStatus(BackupRun.STATUS_RUNNING); flaky.setStep(BackupRun.STEP_POLLING);
+        when(runMapper.selectById(55L)).thenReturn(flaky);
+        when(doris.showBackup(1L, "hr")).thenThrow(new RuntimeException("Communications link failure"));
+        exec.advanceRun(55L, true);
+        verify(scopeMapper, never()).releaseActiveRun(eq(11L), anyLong());
 
         // 2. CANCELLED -> marks items FAILED, releases occupancy, sanitizes credentials
         BackupRun polling = new BackupRun();

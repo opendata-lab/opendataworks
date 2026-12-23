@@ -18,7 +18,7 @@
 
 ## PR 1　平台配置与每夜备份
 
-- [ ] 合并前重查 main 的 Flyway 尾号。按设计在 `backend/app/src/main/resources/db/migration/V84__data_backup.sql` 建六表并删除 `schema_backup_config`。改 `backend/{pom.xml,core/pom.xml}` 锁定同步 S3 客户端。验证空库和 V83 升级。
+- [ ] 合并前重查 main 的 Flyway 尾号。按设计在 `backend/app/src/main/resources/db/migration/V86__data_backup.sql` 建六表并删除 `schema_backup_config`。改 `backend/{pom.xml,core/pom.xml}` 锁定同步 S3 客户端。验证空库和 V85 升级。
 - [ ] 新增 `DataBackupController`、`service/backup/` 下的策略、仓库、清单和运行服务及对应 mapper。在 `MinioConfigService`、`ComputeSourceService` 加引用保护。把旧服务的建仓判重和 S3 属性构造迁入新仓库服务。替换 `SchemaBackupAutoTask`，在 `DorisConnectionService` 补齐分区版本。实现分钟扫描、按库占用、重试、完成确认和重启对账。
 - [ ] 删除 `SchemaBackupService`、`SchemaBackupAutoTask`、实体/mapper/DTO、两套 schema-backups 映射、`api/doris.js` 旧方法及 `SchemaBackupManager.vue` 展开行，更新引用它们的控制器和授权测试。改 `router/navigation.js`、`ConfigurationManagement.vue`，新增 `api/dataBackup.js`、`DataBackupSettings.vue`，完成图 11–11e。同步调整 `PlatformStatusService` 读数来源，避免继续报旧提交时间。
 - [ ] **U1** 从平台设置选已建桶，sales 整库、finance 排除 tmp，每周日 01:00、窗口 01:00–06:00、保留两周。下一窗口查到一座写仓（`odw_backup_c<id>`）、两份 FINISHED 且 OK 的全量，核对 Details 没有 tmp。重复扫描不重复建仓或备份。缺桶、不可写保存失败；建仓后 MinIO/bucket 锁定不可修改；实占 ≥ 上限时禁止新增库或扩大范围，缩小范围与移出库不受阻，移出后历史仍在。

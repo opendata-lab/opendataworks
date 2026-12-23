@@ -180,7 +180,7 @@
       <div v-loading="dbDrawer.loading">
         <el-form label-position="top">
           <el-form-item v-if="!dbDrawer.isEdit" label="选择数据库" required>
-            <el-select v-model="dbDrawer.dbName" style="width: 100%" class="mono" placeholder="选择数据库" @change="loadDbTables">
+            <el-select v-model="dbDrawer.dbName" style="width: 100%" class="mono" placeholder="选择数据库" @change="onDbChange">
               <el-option v-for="db in unaddedDbs" :key="db" :label="db" :value="db" />
             </el-select>
           </el-form-item>
@@ -397,9 +397,17 @@ async function saveSettings() {
 
 async function loadDbTables() {
   dbDrawer.availableTables = []
-  if (!selectedClusterId.value || !dbDrawer.dbName) return
-  const meta = await computeSourceApi.metadataScope(selectedClusterId.value, dbDrawer.dbName).catch(() => ({ tables: [] }))
+  const dbName = dbDrawer.dbName
+  if (!selectedClusterId.value || !dbName) return
+  const meta = await computeSourceApi.metadataScope(selectedClusterId.value, dbName).catch(() => ({ tables: [] }))
+  if (dbDrawer.dbName !== dbName) return
   dbDrawer.availableTables = (meta?.tables || []).map(t => typeof t === 'string' ? t : t.tableName).filter(Boolean)
+}
+
+async function onDbChange() {
+  dbDrawer.tables = []
+  await loadDbTables()
+  if (dbDrawer.mode === 'ONLY' && dbDrawer.availableTables.length) dbDrawer.tables = [dbDrawer.availableTables[0]]
 }
 
 async function openDbDrawer(scope) {

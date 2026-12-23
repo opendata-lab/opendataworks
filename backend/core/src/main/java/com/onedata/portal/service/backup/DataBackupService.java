@@ -109,7 +109,17 @@ public class DataBackupService {
             target.setUsedBytes(0L);
             policyMapper.insert(target);
         } else {
-            policyMapper.updateById(target);
+            // 只写可编辑列，不把读到的旧「已用空间」写回去
+            policyMapper.update(null, new LambdaUpdateWrapper<BackupPolicy>()
+                    .eq(BackupPolicy::getId, BackupPolicy.SINGLETON_ID)
+                    .set(BackupPolicy::getMinioConfigId, target.getMinioConfigId())
+                    .set(BackupPolicy::getBucket, target.getBucket())
+                    .set(BackupPolicy::getFullWeekday, target.getFullWeekday())
+                    .set(BackupPolicy::getFullTime, target.getFullTime())
+                    .set(BackupPolicy::getWindowStart, target.getWindowStart())
+                    .set(BackupPolicy::getWindowEnd, target.getWindowEnd())
+                    .set(BackupPolicy::getRetentionWeeks, target.getRetentionWeeks())
+                    .set(BackupPolicy::getCapBytes, target.getCapBytes()));
         }
         return getSettings();
     }
@@ -173,6 +183,11 @@ public class DataBackupService {
         List<String> tables = BackupScope.MODE_ALL.equals(mode) ? List.of() : normalizeTables(req.tables());
         if (BackupScope.MODE_ONLY.equals(mode) && tables.isEmpty()) {
             throw new IllegalArgumentException("「只备份指定表」模式下请至少选择 1 张表");
+        }
+        if (!tables.isEmpty()) {
+            List<String> known = dorisClient.listOlapTables(req.clusterId(), dbName);
+            List<String> unknown = tables.stream().filter(t -> !known.contains(t)).toList();
+            if (!unknown.isEmpty()) throw new IllegalArgumentException("库 " + dbName + " 中没有这些表: " + String.join(", ", unknown));
         }
 
         BackupScope existing = scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
