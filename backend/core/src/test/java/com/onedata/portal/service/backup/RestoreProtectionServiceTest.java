@@ -76,12 +76,13 @@ class RestoreProtectionServiceTest {
         when(scheduler.listWorkflowInstancesAtTarget(eq(target), eq(10L), anyInt()))
                 .thenReturn(List.of(WorkflowInstanceSummary.builder().state("RUNNING_EXECUTION").build()))
                 .thenThrow(new IllegalStateException("Dolphin 超时"));
-        assertTrue(service.blockers(affected).get(0).contains("运行中"));
-        assertTrue(service.blockers(affected).get(0).contains("查询工作流「wf_load」的运行状态失败"));
+        assertTrue(service.blockers(affected, 11L).get(0).contains("运行中"));
+        assertTrue(service.blockers(affected, 11L).get(0).contains("查询工作流「wf_load」的运行状态失败"));
 
         // 暂停时 Dolphin 报错：撤销已做的暂停，抛出且不继续
         when(pauses.insert(any())).thenAnswer(inv -> { stored.add(inv.getArgument(0)); return 1; });
-        when(pauses.listByRun(100L)).thenAnswer(inv -> stored);
+        when(pauses.listByRun(100L)).thenAnswer(inv -> List.copyOf(stored));
+        when(pauses.delete(eq(100L), anyLong())).thenAnswer(inv -> { stored.removeIf(p -> p.getWorkflowId().equals(inv.getArgument(1))); return 1; });
         doThrow(new IllegalStateException("下线调度失败")).when(scheduler).offlineWorkflowScheduleAtTarget(target, 100L);
         assertThrows(BusinessException.class, () -> service.pause(100L, affected));
         verify(pauses).delete(100L, 1L);

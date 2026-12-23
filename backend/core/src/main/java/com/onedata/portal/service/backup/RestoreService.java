@@ -39,13 +39,14 @@ import org.springframework.util.StringUtils;
 public class RestoreService {
     static final String STEP_PROTECT = "PROTECT", STEP_RENAME = "RENAME", STEP_RESTORE = "RESTORE",
             STEP_RECOVER = "RECOVER", STEP_VERIFY = "VERIFY", STEP_RESUME = "RESUME", STEP_ROLLBACK = "ROLLBACK",
-            STEP_RESUME_AFTER_ROLLBACK = "RESUME_AFTER_ROLLBACK";
+            STEP_RESUME_AFTER_ROLLBACK = "RESUME_AFTER_ROLLBACK", STEP_RESUME_AFTER_ABORT = "RESUME_AFTER_ABORT";
     static final String MODE_RESTORE = "RESTORE", MODE_RECOVER = "RECOVER";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
     private static final DateTimeFormatter BAK_DATE = DateTimeFormatter.BASIC_ISO_DATE;
     /** 冷启动估时：单 BE 约 100 MB/s 下载加每步固定 1 分钟（A5）。 */
     private static final long BYTES_PER_SECOND = 100L * 1024 * 1024;
     private static final Duration STUCK_LIMIT = Duration.ofHours(25);
+    private static final Duration MISSING_JOB_LIMIT = Duration.ofMinutes(10);
     /** 失败原因里带这个标记表示做过回滚，通知同时发给平台管理员。 */
     public static final String ROLLED_BACK = "已回滚到恢复前状态";
 
@@ -93,6 +94,7 @@ public class RestoreService {
         requireSpaceAdmin(spaceId);
         LocalDate earliest = earliestDate();
         List<RestoreTable> out = new ArrayList<>();
+        Set<String> listed = new HashSet<>();
         for (BackupScope scope : visibility.visibleScopes()) {
             List<String> names = itemMapper.tablesSince(scope.getId(), earliest);
             if (names.isEmpty()) continue;
@@ -102,6 +104,19 @@ public class RestoreService {
                 // 现存的表要空间账号看得到；已删的表只能来自空间看得到的库
                 if (exists && !access.isVisible(scope.getClusterId(), scope.getDbName(), name)) continue;
                 out.add(new RestoreTable(scope.getClusterId(), scope.getDbName(), name, exists));
+                listed.add(scope.getClusterId() + "|" + scope.getDbName() + "|" + name);
+            }
+        }
+        // 回收站里刚删的表：不论有没有备份记录，只要在空间看得到的库里就能直接找回
+        for (Long clusterId : access.activeSourceNames().keySet()) {
+            Set<String> dbs = new HashSet<>(access.databases(clusterId));
+            for (var entry : doris.recycleBinTablesByDb(clusterId).entrySet()) {
+                if (!dbs.contains(entry.getKey())) continue;
+                Set<String> live = new HashSet<>(doris.listOlapTables(clusterId, entry.getKey()));
+                for (String name : entry.getValue()) {
+                    if (live.contains(name) || !listed.add(clusterId + "|" + entry.getKey() + "|" + name)) continue;
+                    out.add(new RestoreTable(clusterId, entry.getKey(), name, false));
+                }
             }
         }
         return out;
@@ -120,7 +135,7 @@ public class RestoreService {
     }
 
     public RestorePreview preview(Long spaceId, RestoreRequest req) {
-        Target t = resolve(spaceId, req.clusterId(), req.dbName(), req.tableName());
+        Target t = resolve(spaceId, req.clusterId(), req.dbName(), req.tableName(), MODE_RECOVER.equals(mode(req)));
         return buildPreview(spaceId, t, req);
     }
 
@@ -144,7 +159,7 @@ public class RestoreService {
     // ===== 发起 =====
 
     public Long submit(Long spaceId, RestoreRequest req) {
-        Target t = resolve(spaceId, req.clusterId(), req.dbName(), req.tableName());
+        Target t = resolve(spaceId, req.clusterId(), req.dbName(), req.tableName(), MODE_RECOVER.equals(mode(req)));
         boolean recover = MODE_RECOVER.equals(mode(req));
         if (!recover && !Boolean.TRUE.equals(req.confirmed())) {
             throw new BusinessException("请先确认：恢复期间该表不可用、原表保留为 _bak");
@@ -152,6 +167,8 @@ public class RestoreService {
         RestorePreview preview = buildPreview(spaceId, t, req);
         if (!preview.blockers().isEmpty()) throw new BusinessException(String.join("；", preview.blockers()));
         List<ChainStep> steps = recover ? List.of() : chainSteps(t, req.targetDate());
+        // 找回记下回收站里那张表的物理 ID，执行时只找回它、核对时也按它
+        Long recycleId = recover ? recycleTableId(t) : null;
         LocalDateTime now = LocalDateTime.now(clock);
         String initiator = PrincipalContextHolder.require().getSubjectId() == null ? null
                 : String.valueOf(PrincipalContextHolder.require().getSubjectId());
@@ -178,7 +195,7 @@ public class RestoreService {
             r.setSpaceId(spaceId);
             r.setTargetTable(t.table());
             r.setTargetDate(recover ? null : req.targetDate());
-            r.setOriginalTableId(t.tableId());
+            r.setOriginalTableId(recover ? recycleId : t.tableId());
             r.setBackupTableName(t.exists() && !recover ? preview.backupTableName() : null);
             r.setChainJson(write(steps));
             r.setChainIndex(0);
@@ -245,7 +262,7 @@ public class RestoreService {
                 case STEP_RESTORE -> replay(run);
                 case STEP_RECOVER -> recover(run);
                 case STEP_VERIFY -> verify(run);
-                case STEP_RESUME, STEP_RESUME_AFTER_ROLLBACK -> resume(run);
+                case STEP_RESUME, STEP_RESUME_AFTER_ROLLBACK, STEP_RESUME_AFTER_ABORT -> resume(run);
                 case STEP_ROLLBACK -> rollback(run);
                 default -> log.warn("Unknown restore step {} for run {}", step, runId);
             }
@@ -262,14 +279,13 @@ public class RestoreService {
 
     private void protect(BackupRun run) {
         var affected = protection.affected(run.getClusterId(), run.getDbName(), run.getTargetTable());
-        List<String> blockers = protection.blockers(affected);
+        List<String> blockers = protection.blockers(affected, run.getSpaceId());
         if (!blockers.isEmpty()) { finish(run, BackupRun.STATUS_FAILED, String.join("；", blockers) + "（未改动表）"); return; }
         protection.pause(run.getId(), affected);
         // 暂停后再查一次，防止暂停前刚被调起的实例
-        blockers = protection.blockers(affected);
+        blockers = protection.blockers(affected, run.getSpaceId());
         if (!blockers.isEmpty()) {
-            protection.resume(run.getId());
-            finish(run, BackupRun.STATUS_FAILED, String.join("；", blockers) + "（未改动表，调度已恢复）");
+            abort(run, String.join("；", blockers) + "（未改动表）");
             return;
         }
         String next = BackupRun.TYPE_RECOVER.equals(run.getRunType()) ? STEP_RECOVER
@@ -316,7 +332,15 @@ public class RestoreService {
             }
         }
         Map<String, Object> job = currentRestoreJob(run, step.snapshot());
-        if (job == null) return; // 新作业还没出现在 SHOW RESTORE 里，下一分钟再看
+        if (job == null) {
+            // 标了已提交却一直看不到新作业（提交前进程中断，或 Doris 状态不明）：不无限等，交给平台管理员核实
+            if (run.getDorisJobId() < 0 && run.getUpdatedAt() != null
+                    && run.getUpdatedAt().plus(MISSING_JOB_LIMIT).isBefore(LocalDateTime.now(clock))) {
+                throw new BusinessException("第 " + (index + 1) + " 步提交后 " + MISSING_JOB_LIMIT.toMinutes()
+                        + " 分钟仍看不到 Doris 回放作业，提交状态不明");
+            }
+            return; // 新作业还没出现在 SHOW RESTORE 里，下一分钟再看
+        }
         Long jobId = BackupDorisClient.toLong(job.get("JobId"));
         if (!Objects.equals(jobId, run.getDorisJobId())) {
             runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
@@ -363,18 +387,24 @@ public class RestoreService {
     }
 
     private void recover(BackupRun run) {
-        if (doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable()) == null) {
-            if (doris.recycleBinTables(run.getClusterId(), run.getDbName(), run.getTargetTable()).isEmpty()) {
-                throw new BusinessException("回收站里已没有这张表（可能已过期），请改选日期从备份恢复");
-            }
+        Long atName = doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable());
+        if (atName == null) {
+            boolean stillThere = doris.recycleBinTables(run.getClusterId(), run.getDbName(), run.getTargetTable()).stream()
+                    .anyMatch(r -> Objects.equals(BackupDorisClient.toLong(r.get("TableId")), run.getOriginalTableId()));
+            if (!stillThere) throw new BusinessException("回收站里已没有这张表（可能已过期），请改选日期从备份恢复");
             doris.executeDdl(run.getClusterId(), "RECOVER TABLE " + q(run.getDbName()) + "." + q(run.getTargetTable()));
+        } else if (!atName.equals(run.getOriginalTableId())) {
+            // 原名下出现了另一张表（不是回收站里选中的那张）：不找回、不当成功
+            throw new BusinessException("原名下已出现另一张同名表，未执行找回");
         }
         advanceStep(run, STEP_RECOVER, STEP_VERIFY);
     }
 
     private void verify(BackupRun run) {
-        if (doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable()) == null) {
-            throw new BusinessException("回放结束后原名下没有表");
+        Long atName = doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable());
+        if (atName == null) throw new BusinessException("回放结束后原名下没有表");
+        if (BackupRun.TYPE_RECOVER.equals(run.getRunType()) && !atName.equals(run.getOriginalTableId())) {
+            throw new BusinessException("找回后原名下不是回收站里的那张表");
         }
         events.publishEvent(new MetadataRefresh(run.getClusterId(), run.getDbName(), run.getTargetTable(), false, run.getSpaceId()));
         if (run.getBackupTableName() != null) {
@@ -391,7 +421,9 @@ public class RestoreService {
                     .set(BackupRun::getErrorMessage, "恢复调度失败，稍后重试：" + String.join("、", failed)));
             return;
         }
-        if (STEP_RESUME_AFTER_ROLLBACK.equals(run.getStep())) {
+        if (STEP_RESUME_AFTER_ABORT.equals(run.getStep())) {
+            finish(run, BackupRun.STATUS_FAILED, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败"));
+        } else if (STEP_RESUME_AFTER_ROLLBACK.equals(run.getStep())) {
             finish(run, BackupRun.STATUS_FAILED, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败")
                     + "；" + ROLLED_BACK + "，调度已恢复");
         } else {
@@ -401,20 +433,45 @@ public class RestoreService {
 
     private void onStepFailure(BackupRun run, String reason) {
         String step = run.getStep();
-        if (STEP_PROTECT.equals(step) || (STEP_RENAME.equals(step) && Objects.equals(
-                doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable()), run.getOriginalTableId()))) {
-            // 表还没动：撤销暂停直接结束
-            protection.resume(run.getId());
-            finish(run, BackupRun.STATUS_FAILED, reason + "（未改动表）");
+        if (STEP_ROLLBACK.equals(step) || STEP_RESUME.equals(step) || STEP_RESUME_AFTER_ROLLBACK.equals(step)
+                || STEP_RESUME_AFTER_ABORT.equals(step)) {
+            attention(run, reason);
             return;
         }
-        if (STEP_ROLLBACK.equals(step) || STEP_RESUME.equals(step) || STEP_RESUME_AFTER_ROLLBACK.equals(step)) {
-            attention(run, reason);
+        // 找回只做 RECOVER，不改名不回放：失败时不动任何表，恢复调度后结束
+        // 还没改名（保留表名下不是原表）也同样：表没被我们动过，绝不进入会删表的回滚
+        if (STEP_PROTECT.equals(step) || BackupRun.TYPE_RECOVER.equals(run.getRunType()) || !renamedByUs(run)) {
+            if (run.getOriginalTableId() == null && STEP_RESTORE.equals(step) && run.getChainIndex() != null
+                    && (run.getChainIndex() > 0 || run.getDorisJobId() != null)) {
+                // 原表本已删除且已开始回放：原名下可能有半成品，归属不清，交给平台管理员
+                attention(run, reason + "；原表在恢复前已删除，无法确认原名下的表归属，已保持暂停，请平台管理员处理");
+                return;
+            }
+            abort(run, reason + "（未改动表）");
             return;
         }
         runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
                 .set(BackupRun::getStep, STEP_ROLLBACK).set(BackupRun::getErrorMessage, reason));
         run.setStep(STEP_ROLLBACK);
+        run.setErrorMessage(reason);
+    }
+
+    /** 保留表名下正是恢复前的原表（物理 ID 一致）才算我们改过名。 */
+    private boolean renamedByUs(BackupRun run) {
+        return run.getOriginalTableId() != null && run.getBackupTableName() != null
+                && Objects.equals(doris.tableId(run.getClusterId(), run.getDbName(), run.getBackupTableName()), run.getOriginalTableId());
+    }
+
+    /** 没动过表：恢复调度后结束；有调度没恢复就留在恢复调度这一步重试，不谎称已恢复。 */
+    private void abort(BackupRun run, String reason) {
+        List<String> failed = protection.resume(run.getId());
+        if (failed.isEmpty()) {
+            finish(run, BackupRun.STATUS_FAILED, reason);
+            return;
+        }
+        runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
+                .set(BackupRun::getStep, STEP_RESUME_AFTER_ABORT).set(BackupRun::getErrorMessage, reason));
+        run.setStep(STEP_RESUME_AFTER_ABORT);
         run.setErrorMessage(reason);
     }
 
@@ -437,14 +494,19 @@ public class RestoreService {
             return;
         }
         Long atName = doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable());
-        if (atName != null && !atName.equals(run.getOriginalTableId())) {
+        if (!renamedByUs(run)) {
+            // 保留表名下不是原表：要么已回滚过（原表在原名下），要么归属不清——绝不删表
+            if (Objects.equals(atName, run.getOriginalTableId())) { advanceStep(run, STEP_ROLLBACK, STEP_RESUME_AFTER_ROLLBACK); return; }
+            attention(run, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败")
+                    + "；保留表下找不到恢复前的原表，无法确认归属，已保持暂停，请平台管理员处理");
+            return;
+        }
+        // 原表已确认在保留表名下：此时原名下的表只能是改名之后回放出来的
+        if (atName != null) {
             doris.executeDdl(run.getClusterId(), "DROP TABLE " + q(run.getDbName()) + "." + q(run.getTargetTable()) + " FORCE");
         }
-        if (run.getBackupTableName() != null
-                && Objects.equals(doris.tableId(run.getClusterId(), run.getDbName(), run.getBackupTableName()), run.getOriginalTableId())) {
-            doris.executeDdl(run.getClusterId(), "ALTER TABLE " + q(run.getDbName()) + "." + q(run.getBackupTableName())
-                    + " RENAME " + q(run.getTargetTable()));
-        }
+        doris.executeDdl(run.getClusterId(), "ALTER TABLE " + q(run.getDbName()) + "." + q(run.getBackupTableName())
+                + " RENAME " + q(run.getTargetTable()));
         if (!Objects.equals(doris.tableId(run.getClusterId(), run.getDbName(), run.getTargetTable()), run.getOriginalTableId())) {
             throw new BusinessException("回滚后原名下的表与恢复前不是同一张（物理 ID 不一致）");
         }
@@ -514,7 +576,7 @@ public class RestoreService {
             blockers.addAll(cap.blockers());
         }
         var affected = protection.affected(t.scope().getClusterId(), t.scope().getDbName(), t.table());
-        blockers.addAll(protection.blockers(affected));
+        blockers.addAll(protection.blockers(affected, spaceId));
         String bak = t.exists() && !recover ? t.table() + "_bak_" + BAK_DATE.format(LocalDate.now(clock)) : null;
         if (bak != null && doris.tableId(t.scope().getClusterId(), t.scope().getDbName(), bak) != null) {
             blockers.add("保留表名 " + bak + " 已被占用，请先处理同名表");
@@ -551,6 +613,13 @@ public class RestoreService {
         return new Capacity(Math.round(after * 10) / 10.0, maxDisk, blockers);
     }
 
+    private Long recycleTableId(Target t) {
+        return doris.recycleBinTables(t.scope().getClusterId(), t.scope().getDbName(), t.table()).stream()
+                .max(Comparator.comparing(r -> String.valueOf(r.get("DropTime"))))
+                .map(r -> BackupDorisClient.toLong(r.get("TableId")))
+                .orElseThrow(() -> new BusinessException("回收站里没有这张表或已过期，请改选日期从备份恢复"));
+    }
+
     private RecycleOption recycleOption(Target t) {
         if (t.exists()) return new RecycleOption(false, null, null);
         var rows = doris.recycleBinTables(t.scope().getClusterId(), t.scope().getDbName(), t.table());
@@ -566,19 +635,49 @@ public class RestoreService {
     }
 
     private Target resolve(Long spaceId, Long clusterId, String dbName, String table) {
+        return resolve(spaceId, clusterId, dbName, table, false);
+    }
+
+    /**
+     * recycleOnly：直接找回不依赖备份记录——表在空间看得到的库里、原名空着、回收站里有它就行；
+     * 这个库没有备份范围时建一行停用的范围，只用来和同库的备份/恢复互斥（设计：无备份配置的库仅建停用的 scope 行）。
+     */
+    private Target resolve(Long spaceId, Long clusterId, String dbName, String table, boolean recycleOnly) {
         requireSpaceAdmin(spaceId);
         if (clusterId == null || !StringUtils.hasText(dbName) || !StringUtils.hasText(table)) {
             throw new IllegalArgumentException("请选择要恢复的表");
         }
-        BackupScope scope = scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
-                .eq(BackupScope::getClusterId, clusterId).eq(BackupScope::getDbName, dbName).last("LIMIT 1"));
         // 看不到的库和没备份的库给同样的回答
-        if (scope == null || !visibility.visible(clusterId, dbName)) throw new IllegalArgumentException("没有找到这张表的备份");
+        if (!visibility.visible(clusterId, dbName)) throw new IllegalArgumentException("没有找到这张表的备份");
         Long tableId = doris.tableId(clusterId, dbName, table);
         if (tableId != null && !access.isVisible(clusterId, dbName, table)) throw new IllegalArgumentException("没有找到这张表的备份");
+        BackupScope scope = scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
+                .eq(BackupScope::getClusterId, clusterId).eq(BackupScope::getDbName, dbName).last("LIMIT 1"));
+        boolean inRecycle = recycleOnly && tableId == null && !doris.recycleBinTables(clusterId, dbName, table).isEmpty();
+        if (scope == null) {
+            if (!inRecycle) throw new IllegalArgumentException("没有找到这张表的备份");
+            scope = disabledScope(clusterId, dbName);
+        }
         Target t = new Target(scope, table, tableId);
-        if (history(t).isEmpty()) throw new IllegalArgumentException("没有找到这张表的备份");
+        if (!inRecycle && history(t).isEmpty()) throw new IllegalArgumentException("没有找到这张表的备份");
         return t;
+    }
+
+    private BackupScope disabledScope(Long clusterId, String dbName) {
+        BackupScope s = new BackupScope();
+        s.setClusterId(clusterId);
+        s.setDbName(dbName);
+        s.setMode(BackupScope.MODE_ALL);
+        s.setTablesJson("[]");
+        s.setEnabled(false);
+        s.setUsedBytes(0L);
+        try {
+            scopeMapper.insert(s);
+            return s;
+        } catch (org.springframework.dao.DuplicateKeyException race) {
+            return scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
+                    .eq(BackupScope::getClusterId, clusterId).eq(BackupScope::getDbName, dbName).last("LIMIT 1"));
+        }
     }
 
     private LocalDate requireDate(Target t, LocalDate date) {

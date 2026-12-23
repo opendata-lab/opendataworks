@@ -120,6 +120,22 @@ public class BackupDorisClient {
         return out;
     }
 
+    /** 回收站里所有的表，按库名分组（库名去掉 2.0 的 default_cluster: 前缀）。 */
+    public Map<String, List<String>> recycleBinTablesByDb(Long clusterId) {
+        Map<Long, String> dbNames = new HashMap<>();
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs'")) {
+            String name = String.valueOf(row.get("DbName"));
+            dbNames.put(toLong(row.get("DbId")), name.contains(":") ? name.substring(name.indexOf(':') + 1) : name);
+        }
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (Map<String, Object> row : query(clusterId, "SHOW CATALOG RECYCLE BIN")) {
+            if (!"Table".equalsIgnoreCase(String.valueOf(row.get("Type")))) continue;
+            String db = dbNames.get(toLong(row.get("DbId")));
+            if (db != null) out.computeIfAbsent(db, k -> new ArrayList<>()).add(String.valueOf(row.get("Name")));
+        }
+        return out;
+    }
+
     /** catalog_trash_expire_second（默认 86400），估算回收站剩余时间。 */
     public long trashExpireSeconds(Long clusterId) {
         // 用 SHOW 开头的写法：JDBC 驱动按首个关键字判断是否返回结果集，ADMIN SHOW 会被拒绝

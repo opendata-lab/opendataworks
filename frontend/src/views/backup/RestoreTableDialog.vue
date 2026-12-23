@@ -95,7 +95,9 @@ const preview = ref(null)
 const recycle = ref(null)
 const confirmed = ref(false)
 const manual = reactive({ visible: false, targetDb: '', sql: '', loading: false })
-let seq = 0
+// 选表和预检各用各的序号：选表里会调预检，共用一个会让选表的 loading 永远关不掉
+let tableSeq = 0
+let previewSeq = 0
 
 const keyOf = t => `${t.clusterId}|${t.dbName}|${t.tableName}`
 const selected = computed(() => tables.value.find(t => keyOf(t) === tableKey.value) || null)
@@ -124,32 +126,34 @@ async function onTableChange() {
   const t = selected.value
   preview.value = null; date.value = ''; confirmed.value = false; recycle.value = null
   if (!t) return
-  const mine = ++seq
+  const mine = ++tableSeq
   loading.value = true
   try {
-    const res = await spaceBackupApi.restoreDates(props.spaceId, { clusterId: t.clusterId, dbName: t.dbName, tableName: t.tableName })
-    if (mine !== seq) return
+    // 刚删、从没备份过的表没有可选日期，只能直接找回
+    const res = await spaceBackupApi.restoreDates(props.spaceId, { clusterId: t.clusterId, dbName: t.dbName, tableName: t.tableName },
+      { errorNotification: 'silent' }).catch(() => null)
+    if (mine !== tableSeq) return
     dates.value = res?.dates || []
     // 已删的表先看回收站：能找回就默认直接找回
     if (!t.exists) {
       const p = await spaceBackupApi.restorePreview(props.spaceId, { ...request(), mode: 'RECOVER', targetDate: null })
-      if (mine !== seq) return
+      if (mine !== tableSeq) return
       recycle.value = p.recycle
     }
     mode.value = recycle.value?.available ? 'RECOVER' : 'RESTORE'
     if (mode.value === 'RESTORE' && dates.value.length) date.value = dates.value[0].date
     await refreshPreview()
   } finally {
-    if (mine === seq) loading.value = false
+    if (mine === tableSeq) loading.value = false
   }
 }
 
 async function refreshPreview() {
   confirmed.value = false
   if (!selected.value || (mode.value === 'RESTORE' && !date.value)) { preview.value = null; return }
-  const mine = ++seq
+  const mine = ++previewSeq
   const res = await spaceBackupApi.restorePreview(props.spaceId, request())
-  if (mine === seq) preview.value = res
+  if (mine === previewSeq) preview.value = res
 }
 
 async function generateManual() {

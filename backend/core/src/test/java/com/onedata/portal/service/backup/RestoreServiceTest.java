@@ -96,7 +96,7 @@ class RestoreServiceTest {
         when(protection.affected(2L, "sales", "orders")).thenReturn(List.of(
                 new RestoreProtectionService.Affected(30L, "wf_orders", 11L, List.of("load_orders"), List.of(), true),
                 new RestoreProtectionService.Affected(31L, "wf_secret", 12L, List.of(), List.of("read_secret"), true)));
-        when(protection.blockers(any())).thenReturn(List.of());
+        when(protection.blockers(any(), any())).thenReturn(List.of());
         when(protection.resume(anyLong())).thenReturn(List.of());
 
         // 假 Doris 的行为
@@ -200,7 +200,7 @@ class RestoreServiceTest {
     @Test
     void runningInstanceFoundAfterSubmitStopsBeforeRenaming() {
         tables.put("orders", 42L);
-        when(protection.blockers(any())).thenReturn(List.of(), List.of("工作流「wf_orders」有运行中的实例"));
+        when(protection.blockers(any(), any())).thenReturn(List.of(), List.of("工作流「wf_orders」有运行中的实例"));
         Long runId = service.submit(11L, req(D22, true));
         assertEquals(BackupRun.STATUS_FAILED, runs.get(runId).getStatus());
         assertTrue(sql.isEmpty(), "改名前就停下，没有任何 Doris 写操作");
@@ -243,7 +243,7 @@ class RestoreServiceTest {
 
     @Test
     void recoversADroppedTableFromTheRecycleBinWithoutRestore() {
-        when(doris.recycleBinTables(2L, "sales", "orders")).thenReturn(List.of(Map.of("DropTime", "2026-12-23 01:00:00")));
+        when(doris.recycleBinTables(2L, "sales", "orders")).thenReturn(List.of(Map.of("DropTime", "2026-12-23 01:00:00", "TableId", "600")));
         when(doris.trashExpireSeconds(2L)).thenReturn(86400L);
         // Doris FE 的时钟（FE 时区），不是后台时钟
         when(doris.dorisNow(2L)).thenReturn(LocalDateTime.of(2026, 12, 23, 2, 0));
@@ -253,6 +253,53 @@ class RestoreServiceTest {
         Long runId = service.submit(11L, new RestoreRequest(2L, "sales", "orders", null, "RECOVER", null));
         assertEquals(BackupRun.STATUS_SUCCESS, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
         assertEquals(List.of("RECOVER TABLE `sales`.`orders`"), sql);
+        assertEquals(600L, tables.get("orders"), "找回的是回收站里选中的那张表");
+
+        // 提交后原名下被人建了另一张同名表：不找回、不当成功，也不删那张表
+        tables.remove("orders");
+        sql.clear();
+        when(protection.blockers(any(), any())).thenAnswer(inv -> { tables.put("orders", 777L); return List.of(); });
+        Long second = service.submit(11L, new RestoreRequest(2L, "sales", "orders", null, "RECOVER", null));
+        assertEquals(BackupRun.STATUS_FAILED, runs.get(second).getStatus());
+        assertTrue(runs.get(second).getErrorMessage().contains("另一张同名表"), runs.get(second).getErrorMessage());
+        assertEquals(777L, tables.get("orders"));
+        assertTrue(sql.isEmpty(), "没有任何 Doris 写操作");
+    }
+
+    @Test
+    void aJustDroppedTableWithoutAnyBackupCanBeRecoveredFromTheRecycleBin() {
+        // 晚上备份之后新建、下午误删的表：没有备份记录，库也可以不在备份范围里，仍能直接找回
+        when(scopeMapper.selectOne(any())).thenReturn(null);
+        when(scopeMapper.insert(any(BackupScope.class))).thenAnswer(inv -> {
+            BackupScope created = inv.getArgument(0);
+            created.setId(9L);
+            assertFalse(created.getEnabled(), "只建停用的范围，用来互斥");
+            return 1;
+        });
+        when(itemMapper.tableHistory(9L, "tmp_new")).thenReturn(List.of());
+        when(doris.recycleBinTables(2L, "sales", "tmp_new")).thenReturn(List.of(Map.of("DropTime", "2026-12-23 01:00:00", "TableId", "600")));
+        when(doris.trashExpireSeconds(2L)).thenReturn(86400L);
+        when(doris.dorisNow(2L)).thenReturn(LocalDateTime.of(2026, 12, 23, 2, 0));
+        when(protection.affected(2L, "sales", "tmp_new")).thenReturn(List.of());
+        var body = new RestoreRequest(2L, "sales", "tmp_new", null, "RECOVER", null);
+        assertTrue(service.preview(11L, body).recycle().available());
+        Long runId = service.submit(11L, body);
+        assertEquals(BackupRun.STATUS_SUCCESS, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
+        assertEquals(List.of("RECOVER TABLE `sales`.`tmp_new`"), sql);
+        // 从备份恢复仍然要有备份记录
+        assertThrows(IllegalArgumentException.class, () -> service.preview(11L, new RestoreRequest(2L, "sales", "tmp_new", D22, "RESTORE", null)));
+    }
+
+    @Test
+    void aTableRecreatedBeforeRenameIsNeverDropped() {
+        // 审查发现的删表风险：提交后原表被删了又建，改名前发现物理 ID 变了，不能进入会删表的回滚
+        tables.put("orders", 42L);
+        when(protection.blockers(any(), any())).thenAnswer(inv -> { tables.put("orders", 4242L); return List.of(); });
+        Long runId = service.submit(11L, req(D22, true));
+        assertEquals(BackupRun.STATUS_FAILED, runs.get(runId).getStatus());
+        assertEquals(4242L, tables.get("orders"), "新建的表原样保留");
+        assertTrue(sql.isEmpty(), "没有改名、回放或删表");
+        verify(protection).resume(runId);
     }
 
     // ===== 假 Doris 与账表 =====
@@ -265,7 +312,7 @@ class RestoreServiceTest {
         } else if ((m = Pattern.compile("DROP TABLE `sales`\\.`(\\w+)` FORCE").matcher(statement)).matches()) {
             tables.remove(m.group(1));
         } else if ((m = Pattern.compile("RECOVER TABLE `sales`\\.`(\\w+)`").matcher(statement)).matches()) {
-            tables.put(m.group(1), nextTableId++);
+            tables.put(m.group(1), 600L);
         } else if ((m = Pattern.compile("RESTORE SNAPSHOT `sales`\\.`(\\w+)` FROM .* ON \\(`(\\w+)`.*").matcher(statement)).matches()) {
             String state = jobOutcomes.isEmpty() ? "FINISHED" : jobOutcomes.poll();
             if ("REJECT".equals(state)) throw new IllegalStateException("系统数据库操作失败");

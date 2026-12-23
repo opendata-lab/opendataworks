@@ -50,8 +50,11 @@ public class RestoreProtectionService {
         return out;
     }
 
-    /** 有运行中的实例或查不清，都返回原因（拦在改名前）；空表示可以开始。 */
-    public List<String> blockers(List<Affected> affected) {
+    /**
+     * 有运行中的实例或查不清，都返回原因（拦在改名前）；空表示可以开始。
+     * 原因给 viewerSpaceId 这个空间的人看：别的空间的工作流不写名字，也不带调度报错原文。
+     */
+    public List<String> blockers(List<Affected> affected, Long viewerSpaceId) {
         List<String> reasons = new ArrayList<>();
         for (Affected a : affected) {
             DataWorkflow wf = workflows.selectById(a.workflowId());
@@ -59,10 +62,11 @@ public class RestoreProtectionService {
             try {
                 var instances = scheduler.listWorkflowInstancesAtTarget(scheduler.target(wf), wf.getWorkflowCode(), 50);
                 if (instances.stream().anyMatch(i -> !TERMINAL.contains(DolphinExecutionMapper.mapStatus(i.getState())))) {
-                    reasons.add("工作流「" + a.workflowName() + "」有运行中的实例，请等它结束或停止后再恢复");
+                    reasons.add(label(a, viewerSpaceId) + "有运行中的实例，请等它结束或停止后再恢复");
                 }
             } catch (RuntimeException e) {
-                reasons.add("查询工作流「" + a.workflowName() + "」的运行状态失败，暂不能恢复：" + e.getMessage());
+                boolean own = Objects.equals(a.spaceId(), viewerSpaceId);
+                reasons.add("查询" + label(a, viewerSpaceId) + "的运行状态失败，暂不能恢复" + (own ? "：" + e.getMessage() : ""));
             }
         }
         return reasons;
@@ -71,10 +75,24 @@ public class RestoreProtectionService {
     /** 先落保护清单，再逐个暂停原本在线的调度。任何一个失败就撤销已做的暂停并抛错（表还没动）。 */
     public void pause(Long runId, List<Affected> affected) {
         List<BackupPause> done = new ArrayList<>();
+        // 重启后再进这一步：本次恢复已有的保护行沿用，不当成「被别的恢复占用」
+        Map<Long, BackupPause> existing = new HashMap<>();
+        pauses.listByRun(runId).forEach(p -> existing.put(p.getWorkflowId(), p));
         try {
             for (Affected a : affected) {
                 DataWorkflow wf = workflows.selectById(a.workflowId());
                 if (wf == null) continue;
+                BackupPause mine = existing.get(wf.getId());
+                if (mine != null) {
+                    if (BackupPause.PENDING.equals(mine.getPauseState()) && "ONLINE".equals(mine.getOriginalState())) {
+                        // 上次可能已在 Dolphin 下线但没来得及记下：再下线一次（已下线时 Dolphin 视为无变化）
+                        scheduler.offlineWorkflowScheduleAtTarget(scheduler.target(wf), mine.getScheduleId());
+                        wf.setScheduleState("OFFLINE");
+                        workflows.updateById(wf);
+                        pauses.updatePauseState(runId, wf.getId(), BackupPause.DONE);
+                    }
+                    continue;
+                }
                 BackupPause p = new BackupPause();
                 p.setRunId(runId);
                 p.setWorkflowId(wf.getId());
@@ -91,7 +109,13 @@ public class RestoreProtectionService {
                     throw new BusinessException("工作流「" + wf.getWorkflowName() + "」正被另一个恢复保护，请稍后再试");
                 }
                 if (isOnline(wf)) {
-                    scheduler.offlineWorkflowScheduleAtTarget(scheduler.target(wf), wf.getDolphinScheduleId());
+                    try {
+                        scheduler.offlineWorkflowScheduleAtTarget(scheduler.target(wf), wf.getDolphinScheduleId());
+                    } catch (RuntimeException offlineFailed) {
+                        // 下线没成功，调度仍在线：去掉这行，撤销时不要去「重新上线」它
+                        pauses.delete(runId, wf.getId());
+                        throw offlineFailed;
+                    }
                     wf.setScheduleState("OFFLINE");
                     workflows.updateById(wf);
                 }
@@ -111,9 +135,9 @@ public class RestoreProtectionService {
         for (BackupPause p : pauses.listByRun(runId)) {
             DataWorkflow wf = workflows.selectById(p.getWorkflowId());
             try {
-                if (wf != null && "ONLINE".equals(p.getOriginalState()) && BackupPause.DONE.equals(p.getPauseState())
-                        && wf.getDolphinScheduleId() != null) {
-                    scheduler.onlineWorkflowScheduleAtTarget(scheduler.target(wf), wf.getDolphinScheduleId());
+                // 原本在线的都要重新上线：DONE 是确定下线过；PENDING 是下线结果没记下（可能已下线）
+                if (wf != null && "ONLINE".equals(p.getOriginalState()) && p.getScheduleId() != null) {
+                    scheduler.onlineWorkflowScheduleAtTarget(scheduler.target(wf), p.getScheduleId());
                     wf.setScheduleState("ONLINE");
                     workflows.updateById(wf);
                 }
@@ -125,6 +149,10 @@ public class RestoreProtectionService {
             }
         }
         return failed;
+    }
+
+    private static String label(Affected a, Long viewerSpaceId) {
+        return Objects.equals(a.spaceId(), viewerSpaceId) ? "工作流「" + a.workflowName() + "」" : "其他空间的一个工作流";
     }
 
     /** 手动运行、补数、重跑、重新上线前调用。 */

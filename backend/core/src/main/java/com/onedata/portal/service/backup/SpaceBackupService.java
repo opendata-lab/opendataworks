@@ -63,7 +63,10 @@ public class SpaceBackupService {
         requireSpaceAdmin(spaceId);
         BackupRun run = runMapper.selectById(runId);
         // 不存在和看不到给同样的回答，猜 ID 拿不到别的空间的库表
-        if (run == null || !visibility.visible(run.getClusterId(), run.getDbName())) {
+        boolean restore = run != null && (BackupRun.TYPE_RESTORE.equals(run.getRunType()) || BackupRun.TYPE_RECOVER.equals(run.getRunType()));
+        // 恢复记录和列表一样只属于发起的空间（表名可能是别的空间看不到的）
+        if (run == null || !visibility.visible(run.getClusterId(), run.getDbName())
+                || (restore && !java.util.Objects.equals(run.getSpaceId(), spaceId))) {
             throw new IllegalArgumentException("运行记录不存在: " + runId);
         }
         RunDetailResponse detail = platform.getRunDetail(runId);

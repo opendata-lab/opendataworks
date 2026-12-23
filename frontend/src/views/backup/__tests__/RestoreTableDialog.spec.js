@@ -40,6 +40,8 @@ describe('RestoreTableDialog', () => {
     await wrapper.vm.onTableChange()
     await flushPromises()
     expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ tableName: 'orders', targetDate: '2026-12-22', mode: 'RESTORE' }))
+    // 选表结束后 loading 要关掉，否则遮住日期和确认框（审查发现）
+    expect(wrapper.vm.loading).toBe(false)
     const text = document.body.textContent
     expect(text).toContain('集群空间检查通过')
     expect(text).toContain('wf_sales_daily')

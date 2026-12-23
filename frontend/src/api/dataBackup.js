@@ -21,7 +21,7 @@ export const spaceBackupApi = {
   tableStatus: tableId => request.get(`/v1/tables/${tableId}/backup-status`),
   // 恢复（空间管理员）
   restoreTables: spaceId => request.get(`/v1/spaces/${spaceId}/data-backup/restore-tables`),
-  restoreDates: (spaceId, params) => request.get(`/v1/spaces/${spaceId}/data-backup/restore-dates`, { params }),
+  restoreDates: (spaceId, params, config = {}) => request.get(`/v1/spaces/${spaceId}/data-backup/restore-dates`, { params, ...config }),
   restorePreview: (spaceId, body) => request.post(`/v1/spaces/${spaceId}/data-backup/restore-preview`, body),
   manualSql: (spaceId, body, targetDb) => request.post(`/v1/spaces/${spaceId}/data-backup/manual-sql`, body, { params: { targetDb } }),
   restore: (spaceId, body) => request.post(`/v1/spaces/${spaceId}/data-backup/restores`, body)

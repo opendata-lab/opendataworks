@@ -24,7 +24,7 @@
         :initial-status="String(route.query.status || '')"
       >
         <template #actions>
-          <el-button type="primary" size="small" :disabled="!summary?.configured" data-testid="open-restore" @click="restoreOpen = true">恢复表</el-button>
+          <el-button type="primary" size="small" data-testid="open-restore" @click="restoreOpen = true">恢复表</el-button>
         </template>
       </BackupRunsTable>
       <RestoreTableDialog v-if="spaceId" v-model="restoreOpen" :space-id="spaceId" @submitted="runsTable?.reload(1)" />
