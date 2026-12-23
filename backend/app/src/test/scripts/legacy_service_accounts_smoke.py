@@ -1,4 +1,4 @@
-"""Real USER/SERVICE + native MySQL + HTTP MCP acceptance.
+"""Historical USER/SERVICE acceptance for pre-space backends and managed_accounts_smoke.py.
 
 Use a prepared local runtime; this script never builds or restarts services.
 --credentials supplies portal_url, admin_username/password, mysql_host/port/user/

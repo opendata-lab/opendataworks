@@ -21,9 +21,11 @@
 
 - [本轮验证](plans/2026-12-16-space-db-accounts-plan.md#20-验收后修正2026-12-17)时，沙箱禁止监听端口、连接 MySQL 和访问 Docker。待 CI 复跑后端完整套件，按[验收场景](design/2026-12-16-space-db-accounts-design.md#20-验收后修正2026-12-17)在隔离门户验证 V76、同端点双空间采集、回收站恢复及全局页导航。
 
-### MCP smoke 脚本迁移到空间权限（2026-12-22）
+### MCP 空间 smoke 的隔离环境复跑（2026-12-22）
 
-- 检查[用户头修正](plans/2026-12-22-mcp-user-header-plan.md)时发现 `service_accounts_smoke.py`、`permissions_mcp_smoke.py` 和 `backend_mcp_smoke.py` 仍依赖旧 `/v1/doris-clusters/{id}/permissions` 夹具和缺少 `spaceId` 的工具调用。需迁移夹具和调用到现有空间权限模型，再用本地 DataAgent 验证真实 HTTP 查询及审计记录。
+- `backend_mcp_smoke.py` 已迁移至空间 API。2026-12-22 在隔离部署（main 镜像 + MySQL）中复跑，28 项全部通过；自动建号用户的审计行检查需要本机 `mysql` 客户端，未跑。剩余：补跑审计行检查，并通过本地 DataAgent 验证接入。来源为[用户头修正](plans/2026-12-22-mcp-user-header-plan.md)，运行参数见[本地验证](handbook/backend-runtime.md#验证)。
+
+- **门户 REST 任务血缘表可见性（2026-12-22）**：`DataTaskService` 的 `LineageValidationMode.LENIENT` 保存路径未核对提交的输入／输出表 ID 对会话用户是否可见。界面只提供可见表，手工构造的请求可写入不可见 ID。`AuthenticationRoutePolicy` 只允许服务令牌调用 `/mcp`。后续为门户任务保存补上可见性校验。来源为 [#692 评审](https://github.com/opendata-lab/opendataworks/pull/692)。
 
 ### 首页发布 PR0 运行事实的后续项（2026-12-17）
 
@@ -166,7 +168,7 @@
 
 ### 测试与工程卫生
 
-- **MCP 智能体范围的全套后端验证（2026-12-22）**：聚焦测试已覆盖两种 MCP 路径和表可见性。离线沙箱拒绝 Dolphin 兼容测试监听本地 HTTP，表可见性变更的全量运行也遇到 `ExportRendererTest` 期间的 JVM 中止。待 CI 复跑包含本地模拟服务及隔离 MySQL 的后端检查，并核实导出测试是否仍中止。[空间范围计划](plans/2026-12-22-mcp-agent-space-scope-plan.md#验收) · [表可见性计划](plans/2026-12-22-mcp-table-visibility-plan.md)
+- **MCP 智能体范围的全套后端验证（2026-12-22）**：[Ubuntu CI](../.github/workflows/backend-checks.yml) 已通过全套非 integration 后端测试。macOS 上 `ExportRendererTest` 触发 AWT 注册 AppKit 并以 134 退出，core 测试 JVM 启用 headless 后该类 6 项离线测试全部通过。本机全套未复跑，沙箱仍阻止 Dolphin 兼容测试监听 HTTP。需在有真实 Dolphin 和隔离 MySQL 的环境补跑 integration 组。[空间范围计划](plans/2026-12-22-mcp-agent-space-scope-plan.md#验收) · [表可见性计划](plans/2026-12-22-mcp-table-visibility-plan.md)
 
 - **v1.8 发版验收未覆盖项（2026-12-09）**：（1）访问统计写入已于 2026-12-11 在开启 auditloader 的 Doris 2.0.15 上验证，并修复了 2.0 审计表名识别（[#585](https://github.com/opendata-lab/opendataworks/issues/585)）。验证时发现后端不在 Asia/Shanghai 时区运行时同步不到记录，已在 [#604](https://github.com/opendata-lab/opendataworks/issues/604) 修复；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 
@@ -183,6 +185,10 @@
 - **用户看不到智能体代其执行的查询历史**（2026-11-10 评审 PR #511 发现）：服务令牌模式下 MCP 查询历史的 `executed_by` 为空，只写 `reported_user_id`（未认证）；查询历史列表对非管理员按 `executed_by` 过滤（`DataQueryService` 查询历史分页），所以普通用户看不到智能体替自己跑的查询，只有管理员可见。需决定是否按 `reported_user_id` 展示（它可被调用方改写，只能作展示，不能当作归属依据），或等 OAuth 访问令牌模式落地后以真实主体记录。见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
 
 ## 已完成
+
+### MCP smoke 脚本迁移到空间权限（2026-12-22）
+
+当前空间验收统一使用 `backend_mcp_smoke.py`。运行方式见[本地验证](handbook/backend-runtime.md#验证)。
 
 - **MCP 调用用户头（2026-12-17 端到端验收发现，2026-12-22 修正）**：验收时发现 `X-Agent-User-Name` 填写中文显示名会遇到 HTTP 编码问题。现在该头传 DataAgent 登录名，建号昵称取用户名，显示名无需经由请求头传递。见[设计](design/2026-12-22-mcp-user-header-design.md)。
 

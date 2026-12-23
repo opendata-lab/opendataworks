@@ -1,6 +1,6 @@
 """Real MySQL acceptance for automatic native login provisioning.
 
-Uses a disposable source prepared by service_accounts_smoke.py --keep. Inputs
+Uses a disposable source prepared by legacy_service_accounts_smoke.py --keep on a pre-space backend. Inputs
 and fixture state stay outside the repository; never logs generated passwords.
 --key-file is the private JSON runtime environment containing ODW_CREDENTIAL_KEY.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 import pymysql
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from service_accounts_smoke import Smoke
+from legacy_service_accounts_smoke import Smoke
 
 
 def main():

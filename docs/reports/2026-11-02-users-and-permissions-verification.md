@@ -38,6 +38,8 @@ mvn -pl backend -am -Dmaven.compiler.useIncrementalCompilation=false -Dtest=SysU
 
 脚本位于backend/src/test/scripts：data_permissions_smoke.py、postgresql_permissions_smoke.py、permission_failure_smoke.py、permission_concurrency_smoke.py、permission_ddl_smoke.py、permissions_mcp_smoke.py。前两个提供--keep和--cleanup；失败注入只允许明确的本地平台测试库。需使用各模块依赖齐备的Python3.10+虚拟环境。MCP脚本使用DataAgent现有MCP服务配置，凭据不输出；测试头为显式测试用户，不是应用默认身份。
 
+以上脚本路径对应当时的版本。`permissions_mcp_smoke.py` 已并入当前空间模型的 `backend_mcp_smoke.py`，运行方式见[本地验证](../handbook/backend-runtime.md#验证)。
+
 ## 浏览器
 
 管理员实际登录后可看到用户表、新增表单、源内成员多角色、账号与实际权限入口、角色数据库／表／视图矩阵和当前引擎原生说明；角色默认定位到已有授权，Agent角色写动作禁用。普通用户实际登录成功，导航隐藏用户管理及源配置写入口，展开源仅见已授权A／B；点击orders并执行预置SELECT，页面成功显示两行(1,10)、(2,20)。智能问数页面以该用户加载真实历史会话，工具过程和2／30.00聚合结果完整显示。随后退出临时用户并恢复管理员。截图保存在本机output/permissions，截图API额外白边按真实1278×800视口裁切，未修改页面内容。

@@ -29,6 +29,8 @@ DataAgent现有portal种子记录仍为plugin，管理API明确拒绝修改。�
 | 真实MySQL／HTTP／MCP | 最终27项通过，失败0，脚本service_accounts_smoke.py。见下节。 |
 | 既有MySQL／PG／故障脚本 | 更新USER／SERVICE与Bearer契约，5个相关脚本Python语法通过。此前PG／故障的真实结果见[上一轮报告](2026-11-02-users-and-permissions-verification.md)，本次没有重新建立真实PG／Doris环境，不混记为本次运行。 |
 
+以上为旧权限模型的验收记录，原脚本在四模块目录下保留为 `backend/app/src/test/scripts/legacy_service_accounts_smoke.py`。当前空间模型的入口见[本地验证](../handbook/backend-runtime.md#验证)。
+
 Java命令：
 
 ```sh
