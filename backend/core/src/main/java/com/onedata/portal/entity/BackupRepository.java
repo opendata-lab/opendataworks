@@ -10,13 +10,11 @@ import lombok.Data;
 @TableName("backup_repository")
 public class BackupRepository {
     public static final String STATUS_ACTIVE = "ACTIVE";
-    public static final String STATUS_READ_ONLY = "READ_ONLY";
     public static final String STATUS_RETIRED = "RETIRED";
 
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long clusterId;
-    private Integer generation;
     private String repoName;
     private Long minioConfigId;
     private String bucket;

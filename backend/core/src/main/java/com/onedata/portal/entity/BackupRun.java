@@ -16,7 +16,6 @@ public class BackupRun {
     public static final String TYPE_RECOVER = "RECOVER";
 
     public static final String STATUS_PENDING = "PENDING";
-    public static final String STATUS_WAITING = "WAITING";
     public static final String STATUS_RUNNING = "RUNNING";
     public static final String STATUS_SUCCESS = "SUCCESS";
     public static final String STATUS_FAILED = "FAILED";

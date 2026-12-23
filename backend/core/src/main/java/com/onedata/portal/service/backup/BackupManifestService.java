@@ -11,34 +11,19 @@ import com.onedata.portal.mapper.BackupItemMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-/**
- * 备份清单计算：范围过滤、表结构哈希、(PartitionId, VisibleVersion) 分区判变与单条 BACKUP SQL 构造。
- */
-@Slf4j
+/** 备份清单计算：范围过滤、表结构哈希、(PartitionId, VisibleVersion) 判变与单条 BACKUP SQL 构造。 */
 @Service
 @RequiredArgsConstructor
 public class BackupManifestService {
 
-    private static final Pattern SIZE_PATTERN =
-            Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)\\s*([A-Za-z]*)$");
+    private static final Pattern SIZE_PATTERN = Pattern.compile("^([0-9]+(?:\\.[0-9]+)?)\\s*([A-Za-z]*)$");
     private static final Pattern PARTITION_BY_HEADER =
             Pattern.compile("(?is)(?:AUTO\\s+)?PARTITION\\s+BY\\s+(?:RANGE|LIST)\\s*\\([^)]*\\)");
 
@@ -46,14 +31,8 @@ public class BackupManifestService {
     private final BackupItemMapper itemMapper;
     private final ObjectMapper objectMapper;
 
-    public record Manifest(
-            List<BackupItem> items,
-            int backupTableCount,
-            int backupPartitionCount,
-            String backupSql) {
-        public boolean isEmpty() {
-            return backupTableCount == 0;
-        }
+    public record Manifest(List<BackupItem> items, int backupTableCount, int backupPartitionCount, String backupSql) {
+        public boolean isEmpty() { return backupTableCount == 0; }
     }
 
     private static final class TableBaseline {
@@ -62,123 +41,79 @@ public class BackupManifestService {
     }
 
     public Manifest computeManifest(
-            BackupScope scope,
-            String runType,
-            Long roundId,
-            String repoName,
-            String snapshotName) {
-        List<BackupDorisClient.DorisTableInfo> liveTables =
-                dorisClient.listOlapTables(scope.getClusterId(), scope.getDbName());
+            BackupScope scope, String runType, Long roundId, String repoName, String snapshotName) {
         List<String> selectedNames = filterScopeTables(
-                liveTables.stream().map(BackupDorisClient.DorisTableInfo::tableName).toList(),
-                scope.getMode(),
-                parseTableList(scope.getTablesJson()));
+                dorisClient.listOlapTables(scope.getClusterId(), scope.getDbName()),
+                scope.getMode(), parseTableList(scope.getTablesJson()));
 
-        Map<String, TableBaseline> baseline =
-                BackupRun.TYPE_DELTA.equals(runType) && roundId != null
-                        ? loadRoundBaseline(scope.getId(), roundId)
-                        : Collections.emptyMap();
+        Map<String, TableBaseline> baseline = BackupRun.TYPE_DELTA.equals(runType) && roundId != null
+                ? loadRoundBaseline(scope.getId(), roundId)
+                : Collections.emptyMap();
 
         List<BackupItem> items = new ArrayList<>();
         List<String> onClauses = new ArrayList<>();
-        int backupTableCount = 0;
-        int backupPartitionCount = 0;
+        int tableCount = 0;
+        int partCount = 0;
 
-        for (String tableName : selectedNames) {
-            String ddl = dorisClient.showCreateTable(scope.getClusterId(), scope.getDbName(), tableName);
-            String schemaHash = computeSchemaHash(ddl);
-            List<TablePartitionInfo> rawPartitions =
-                    dorisClient.listPartitions(scope.getClusterId(), scope.getDbName(), tableName);
-            boolean partitioned = isPartitionedTable(ddl, rawPartitions);
+        for (String table : selectedNames) {
+            String ddl = dorisClient.showCreateTable(scope.getClusterId(), scope.getDbName(), table);
+            String hash = computeSchemaHash(ddl);
+            List<TablePartitionInfo> rawParts = dorisClient.listPartitions(scope.getClusterId(), scope.getDbName(), table);
+            boolean partitioned = isPartitioned(ddl, rawParts);
+            TableBaseline prev = baseline.get(table);
 
-            if (BackupRun.TYPE_FULL.equals(runType)) {
-                BackupItem item = buildWholeItem(tableName, schemaHash, rawPartitions);
+            boolean forceWhole = BackupRun.TYPE_FULL.equals(runType)
+                    || prev == null
+                    || !Objects.equals(prev.schemaHash, hash)
+                    || (!partitioned && nonPartitionedChanged(prev, rawParts))
+                    || (partitioned && (hasDroppedOrRangeChanged(prev, rawParts) || allPartitionsReplaced(prev, rawParts)));
+
+            if (forceWhole) {
+                BackupItem item = buildWholeItem(table, hash, rawParts);
                 items.add(item);
-                onClauses.add("`" + escapeBackticks(tableName) + "`");
-                backupTableCount++;
-                backupPartitionCount += item.getPartitionCount();
+                onClauses.add("`" + esc(table) + "`");
+                tableCount++;
+                partCount += item.getPartitionCount();
                 continue;
             }
+            if (!partitioned) continue;
 
-            TableBaseline prev = baseline.get(tableName);
-            if (prev == null || !Objects.equals(prev.schemaHash, schemaHash)) {
-                BackupItem item = buildWholeItem(tableName, schemaHash, rawPartitions);
-                items.add(item);
-                onClauses.add("`" + escapeBackticks(tableName) + "`");
-                backupTableCount++;
-                backupPartitionCount += item.getPartitionCount();
-                continue;
-            }
-
-            if (!partitioned) {
-                if (nonPartitionedChanged(prev, rawPartitions)) {
-                    BackupItem item = buildWholeItem(tableName, schemaHash, rawPartitions);
-                    items.add(item);
-                    onClauses.add("`" + escapeBackticks(tableName) + "`");
-                    backupTableCount++;
-                    backupPartitionCount += item.getPartitionCount();
-                }
-                continue;
-            }
-
-            if (hasDroppedOrRangeChangedPartition(prev, rawPartitions)
-                    || allExistingPartitionsReplaced(prev, rawPartitions)) {
-                BackupItem item = buildWholeItem(tableName, schemaHash, rawPartitions);
-                items.add(item);
-                onClauses.add("`" + escapeBackticks(tableName) + "`");
-                backupTableCount++;
-                backupPartitionCount += item.getPartitionCount();
-                continue;
-            }
-
-            List<String> changedPartNames = new ArrayList<>();
+            List<String> changedNames = new ArrayList<>();
             List<PartitionEntry> entries = new ArrayList<>();
-            long tableBytes = 0L;
-            long includedBytes = 0L;
-            for (TablePartitionInfo p : rawPartitions) {
-                int rep = normalizeReplication(p.getReplicationNum());
-                long singleBytes = singleReplicaBytes(p.getDataSize(), rep);
-                tableBytes += singleBytes;
-                PartitionEntry prevEntry = prev.partitions.get(p.getPartitionName());
-                boolean changed = prevEntry == null
-                        || !Objects.equals(prevEntry.partitionId(), p.getPartitionId())
-                        || !Objects.equals(prevEntry.visibleVersion(), p.getVisibleVersion());
+            long tableBytes = 0L, includedBytes = 0L;
+            for (TablePartitionInfo p : rawParts) {
+                int rep = normalizeRep(p.getReplicationNum());
+                long single = singleReplicaBytes(p.getDataSize(), rep);
+                tableBytes += single;
+                PartitionEntry old = prev.partitions.get(p.getPartitionName());
+                boolean changed = old == null
+                        || !Objects.equals(old.partitionId(), p.getPartitionId())
+                        || !Objects.equals(old.visibleVersion(), p.getVisibleVersion());
                 if (changed) {
-                    changedPartNames.add(p.getPartitionName());
-                    includedBytes += singleBytes;
+                    changedNames.add(p.getPartitionName());
+                    includedBytes += single;
                 }
-                entries.add(new PartitionEntry(
-                        p.getPartitionName(),
-                        p.getRange(),
-                        p.getPartitionId(),
-                        p.getVisibleVersion(),
-                        singleBytes,
-                        rep,
-                        changed));
+                entries.add(new PartitionEntry(p.getPartitionName(), p.getRange(), p.getPartitionId(),
+                        p.getVisibleVersion(), single, rep, changed));
             }
-            if (!changedPartNames.isEmpty()) {
+            if (!changedNames.isEmpty()) {
                 BackupItem item = new BackupItem();
-                item.setTableName(tableName);
+                item.setTableName(table);
                 item.setItemKind(BackupItem.KIND_PARTITIONS);
-                item.setSchemaHash(schemaHash);
+                item.setSchemaHash(hash);
                 item.setTableBytes(tableBytes);
                 item.setIncludedBytes(includedBytes);
-                item.setPartitionCount(changedPartNames.size());
-                item.setPartitionsJson(writePartitions(entries));
+                item.setPartitionCount(changedNames.size());
+                item.setPartitionsJson(writeJson(entries));
                 item.setStatus(BackupItem.STATUS_PENDING);
                 items.add(item);
-
-                String partList = changedPartNames.stream()
-                        .map(n -> "`" + escapeBackticks(n) + "`")
-                        .reduce((a, b) -> a + ", " + b)
-                        .orElse("");
-                onClauses.add("`" + escapeBackticks(tableName) + "` PARTITION (" + partList + ")");
-                backupTableCount++;
-                backupPartitionCount += changedPartNames.size();
+                String plist = String.join(", ", changedNames.stream().map(n -> "`" + esc(n) + "`").toList());
+                onClauses.add("`" + esc(table) + "` PARTITION (" + plist + ")");
+                tableCount++;
+                partCount += changedNames.size();
             }
         }
 
-        // Record ABSENT boundaries for tables previously present in the round but now gone/excluded.
         Set<String> selectedSet = new LinkedHashSet<>(selectedNames);
         for (String prevTable : baseline.keySet()) {
             if (!selectedSet.contains(prevTable)) {
@@ -193,279 +128,157 @@ public class BackupManifestService {
             }
         }
 
-        String sql = null;
-        if (!onClauses.isEmpty()) {
-            sql = "BACKUP SNAPSHOT `" + escapeBackticks(scope.getDbName()) + "`.`"
-                    + escapeBackticks(snapshotName) + "` TO `" + escapeBackticks(repoName)
-                    + "` ON (" + String.join(", ", onClauses) + ")";
-        }
-        return new Manifest(items, backupTableCount, backupPartitionCount, sql);
+        String sql = onClauses.isEmpty() ? null
+                : "BACKUP SNAPSHOT `" + esc(scope.getDbName()) + "`.`" + esc(snapshotName)
+                        + "` TO `" + esc(repoName) + "` ON (" + String.join(", ", onClauses) + ")";
+        return new Manifest(items, tableCount, partCount, sql);
     }
 
-    public static List<String> filterScopeTables(
-            List<String> liveTables, String mode, List<String> configuredTables) {
-        Set<String> cfg = configuredTables == null
-                ? Collections.emptySet()
-                : new LinkedHashSet<>(configuredTables);
-        String normalizedMode = mode == null ? BackupScope.MODE_ALL : mode.trim().toUpperCase(Locale.ROOT);
-        List<String> result = new ArrayList<>();
-        for (String table : liveTables) {
-            if (BackupScope.MODE_EXCLUDE.equals(normalizedMode)) {
-                if (!cfg.contains(table)) result.add(table);
-            } else if (BackupScope.MODE_ONLY.equals(normalizedMode)) {
-                if (cfg.contains(table)) result.add(table);
-            } else {
-                result.add(table);
-            }
-        }
-        return result;
+    public static List<String> filterScopeTables(List<String> live, String mode, List<String> cfgList) {
+        Set<String> cfg = cfgList == null ? Collections.emptySet() : new LinkedHashSet<>(cfgList);
+        String m = mode == null ? BackupScope.MODE_ALL : mode.trim().toUpperCase(Locale.ROOT);
+        return live.stream().filter(t -> switch (m) {
+            case BackupScope.MODE_EXCLUDE -> !cfg.contains(t);
+            case BackupScope.MODE_ONLY -> cfg.contains(t);
+            default -> true;
+        }).toList();
     }
 
-    /**
-     * 计算表结构哈希：覆盖列、引擎、键、分区定义和分桶，剔除具体分区枚举与 PROPERTIES，
-     * 避免动态新增分区或属性调整触发整表重备，同时准确捕获 ADD/DROP/MODIFY COLUMN 等 DDL 变更。
-     */
     public static String computeSchemaHash(String createTableSql) {
-        String normalized = normalizeDdlForHash(createTableSql);
+        String s = StringUtils.hasText(createTableSql) ? createTableSql : "";
+        int propIdx = s.toUpperCase(Locale.ROOT).lastIndexOf("PROPERTIES");
+        if (propIdx > 0) s = s.substring(0, propIdx);
+        Matcher m = PARTITION_BY_HEADER.matcher(s);
+        if (m.find()) {
+            int distIdx = s.toUpperCase(Locale.ROOT).indexOf("DISTRIBUTED BY", m.end());
+            if (distIdx > m.end()) s = s.substring(0, m.end()) + " " + s.substring(distIdx);
+        }
+        String normalized = s.replaceAll("\\s+", " ").trim();
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(md.digest(normalized.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(normalized.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    static String normalizeDdlForHash(String ddl) {
-        if (!StringUtils.hasText(ddl)) {
-            return "";
-        }
-        String s = ddl;
-        // Strip PROPERTIES (...) at the tail
-        int propIdx = lastIndexOfIgnoreCase(s, "PROPERTIES");
-        if (propIdx > 0) {
-            s = s.substring(0, propIdx);
-        }
-        // Strip concrete (PARTITION p1 ..., PARTITION p2 ...) block between PARTITION BY ...(...) and DISTRIBUTED BY.
-        // Note: Doris range intervals use half-open `[('a'), ('b'))` so parentheses are not balanced inside ranges.
-        Matcher m = PARTITION_BY_HEADER.matcher(s);
-        if (m.find()) {
-            int afterHeader = m.end();
-            int distIdx = indexOfIgnoreCase(s, "DISTRIBUTED BY", afterHeader);
-            if (distIdx > afterHeader) {
-                s = s.substring(0, afterHeader) + " " + s.substring(distIdx);
-            }
-        }
-        return s.replaceAll("\\s+", " ").trim();
-    }
-
-    private static int indexOfIgnoreCase(String s, String token, int fromIndex) {
-        return s.toUpperCase(Locale.ROOT).indexOf(token.toUpperCase(Locale.ROOT), fromIndex);
-    }
-
-    private static int lastIndexOfIgnoreCase(String s, String token) {
-        return s.toUpperCase(Locale.ROOT).lastIndexOf(token.toUpperCase(Locale.ROOT));
-    }
-
     private Map<String, TableBaseline> loadRoundBaseline(Long scopeId, Long roundId) {
         Map<String, TableBaseline> map = new LinkedHashMap<>();
-        List<BackupItem> history = itemMapper.listSuccessItemsInRound(scopeId, roundId);
-        for (BackupItem item : history) {
+        for (BackupItem item : itemMapper.listSuccessItemsInRound(scopeId, roundId)) {
             if (BackupItem.KIND_ABSENT.equals(item.getItemKind())) {
                 map.remove(item.getTableName());
                 continue;
             }
             List<PartitionEntry> entries = parsePartitions(item.getPartitionsJson());
-            if (BackupItem.KIND_WHOLE.equals(item.getItemKind())) {
-                TableBaseline tb = new TableBaseline();
-                tb.schemaHash = item.getSchemaHash();
-                for (PartitionEntry entry : entries) {
-                    if (entry.included()) {
-                        tb.partitions.put(entry.name(), entry);
-                    }
-                }
-                map.put(item.getTableName(), tb);
-            } else if (BackupItem.KIND_PARTITIONS.equals(item.getItemKind())) {
-                TableBaseline tb = map.computeIfAbsent(item.getTableName(), k -> new TableBaseline());
-                if (StringUtils.hasText(item.getSchemaHash())) {
-                    tb.schemaHash = item.getSchemaHash();
-                }
-                for (PartitionEntry entry : entries) {
-                    if (entry.included()) {
-                        tb.partitions.put(entry.name(), entry);
-                    }
-                }
-            }
+            TableBaseline tb = BackupItem.KIND_WHOLE.equals(item.getItemKind())
+                    ? new TableBaseline()
+                    : map.computeIfAbsent(item.getTableName(), k -> new TableBaseline());
+            if (StringUtils.hasText(item.getSchemaHash())) tb.schemaHash = item.getSchemaHash();
+            for (PartitionEntry e : entries) if (e.included()) tb.partitions.put(e.name(), e);
+            map.put(item.getTableName(), tb);
         }
         return map;
     }
 
-    private BackupItem buildWholeItem(
-            String tableName, String schemaHash, List<TablePartitionInfo> rawPartitions) {
+    private BackupItem buildWholeItem(String table, String hash, List<TablePartitionInfo> rawParts) {
         List<PartitionEntry> entries = new ArrayList<>();
         long tableBytes = 0L;
-        for (TablePartitionInfo p : rawPartitions) {
-            int rep = normalizeReplication(p.getReplicationNum());
-            long singleBytes = singleReplicaBytes(p.getDataSize(), rep);
-            tableBytes += singleBytes;
-            entries.add(new PartitionEntry(
-                    p.getPartitionName(),
-                    p.getRange(),
-                    p.getPartitionId(),
-                    p.getVisibleVersion(),
-                    singleBytes,
-                    rep,
-                    true));
+        for (TablePartitionInfo p : rawParts) {
+            int rep = normalizeRep(p.getReplicationNum());
+            long single = singleReplicaBytes(p.getDataSize(), rep);
+            tableBytes += single;
+            entries.add(new PartitionEntry(p.getPartitionName(), p.getRange(), p.getPartitionId(),
+                    p.getVisibleVersion(), single, rep, true));
         }
         BackupItem item = new BackupItem();
-        item.setTableName(tableName);
+        item.setTableName(table);
         item.setItemKind(BackupItem.KIND_WHOLE);
-        item.setSchemaHash(schemaHash);
+        item.setSchemaHash(hash);
         item.setTableBytes(tableBytes);
         item.setIncludedBytes(tableBytes);
         item.setPartitionCount(entries.size());
-        item.setPartitionsJson(writePartitions(entries));
+        item.setPartitionsJson(writeJson(entries));
         item.setStatus(BackupItem.STATUS_PENDING);
         return item;
     }
 
-    private boolean isPartitionedTable(String ddl, List<TablePartitionInfo> rawPartitions) {
-        if (StringUtils.hasText(ddl) && PARTITION_BY_HEADER.matcher(ddl).find()) {
-            return true;
-        }
-        if (rawPartitions.size() > 1) {
-            return true;
-        }
-        return !rawPartitions.isEmpty() && StringUtils.hasText(rawPartitions.get(0).getPartitionKey());
+    private static boolean isPartitioned(String ddl, List<TablePartitionInfo> parts) {
+        return (StringUtils.hasText(ddl) && PARTITION_BY_HEADER.matcher(ddl).find())
+                || parts.size() > 1
+                || (!parts.isEmpty() && StringUtils.hasText(parts.get(0).getPartitionKey()));
     }
 
-    private boolean nonPartitionedChanged(TableBaseline prev, List<TablePartitionInfo> current) {
-        if (current.isEmpty() || prev.partitions.size() != current.size()) {
-            return true;
-        }
-        for (TablePartitionInfo p : current) {
-            PartitionEntry prevEntry = prev.partitions.get(p.getPartitionName());
-            if (prevEntry == null
-                    || !Objects.equals(prevEntry.partitionId(), p.getPartitionId())
-                    || !Objects.equals(prevEntry.visibleVersion(), p.getVisibleVersion())) {
-                return true;
-            }
+    private static boolean nonPartitionedChanged(TableBaseline prev, List<TablePartitionInfo> cur) {
+        if (cur.isEmpty() || prev.partitions.size() != cur.size()) return true;
+        for (TablePartitionInfo p : cur) {
+            PartitionEntry old = prev.partitions.get(p.getPartitionName());
+            if (old == null || !Objects.equals(old.partitionId(), p.getPartitionId())
+                    || !Objects.equals(old.visibleVersion(), p.getVisibleVersion())) return true;
         }
         return false;
     }
 
-    private boolean hasDroppedOrRangeChangedPartition(
-            TableBaseline prev, List<TablePartitionInfo> current) {
+    private static boolean hasDroppedOrRangeChanged(TableBaseline prev, List<TablePartitionInfo> cur) {
         Map<String, TablePartitionInfo> byName = new HashMap<>();
-        for (TablePartitionInfo p : current) {
-            byName.put(p.getPartitionName(), p);
-        }
+        for (TablePartitionInfo p : cur) byName.put(p.getPartitionName(), p);
         for (PartitionEntry old : prev.partitions.values()) {
             TablePartitionInfo now = byName.get(old.name());
-            if (now == null) {
-                return true; // dropped partition -> whole table
-            }
-            if (!Objects.equals(normalizeRange(old.range()), normalizeRange(now.getRange()))) {
-                return true; // partition range changed -> whole table
-            }
+            if (now == null || !Objects.equals(normRange(old.range()), normRange(now.getRange()))) return true;
         }
         return false;
     }
 
-    private boolean allExistingPartitionsReplaced(
-            TableBaseline prev, List<TablePartitionInfo> current) {
-        if (prev.partitions.size() < 2) {
-            return false;
-        }
+    private static boolean allPartitionsReplaced(TableBaseline prev, List<TablePartitionInfo> cur) {
+        if (prev.partitions.size() < 2) return false;
         Map<String, TablePartitionInfo> byName = new HashMap<>();
-        for (TablePartitionInfo p : current) {
-            byName.put(p.getPartitionName(), p);
-        }
+        for (TablePartitionInfo p : cur) byName.put(p.getPartitionName(), p);
         for (PartitionEntry old : prev.partitions.values()) {
             TablePartitionInfo now = byName.get(old.name());
-            if (now != null && Objects.equals(old.partitionId(), now.getPartitionId())) {
-                return false;
-            }
+            if (now != null && Objects.equals(old.partitionId(), now.getPartitionId())) return false;
         }
-        return true; // Every single partition got a new PartitionId (e.g., table dropped and recreated)
+        return true;
     }
 
-    private String normalizeRange(String range) {
-        return range == null ? "" : range.replaceAll("\\s+", " ").trim();
-    }
+    private static String normRange(String r) { return r == null ? "" : r.replaceAll("\\s+", " ").trim(); }
 
-    public List<String> parseTableList(String tablesJson) {
-        if (!StringUtils.hasText(tablesJson)) {
-            return Collections.emptyList();
-        }
-        try {
-            return objectMapper.readValue(tablesJson, new TypeReference<List<String>>() {});
-        } catch (Exception e) {
-            return Collections.emptyList();
-        }
+    public List<String> parseTableList(String json) {
+        if (!StringUtils.hasText(json)) return Collections.emptyList();
+        try { return objectMapper.readValue(json, new TypeReference<>() {}); } catch (Exception e) { return Collections.emptyList(); }
     }
 
     public String writeTableList(List<String> tables) {
-        if (tables == null || tables.isEmpty()) {
-            return "[]";
-        }
-        try {
-            return objectMapper.writeValueAsString(tables);
-        } catch (Exception e) {
-            throw new IllegalStateException("序列化表清单失败", e);
-        }
+        return writeJson(tables == null ? Collections.emptyList() : tables);
     }
 
-    public List<PartitionEntry> parsePartitions(String partitionsJson) {
-        if (!StringUtils.hasText(partitionsJson)) {
-            return Collections.emptyList();
-        }
-        try {
-            return objectMapper.readValue(partitionsJson, new TypeReference<List<PartitionEntry>>() {});
-        } catch (Exception e) {
-            return Collections.emptyList();
-        }
+    public List<PartitionEntry> parsePartitions(String json) {
+        if (!StringUtils.hasText(json)) return Collections.emptyList();
+        try { return objectMapper.readValue(json, new TypeReference<>() {}); } catch (Exception e) { return Collections.emptyList(); }
     }
 
-    private String writePartitions(List<PartitionEntry> entries) {
-        try {
-            return objectMapper.writeValueAsString(entries);
-        } catch (Exception e) {
-            throw new IllegalStateException("序列化分区信息失败", e);
-        }
+    private String writeJson(Object value) {
+        try { return objectMapper.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException("JSON 序列化失败", e); }
     }
 
-    public static int normalizeReplication(Integer rep) {
-        return rep != null && rep > 0 ? rep : 1;
-    }
+    public static int normalizeRep(Integer rep) { return rep != null && rep > 0 ? rep : 1; }
 
-    public static long singleReplicaBytes(String dataSize, int replicationNum) {
+    public static long singleReplicaBytes(String dataSize, int rep) {
         long total = parseSizeToBytes(dataSize);
-        return total <= 0 ? 0L : total / Math.max(1, replicationNum);
+        return total <= 0 ? 0L : total / Math.max(1, rep);
     }
 
     public static long parseSizeToBytes(String raw) {
-        if (!StringUtils.hasText(raw)) {
-            return 0L;
-        }
+        if (!StringUtils.hasText(raw)) return 0L;
         Matcher m = SIZE_PATTERN.matcher(raw.trim());
-        if (!m.matches()) {
-            return 0L;
-        }
-        double value = Double.parseDouble(m.group(1));
-        String unit = m.group(2).toUpperCase(Locale.ROOT);
-        double factor = switch (unit) {
-            case "", "B", "BYTE", "BYTES" -> 1.0;
+        if (!m.matches()) return 0L;
+        double v = Double.parseDouble(m.group(1));
+        return Math.round(v * switch (m.group(2).toUpperCase(Locale.ROOT)) {
             case "K", "KB", "KIB" -> 1024.0;
             case "M", "MB", "MIB" -> 1024.0 * 1024.0;
             case "G", "GB", "GIB" -> 1024.0 * 1024.0 * 1024.0;
             case "T", "TB", "TIB" -> 1024.0 * 1024.0 * 1024.0 * 1024.0;
-            case "P", "PB", "PIB" -> 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0;
             default -> 1.0;
-        };
-        return Math.round(value * factor);
+        });
     }
 
-    private static String escapeBackticks(String id) {
-        return id == null ? "" : id.replace("`", "``");
-    }
+    private static String esc(String id) { return id == null ? "" : id.replace("`", "``"); }
 }

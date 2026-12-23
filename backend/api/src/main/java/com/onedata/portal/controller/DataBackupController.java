@@ -3,14 +3,7 @@ package com.onedata.portal.controller;
 import com.onedata.auth.annotation.RequireRole;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
-import com.onedata.portal.dto.backup.DataBackupModels.EstimateRequest;
-import com.onedata.portal.dto.backup.DataBackupModels.EstimateResponse;
-import com.onedata.portal.dto.backup.DataBackupModels.RunDetailResponse;
-import com.onedata.portal.dto.backup.DataBackupModels.RunResponse;
-import com.onedata.portal.dto.backup.DataBackupModels.ScopeRequest;
-import com.onedata.portal.dto.backup.DataBackupModels.ScopeResponse;
-import com.onedata.portal.dto.backup.DataBackupModels.SettingsRequest;
-import com.onedata.portal.dto.backup.DataBackupModels.SettingsResponse;
+import com.onedata.portal.dto.backup.DataBackupModels.*;
 import com.onedata.portal.service.backup.DataBackupService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -34,12 +27,6 @@ public class DataBackupController {
     @PutMapping("/settings")
     public Result<SettingsResponse> updateSettings(@RequestBody SettingsRequest request) {
         return Result.success(dataBackupService.updateSettings(request));
-    }
-
-    @RequireRole("admin")
-    @PostMapping("/estimate")
-    public Result<EstimateResponse> estimate(@RequestBody(required = false) EstimateRequest request) {
-        return Result.success(dataBackupService.estimate(request));
     }
 
     @RequireRole("admin")

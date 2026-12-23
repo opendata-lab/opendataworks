@@ -29,14 +29,14 @@ class BackupMapperSqlTest {
         conn = DriverManager.getConnection("jdbc:duckdb:");
         try (Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE backup_policy (id BIGINT, minio_config_id BIGINT)");
-            st.execute("CREATE TABLE backup_repository (id BIGINT, cluster_id BIGINT, generation INTEGER, minio_config_id BIGINT, status VARCHAR)");
+            st.execute("CREATE TABLE backup_repository (id BIGINT, cluster_id BIGINT, minio_config_id BIGINT, status VARCHAR)");
             st.execute("CREATE TABLE backup_scope (id BIGINT, cluster_id BIGINT, db_name VARCHAR, enabled INTEGER, active_run_id BIGINT)");
             st.execute("CREATE TABLE backup_run (id BIGINT, scope_id BIGINT, cluster_id BIGINT, db_name VARCHAR, repo_id BIGINT, "
                     + "biz_date DATE, run_type VARCHAR, attempt INTEGER, round_id BIGINT, status VARCHAR, step VARCHAR, empty_run INTEGER, finished_at TIMESTAMP)");
             st.execute("CREATE TABLE backup_item (run_id BIGINT, table_name VARCHAR, item_kind VARCHAR, status VARCHAR)");
 
             st.execute("INSERT INTO backup_policy VALUES (1, 10)");
-            st.execute("INSERT INTO backup_repository VALUES (1, 1, 1, 10, 'ACTIVE'), (2, 1, 2, 11, 'RETIRED')");
+            st.execute("INSERT INTO backup_repository VALUES (1, 1, 10, 'ACTIVE'), (2, 1, 11, 'RETIRED')");
             st.execute("INSERT INTO backup_scope VALUES (100, 1, 'sales', 1, NULL), (101, 1, 'finance', 0, NULL)");
             st.execute("INSERT INTO backup_run VALUES "
                     + "(1, 100, 1, 'sales', 1, DATE '2026-12-20', 'FULL', 1, 1, 'SUCCESS', 'DONE', 0, TIMESTAMP '2026-12-20 01:10:00'),"
