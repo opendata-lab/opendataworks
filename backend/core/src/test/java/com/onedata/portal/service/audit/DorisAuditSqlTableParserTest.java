@@ -118,4 +118,33 @@ class DorisAuditSqlTableParserTest {
         assertTrue(references.stream().allMatch(AuditTableReference::isWrite));
         assertTrue(references.stream().allMatch(item -> "dwd".equals(item.getDatabaseName())));
     }
+
+    @Test
+    void threePartNamesDropInternalCatalogAndSkipExternalCatalogs() {
+        // Doris 2.1 自动统计：系统库三段名不能绕过系统库过滤
+        assertTrue(parser.parse(
+                "INSERT INTO internal.__internal_schema.column_statistics VALUES (1)", "dwd").isEmpty());
+        assertTrue(parser.parse(
+                "SELECT * FROM `internal`.`__internal_schema`.`column_statistics`", "dwd").isEmpty());
+
+        List<AuditTableReference> plain = parser.parse("SELECT * FROM internal.dwd.orders", "ads");
+        assertEquals(1, plain.size());
+        assertEquals("dwd", plain.get(0).getDatabaseName());
+        assertEquals("orders", plain.get(0).getTableName());
+        assertTrue(plain.get(0).isRead());
+
+        List<AuditTableReference> quoted = parser.parse(
+                "INSERT INTO `internal`.`ads`.`daily` SELECT id FROM `internal`.dwd.`orders`", "x");
+        Map<String, AuditTableReference> index = quoted.stream()
+                .collect(Collectors.toMap(r -> r.getDatabaseName() + "." + r.getTableName(), r -> r));
+        assertEquals(2, index.size());
+        assertTrue(index.get("ads.daily").isWrite());
+        assertTrue(index.get("dwd.orders").isRead());
+
+        // 外部 catalog 的表不是本平台的 Doris 表；两段名照旧
+        List<AuditTableReference> mixed = parser.parse(
+                "SELECT * FROM hive_prod.dwd.orders h JOIN dwd.users u ON h.id = u.id", "ads");
+        assertEquals(1, mixed.size());
+        assertEquals("dwd.users", mixed.get(0).getDatabaseName() + "." + mixed.get(0).getTableName());
+    }
 }
