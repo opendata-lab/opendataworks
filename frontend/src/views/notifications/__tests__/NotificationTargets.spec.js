@@ -4,15 +4,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 
-const inspectionMocks = vi.hoisted(() => ({
-  getInspectionOverview: vi.fn(),
-  getInspectionRecords: vi.fn(),
-  getInspectionRules: vi.fn(),
-  getInspectionIssues: vi.fn(),
-  getInspectionIssue: vi.fn(),
-  getInspectionRuleOwnerOptions: vi.fn(),
-  updateRule: vi.fn()
-}))
 
 const dorisMocks = vi.hoisted(() => ({
   types: vi.fn(),
@@ -24,20 +15,6 @@ const dorisMocks = vi.hoisted(() => ({
   computeSpaceDatasources: vi.fn()
 }))
 
-vi.mock('@/api/inspection', () => ({
-  runInspection: vi.fn(),
-  getInspectionRecords: inspectionMocks.getInspectionRecords,
-  getInspectionOverview: inspectionMocks.getInspectionOverview,
-  getInspectionRules: inspectionMocks.getInspectionRules,
-  getInspectionIssues: inspectionMocks.getInspectionIssues,
-  getInspectionIssue: inspectionMocks.getInspectionIssue,
-  getInspectionRuleOwnerOptions: inspectionMocks.getInspectionRuleOwnerOptions,
-  getIssueFixPlan: vi.fn(),
-  fixInspectionIssue: vi.fn(),
-  updateRule: inspectionMocks.updateRule,
-  updateRuleEnabled: vi.fn(),
-  updateIssueStatus: vi.fn()
-}))
 
 vi.mock('@/api/doris', () => ({
   dorisClusterApi: {
@@ -67,16 +44,11 @@ vi.mock('@/api/table', () => ({
 import { objectLocation } from '@/utils/objectLocation'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore } from '@/stores/spaces'
-import InspectionView from '@/views/inspection/InspectionView.vue'
 import MetadataSync from '@/views/settings/MetadataSync.vue'
 import DataSourceManagement from '@/views/settings/DataSourceManagement.vue'
 
 beforeEach(() => {
   vi.resetAllMocks()
-  inspectionMocks.getInspectionOverview.mockResolvedValue({ totalOpenIssues: 1, severityDistribution: { critical: 0, high: 1, medium: 0, low: 0 } })
-  inspectionMocks.getInspectionRecords.mockResolvedValue([{ id: 9, inspectionType: 'full', status: 'completed', issueCount: 1 }])
-  inspectionMocks.getInspectionRules.mockResolvedValue([{ id: 1, ruleName: '表注释检查', ruleType: 'table_comment', severity: 'low', ruleConfig: '{}', enabled: true, ownerUserId: 5, ownerName: 'Alice' }])
-  inspectionMocks.getInspectionIssues.mockResolvedValue([{ id: 88, recordId: 9, issueType: 'table_comment', severity: 'low', resourceType: 'table', resourceName: 'orders', status: 'open' }])
   dorisMocks.types.mockResolvedValue([
     { schemaVersion: 1, type: 'MYSQL', label: 'MySQL', defaultPort: 3306, driverStatus: 'AVAILABLE', capabilities: {}, connectionFields: [{ key: 'feHost', label: 'Host', control: 'text', required: true }, { key: 'fePort', label: 'Port', control: 'number', required: true }] }
   ])
@@ -88,8 +60,8 @@ describe('Notification deep-link targets', () => {
   it('builds exact routes for every PR2 ref type and returns null for revoked membership', () => {
     expect(objectLocation({ type: 'RUN', id: '50', spaceId: '1' }, { category: 'RUN_FAILED' }))
       .toEqual({ path: '/runs', query: { scope: 'current', spaceId: '1', runId: '50' } })
-    expect(objectLocation({ type: 'ISSUE', id: '88', spaceId: '1' }, { category: 'QUALITY' }))
-      .toEqual({ path: '/inspection', query: { spaceId: '1', issueId: '88' } })
+    // 巡检已下线：旧的 ISSUE 消息不再有跳转目标
+    expect(objectLocation({ type: 'ISSUE', id: '88', spaceId: '1' }, { category: 'QUALITY' })).toBeNull()
     expect(objectLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, { category: 'RO_ISOLATION' }))
       .toEqual({ path: '/settings', query: { tab: 'datasource', spaceId: '1', sourceId: '301' } })
     expect(objectLocation({ type: 'SPACE_SOURCE', id: '301', spaceId: '1' }, { category: 'METADATA' }))
@@ -101,31 +73,6 @@ describe('Notification deep-link targets', () => {
     expect(objectLocation({ type: 'SPACE', id: '1', spaceId: '1' }, { category: 'MEMBERSHIP' }))
       .toEqual({ path: '/workflows', query: { spaceId: '1' } })
     expect(objectLocation(null, { category: 'MEMBERSHIP' })).toBeNull()
-  })
-
-  it('locates authorized issueId in InspectionView and clears dialog on user switch or rejection', async () => {
-    inspectionMocks.getInspectionIssue.mockResolvedValue({ id: 88, recordId: 9, status: 'open' })
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    const auth = useAuthStore()
-    auth.initialized = true
-    auth.currentUser = { userId: '5', username: 'alice', role: 'user' }
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/inspection', component: InspectionView }]
-    })
-    await router.push('/inspection?spaceId=1&issueId=88')
-    const wrapper = mount({ template: '<router-view />' }, { global: { plugins: [pinia, router, ElementPlus] } })
-    await flushPromises()
-
-    expect(inspectionMocks.getInspectionIssue).toHaveBeenCalledWith('88', expect.any(Object))
-    expect(inspectionMocks.getInspectionIssues).toHaveBeenCalledWith(expect.objectContaining({ recordId: 9 }))
-
-    // Switching user clears open dialog state
-    auth.currentUser = { userId: '9', username: 'bob', role: 'user' }
-    await flushPromises()
-    expect(wrapper.find('.is-target-row').exists()).toBe(false)
-    wrapper.unmount()
   })
 
   it('scopes MetadataSync spaceDatasourceId by spaceId before highlighting row', async () => {

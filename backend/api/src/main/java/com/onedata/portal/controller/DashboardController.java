@@ -2,7 +2,6 @@ package com.onedata.portal.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.onedata.portal.dto.DashboardExecutionStatistics;
-import com.onedata.portal.dto.DashboardIssueStatistics;
 import com.onedata.portal.dto.DashboardStatistics;
 import com.onedata.portal.dto.DashboardTableAccessSummary;
 import com.onedata.portal.dto.Result;
@@ -11,7 +10,6 @@ import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.mapper.DataDomainMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
-import com.onedata.portal.mapper.InspectionIssueMapper;
 import com.onedata.portal.mapper.TaskExecutionLogMapper;
 import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.DatasourceSubjectAccessService;
@@ -45,7 +43,6 @@ public class DashboardController {
     private final DataTaskMapper dataTaskMapper;
     private final DataDomainMapper dataDomainMapper;
     private final TaskExecutionLogMapper taskExecutionLogMapper;
-    private final InspectionIssueMapper inspectionIssueMapper;
     private final DorisTableAccessService dorisTableAccessService;
 
     /**
@@ -115,20 +112,6 @@ public class DashboardController {
                     executionStats == null || executionStats.getTodayFailedExecutions() == null
                             ? 0L : executionStats.getTodayFailedExecutions();
 
-            // 12. 统计待解决问题数（巡检 - open状态）
-            Long openIssues = 0L;
-            Long criticalIssues = 0L;
-            try {
-                DashboardIssueStatistics issueStats = inspectionIssueMapper.selectDashboardStatistics(allowed);
-                if (issueStats != null) {
-                    openIssues = issueStats.getOpenIssues() == null ? 0L : issueStats.getOpenIssues();
-                    criticalIssues = issueStats.getCriticalIssues() == null ? 0L : issueStats.getCriticalIssues();
-                }
-            } catch (Exception e) {
-                // 如果巡检表不存在或查询失败，使用默认值0
-                System.out.println("Failed to query inspection issues: " + e.getMessage());
-            }
-
             // 构建统计结果
             DashboardTableAccessSummary accessSummary = dorisTableAccessService.getDashboardAccessSummary(
                     clusterId, 30, 10, 90, 10);
@@ -142,8 +125,6 @@ public class DashboardController {
                     .failedExecutions(failedExecutions)
                     .runningExecutions(runningExecutions)
                     .executionSuccessRate(executionSuccessRate)
-                    .openIssues(openIssues)
-                    .criticalIssues(criticalIssues)
                     .todayExecutions(todayExecutions)
                     .todaySuccessExecutions(todaySuccessExecutions)
                     .todayFailedExecutions(todayFailedExecutions)

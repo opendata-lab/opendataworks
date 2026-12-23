@@ -29,7 +29,7 @@
 
 | 模块 | 关键包/目录 | 职责 | 关键接口 |
 | --- | --- | --- | --- |
-| `backend` | `com.onedata.portal` | 表/字段/任务 CRUD、血缘生成、巡检、执行记录、调用 DolphinScheduler OpenAPI | `/api/v1/tables`, `/api/v1/tasks`, `/api/v1/lineage`, `/api/v1/dolphin/...` |
+| `backend` | `com.onedata.portal` | 表/字段/任务 CRUD、血缘生成、表质量规则、执行记录、调用 DolphinScheduler OpenAPI | `/api/v1/tables`, `/api/v1/tasks`, `/api/v1/lineage`, `/api/v1/dolphin/...` |
 | `backend-agent-api` | `backend-agent-api/` | 面向 Agent 的平台接口，按主体映射的数据库账号执行 | `/api/v1/ai/...` |
 | `frontend` | `src/views/*` | 门户界面、交互校验、日志展示、血缘 ECharts、通过远程 JS 嵌入智能问数 widget | `/dashboard`, `/workflows`, `/lineage`, `/intelligent-query` |
 | `odw-mcp-server` | `odw-mcp-server/` | OpenDataWorks 平台 MCP，DataAgent 等客户端作为普通外部 MCP 接入 | `/health`, `/mcp` |
@@ -42,7 +42,7 @@
 2. **任务建模**：填写 SQL/调度策略/输入输出 → 后端解析依赖 → 保存 `data_task`、`table_task_relation`、`data_lineage`。
 3. **调度下发**：Portal 通过 OpenAPI 直接创建/更新工作流、节点、调度计划 → DolphinScheduler 执行。
 4. **执行反馈**：Portal 通过 OpenAPI 查询实例状态/日志 → 写入 `task_execution_log`，并刷新血缘/统计。
-5. **巡检治理**：`inspection_rule` 定义命名/Owner/统计规则 → 定期生成 `inspection_record` + `inspection_issue` → 前端提示整改。
+5. **质量与治理**：表上配置强/弱质量规则（`table_quality_rule`，结果在 `table_quality_result`），强规则作为检查节点随调度执行；数据总览给出清理候选，计算源「集群健康」现查节点与 tablet 状况（原巡检已于 2.2 删除）。
 6. **智能问数**：主前端加载 `DataAgentWidget`，问答请求经门户 nginx 转发到 DataAgent；DataAgent 调用 `odw-mcp-server` 的 `odw_*` 工具，平台只按该智能体服务账号映射的数据库账号授权和执行，调用方上报的用户只记审计。
 
 ## 运行态观察点

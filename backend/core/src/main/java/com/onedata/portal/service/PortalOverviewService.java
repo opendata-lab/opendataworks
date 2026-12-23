@@ -8,7 +8,6 @@ import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
-import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.Space;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
@@ -37,7 +36,6 @@ public class PortalOverviewService {
     private final DataTableMapper dataTableMapper;
     private final DataTaskMapper dataTaskMapper;
     private final DataWorkflowMapper dataWorkflowMapper;
-    private final InspectionService inspectionService;
     private final DorisTableAccessService dorisTableAccessService;
     private final PortalRunMapper portalRunMapper;
     private final WorkflowExecutionMonitorService executionMonitorService;
@@ -46,17 +44,17 @@ public class PortalOverviewService {
     @Autowired
     public PortalOverviewService(SpaceAccessService spaces, SpaceMapper spaceMapper, DataTableService tables,
                                  DataTableMapper dataTableMapper, DataTaskMapper dataTaskMapper,
-                                 DataWorkflowMapper dataWorkflowMapper, InspectionService inspectionService,
+                                 DataWorkflowMapper dataWorkflowMapper,
                                  DorisTableAccessService dorisTableAccessService, PortalRunMapper portalRunMapper,
                                  WorkflowExecutionMonitorService executionMonitorService) {
         this(spaces, spaceMapper, tables, dataTableMapper, dataTaskMapper, dataWorkflowMapper,
-                inspectionService, dorisTableAccessService, portalRunMapper, executionMonitorService,
+                dorisTableAccessService, portalRunMapper, executionMonitorService,
                 Clock.systemDefaultZone());
     }
 
     PortalOverviewService(SpaceAccessService spaces, SpaceMapper spaceMapper, DataTableService tables,
                           DataTableMapper dataTableMapper, DataTaskMapper dataTaskMapper,
-                          DataWorkflowMapper dataWorkflowMapper, InspectionService inspectionService,
+                          DataWorkflowMapper dataWorkflowMapper,
                           DorisTableAccessService dorisTableAccessService, PortalRunMapper portalRunMapper,
                           WorkflowExecutionMonitorService executionMonitorService, Clock clock) {
         this.spaces = spaces;
@@ -65,7 +63,6 @@ public class PortalOverviewService {
         this.dataTableMapper = dataTableMapper;
         this.dataTaskMapper = dataTaskMapper;
         this.dataWorkflowMapper = dataWorkflowMapper;
-        this.inspectionService = inspectionService;
         this.dorisTableAccessService = dorisTableAccessService;
         this.portalRunMapper = portalRunMapper;
         this.executionMonitorService = executionMonitorService;
@@ -97,7 +94,6 @@ public class PortalOverviewService {
                                StorageSummary storage, StorageTrend storageTrend, CompletenessSummary completeness) {}
 
     public record SpaceCount(String spaceId, String spaceName, long count) {}
-    public record SpaceIssueCount(String spaceId, String spaceName, long openCount, long criticalCount) {}
     public record CompletionTrendPoint(int hour, Long todayCompleted, double avg7dCompleted) {}
     public record SlowestRunItem(String runId, String spaceId, String spaceName, String workflowId,
                                  String workflowName, long durationMs, Integer durationSeconds,
@@ -109,7 +105,6 @@ public class PortalOverviewService {
                               LocalDateTime todayFrom, LocalDateTime todayTo,
                               LocalDateTime recent7dFrom, LocalDateTime recent7dTo,
                               long totalTasks, List<SpaceCount> tasksBySpace,
-                              long openIssues, long criticalIssues, List<SpaceIssueCount> issuesBySpace,
                               long totalExecutions, long runningExecutions, long successExecutions,
                               long failedExecutions, long killedExecutions, double executionSuccessRate,
                               long todayExecutions, long todaySuccessExecutions, long todayFailedExecutions,
@@ -194,29 +189,11 @@ public class PortalOverviewService {
             }
         }
 
-        Map<Long, InspectionIssue> dedupIssues = new LinkedHashMap<>();
-        List<SpaceIssueCount> issuesBySpace = new ArrayList<>();
-        for (Long sid : ctx.allowed) {
-            List<InspectionIssue> spaceOpen = spaces.inSpace(sid,
-                    () -> inspectionService.getInspectionIssues(null, "open", null));
-            long open = 0L, critical = 0L;
-            if (spaceOpen != null) {
-                for (InspectionIssue issue : spaceOpen) {
-                    if (issue == null || issue.getId() == null) continue;
-                    open++;
-                    if ("critical".equalsIgnoreCase(issue.getSeverity())) critical++;
-                    dedupIssues.putIfAbsent(issue.getId(), issue);
-                }
-            }
-            issuesBySpace.add(new SpaceIssueCount(String.valueOf(sid), ctx.spaceName(sid), open, critical));
-        }
-        long openIssues = dedupIssues.size();
-        long criticalIssues = dedupIssues.values().stream().filter(i -> "critical".equalsIgnoreCase(i.getSeverity())).count();
 
         if (ctx.allowed.isEmpty()) {
             return new OpsOverview(ctx.scope, str(ctx.singleSpaceId), now, null, null, 0L, false,
                     todayStart, tomorrowStart, recent7dStart, tomorrowStart,
-                    0L, List.of(), 0L, 0L, List.of(),
+                    0L, List.of(),
                     0L, 0L, 0L, 0L, 0L, 0.0, 0L, 0L, 0L, 0L, 0L, 0.0, 0L, 0L, 0L, 0L, 0L, 0.0,
                     List.of(), List.of(), List.of());
         }
@@ -269,7 +246,7 @@ public class PortalOverviewService {
         return new OpsOverview(ctx.scope, str(ctx.singleSpaceId), now,
                 s == null ? null : s.getMaxObservedAt(), s == null ? null : s.getMinStartTime(),
                 unlinked, hasRunData, todayStart, tomorrowStart, recent7dStart, tomorrowStart,
-                totalTasks, tasksBySpace, openIssues, criticalIssues, issuesBySpace,
+                totalTasks, tasksBySpace,
                 totalExec, totalRunning, totalSuccess, totalFailed, totalKilled, rate(totalSuccess, totalExec),
                 todayExec, todaySuccess, todayFailed, todayRunning, todayKilled, rate(todaySuccess, todayExec),
                 r7dExec, r7dSuccess, r7dFailed, r7dRunning, r7dKilled, rate(r7dSuccess, r7dExec),

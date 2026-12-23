@@ -51,7 +51,7 @@ class SpaceAuthorizationTest {
         when(point.getSignature()).thenReturn(signature);
         for (Class<?> controller : List.of(AgentSettingsController.class, BusinessDomainController.class,
                 DataDomainController.class, DolphinConfigController.class, MinioConfigController.class,
-                DataBackupController.class, InspectionController.class)) {
+                DataBackupController.class)) {
             int checked = 0;
             for (var method : controller.getDeclaredMethods()) {
                 var get = method.getAnnotation(GetMapping.class);
@@ -62,7 +62,6 @@ class SpaceAuthorizationTest {
                         && controller != DataBackupController.class)
                     continue;
                 // Issue triage stays open to logged-in users; issues are filtered by table visibility.
-                if (controller == InspectionController.class && method.getName().equals("updateIssueStatus")) continue;
                 assertNotNull(method.getAnnotation(RequireRole.class), method.toString());
                 when(signature.getMethod()).thenReturn(method);
                 PrincipalContextHolder.setContext(user);

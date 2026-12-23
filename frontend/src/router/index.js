@@ -155,10 +155,9 @@ const routes = [
         meta: { title: '数据质量', space: true }
       },
       {
+        // 巡检已下线，旧链接转到数据质量
         path: '/inspection',
-        name: 'Inspection',
-        component: lazyView(() => import('@/views/inspection/InspectionView.vue')),
-        meta: { title: '数据质量', space: true }
+        redirect: to => ({ path: '/quality', query: to.query.spaceId ? { spaceId: to.query.spaceId } : {} })
       },
       {
         path: '/backup',

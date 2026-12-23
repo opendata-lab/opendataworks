@@ -51,7 +51,7 @@
 | `data_lineage` | DAG 节点 | `lineage_type` (input/output)
 | `data_query_history` | SQL 预览/查询历史 | `result_preview`
 | `task_execution_log` | 执行记录 | `execution_id`, `trigger_type`, `rows_output`
-| `inspection_record / issue / rule` | 巡检框架 | `rule_config` 为 JSON 存放链条逻辑 |
+| `table_quality_rule / table_quality_result` | 表质量规则与结果 | 原 `inspection_*` 三张表已由 V89 删除 |
 | `table_statistics_history` | Doris 统计快照 | 行数、分区、副本数等指标
 
 ## SQL 支持矩阵
@@ -61,11 +61,11 @@
 | SQL 预览/执行 | Portal 保存查询历史，支持强制刷新、限制行数 | `/api/v1/query/history` |
 | Doris DDL 生成 | 根据 `data_table` 属性生成 Doris 建表语句 | 前端“生成 Doris DDL” 按钮 |
 | 任务 SQL 校验 | 新建任务时校验必填字段、调度策略、输入输出表 | 后端 `DataTaskService` 校验链 |
-| 巡检校验 | 命名规范、Owner、注释、执行异常等规则 | `inspection_rule` 配置 |
+| 质量校验 | 行数下限、自定义 SQL、新鲜度（强/弱） | `table_quality_rule` 配置 |
 
 ## 变更策略
 
 1. **修改核心 schema**：在 `backend/src/main/resources/db/migration` 新增 `V{版本号}__*.sql`，避免直接改已发布的迁移，确保 Flyway 可平滑升级。
-2. **新增巡检/示例数据**：在新的迁移脚本中插入/更新数据，保持可重复执行特性（`ON DUPLICATE KEY` 或先清理再插入）。
+2. **新增示例数据**：在新的迁移脚本中插入/更新数据，保持可重复执行特性（`ON DUPLICATE KEY` 或先清理再插入）。
 3. **测试数据**：根据需要编写独立的迁移或手工 SQL（当前仓库不包含批量测试数据脚本）。
 4. **文档同步**：任何字段命名变更请同步更新本文件与 [operations-guide.md](operations-guide.md) 中的数据库段落。

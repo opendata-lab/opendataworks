@@ -31,10 +31,10 @@
           :closable="false"
           show-icon
           data-testid="ops-runs-unavailable"
-          title="尚无已同步的运行数据，执行类统计暂不可用；数据任务与巡检统计仍可查看。"
+          title="尚无已同步的运行数据，执行类统计暂不可用；数据任务统计仍可查看。"
         />
 
-        <div class="kpi-grid-6">
+        <div class="kpi-grid-5">
           <div class="stat-card stat-card--link" data-testid="ops-kpi-tasks" @click="openTasksTarget">
             <div class="stat-val">{{ data.totalTasks }}</div>
             <div class="stat-lbl">数据任务</div>
@@ -77,18 +77,6 @@
           >
             <div class="stat-val" :class="{ 'val-primary': data.hasRunData }">{{ data.hasRunData ? data.runningExecutions : '不可用' }}</div>
             <div class="stat-lbl">运行中</div>
-          </div>
-          <div class="stat-card stat-card--link" data-testid="ops-kpi-issues" @click="openIssuesTarget(false)">
-            <div class="stat-val" :class="{ 'val-warning': data.openIssues > 0 }">{{ data.openIssues }}</div>
-            <div class="stat-lbl">待解决问题</div>
-            <div
-              v-if="data.criticalIssues > 0"
-              class="stat-sub val-danger"
-              data-testid="ops-kpi-critical"
-              @click.stop="openIssuesTarget(true)"
-            >
-              严重 {{ data.criticalIssues }}
-            </div>
           </div>
         </div>
 
@@ -264,7 +252,7 @@ const data = ref(null)
 const distRange = ref('today')
 const scope = ref('current')
 const spaceId = ref('')
-const spacePicker = reactive({ visible: false, title: '', kind: 'tasks', criticalOnly: false, items: [] })
+const spacePicker = reactive({ visible: false, title: '', kind: 'tasks', items: [] })
 
 let controller = null
 let seq = 0
@@ -362,47 +350,9 @@ const openTasksTarget = () => {
   spacePicker.visible = true
 }
 
-const openIssuesTarget = (criticalOnly) => {
-  if (scope.value === 'current') {
-    router.push({
-      path: '/inspection',
-      query: {
-        ...(spaceId.value ? { spaceId: spaceId.value } : {}),
-        status: 'open',
-        ...(criticalOnly ? { severity: 'critical' } : {})
-      }
-    })
-    return
-  }
-  const items = (data.value?.issuesBySpace || []).map((s) => ({
-    spaceId: s.spaceId,
-    spaceName: s.spaceName,
-    label: criticalOnly ? `严重 ${s.criticalCount} 项` : `待处理 ${s.openCount} 项`
-  }))
-  if (items.length === 1) {
-    router.push({
-      path: '/inspection',
-      query: { spaceId: String(items[0].spaceId), status: 'open', ...(criticalOnly ? { severity: 'critical' } : {}) }
-    })
-    return
-  }
-  spacePicker.title = criticalOnly ? '选择空间查看严重巡检问题' : '选择空间查看待解决巡检问题'
-  spacePicker.kind = 'issues'
-  spacePicker.criticalOnly = criticalOnly
-  spacePicker.items = items
-  spacePicker.visible = true
-}
-
 const selectPickedSpace = (item) => {
   spacePicker.visible = false
-  if (spacePicker.kind === 'tasks') {
-    router.push({ path: '/tasks', query: { spaceId: String(item.spaceId) } })
-  } else {
-    router.push({
-      path: '/inspection',
-      query: { spaceId: String(item.spaceId), status: 'open', ...(spacePicker.criticalOnly ? { severity: 'critical' } : {}) }
-    })
-  }
+  router.push({ path: '/tasks', query: { spaceId: String(item.spaceId) } })
 }
 
 const dist = computed(() => {
@@ -506,7 +456,7 @@ onBeforeUnmount(() => controller?.abort())
 .page-flow { display: flex; flex-direction: column; gap: 16px; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .freshness-note { font-size: 12px; color: #94a3b8; font-weight: 400; }
-.kpi-grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.kpi-grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .stat-card { padding: 13px 14px; background: #fff; border: 1px solid var(--odw-border, #e2e8f0); border-radius: 8px; }
 .stat-card--link { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
 .stat-card--link:hover { border-color: #b3d8ff; background: #f8fbff; }
@@ -544,6 +494,6 @@ onBeforeUnmount(() => controller?.abort())
 .picker-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--odw-border, #e2e8f0); background: #fff; cursor: pointer; font-size: 13px; }
 .picker-item:hover { border-color: #b3d8ff; background: #f8fbff; }
 .picker-count { color: #606266; font-size: 12px; }
-@media (max-width: 1000px) { .kpi-grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .kpi-grid-6, .two-col { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .kpi-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .kpi-grid-5, .two-col { grid-template-columns: 1fr; } }
 </style>

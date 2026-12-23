@@ -47,8 +47,9 @@ V88 扩展登记主键以支持存量多产出者，按检查编码与规则哈�
 
 ## PR 4　删除巡检
 
-- [ ] 删除设计「删除巡检」一节列出的后端、前端文件与引用；`OpsOverview.vue` 三处改跳 `/quality` 或删除；用合并时下一个空闲 Flyway 版本删表。
-- [ ] **UC5** 任务失败仍只有运行失败消息、运维概览和运行记录，没有第二条告警；全仓 `inspection` 引用只剩历史迁移和 `inspection_fix` 历史值的显示。
+- [x] 删除巡检后端（`InspectionController`、`InspectionService`、`service/inspection/*`、`InspectionScheduledTask`、三个实体与 mapper、只服务巡检的 `HealthCheckService` 与 `DashboardIssueStatistics`）和前端（`InspectionView.vue`、`api/inspection.js`）。通知不再处理巡检问题，历史 ISSUE 消息不显示；运维概览删除「待解决问题」卡片及跳转；`/inspection` 旧链接转到 `/quality`；`inspection_fix` 历史值显示为「巡检修复（已下线）」。`V89__drop_inspection.sql` 删除三张巡检表。
+- [x] **范围调整**：旧新鲜度表 `table_freshness_config` / `table_freshness_result` 仍被新鲜度检查和历史读取使用，本 PR 不删，记入 `docs/TODO.md`（2026-12-23）。
+- [x] **UC5**：任务失败只走运行失败消息（巡检的 `task_failure` 规则随巡检删除），运维概览和运行记录不变。全仓 `inspection` 引用剩：历史迁移、`inspection_fix` 历史值显示、`/inspection` 旧链接跳转，以及与巡检无关的同名用词（表/血缘「inspect」接口、Doris 适配器的 `tabletInspection` 能力、权限检查脚本）。本地用空库启动到 V89，三张表已删除。
 
 ## 验证、上线与回退
 

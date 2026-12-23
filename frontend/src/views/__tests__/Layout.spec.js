@@ -178,7 +178,6 @@ describe('Layout', () => {
     ['/lineage', {}, '帮我分析表的上下游依赖'],
     ['/home', {}, '帮我汇总平台数据资产概况'],
     ['/catalog', {}, '帮我查找核心业务域的数据表'],
-    ['/inspection', {}, '帮我分析数据质量问题'],
     ['/integration', {}, '帮我梳理数据同步任务配置'],
     ['/settings', {}, '帮我了解平台配置项']
   ])('omits portal-page-header and places scoped assistant in topbar for %s', (path, query, prompt) => {

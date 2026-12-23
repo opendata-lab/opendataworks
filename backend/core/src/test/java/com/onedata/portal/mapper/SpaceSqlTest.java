@@ -73,7 +73,6 @@ class SpaceSqlTest {
             st.execute("INSERT INTO data_query_history VALUES (1,null,'5',7,'dw',NULL), (2,1,'5',7,'dw',NULL),"
                     + " (3,2,'5',7,'dw',NULL), (4,2,'6',7,'dw',NULL)");
             config.addMapper(TaskExecutionLogMapper.class);
-            config.addMapper(InspectionIssueMapper.class);
             st.execute("CREATE TABLE space(id BIGINT, name VARCHAR, is_default INTEGER, dolphin_config_id BIGINT,"
                     + " project_name VARCHAR, project_code BIGINT)");
             st.execute("INSERT INTO space(id,name,is_default) VALUES (1,'A',1),(2,'B',0)");
@@ -91,8 +90,6 @@ class SpaceSqlTest {
             st.execute("INSERT INTO task_execution_log VALUES (1,'success','2026-12-09'), (2,'failed','2026-12-09')");
             st.execute("CREATE TABLE data_task(id BIGINT, space_id BIGINT, deleted INTEGER)");
             st.execute("INSERT INTO data_task VALUES(1,1,0),(2,2,0)");
-            st.execute("CREATE TABLE inspection_issue(resource_id BIGINT, resource_type VARCHAR, severity VARCHAR, status VARCHAR)");
-            st.execute("INSERT INTO inspection_issue VALUES(1,'task','critical','open'), (2,'task','low','open')");
             try (var session = new MybatisSqlSessionFactoryBuilder().build(config).openSession(db)) {
                 var slots = session.getMapper(SpaceDatasourceAccountMapper.class);
                 var source = new com.onedata.portal.entity.SpaceDatasource();
@@ -150,10 +147,6 @@ class SpaceSqlTest {
                 assertEquals(1, runs.size());
                 assertEquals(88L, runs.get(0).getWorkflowInstanceId());
 
-                var issues = session.getMapper(InspectionIssueMapper.class);
-                assertEquals(0L, issues.selectDashboardStatistics(Set.of()).getOpenIssues());
-                assertEquals(1L, issues.selectDashboardStatistics(spaces.readable(null)).getOpenIssues());
-                assertEquals(0L, issues.selectDashboardStatistics(spaces.readable(null)).getCriticalIssues());
                 var logs = session.getMapper(TaskExecutionLogMapper.class);
                 var start = LocalDateTime.parse("2026-12-09T00:00:00");
                 var stats = logs.selectDashboardStatistics(start, start.plusDays(1), spaces.readable(null));

@@ -149,7 +149,7 @@ it('switches via top-bar switcher, aborts old requests and hides writes in a vie
 
 it('marks data routes space-scoped, leaves cross-space/platform routes unscoped, and keeps legacy redirects', () => {
   const byName = Object.fromEntries(appRouter.getRoutes().filter(r => r.name).map(r => [r.name, r]))
-  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Inspection', 'Workflows', 'WorkflowDetail', 'Tasks', 'Integration']) {
+  for (const name of ['DataStudio', 'TableDetail', 'Lineage', 'Workflows', 'WorkflowDetail', 'Tasks', 'Integration']) {
     expect(byName[name]?.meta?.space, name).toBe(true)
   }
   for (const name of ['Settings', 'MetadataSync', 'Dashboard', 'DataOverview', 'OpsOverview', 'Runs', 'Domains', 'IntelligentQuery']) {

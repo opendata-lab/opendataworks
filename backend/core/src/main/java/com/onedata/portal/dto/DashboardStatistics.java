@@ -63,16 +63,6 @@ public class DashboardStatistics {
     private Double executionSuccessRate;
 
     /**
-     * 待解决问题数（巡检）
-     */
-    private Long openIssues;
-
-    /**
-     * 严重问题数（巡检）
-     */
-    private Long criticalIssues;
-
-    /**
      * 今日执行次数
      */
     private Long todayExecutions;

@@ -27,12 +27,6 @@ const makeOps = (scope = 'current') => ({
     { spaceId: '1', spaceName: '空间A', count: 7 },
     { spaceId: '2', spaceName: '空间B', count: 5 }
   ],
-  openIssues: scope === 'all' ? 4 : 2,
-  criticalIssues: 1,
-  issuesBySpace: [
-    { spaceId: '1', spaceName: '空间A', openCount: 2, criticalCount: 1 },
-    { spaceId: '2', spaceName: '空间B', openCount: 2, criticalCount: 0 }
-  ],
   totalExecutions: 20,
   runningExecutions: 1,
   successExecutions: 14,
@@ -81,7 +75,6 @@ const mountOps = async (initialPath = '/ops-overview?scope=current&spaceId=1') =
       { path: '/ops-overview', component: { template: '<div />' } },
       { path: '/runs', component: { template: '<div />' } },
       { path: '/tasks', component: { template: '<div />' } },
-      { path: '/inspection', component: { template: '<div />' } },
       { path: '/workflows/:id', component: { template: '<div />' } }
     ]
   })
@@ -104,7 +97,8 @@ describe('OpsOverview', () => {
     const { wrapper, router } = await mountOps()
     expect(wrapper.get('[data-testid="ops-kpi-tasks"]').text()).toContain('7')
     expect(wrapper.get('[data-testid="ops-kpi-today-failed"]').text()).toContain('2')
-    expect(wrapper.get('[data-testid="ops-kpi-critical"]').text()).toContain('严重 1')
+    // 巡检已下线：没有「待解决问题」卡片
+    expect(wrapper.find('[data-testid="ops-kpi-issues"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="ops-cumulative-strip"]').text()).toContain('总执行次数 20')
     expect(wrapper.get('[data-testid="ops-cumulative-strip"]').text()).toContain('累计成功率 70%')
     expect(wrapper.get('[data-testid="ops-freshness"]').text()).toContain('最近同步 2026-12-17 10:25:00')
@@ -146,7 +140,7 @@ describe('OpsOverview', () => {
     wrapper.unmount()
   })
 
-  it('shows run metrics as unavailable instead of fake zeros when hasRunData is false while preserving task and inspection stats', async () => {
+  it('shows run metrics as unavailable instead of fake zeros when hasRunData is false while preserving task stats', async () => {
     getOpsOverview.mockResolvedValueOnce({
       ...makeOps('current'),
       hasRunData: false,
@@ -163,17 +157,11 @@ describe('OpsOverview', () => {
     expect(wrapper.get('[data-testid="ops-kpi-today-success"]').text()).not.toContain('0%')
     expect(wrapper.find('[data-testid="ops-cumulative-strip"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="ops-kpi-tasks"]').text()).toContain('7')
-    expect(wrapper.get('[data-testid="ops-kpi-issues"]').text()).toContain('2')
 
-    // Clicking unavailable run KPI does not navigate; clicking critical issues still works
+    // Clicking unavailable run KPI does not navigate
     await wrapper.get('[data-testid="ops-kpi-today-failed"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/ops-overview')
-
-    await wrapper.get('[data-testid="ops-kpi-critical"]').trigger('click')
-    await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/inspection')
-    expect(router.currentRoute.value.query).toEqual({ spaceId: '1', status: 'open', severity: 'critical' })
     wrapper.unmount()
   })
 })

@@ -23,6 +23,6 @@
 
 1. **入门三步**: 阅读 `overview` → 配置 `deploy/.env`（数据库/Dolphin 连接）→ 参考 `development-guide` 启动三套服务。
 2. **遇到环境差异**: `data-model-and-sql` 汇总了所有数据库脚本以及变更策略，优先查看该文档再改 SQL。
-3. **上线/巡检**: `operations-guide` 与 `testing-guide` 覆盖部署、巡检、连通性验证的流程，可直接复用。
+3. **上线/检查**: `operations-guide` 与 `testing-guide` 覆盖部署、日常检查、连通性验证的流程，可直接复用。
 4. **设计与计划**: 中大型变更的活动文档统一放到 `../design` 和 `../plans`；本手册继续承载稳定手册与专题说明。
 5. **历史追溯**: 老的 `guides|deployment` 目录已合并进本手册，如需历史版本可在 Git 历史中查看。
