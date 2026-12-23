@@ -6,6 +6,7 @@ import com.onedata.portal.entity.*;
 import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.mapper.*;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -40,6 +41,8 @@ public class BackupExecutionService {
     private final TransactionTemplate tx;
     private final Executor executor;
     private final Clock clock;
+    /** Doris 备份作业默认 1 天超时；提交后超过这个时长仍没有结果，说明一直对不上账，不再占着这个库。 */
+    static final Duration STUCK_LIMIT = Duration.ofHours(25);
     private final Set<Long> inFlightRuns = ConcurrentHashMap.newKeySet();
 
     public BackupExecutionService(
@@ -182,6 +185,11 @@ public class BackupExecutionService {
         if (run == null || (!BackupRun.STATUS_PENDING.equals(run.getStatus())
                 && !BackupRun.STATUS_RUNNING.equals(run.getStatus()))) return;
         String step = run.getStep() == null ? BackupRun.STEP_INIT : run.getStep();
+        if (!BackupRun.STEP_INIT.equals(step) && run.getStartedAt() != null
+                && run.getStartedAt().plus(STUCK_LIMIT).isBefore(LocalDateTime.now(clock))) {
+            finishWithStatus(run, BackupRun.STATUS_FAILED, "提交后超过 25 小时仍未拿到结果（Doris 备份作业默认 1 天超时），按失败处理");
+            return;
+        }
         try {
             switch (step) {
                 case BackupRun.STEP_INIT -> handleInitAndSubmit(run);
