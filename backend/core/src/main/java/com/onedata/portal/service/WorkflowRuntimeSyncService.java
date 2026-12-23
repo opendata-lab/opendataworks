@@ -536,7 +536,7 @@ public class WorkflowRuntimeSyncService {
                             RuntimeSyncIssue.error(
                                     RuntimeSyncErrorCodes.BATCH_SYNC_TASK_DELETED,
                                     String.format(
-                                            "已发布的批同步节点[%s(taskCode=%s)] 在 Dolphin 运行态中已被删除",
+                                            "已发布的 SeaTunnel 节点[%s(taskCode=%s)] 在 Dolphin 运行态中已被删除",
                                             safeTaskName(baselineTask.getTaskName(), baselineTask.getTaskCode()),
                                             baselineTask.getTaskCode()));
                     issue.setWorkflowCode(context.getDefinition().getWorkflowCode());
@@ -590,7 +590,7 @@ public class WorkflowRuntimeSyncService {
                         RuntimeSyncIssue.error(
                                 RuntimeSyncErrorCodes.BATCH_SYNC_NODE_TYPE_CHANGED,
                                 String.format(
-                                        "批同步节点[%s(taskCode=%s)] 在 Dolphin 侧被更改节点类型(基线=SEATUNNEL, 运行态=%s)",
+                                        "SeaTunnel 节点[%s(taskCode=%s)] 在 Dolphin 侧被更改节点类型(基线=SEATUNNEL, 运行态=%s)",
                                         safeTaskName(task.getTaskName(), task.getTaskCode()),
                                         task.getTaskCode(),
                                         nodeType));
@@ -706,7 +706,7 @@ public class WorkflowRuntimeSyncService {
                     RuntimeSyncIssue.error(
                             RuntimeSyncErrorCodes.BATCH_SYNC_TASK_UNKNOWN,
                             String.format(
-                                    "Dolphin 侧存在平台未知的批同步节点[%s(taskCode=%s)]，不支持从 HOCON 反解析，请在平台内维护",
+                                    "Dolphin 侧存在平台未知的 SeaTunnel 节点[%s(taskCode=%s)]，不支持从 HOCON 反解析，请在平台内维护",
                                     taskLabel, taskCode));
             fillTaskIssue(issue, context.getDefinition(), runtimeTask);
             context.getErrors().add(issue);
@@ -753,7 +753,7 @@ public class WorkflowRuntimeSyncService {
                     RuntimeSyncIssue.error(
                             RuntimeSyncErrorCodes.BATCH_SYNC_BASELINE_MISSING,
                             String.format(
-                                    "批同步节点[%s(taskCode=%s)] 缺少已发布版本基线，无法与 Dolphin 运行态比对，请先通过平台发布建立基线",
+                                    "SeaTunnel 节点[%s(taskCode=%s)] 缺少已发布版本基线，无法与 Dolphin 运行态比对，请先通过平台发布建立基线",
                                     taskLabel, taskCode));
             fillTaskIssue(issue, context.getDefinition(), runtimeTask);
             context.getErrors().add(issue);
@@ -769,7 +769,7 @@ public class WorkflowRuntimeSyncService {
                     RuntimeSyncIssue.error(
                             RuntimeSyncErrorCodes.BATCH_SYNC_MANUAL_MODIFIED,
                             String.format(
-                                    "批同步节点[%s(taskCode=%s)] 在 Dolphin 侧被手工修改（%s），门户不反解析 HOCON，请在平台核对后重新发布",
+                                    "SeaTunnel 节点[%s(taskCode=%s)] 在 Dolphin 侧被手工修改（%s），门户不反解析 HOCON，请在平台核对后重新发布",
                                     taskLabel, taskCode, safeSummary));
             fillTaskIssue(issue, context.getDefinition(), runtimeTask);
             context.getErrors().add(issue);
@@ -1251,7 +1251,7 @@ public class WorkflowRuntimeSyncService {
             RuntimeSyncIssue warning =
                     RuntimeSyncIssue.warning(
                             RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED,
-                            "平台存在尚未发布的新版本草稿，运行态同步将保留批同步任务、血缘与待发布差异");
+                            "平台存在尚未发布的新版本草稿，运行态同步将保留 SeaTunnel 任务、血缘与待发布差异");
             warning.setWorkflowCode(context.getDefinition().getWorkflowCode());
             warning.setWorkflowName(context.getDefinition().getWorkflowName());
             context.getWarnings().add(warning);

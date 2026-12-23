@@ -40,7 +40,7 @@ public class DorisAdapter extends MysqlProtocolAdapter {
                                         "number",
                                         false,
                                         DEFAULT_FE_HTTP_PORT,
-                                        "可选，默认 8030，用于批同步 Stream Load 与数据直读"))
+                                        "可选，默认 8030，用于 SeaTunnel 同步 Stream Load 与数据直读"))
                         .connectionField(Descriptors.syncUsernameField())
                         .capability("tabletInspection", true)
                         .capability("auditAccess", true)

@@ -57,28 +57,28 @@ public class SeaTunnelConfigRenderer {
             BatchSyncConfigService.ResolvedBatchSyncConfig resolved,
             String targetDorisTimeZone) {
         if (taskId == null || taskId <= 0) {
-            throw new IllegalArgumentException("批同步渲染缺少有效的 taskId");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少有效的 taskId");
         }
         if (resolved == null || resolved.getCanonicalConfig() == null) {
-            throw new IllegalArgumentException("批同步渲染缺少规范定义");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少规范定义");
         }
         DorisCluster sourceCluster = resolved.getSourceCluster();
         DorisCluster targetCluster = resolved.getTargetCluster();
         DataTable sourceTable = resolved.getSourceTable();
         DataTable targetTable = resolved.getTargetTable();
         if (sourceCluster == null || sourceCluster.getId() == null || sourceCluster.getId() <= 0) {
-            throw new IllegalArgumentException("批同步渲染缺少有效的源数据源");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少有效的源数据源");
         }
         if (targetCluster == null || targetCluster.getId() == null || targetCluster.getId() <= 0) {
-            throw new IllegalArgumentException("批同步渲染缺少有效的目标数据源");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少有效的目标数据源");
         }
         if (sourceTable == null || targetTable == null) {
-            throw new IllegalArgumentException("批同步渲染缺少源表或目标表元数据");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少源表或目标表元数据");
         }
 
         List<BatchSyncConfig.ColumnMapping> effectiveColumns = resolved.getEffectiveColumns();
         if (CollectionUtils.isEmpty(effectiveColumns)) {
-            throw new IllegalArgumentException("批同步渲染缺少有效列映射");
+            throw new IllegalArgumentException("SeaTunnel 同步渲染缺少有效列映射");
         }
 
         String sourceEngine = DatasourceAdapterRegistry.normalize(sourceCluster.getSourceType());
@@ -98,7 +98,7 @@ public class SeaTunnelConfigRenderer {
         BatchSyncConfigService.CanonicalSource canonicalSource = canonical.getSource();
         BatchSyncConfigService.CanonicalTarget canonicalTarget = canonical.getTarget();
         if (canonicalSource == null || canonicalTarget == null) {
-            throw new IllegalArgumentException("批同步规范定义缺少 source 或 target");
+            throw new IllegalArgumentException("SeaTunnel 同步规范定义缺少 source 或 target");
         }
 
         String writeMode = normalizeWriteMode(canonicalTarget.getWriteMode());

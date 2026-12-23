@@ -1462,14 +1462,14 @@ public class DataTaskService {
         DataTask effectiveTask = buildEffectiveTaskForValidation(task, exists);
         String effectiveNodeType = normalizeText(effectiveTask.getDolphinNodeType());
         if ("DATAX".equalsIgnoreCase(effectiveNodeType)) {
-            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 批同步节点");
+            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 节点");
         }
         if (isBatchSyncNodeType(effectiveNodeType)) {
             if (task.getSyncConfig() == null && !StringUtils.hasText(effectiveTask.getSyncConfigJson())) {
-                throw new IllegalArgumentException("批同步任务必须配置 syncConfig");
+                throw new IllegalArgumentException("SeaTunnel 任务必须配置 syncConfig");
             }
         } else if (task.getSyncConfig() != null) {
-            throw new IllegalArgumentException("仅 SEATUNNEL 批同步任务支持 syncConfig");
+            throw new IllegalArgumentException("仅 SEATUNNEL 任务支持 syncConfig");
         }
         if (isEmptyTableSelection(finalOutputTableIds)) {
             if ("SQL".equalsIgnoreCase(effectiveNodeType)) {
@@ -1538,14 +1538,14 @@ public class DataTaskService {
             List<Long> derivedOutputIds) {
         if (callerInputIds != null && !sameTableIdSet(callerInputIds, derivedInputIds)) {
             throw new IllegalArgumentException(
-                    "批同步任务的 inputTableIds 与 syncConfig 推导的源表不一致: expected="
+                    "SeaTunnel 任务的 inputTableIds 与 syncConfig 推导的源表不一致: expected="
                             + derivedInputIds
                             + ", actual="
                             + callerInputIds);
         }
         if (callerOutputIds != null && !sameTableIdSet(callerOutputIds, derivedOutputIds)) {
             throw new IllegalArgumentException(
-                    "批同步任务的 outputTableIds 与 syncConfig 推导的目标表不一致: expected="
+                    "SeaTunnel 任务的 outputTableIds 与 syncConfig 推导的目标表不一致: expected="
                             + derivedOutputIds
                             + ", actual="
                             + callerOutputIds);

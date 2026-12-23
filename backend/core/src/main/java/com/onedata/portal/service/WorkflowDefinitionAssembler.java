@@ -313,7 +313,7 @@ public class WorkflowDefinitionAssembler {
             }
             return objectMapper.writeValueAsString(rootObject);
         } catch (Exception ex) {
-            throw new IllegalStateException("写入批同步发布快照失败: " + ex.getMessage(), ex);
+            throw new IllegalStateException("写入 SeaTunnel 发布快照失败: " + ex.getMessage(), ex);
         }
     }
 

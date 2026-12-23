@@ -1697,7 +1697,7 @@ public class DolphinSchedulerService {
             Integer taskGroupPriority,
             Long environmentCode) {
         if ("DATAX".equalsIgnoreCase(nodeType)) {
-            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 批同步节点");
+            throw new IllegalArgumentException("DATAX 节点已下线，请改用 SEATUNNEL 节点");
         }
         boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType);
         DolphinConfig config = targetConfig;
@@ -1709,7 +1709,7 @@ public class DolphinSchedulerService {
                             : (config != null ? config.getSeatunnelEnvironmentCode() : null);
             if (seatunnelEnvCode == null || seatunnelEnvCode <= 0) {
                 throw new IllegalStateException(
-                        "SEATUNNEL 批同步任务缺少 Dolphin Environment 配置，请在调度引擎配置中设置 SeaTunnel Environment");
+                        "SEATUNNEL 任务缺少 Dolphin Environment 配置，请在调度引擎配置中设置 SeaTunnel Environment");
             }
             effectiveEnvironmentCode = seatunnelEnvCode;
         }

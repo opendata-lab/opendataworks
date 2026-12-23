@@ -468,7 +468,7 @@
         },
         {
           "column": "sync_config_json",
-          "meaning": "SeaTunnel 批同步任务内部规范 JSON 定义（保存源/目标 data_table.id、过滤条件、写入模式、列映射与并发/批大小设置；对外经 syncConfig 以数据源名称和两段表名返回，表级读写血缘同步写入 table_task_relation 与 data_lineage）。"
+          "meaning": "SeaTunnel 任务内部规范 JSON 定义（保存源/目标 data_table.id、过滤条件、写入模式、列映射与并发/批大小设置；对外经 syncConfig 以数据源名称和两段表名返回，表级读写血缘同步写入 table_task_relation 与 data_lineage）。"
         },
         {
           "column": "task_sql",
@@ -1491,7 +1491,7 @@
     },
     {
       "id": "task_sql_priority",
-      "description": "排查任务逻辑时，SQL 任务优先查看 data_task.task_sql；SeaTunnel 批同步任务（dolphin_node_type='SEATUNNEL'）查看 data_task.sync_config_json（内部规范 JSON，保存源/目标 data_table.id、过滤、写入模式、列映射与设置），表级读写血缘以 table_task_relation 与 data_lineage 为入口。"
+      "description": "排查任务逻辑时，SQL 任务优先查看 data_task.task_sql；SeaTunnel 任务（dolphin_node_type='SEATUNNEL'）查看 data_task.sync_config_json（内部规范 JSON，保存源/目标 data_table.id、过滤、写入模式、列映射与设置），表级读写血缘以 table_task_relation 与 data_lineage 为入口。"
     },
     {
       "id": "sensitive_datasource_fields",

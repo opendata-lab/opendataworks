@@ -48,14 +48,14 @@
     "control" : "number",
     "required" : false,
     "defaultValue" : 8030,
-    "help" : "可选，默认 8030，用于批同步 Stream Load 与数据直读"
+    "help" : "可选，默认 8030，用于 SeaTunnel 同步 Stream Load 与数据直读"
   }, {
     "key" : "syncUsername",
     "label" : "同步用户名",
     "control" : "text",
     "required" : false,
     "defaultValue" : "",
-    "help" : "可选，用于批同步的专用账号"
+    "help" : "可选，用于 SeaTunnel 同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {
@@ -188,7 +188,7 @@
     "control" : "text",
     "required" : false,
     "defaultValue" : "",
-    "help" : "可选，用于批同步的专用账号"
+    "help" : "可选，用于 SeaTunnel 同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {
@@ -321,7 +321,7 @@
     "control" : "text",
     "required" : false,
     "defaultValue" : "",
-    "help" : "可选，用于批同步的专用账号"
+    "help" : "可选，用于 SeaTunnel 同步的专用账号"
   } ],
   "capabilities" : {
     "tabletInspection" : {

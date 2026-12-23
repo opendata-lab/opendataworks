@@ -14,7 +14,7 @@
 | `taskSql` | SQL 节点的 SQL 文本（含写操作的 SQL 只进这里） | `INSERT INTO ... SELECT ...` |
 | `datasourceName` | SQL 节点必填：**当前空间的数据源名称**（服务端解析为 `spaceDatasourceId` 并写入同步后的 Dolphin 数据源名；`SEATUNNEL` 不使用该字段） | `doris_prod` |
 | `datasourceType` | 由服务端按所选空间数据源自动写入（`DORIS` / `MYSQL` / `POSTGRESQL`），客户端传入值将被忽略 | `DORIS` |
-| `syncConfig` | `SEATUNNEL` 批同步定义对象（使用门户数据源名称与两段表名，不暴露内部 ID；见下方） | `{ source, target, columns?, settings? }` |
+| `syncConfig` | `SEATUNNEL` 同步定义对象（使用门户数据源名称与两段表名，不暴露内部 ID；见下方） | `{ source, target, columns?, settings? }` |
 | `taskDesc` | 描述 | `用户订单明细每日加工` |
 | `taskGroupName` | 任务组（可选） | `etl_user` |
 | `priority` | 优先级（数字，可选） | `5` |
@@ -23,7 +23,7 @@
 | `owner` | 负责人（agent 调用时由后端按 operator 审计标注） | — |
 | `status` | 创建一律 `draft` | `draft` |
 
-## 批同步定义（`task.syncConfig`）
+## SeaTunnel 同步定义（`task.syncConfig`）
 
 `dolphinNodeType: "SEATUNNEL"` 任务使用 `task.syncConfig` 描述数据同步。门户表单与代码视图（YAML / JSON）共用同一对象模型，MCP 工具直接接收 JSON 对象；读写均使用**门户数据源名称**与**两段物理表名**（不接受、也不返回内部 `tableId` 或持久化列 `syncConfigJson`）。
 
@@ -86,7 +86,7 @@ settings:                          # 可省略
 - SQL 任务保存时后端会用 `odw_analyze_sql` 的高可信匹配结果做校验：SQL 里已明确解析出的表如果不在最终血缘中，保存会被拒绝并列出缺失的表。按提示补齐后重试即可。
 - 未匹配（unmatched）和歧义（ambiguous）的表不会阻断保存，只在发布预检里提示。
 
-### `SEATUNNEL` 批同步任务：自动推导血缘
+### `SEATUNNEL` 任务：自动推导血缘
 
 - 创建与更新时**均可省略** `inputTableIds` / `outputTableIds`：后端根据 `syncConfig` 的源表与目标表自动写入 `read` / `write` 血缘，并在绑定工作流后刷新 DAG 边。
 - 更新 `syncConfig` 时，即使省略血缘数组，后端也会按新定义刷新血缘；部分更新省略 `syncConfig` 时沿用已有存储定义。
@@ -94,4 +94,4 @@ settings:                          # 可省略
 
 ## 本期范围
 
-- 本期 playbook 覆盖 `dolphinNodeType: SQL` 加工任务与 `dolphinNodeType: SEATUNNEL` 批同步任务的完整开发流；其他节点类型接口可用，但参数细节请向用户确认或参考平台文档。
+- 本期 playbook 覆盖 `dolphinNodeType: SQL` 加工任务与 `dolphinNodeType: SEATUNNEL` 任务的完整开发流；其他节点类型接口可用，但参数细节请向用户确认或参考平台文档。

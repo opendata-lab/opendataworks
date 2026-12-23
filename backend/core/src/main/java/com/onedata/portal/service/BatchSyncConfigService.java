@@ -72,7 +72,7 @@ public class BatchSyncConfigService {
      */
     public ResolvedBatchSyncConfig resolveAndValidate(BatchSyncConfig input) {
         if (input == null) {
-            throw new IllegalArgumentException("批同步任务必须配置 syncConfig");
+            throw new IllegalArgumentException("SeaTunnel 任务必须配置 syncConfig");
         }
         BatchSyncConfig.Source source = input.getSource();
         BatchSyncConfig.Target target = input.getTarget();
@@ -123,10 +123,10 @@ public class BatchSyncConfigService {
     public ResolvedBatchSyncConfig resolveAndValidateStored(String canonicalJson) {
         CanonicalConfig stored = parseCanonicalJson(canonicalJson);
         if (stored.getSource() == null || stored.getSource().getTableId() == null) {
-            throw new IllegalArgumentException("批同步定义缺少源表 ID");
+            throw new IllegalArgumentException("SeaTunnel 同步定义缺少源表 ID");
         }
         if (stored.getTarget() == null || stored.getTarget().getTableId() == null) {
-            throw new IllegalArgumentException("批同步定义缺少目标表 ID");
+            throw new IllegalArgumentException("SeaTunnel 同步定义缺少目标表 ID");
         }
 
         DataTable sourceTable = requireCollectedTableById(stored.getSource().getTableId(), "源表");
@@ -188,16 +188,16 @@ public class BatchSyncConfigService {
      */
     public CanonicalConfig parseCanonicalJson(String canonicalJson) {
         if (!StringUtils.hasText(canonicalJson)) {
-            throw new IllegalArgumentException("批同步定义不能为空");
+            throw new IllegalArgumentException("SeaTunnel 同步定义不能为空");
         }
         try {
             CanonicalConfig config = objectMapper.readValue(canonicalJson, CanonicalConfig.class);
             if (config == null) {
-                throw new IllegalArgumentException("批同步定义不能为空");
+                throw new IllegalArgumentException("SeaTunnel 同步定义不能为空");
             }
             return config;
         } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("批同步定义 JSON 解析失败: " + e.getOriginalMessage(), e);
+            throw new IllegalArgumentException("SeaTunnel 同步定义 JSON 解析失败: " + e.getOriginalMessage(), e);
         }
     }
 
@@ -333,7 +333,7 @@ public class BatchSyncConfigService {
             datasourceAdapterRegistry.requireCapability(normalizedType, CAPABILITY_BATCH_SYNC);
         } catch (UnsupportedOperationException e) {
             throw new IllegalArgumentException(
-                    sideLabel + "数据源不支持批同步(" + cluster.getClusterName() + "): " + e.getMessage(), e);
+                    sideLabel + "数据源不支持 SeaTunnel 同步(" + cluster.getClusterName() + "): " + e.getMessage(), e);
         }
 
         Map<String, Object> options = cluster.getConnectionOptions();
@@ -427,10 +427,10 @@ public class BatchSyncConfigService {
         }
         if (activeCollected.isEmpty()) {
             if (sawDeprecated) {
-                throw new IllegalArgumentException(sideLabel + "已废弃，不可用于批同步: " + qualifiedName);
+                throw new IllegalArgumentException(sideLabel + "已废弃，不可用于 SeaTunnel 同步: " + qualifiedName);
             }
             if (sawNotCollected) {
-                throw new IllegalArgumentException(sideLabel + "尚未采集物理元数据，不可用于批同步: " + qualifiedName);
+                throw new IllegalArgumentException(sideLabel + "尚未采集物理元数据，不可用于 SeaTunnel 同步: " + qualifiedName);
             }
             throw new IllegalArgumentException(
                     sideLabel + "在数据源 " + cluster.getClusterName() + " 下不存在或未采集: " + qualifiedName);
@@ -455,11 +455,11 @@ public class BatchSyncConfigService {
         }
         if ("deprecated".equalsIgnoreCase(table.getStatus())) {
             throw new IllegalArgumentException(
-                    sideLabel + "已废弃，不可用于批同步: " + formatTwoPartTableName(table));
+                    sideLabel + "已废弃，不可用于 SeaTunnel 同步: " + formatTwoPartTableName(table));
         }
         if (!Integer.valueOf(1).equals(table.getIsSynced())) {
             throw new IllegalArgumentException(
-                    sideLabel + "尚未采集物理元数据，不可用于批同步: " + formatTwoPartTableName(table));
+                    sideLabel + "尚未采集物理元数据，不可用于 SeaTunnel 同步: " + formatTwoPartTableName(table));
         }
         if (table.getClusterId() == null) {
             throw new IllegalArgumentException(
@@ -902,7 +902,7 @@ public class BatchSyncConfigService {
         try {
             return objectMapper.writeValueAsString(canonical);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("序列化批同步规范 JSON 失败", e);
+            throw new IllegalStateException("序列化 SeaTunnel 同步规范 JSON 失败", e);
         }
     }
 

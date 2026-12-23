@@ -348,9 +348,9 @@ public class WorkflowDeployService {
                     .collect(Collectors.joining("；"));
             if (batchSyncPrepared.issues.stream()
                     .anyMatch(issue -> CODE_BATCH_SYNC_PRECHECK_ERROR.equals(issue.getCode()))) {
-                throw new IllegalStateException("批同步发布前校验未通过: " + summary);
+                throw new IllegalStateException("SeaTunnel 发布前校验未通过: " + summary);
             }
-            throw new BusinessException("批同步发布前校验未通过: " + summary);
+            throw new BusinessException("SeaTunnel 发布前校验未通过: " + summary);
         }
 
         Map<Long, DeployedBatchSyncPayload> deployedBatchSyncPayloads = new LinkedHashMap<>();
@@ -389,7 +389,7 @@ public class WorkflowDeployService {
                 preparedSeatunnel = batchSyncPrepared.renderedByTaskId.get(task.getId());
                 if (preparedSeatunnel == null) {
                     throw new IllegalStateException(String.format(
-                            "批同步任务 '%s' 渲染结果缺失，无法发布", taskLabel(task)));
+                            "SeaTunnel 任务 '%s' 渲染结果缺失，无法发布", taskLabel(task)));
                 }
                 taskEnvironmentCode = batchSyncPrepared.seatunnelEnvironmentCode;
             }
@@ -624,7 +624,7 @@ public class WorkflowDeployService {
             String nodeType = resolveEffectiveNodeType(task, attr);
             if ("DATAX".equalsIgnoreCase(nodeType)) {
                 issues.add(batchSyncError(
-                        workflow, task, "任务[" + taskLabel(task) + "] 为已下线的 DATAX 节点，请迁移为 SEATUNNEL 批同步节点"));
+                        workflow, task, "任务[" + taskLabel(task) + "] 为已下线的 DATAX 节点，请迁移为 SEATUNNEL 节点"));
             } else if (BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(nodeType)) {
                 seatunnelTasks.add(task);
             }
@@ -683,7 +683,7 @@ public class WorkflowDeployService {
                 issues.add(batchSyncFailure(
                         workflow,
                         task,
-                        String.format("批同步任务[%s] 定义校验失败: %s", taskLabel(task), ex.getMessage()),
+                        String.format("SeaTunnel 任务[%s] 定义校验失败: %s", taskLabel(task), ex.getMessage()),
                         ex));
                 continue;
             }
@@ -727,7 +727,7 @@ public class WorkflowDeployService {
                                 workflow,
                                 task,
                                 String.format(
-                                        "批同步任务[%s] 读取目标 Doris 数据源[%s]时区(@@global.time_zone)失败: %s",
+                                        "SeaTunnel 任务[%s] 读取目标 Doris 数据源[%s]时区(@@global.time_zone)失败: %s",
                                         taskLabel(task),
                                         resolved.getTargetCluster().getClusterName(),
                                         ex.getMessage())));
@@ -746,7 +746,7 @@ public class WorkflowDeployService {
                     issues.add(batchSyncFailure(
                             workflow,
                             task,
-                            String.format("批同步任务[%s] 渲染 SeaTunnel 配置失败: %s", taskLabel(task), ex.getMessage()),
+                            String.format("SeaTunnel 任务[%s] 渲染配置失败: %s", taskLabel(task), ex.getMessage()),
                             ex));
                 }
             }
@@ -761,7 +761,7 @@ public class WorkflowDeployService {
                         workflow,
                         task,
                         String.format(
-                                "批同步任务[%s] %s，但工作流全局参数(globalParams)缺少 %s 参数，请在工作流「全局参数」中添加 %s（数组格式 [{prop, direct, type, value}]）后再发布",
+                                "SeaTunnel 任务[%s] %s，但工作流全局参数(globalParams)缺少 %s 参数，请在工作流「全局参数」中添加 %s（数组格式 [{prop, direct, type, value}]）后再发布",
                                 taskLabel(task),
                                 reason,
                                 SeaTunnelConfigRenderer.BIZ_DATE_PARAM,
@@ -816,7 +816,7 @@ public class WorkflowDeployService {
             issues.add(batchSyncError(
                     workflow,
                     task,
-                    String.format("批同步任务[%s] %s", taskLabel(task), ex.getMessage())));
+                    String.format("SeaTunnel 任务[%s] %s", taskLabel(task), ex.getMessage())));
             return false;
         }
         String cacheKey = cluster.getId() + "|" + ref.getNamespace() + "|" + ref.getTableName();
@@ -834,7 +834,7 @@ public class WorkflowDeployService {
                         workflow,
                         task,
                         String.format(
-                                "批同步任务[%s] 的%s[%s] 在数据源[%s]中不存在或对当前空间账号不可见，请核对表名和数据库权限后再发布",
+                                "SeaTunnel 任务[%s] 的%s[%s] 在数据源[%s]中不存在或对当前空间账号不可见，请核对表名和数据库权限后再发布",
                                 taskLabel(task),
                                 sideLabel,
                                 ref.qualifiedName(),
@@ -847,7 +847,7 @@ public class WorkflowDeployService {
                     workflow,
                     task,
                     String.format(
-                            "批同步任务[%s] 校验%s[%s]物理存在性失败（数据源[%s]）: %s",
+                            "SeaTunnel 任务[%s] 校验%s[%s]物理存在性失败（数据源[%s]）: %s",
                             taskLabel(task),
                             sideLabel,
                             ref.qualifiedName(),
