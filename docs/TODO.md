@@ -31,6 +31,8 @@
 
 - **门户 REST 任务血缘表可见性（2026-12-22）**：`DataTaskService` 的 `LineageValidationMode.LENIENT` 保存路径未核对提交的输入／输出表 ID 对会话用户是否可见。界面只提供可见表，手工构造的请求可写入不可见 ID。`AuthenticationRoutePolicy` 只允许服务令牌调用 `/mcp`。后续为门户任务保存补上可见性校验。来源为 [#692 评审](https://github.com/opendata-lab/opendataworks/pull/692)。
 
+- **MCP 参数校验报错文案误导（2026-12-23）**：工具入参不符合 `tools.json` 的 inputSchema 时，`McpToolSchemaRegistry.validate` 返回「参数无效: Validation failed: structuredContent does not match tool outputSchema. Validation errors: [...]」。前半句是 MCP Java SDK 校验器的通用文案，读起来像返回值出错。2026-12-23 部署端到端测试中，DataAgent 开发助手调用 `odw_create_task` 漏传 `inputTableIds`／`outputTableIds` 时收到此文案。后续改为只返回字段级错误（如「缺少参数 inputTableIds」），让模型能按提示补参。来源为 2026-12-23 ODW + DataAgent 部署端到端测试。
+
 ### 首页发布 PR0 运行事实的后续项（2026-12-17）
 
 - 来源为 PR #665 审查（2026-12-17），对照[首页与消息设计](design/2026-12-17-home-search-messages-design.md#统计运行记录和平台状态)。以下三项判定当前用例不需要，暂不修：
