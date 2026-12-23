@@ -68,7 +68,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             <script>
             SELECT r.* FROM backup_run r
             WHERE r.scope_id IN <foreach collection="scopeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-              AND r.run_type IN ('FULL', 'DELTA')
+              AND (r.run_type IN ('FULL', 'DELTA') OR (r.run_type IN ('RESTORE', 'RECOVER') AND r.space_id = #{spaceId}))
               <if test="status != null and status != ''">AND r.status = #{status}</if>
               <if test="keyword != null and keyword != ''">
                 AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
@@ -83,6 +83,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             </script>
             """)
     List<BackupRun> searchScopeRuns(
+            @Param("spaceId") Long spaceId,
             @Param("scopeIds") Collection<Long> scopeIds,
             @Param("status") String status,
             @Param("keyword") String keyword,
@@ -94,7 +95,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             <script>
             SELECT COUNT(*) FROM backup_run r
             WHERE r.scope_id IN <foreach collection="scopeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-              AND r.run_type IN ('FULL', 'DELTA')
+              AND (r.run_type IN ('FULL', 'DELTA') OR (r.run_type IN ('RESTORE', 'RECOVER') AND r.space_id = #{spaceId}))
               <if test="status != null and status != ''">AND r.status = #{status}</if>
               <if test="keyword != null and keyword != ''">
                 AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
@@ -107,6 +108,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             </script>
             """)
     long countScopeRuns(
+            @Param("spaceId") Long spaceId,
             @Param("scopeIds") Collection<Long> scopeIds,
             @Param("status") String status,
             @Param("keyword") String keyword,
@@ -170,4 +172,20 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             @Param("expectedStep") String expectedStep,
             @Param("nextStep") String nextStep,
             @Param("nextStatus") String nextStatus);
+
+    /** 恢复链用：库的所有成功备份（含空运行），按日期排序。 */
+    @Select("""
+            SELECT id AS runId, biz_date AS bizDate, run_type AS runType, round_id AS roundId FROM backup_run
+            WHERE scope_id = #{scopeId} AND status = 'SUCCESS' AND run_type IN ('FULL', 'DELTA')
+            ORDER BY biz_date ASC, id ASC
+            """)
+    List<ScopeRunRow> scopeSuccessRuns(@Param("scopeId") Long scopeId);
+
+    @lombok.Data
+    class ScopeRunRow {
+        private Long runId;
+        private LocalDate bizDate;
+        private String runType;
+        private Long roundId;
+    }
 }

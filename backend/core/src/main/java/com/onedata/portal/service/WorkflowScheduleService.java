@@ -39,6 +39,14 @@ public class WorkflowScheduleService {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final ObjectMapper objectMapper;
 
+    /** 表恢复期间的读写保护（恢复结束前拒绝新的执行）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.onedata.portal.service.backup.RestoreProtectionService restoreProtection;
+
+    private void requireNotRestoring(Long workflowId) {
+        if (restoreProtection != null) restoreProtection.requireNotProtected(workflowId);
+    }
+
     @Transactional
     public DataWorkflow upsertSchedule(Long workflowId, WorkflowScheduleRequest request) {
         if (workflowId == null) {
@@ -182,6 +190,7 @@ public class WorkflowScheduleService {
         // Apply enable/disable if provided
         if (request.getEnabled() != null) {
             if (Boolean.TRUE.equals(request.getEnabled())) {
+                requireNotRestoring(workflow.getId());
                 dolphinSchedulerService.onlineWorkflowScheduleAtTarget(target, scheduleId);
                 workflow.setScheduleState("ONLINE");
             } else {
@@ -196,6 +205,7 @@ public class WorkflowScheduleService {
 
     @Transactional
     public DataWorkflow onlineSchedule(Long workflowId) {
+        requireNotRestoring(workflowId);
         DataWorkflow workflow = requireWorkflow(workflowId);
         Long scheduleId = workflow.getDolphinScheduleId();
         if (scheduleId == null || scheduleId <= 0) {

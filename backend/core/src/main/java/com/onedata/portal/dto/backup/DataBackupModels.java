@@ -36,7 +36,8 @@ public final class DataBackupModels {
             Long id, Long scopeId, Long clusterId, String dbName, LocalDate bizDate,
             String runType, int attempt, String status, String step, String triggerType,
             boolean emptyRun, LocalDateTime startedAt, LocalDateTime finishedAt, long actualBytes,
-            int tableCount, int partitionCount, String errorMessage, boolean canRetry) {}
+            int tableCount, int partitionCount, String errorMessage, boolean canRetry,
+            String targetTable, LocalDate targetDate, String backupTableName) {}
 
     public record ItemResponse(
             String tableName, String itemKind, long tableBytes, long includedBytes,
@@ -53,4 +54,27 @@ public final class DataBackupModels {
     public record TableBackupStatus(String state, LocalDateTime lastBackupAt, String lastRunType) {
         public static final String BACKED_UP = "BACKED_UP", PENDING_FIRST = "PENDING_FIRST", NOT_IN_SCOPE = "NOT_IN_SCOPE";
     }
+
+    // ===== 恢复（PR 3）=====
+
+    /** 恢复弹窗的候选表：空间能看到的备份库里，保留期内出现过的表（含已删除）。 */
+    public record RestoreTable(Long clusterId, String dbName, String tableName, boolean exists) {}
+
+    public record RestoreDates(List<LocalDate> dates, LocalDate earliest, LocalDate latest) {}
+
+    /** mode = RESTORE（恢复到某天）或 RECOVER（回收站直接找回）；历史恢复必须 confirmed=true。 */
+    public record RestoreRequest(Long clusterId, String dbName, String tableName, LocalDate targetDate,
+                                 String mode, Boolean confirmed) {}
+
+    public record AffectedWorkflow(String workflowName, boolean otherSpace, List<String> writers, List<String> readers,
+                                   boolean scheduleOnline) {}
+
+    public record RecycleOption(boolean available, LocalDateTime droppedAt, Long remainingSeconds) {}
+
+    public record RestorePreview(boolean tableExists, LocalDate targetDate, int stepCount, List<LocalDate> stepDates,
+                                 long restoreBytes, int estimatedMinutes, String backupTableName,
+                                 List<AffectedWorkflow> workflows, List<String> blockers, RecycleOption recycle,
+                                 Double availableAfterPct, Double maxDiskUsedPct, LocalDateTime occupiedUntil) {}
+
+    public record ManualSql(String sql) {}
 }

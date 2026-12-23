@@ -89,6 +89,51 @@ public class BackupDorisClient {
                 clusterId, () -> dorisConnectionService.getAllDatabasesAsSystem(clusterId));
     }
 
+    /** 表的物理 ID（SHOW PROC '/dbs/<库ID>'）；表不存在返回 null。改名前后用它确认是不是同一张表。 */
+    public Long tableId(Long clusterId, String dbName, String tableName) {
+        Long dbId = dbId(clusterId, dbName);
+        if (dbId == null) return null;
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs/" + dbId + "'")) {
+            if (tableName.equals(String.valueOf(row.get("TableName")))) return toLong(row.get("TableId"));
+        }
+        return null;
+    }
+
+    Long dbId(Long clusterId, String dbName) {
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs'")) {
+            String name = String.valueOf(row.get("DbName"));
+            // Doris 2.0 带 default_cluster: 前缀，2.1 不带
+            if (dbName.equals(name) || name.endsWith(":" + dbName)) return toLong(row.get("DbId"));
+        }
+        return null;
+    }
+
+    /** Doris 回收站里同名的表（DROP 后、过期前可 RECOVER）。 */
+    public List<Map<String, Object>> recycleBinTables(Long clusterId, String dbName, String tableName) {
+        Long dbId = dbId(clusterId, dbName);
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (dbId == null) return out;
+        for (Map<String, Object> row : query(clusterId,
+                "SHOW CATALOG RECYCLE BIN WHERE NAME = '" + tableName.replace("'", "''") + "'")) {
+            if ("Table".equalsIgnoreCase(String.valueOf(row.get("Type"))) && dbId.equals(toLong(row.get("DbId")))) out.add(row);
+        }
+        return out;
+    }
+
+    /** catalog_trash_expire_second（默认 86400），估算回收站剩余时间。 */
+    public long trashExpireSeconds(Long clusterId) {
+        for (Map<String, Object> row : query(clusterId, "ADMIN SHOW FRONTEND CONFIG LIKE 'catalog_trash_expire_second'")) {
+            Long v = toLong(row.get("Value"));
+            if (v != null) return v;
+        }
+        return 86400L;
+    }
+
+    static Long toLong(Object v) {
+        if (v == null) return null;
+        try { return Long.parseLong(String.valueOf(v).trim()); } catch (NumberFormatException e) { return null; }
+    }
+
     private List<Map<String, Object>> query(Long clusterId, String sql) {
         return DatasourceSubjectAccessService.platform(clusterId, () -> {
             try (Connection conn = access.openSystemConnection(clusterId, null);

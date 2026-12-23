@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class SpaceBackupController {
     private final SpaceBackupService service;
+    private final com.onedata.portal.service.backup.RestoreService restores;
 
     @GetMapping("/spaces/{spaceId}/data-backup/summary")
     public Result<SpaceSummaryResponse> summary(@PathVariable Long spaceId) {
@@ -32,5 +33,34 @@ public class SpaceBackupController {
     @GetMapping("/spaces/{spaceId}/data-backup/runs/{id}")
     public Result<RunDetailResponse> runDetail(@PathVariable Long spaceId, @PathVariable Long id) {
         return Result.success(service.runDetail(spaceId, id));
+    }
+
+    // ===== 恢复（空间管理员）=====
+
+    @GetMapping("/spaces/{spaceId}/data-backup/restore-tables")
+    public Result<java.util.List<RestoreTable>> restoreTables(@PathVariable Long spaceId) {
+        return Result.success(restores.tables(spaceId));
+    }
+
+    @GetMapping("/spaces/{spaceId}/data-backup/restore-dates")
+    public Result<RestoreDates> restoreDates(@PathVariable Long spaceId, @RequestParam Long clusterId,
+                                             @RequestParam String dbName, @RequestParam String tableName) {
+        return Result.success(restores.dates(spaceId, clusterId, dbName, tableName));
+    }
+
+    @PostMapping("/spaces/{spaceId}/data-backup/restore-preview")
+    public Result<RestorePreview> restorePreview(@PathVariable Long spaceId, @RequestBody RestoreRequest body) {
+        return Result.success(restores.preview(spaceId, body));
+    }
+
+    /** 只生成文本，平台不执行；DBA 用 ADMIN 账号恢复到自选库。 */
+    @PostMapping("/spaces/{spaceId}/data-backup/manual-sql")
+    public Result<ManualSql> manualSql(@PathVariable Long spaceId, @RequestParam String targetDb, @RequestBody RestoreRequest body) {
+        return Result.success(restores.manualSql(spaceId, body, targetDb));
+    }
+
+    @PostMapping("/spaces/{spaceId}/data-backup/restores")
+    public Result<Long> restore(@PathVariable Long spaceId, @RequestBody RestoreRequest body) {
+        return Result.success(restores.submit(spaceId, body));
     }
 }

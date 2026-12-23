@@ -33,7 +33,7 @@ class SpaceBackupServiceTest {
 
     private static RunResponse response(long id, String db) {
         return new RunResponse(id, 9L, 3L, db, null, "DELTA", 1, "FAILED", "DONE", "AUTO", false,
-                null, null, 0L, 3, 14, "UPLOAD_FAILED", true);
+                null, null, 0L, 3, 14, "UPLOAD_FAILED", true, null, null, null);
     }
 
     @Test
@@ -47,8 +47,8 @@ class SpaceBackupServiceTest {
         var payroll = new BackupRunMapper.ScopeTable(); payroll.setScopeId(9L); payroll.setTableName("orders_payroll");
         when(runs.matchingTables(any(), eq("%orders%"))).thenReturn(List.of(orders, payroll));
         when(visibility.tableVisible(3L, "sales_dw", "orders")).thenReturn(true);
-        when(runs.countScopeRuns(List.of(9L), "FAILED", "%orders%", List.of("9:orders"))).thenReturn(1L);
-        when(runs.searchScopeRuns(List.of(9L), "FAILED", "%orders%", List.of("9:orders"), 20, 0)).thenReturn(List.of(run));
+        when(runs.countScopeRuns(1L, List.of(9L), "FAILED", "%orders%", List.of("9:orders"))).thenReturn(1L);
+        when(runs.searchScopeRuns(1L, List.of(9L), "FAILED", "%orders%", List.of("9:orders"), 20, 0)).thenReturn(List.of(run));
         when(platform.toRunResponse(run)).thenReturn(response(70L, "sales_dw"));
         when(visibility.spaceSafeError(run)).thenReturn("UPLOAD_FAILED（无权查看的表）");
 
@@ -69,7 +69,7 @@ class SpaceBackupServiceTest {
         // 看不到任何备份库：不查库，总数为 0
         when(visibility.visibleScopes()).thenReturn(List.of());
         assertEquals(0L, service.runs(1L, null, null, 1, 20).getTotal());
-        verify(runs, times(1)).countScopeRuns(any(), any(), any(), any());
+        verify(runs, times(1)).countScopeRuns(any(), any(), any(), any(), any());
 
         // 猜别的空间的运行 ID：和不存在一样
         var finance = new BackupRun();

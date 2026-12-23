@@ -83,6 +83,22 @@ public class PendingService {
                 if (safe != null) addBackupFailure(run, sid, spaceNames.get(sid), safe, out);
             }
         }
+        // 需要人工处理的恢复：平台管理员一条平台级；发起人在发起的空间里一条
+        for (BackupRun run : backups.attentionRestores()) {
+            String target = run.getDbName() + "." + run.getTargetTable();
+            if (platformAdmin) {
+                String key = CAT_BACKUP + ":restore:" + run.getId() + ":platform";
+                out.putIfAbsent(key, new PendingItem(key, CAT_BACKUP, ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), null), null,
+                        "表恢复需要人工处理：" + target, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败"),
+                        run.getFinishedAt(), "去处理"));
+            } else if (run.getSpaceId() != null && adminSpaces.contains(run.getSpaceId())
+                    && Objects.equals(run.getInitiatedBy(), currentUserId())) {
+                String key = CAT_BACKUP + ":restore:" + run.getId() + ":" + run.getSpaceId();
+                out.putIfAbsent(key, new PendingItem(key, CAT_BACKUP, ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), run.getSpaceId()),
+                        spaceNames.get(run.getSpaceId()), "表恢复需要人工处理：" + target,
+                        Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败"), run.getFinishedAt(), "查看"));
+            }
+        }
         BackupPolicy policy = platformAdmin ? backups.policy() : null;
         if (policy != null && policy.getWarningSince() != null) {
             String key = CAT_BACKUP + ":capacity";
@@ -90,6 +106,11 @@ public class PendingService {
                     null, "数据备份空间已用 " + BackupVisibility.usagePct(policy) + "%",
                     "超过 80% 预警线；可调高上限、缩小范围或移出库", policy.getWarningSince(), "去处理"));
         }
+    }
+
+    private static String currentUserId() {
+        var p = com.onedata.auth.context.PrincipalContextHolder.getContext();
+        return p == null || p.getSubjectId() == null ? null : String.valueOf(p.getSubjectId());
     }
 
     private static void addBackupFailure(BackupRun run, Long sid, String spaceName, String reason, Map<String, PendingItem> out) {

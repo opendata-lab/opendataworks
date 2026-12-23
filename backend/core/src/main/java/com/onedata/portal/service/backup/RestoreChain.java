@@ -1,0 +1,77 @@
+package com.onedata.portal.service.backup;
+
+import com.onedata.portal.dto.backup.DataBackupModels.PartitionEntry;
+import com.onedata.portal.entity.BackupItem;
+import com.onedata.portal.mapper.BackupItemMapper.TableHistoryRow;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.function.Function;
+
+/**
+ * 按账表算一张表恢复到某天要回放的快照链（不扫 MinIO）：
+ * 取当天及以前最近一次成功全量所在的轮，在轮内找该表最近一份整表，再按日期顺序接上它之后的增量分区。
+ * 当天表已移出/消失（ABSENT）、轮内没有整表，都算这天不能恢复。
+ */
+public final class RestoreChain {
+    private RestoreChain() {}
+
+    /** 库的一次成功备份（含空运行）：日期、类型、轮号。 */
+    public record ScopeRun(Long runId, LocalDate bizDate, String runType, Long roundId) {}
+
+    public record Step(Long runId, LocalDate bizDate, String snapshotName, String backupTimestamp, Long repoId,
+                       boolean whole, List<String> partitions) {}
+
+    public record Chain(LocalDate targetDate, Long roundId, List<Step> steps, long restoreBytes) {}
+
+    public static Optional<Chain> chainFor(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows, LocalDate date,
+                                           Function<String, List<PartitionEntry>> partitions) {
+        Long round = scopeRuns.stream()
+                .filter(r -> "FULL".equals(r.runType()) && r.roundId() != null && !r.bizDate().isAfter(date))
+                .max(Comparator.comparing(ScopeRun::bizDate).thenComparing(ScopeRun::runId))
+                .map(ScopeRun::roundId).orElse(null);
+        if (round == null) return Optional.empty();
+        List<TableHistoryRow> inRound = tableRows.stream()
+                .filter(r -> round.equals(r.getRoundId()) && !r.getBizDate().isAfter(date)).toList();
+        if (inRound.isEmpty() || BackupItem.KIND_ABSENT.equals(inRound.get(inRound.size() - 1).getItemKind())) {
+            return Optional.empty();
+        }
+        int whole = -1;
+        for (int i = 0; i < inRound.size(); i++) {
+            if (BackupItem.KIND_WHOLE.equals(inRound.get(i).getItemKind())) whole = i;
+        }
+        if (whole < 0) return Optional.empty();
+        List<Step> steps = new ArrayList<>();
+        // 回放后每个分区的单副本字节 × 副本数，取最后一次出现的值，估算恢复后新增占用
+        Map<String, Long> bytesByPartition = new LinkedHashMap<>();
+        for (int i = whole; i < inRound.size(); i++) {
+            TableHistoryRow row = inRound.get(i);
+            if (!BackupItem.KIND_WHOLE.equals(row.getItemKind()) && !BackupItem.KIND_PARTITIONS.equals(row.getItemKind())) continue;
+            List<PartitionEntry> parts = Optional.ofNullable(partitions.apply(row.getPartitionsJson())).orElse(List.of());
+            boolean isWhole = BackupItem.KIND_WHOLE.equals(row.getItemKind());
+            List<String> included = isWhole ? List.of()
+                    : parts.stream().filter(PartitionEntry::included).map(PartitionEntry::name).toList();
+            if (!isWhole && included.isEmpty()) continue;
+            if (isWhole) bytesByPartition.clear();
+            for (PartitionEntry p : parts) {
+                if (isWhole || p.included()) {
+                    bytesByPartition.put(p.name() == null ? "" : p.name(),
+                            p.singleReplicaBytes() * Math.max(1, p.replicationNum()));
+                }
+            }
+            if (isWhole && parts.isEmpty() && row.getTableBytes() != null) bytesByPartition.put("", row.getTableBytes());
+            steps.add(new Step(row.getRunId(), row.getBizDate(), row.getSnapshotName(), row.getBackupTimestamp(),
+                    row.getRepoId(), isWhole, included));
+        }
+        long bytes = bytesByPartition.values().stream().mapToLong(Long::longValue).sum();
+        return Optional.of(new Chain(date, round, steps, bytes));
+    }
+
+    /** 保留期内能选的日期：库当天有成功备份（含空运行），且这张表在那天有完整的链。 */
+    public static List<LocalDate> selectableDates(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows,
+                                                  LocalDate earliest, LocalDate latest,
+                                                  Function<String, List<PartitionEntry>> partitions) {
+        return scopeRuns.stream().map(ScopeRun::bizDate)
+                .filter(d -> !d.isBefore(earliest) && !d.isAfter(latest)).distinct().sorted()
+                .filter(d -> chainFor(scopeRuns, tableRows, d, partitions).isPresent()).toList();
+    }
+}

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 public class DataBackupController {
 
     private final DataBackupService dataBackupService;
+    private final com.onedata.portal.service.backup.RestoreService restoreService;
 
     @RequireRole("admin")
     @GetMapping("/settings")
@@ -63,6 +64,14 @@ public class DataBackupController {
     @GetMapping("/runs/{id}")
     public Result<RunDetailResponse> getRunDetail(@PathVariable Long id) {
         return Result.success(dataBackupService.getRunDetail(id));
+    }
+
+    /** 需要人工处理的恢复：平台管理员按手册核实后解除保护、恢复调度。 */
+    @RequireRole("admin")
+    @PostMapping("/runs/{id}/resolve")
+    public Result<Void> resolveRestore(@PathVariable Long id) {
+        restoreService.resolveAttention(id);
+        return Result.success();
     }
 
     @RequireRole("admin")

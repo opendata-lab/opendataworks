@@ -176,6 +176,32 @@ public class NotificationService {
         });
     }
 
+    /** 恢复结束：通知发起人；做过回滚或需要人工处理时同时通知平台管理员。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRestoreFinished(RestoreFinishedEvent e) {
+        if (e == null || e.runId() == null) return;
+        safeDeliver(CAT_BACKUP, e.runId(), () -> {
+            BackupRun run = backupRuns.selectById(e.runId());
+            if (run == null) return;
+            LocalDateTime ts = norm(run.getFinishedAt());
+            String key = CAT_BACKUP + ":restore:" + run.getId() + ":" + run.getStatus();
+            List<Long> initiator = parseUserId(run.getInitiatedBy());
+            if (run.getSpaceId() != null && !initiator.isEmpty()) {
+                deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), run.getSpaceId(), key, ts, null, null, initiator);
+            }
+            boolean platform = BackupRun.STATUS_NEEDS_ATTENTION.equals(run.getStatus())
+                    || (run.getErrorMessage() != null && run.getErrorMessage().contains(com.onedata.portal.service.backup.RestoreService.ROLLED_BACK));
+            if (platform) {
+                deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), null, key + ":platform", ts, null, null,
+                        resolvePlatformAdminUsers().stream().filter(id -> !initiator.contains(id)).toList());
+            }
+        });
+    }
+
+    private static List<Long> parseUserId(String raw) {
+        try { return raw == null ? List.of() : List.of(Long.valueOf(raw.trim())); } catch (NumberFormatException ex) { return List.of(); }
+    }
+
     /** 备份空间首次越过 80%：只通知平台管理员；回落后再越线是新的一次。 */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onBackupCapacityWarning(BackupCapacityWarningEvent e) {
@@ -427,6 +453,9 @@ public class NotificationService {
         BackupRun run = backupRuns.selectById(r.getObjectId());
         if (run == null) return null;
         if (sid != null && !Boolean.TRUE.equals(spaces.inSpace(sid, () -> backups.visible(run.getClusterId(), run.getDbName())))) return null;
+        if (BackupRun.TYPE_RESTORE.equals(run.getRunType()) || BackupRun.TYPE_RECOVER.equals(run.getRunType())) {
+            return restoreItem(r, run, sid, ctx);
+        }
         boolean open = backups.openFailure(run);
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_BACKUP, r.getOccurredAt(),
                 ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), sid == null ? null : ctx.spaceNames.get(sid),
@@ -434,6 +463,23 @@ public class NotificationService {
                 open ? Objects.requireNonNullElse(sid == null ? run.getErrorMessage()
                         : spaces.inSpace(sid, () -> backups.spaceSafeError(run)), "备份执行失败") : "之后的备份已成功或该库已移出备份",
                 r.getReadAt(), !open, open ? "active" : "recovered", open, null);
+    }
+
+    private NotificationItem restoreItem(InboxRow r, BackupRun run, Long sid, ResolveCtx ctx) {
+        String target = run.getDbName() + "." + run.getTargetTable();
+        boolean recover = BackupRun.TYPE_RECOVER.equals(run.getRunType());
+        boolean attention = BackupRun.STATUS_NEEDS_ATTENTION.equals(run.getStatus());
+        String title = switch (run.getStatus()) {
+            case BackupRun.STATUS_SUCCESS -> (recover ? "表已找回：" : "表已恢复：") + target;
+            case BackupRun.STATUS_NEEDS_ATTENTION -> "表恢复需要人工处理：" + target;
+            default -> (recover ? "表找回失败：" : "表恢复失败：") + target;
+        };
+        String summary = BackupRun.STATUS_SUCCESS.equals(run.getStatus())
+                ? (run.getBackupTableName() == null ? "已完成" : "原表保留为 " + run.getBackupTableName() + "，核对后可删除")
+                : Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败");
+        return new NotificationItem(String.valueOf(r.getEventId()), CAT_BACKUP, r.getOccurredAt(),
+                ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), sid == null ? null : ctx.spaceNames.get(sid),
+                title, summary, r.getReadAt(), !attention, attention ? "active" : "info", attention, null);
     }
 
     private NotificationItem resolveMembership(InboxRow r, ResolveCtx ctx) {

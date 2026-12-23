@@ -45,6 +45,7 @@ public final class NotificationModels {
     public record MembershipChangedEvent(String changeId, Long spaceId, Long userId, String detailCode) {}
     public record BackupRunFailedEvent(Long runId) {}
     public record BackupCapacityWarningEvent(LocalDateTime since) {}
+    public record RestoreFinishedEvent(Long runId) {}
 
     public record MetadataSyncKey(String sourceKind, Long sourceId, String syncKind, String scopeType, String scopeTarget) {
         public static MetadataSyncKey from(MetadataSyncHistory h) {

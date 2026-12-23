@@ -97,6 +97,13 @@ public class BackupVisibility {
                 .filter(r -> BackupRun.STATUS_FAILED.equals(r.getStatus())).toList();
     }
 
+    /** 需要平台管理员人工处理、还没解除的恢复。 */
+    public List<BackupRun> attentionRestores() {
+        return Optional.ofNullable(runMapper.selectList(new LambdaQueryWrapper<BackupRun>()
+                .in(BackupRun::getRunType, BackupRun.TYPE_RESTORE, BackupRun.TYPE_RECOVER)
+                .eq(BackupRun::getStatus, BackupRun.STATUS_NEEDS_ATTENTION).orderByDesc(BackupRun::getId))).orElse(List.of());
+    }
+
     public BackupPolicy policy() {
         return policyMapper.selectById(BackupPolicy.SINGLETON_ID);
     }
