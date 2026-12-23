@@ -31,7 +31,7 @@
           :closable="false"
           show-icon
           data-testid="ops-runs-unavailable"
-          title="尚无已同步的运行数据，执行类统计暂不可用；数据任务与巡检统计仍可查看。"
+          title="尚无已同步的运行数据，执行类统计暂不可用；数据任务统计仍可查看。"
         />
 
         <div class="kpi-grid-5">
