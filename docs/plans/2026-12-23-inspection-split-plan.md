@@ -4,25 +4,27 @@
 
 ## 交付顺序
 
+**2026-12-23 用户决定：先做核心功能**——PR 1、PR 2（表级强/弱规则）。PR 3（清理候选、集群健康）和 PR 4（删除巡检）之后再做，在此之前巡检照常保留。核心部分先不做新鲜度「到点检查」和大盘的按分层覆盖统计，记入 backlog。
+
 拆四个 PR，按顺序合并。新增行数为估计值，测试含前后端。每个 PR 描述逐项写锚点结果、证据和未运行原因。
 
 | PR | 交付 | 后端生产 | 前端生产 | 测试 | 合计 | 锚点 |
 |---|---|---:|---:|---:|---:|---|
-| 1 | 规则与结果表、新鲜度迁移、弱规则、数据质量面板和「数据质量」三页签、待处理与通知 | 750 | 650 | 400 | 1,800 | UC2、UC4（弱） |
+| 1 | 规则与结果表、新鲜度迁移、弱规则、数据质量面板和「数据质量」三页签、待处理与通知 | 650 | 600 | 350 | 1,600 | UC2、UC4（弱） |
 | 2 | 强规则检查节点、需重新发布、发布预览、同步/导入跳过、结果记录、画布标记、运行记录展示、访问统计排除 | 700 | 250 | 450 | 1,400 | UC1、UC4（强） |
 | 3 | 数据总览清理候选、集群健康（含 #691）与阈值设置 | 400 | 200 | 300 | 900 | UC6、UC7 |
 | 4 | 删除巡检和旧新鲜度表、菜单与运维概览改链接 | 50 | 0 | 50 | 100（另删除约 4,900） | UC5 |
-| **合计** | | **1,900** | **1,100** | **1,200** | **4,200** | |
+| **合计** | | **1,800** | **1,050** | **1,150** | **4,000**（核心 PR 1+2 约 3,000） | |
 
 ## PR 1　规则、弱规则与页面
 
 - [ ] `V86__table_quality_rules.sql`：建 `table_quality_rule`、`table_quality_result`、`workflow_quality_check_node`、`cluster_health_setting`；迁移 `table_freshness_config` / `table_freshness_result`。合并前重查尾号。
-- [ ] 新增 `service/quality/`：规则增删改（校验数据源类型、新鲜度强规则的模式、自定义 SQL 只读单语句）、取值查询（行数、自定义 SQL、新鲜度复用 `FreshnessCheckService`）、结果写入与解决、`QualityAfterRunTrigger`（取代 `WorkflowFreshnessTrigger`）、到点检查定时任务。
+- [ ] 新增 `service/quality/`：规则增删改（校验数据源类型、新鲜度强规则的模式、自定义 SQL 只读单语句）、取值查询（行数、自定义 SQL、新鲜度复用 `FreshnessCheckService`）、结果写入与解决、`QualityAfterRunTrigger`（取代 `WorkflowFreshnessTrigger`）。
 - [ ] 新增 `QualityController`、`TableQualityController`（接口见设计）。`PendingMapper.selectOpenQualityIssues` 改读结果表；`NotificationModels` 的 `CAT_QUALITY` 改描述；通知收件人按强/弱区分。
 - [ ] 前端：`DataStudioRightPanelFreshness.vue` 改为 `DataStudioRightPanelQuality.vue`（规则列表、抽屉、立即检查）；新增 `views/quality/QualityView.vue`（质量大盘、规则配置、运行记录）、`api/quality.js`；路由 `/quality`，菜单「数据质量」指向它；`TableDetail.vue` 加只读摘要；`HomeView` 待处理文案。
-- [ ] **UC2** 给表配「新鲜度（弱）截止 04:00」：模拟当天未产出，到点后有一条 trigger=DEADLINE 的 FAIL，表负责人收到消息并进待处理，下游照常运行；之后产出并检查通过，待处理消失。工作流成功后弱规则自动检查（trigger=AFTER_RUN）。
+- [ ] **UC2** 给表配「新鲜度（弱）」：工作流成功后自动检查（trigger=AFTER_RUN），数据过期时写 FAIL，表负责人收到消息并进待处理，下游照常运行；之后产出并检查通过，待处理消失。
 - [ ] **UC4（弱）** 自定义 SQL `SELECT COUNT(*) … WHERE amount < 0`、期望 = 0：有负数时 FAIL 并写实际值；试运行返回值正确；含写语句或多语句的 SQL 保存被拒。
-- [ ] 迁移：V85 库上已有的新鲜度配置和结果迁移后条数一致，`data_table.freshness_status` 继续更新。DuckDB 锁住结果查询和大盘统计 SQL。
+- [ ] 迁移：PR 1 不删 `PendingMapper` 对 `inspection_issue` 的读取以外的巡检代码；质量待处理改读结果表后，巡检自身的问题仍在巡检页查看。V85 库上已有的新鲜度配置和结果迁移后条数一致，`data_table.freshness_status` 继续更新。DuckDB 锁住结果查询和大盘统计 SQL。
 
 ## PR 2　强规则检查节点
 
