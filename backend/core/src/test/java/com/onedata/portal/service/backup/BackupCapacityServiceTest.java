@@ -59,9 +59,18 @@ class BackupCapacityServiceTest {
         service.refreshUsage();
         verify(events, times(1)).publishEvent(any(Object.class));
 
+        // 调高上限：按已存用量立即清除预警；再调低越线是新的一次，照常通知
+        policy.setUsedBytes(80L); policy.setCapBytes(200L);
+        service.reevaluateWarning();
+        verify(policies, atLeastOnce()).update(isNull(), any());
+        policy.setWarningSince(null); policy.setCapBytes(100L);
+        service.reevaluateWarning();
+        verify(events, times(2)).publishEvent(any(Object.class));
+        policy.setWarningSince(expected);
+
         // 回落到 80% 以下：清空预警，不通知
         when(s3.measureRepoUsage(any(), any(), any(), any())).thenReturn(new BackupS3Client.RepoUsage(79L, Map.of()));
         service.refreshUsage();
-        verify(events, times(1)).publishEvent(any(Object.class));
+        verify(events, times(2)).publishEvent(any(Object.class));
     }
 }

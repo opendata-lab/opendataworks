@@ -40,6 +40,7 @@ public class DataBackupService {
     private final BackupRepositoryService repositoryService;
     private final BackupManifestService manifestService;
     private final BackupExecutionService executionService;
+    private final BackupCapacityService capacityService;
 
     public SettingsResponse getSettings() {
         BackupPolicy policy = policyMapper.selectById(BackupPolicy.SINGLETON_ID);
@@ -120,6 +121,8 @@ public class DataBackupService {
                     .set(BackupPolicy::getWindowEnd, target.getWindowEnd())
                     .set(BackupPolicy::getRetentionWeeks, target.getRetentionWeeks())
                     .set(BackupPolicy::getCapBytes, target.getCapBytes()));
+            // 上限变了，预警按已存用量立即重算（不等下次实测）
+            capacityService.reevaluateWarning();
         }
         return getSettings();
     }

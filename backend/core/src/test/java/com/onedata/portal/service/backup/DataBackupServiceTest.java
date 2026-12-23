@@ -46,11 +46,12 @@ class DataBackupServiceTest {
     private final BackupRepositoryService repoService = mock(BackupRepositoryService.class);
     private final BackupManifestService manifestService = new BackupManifestService(doris, itemMapper, new ObjectMapper());
     private final BackupExecutionService execService = mock(BackupExecutionService.class);
+    private final BackupCapacityService capacityService = mock(BackupCapacityService.class);
 
     private final DataBackupService service = new DataBackupService(
             policyMapper, scopeMapper, runMapper, itemMapper, clusterMapper, spaceMapper,
             computeService, minioService, subjectAccess, s3Client, doris,
-            repoService, manifestService, execService);
+            repoService, manifestService, execService, capacityService);
 
     @Test
     void overCapBlocksAddAndWidenButAllowsNarrowAndRemove() {
@@ -109,6 +110,8 @@ class DataBackupServiceTest {
         doNothing().when(s3Client).validateBucketWritable(minio, "odw-backup");
         assertDoesNotThrow(() -> service.updateSettings(
                 new SettingsRequest(1L, "odw-backup", 7, "01:00", "01:00", "06:00", 3, 2000L * GB)));
+        // 改上限后立即按已存用量重算 80% 预警
+        verify(capacityService).reevaluateWarning();
     }
 
     @Test

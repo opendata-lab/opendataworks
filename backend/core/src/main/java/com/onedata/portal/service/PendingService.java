@@ -74,13 +74,13 @@ public class PendingService {
         List<BackupRun> failures = backups.openFailures();
         for (BackupRun run : failures) {
             if (platformAdmin) {
-                addBackupFailure(run, null, null, out);
+                addBackupFailure(run, null, null, Objects.requireNonNullElse(run.getErrorMessage(), "备份执行失败"), out);
                 continue;
             }
             for (Long sid : adminSpaces) {
-                if (Boolean.TRUE.equals(spaces.inSpace(sid, () -> backups.visible(run.getClusterId(), run.getDbName())))) {
-                    addBackupFailure(run, sid, spaceNames.get(sid), out);
-                }
+                String safe = spaces.inSpace(sid, () -> backups.visible(run.getClusterId(), run.getDbName())
+                        ? Objects.requireNonNullElse(backups.spaceSafeError(run), "备份执行失败") : null);
+                if (safe != null) addBackupFailure(run, sid, spaceNames.get(sid), safe, out);
             }
         }
         BackupPolicy policy = platformAdmin ? backups.policy() : null;
@@ -92,10 +92,10 @@ public class PendingService {
         }
     }
 
-    private static void addBackupFailure(BackupRun run, Long sid, String spaceName, Map<String, PendingItem> out) {
+    private static void addBackupFailure(BackupRun run, Long sid, String spaceName, String reason, Map<String, PendingItem> out) {
         String key = CAT_BACKUP + ":run:" + run.getId() + ":" + (sid == null ? "platform" : sid);
         out.putIfAbsent(key, new PendingItem(key, CAT_BACKUP, ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), spaceName,
-                "数据备份失败：" + run.getDbName(), Objects.requireNonNullElse(run.getErrorMessage(), "备份执行失败"),
+                "数据备份失败：" + run.getDbName(), reason,
                 run.getFinishedAt(), sid == null ? "去重试" : "查看"));
     }
 

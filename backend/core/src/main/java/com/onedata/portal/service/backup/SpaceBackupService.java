@@ -45,15 +45,18 @@ public class SpaceBackupService {
 
     public PageResult<RunResponse> runs(Long spaceId, String status, String keyword, int page, int size) {
         requireSpaceAdmin(spaceId);
-        List<Long> scopeIds = visibility.visibleScopes().stream().map(BackupScope::getId).toList();
+        List<BackupScope> scopes = visibility.visibleScopes();
+        List<Long> scopeIds = scopes.stream().map(BackupScope::getId).toList();
         if (scopeIds.isEmpty()) return PageResult.of(0L, List.of());
         int p = Math.max(1, page), s = Math.min(Math.max(1, size), 100);
         String like = StringUtils.hasText(keyword) ? "%" + keyword.trim() + "%" : null;
         String st = StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status.trim()) ? status.trim().toUpperCase(Locale.ROOT) : null;
-        long total = runMapper.countScopeRuns(scopeIds, st, like);
-        List<BackupRun> rows = total == 0 ? List.of() : runMapper.searchScopeRuns(scopeIds, st, like, s, (p - 1) * s);
-        // 空间页不提供重试（由平台管理员处理）
-        return PageResult.of(total, rows.stream().map(r -> withoutRetry(platform.toRunResponse(r))).toList());
+        // 表名只按当前空间看得到的表去搜，搜不到看不见的表，计数和分页也不会因此变化
+        List<String> tableKeys = like == null ? List.of() : visibleTableKeys(scopes, like);
+        long total = runMapper.countScopeRuns(scopeIds, st, like, tableKeys);
+        List<BackupRun> rows = total == 0 ? List.of() : runMapper.searchScopeRuns(scopeIds, st, like, tableKeys, s, (p - 1) * s);
+        // 空间页不提供重试（由平台管理员处理）；失败原因里看不到的表名会被换掉
+        return PageResult.of(total, rows.stream().map(r -> forSpace(platform.toRunResponse(r), r)).toList());
     }
 
     public RunDetailResponse runDetail(Long spaceId, Long runId) {
@@ -64,12 +67,18 @@ public class SpaceBackupService {
             throw new IllegalArgumentException("运行记录不存在: " + runId);
         }
         RunDetailResponse detail = platform.getRunDetail(runId);
-        return new RunDetailResponse(withoutRetry(detail.run()), detail.items());
+        List<ItemResponse> items = detail.items().stream()
+                .filter(i -> visibility.tableVisible(run.getClusterId(), run.getDbName(), i.tableName())).toList();
+        return new RunDetailResponse(forSpace(detail.run(), run), items);
     }
 
     /** 调用方已确认当前用户能看到这张表。 */
     public TableBackupStatus tableStatus(DataTable table) {
         String name = TableVisibility.name(table.getDbName(), table.getTableName());
+        // 视图等非 OLAP 表不会进快照
+        if (table.getTableType() != null && table.getTableType().toUpperCase(Locale.ROOT).contains("VIEW")) {
+            return new TableBackupStatus(TableBackupStatus.NOT_IN_SCOPE, null, null);
+        }
         BackupScope scope = table.getClusterId() == null ? null : scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
                 .eq(BackupScope::getClusterId, table.getClusterId()).eq(BackupScope::getDbName, table.getDbName())
                 .eq(BackupScope::getEnabled, true).last("LIMIT 1"));
@@ -93,9 +102,20 @@ public class SpaceBackupService {
         if (!"ADMIN".equals(spaces.currentRole())) throw new ForbiddenException("需要当前空间的管理员权限");
     }
 
-    private static RunResponse withoutRetry(RunResponse r) {
+    private List<String> visibleTableKeys(List<BackupScope> scopes, String like) {
+        Map<Long, BackupScope> byId = new HashMap<>();
+        scopes.forEach(sc -> byId.put(sc.getId(), sc));
+        return runMapper.matchingTables(byId.keySet(), like).stream()
+                .filter(t -> {
+                    BackupScope sc = byId.get(t.getScopeId());
+                    return sc != null && visibility.tableVisible(sc.getClusterId(), sc.getDbName(), t.getTableName());
+                })
+                .map(t -> t.getScopeId() + ":" + t.getTableName()).toList();
+    }
+
+    private RunResponse forSpace(RunResponse r, BackupRun run) {
         return new RunResponse(r.id(), r.scopeId(), r.clusterId(), r.dbName(), r.bizDate(), r.runType(), r.attempt(),
                 r.status(), r.step(), r.triggerType(), r.emptyRun(), r.startedAt(), r.finishedAt(), r.actualBytes(),
-                r.tableCount(), r.partitionCount(), r.errorMessage(), false);
+                r.tableCount(), r.partitionCount(), r.errorMessage() == null ? null : visibility.spaceSafeError(run), false);
     }
 }

@@ -117,6 +117,19 @@ describe('HomeView', () => {
     expect(getPlatformStatusMock).not.toHaveBeenCalled()
   })
 
+  it('没加入任何空间的平台管理员也看到备份失败和容量待处理（失败红点、容量橙点）', async () => {
+    listPendingMock.mockResolvedValue({ total: 2, bySpace: {}, items: [
+      { key: 'BACKUP:run:70:platform', category: 'BACKUP', ref: { type: 'BACKUP_RUN', id: '70', spaceId: null }, title: '数据备份失败：sales_dw', summary: 'UPLOAD_FAILED', openedAt: '2026-12-23T02:48:00' },
+      { key: 'BACKUP:capacity', category: 'BACKUP', ref: { type: 'BACKUP_CAPACITY', id: '1', spaceId: null }, title: '数据备份空间已用 84%', summary: '超过 80% 预警线', openedAt: '2026-12-23T03:00:00' }
+    ] })
+    const { wrapper } = await mountHome({ user: { userId: '1', username: 'admin', nickname: '管理员', role: 'admin' }, spaceItems: [] })
+    expect(wrapper.find('[data-testid="no-spaces-empty"]').exists()).toBe(true)
+    const items = wrapper.findAll('[data-testid="pending-item"]')
+    expect(items.map(i => i.text())).toEqual([expect.stringContaining('数据备份失败：sales_dw'), expect.stringContaining('数据备份空间已用 84%')])
+    expect(items[0].find('.todo-dot').classes()).toContain('high')
+    expect(items[1].find('.todo-dot').classes()).toContain('medium')
+  })
+
   it('distinguishes spaces load failure from 0 spaces and allows retry', async () => {
     const { wrapper, spaces } = await mountHome({ spaceItems: [], spacesFailed: true })
     expect(wrapper.find('[data-testid="spaces-error"]').exists()).toBe(true)

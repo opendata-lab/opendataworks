@@ -227,7 +227,8 @@ class NotificationServiceTest {
     void backupFailureGoesToPlatformAndSeeingSpaceAdminsAndCapacityOnlyToPlatformAdmins() {
         SysUser platformAdmin = user(1L, "admin", "USER", "admin", true);
         SysUser spaceAdmin = user(6L, "sadmin", "USER", "user", true);
-        when(users.selectList(any())).thenReturn(List.of(platformAdmin), List.of(spaceAdmin));
+        // 平台管理员兼任空间管理员时只收平台级那一条
+        when(users.selectList(any())).thenReturn(List.of(platformAdmin), List.of(spaceAdmin, platformAdmin));
         when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
         when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
         BackupRun run = new BackupRun();

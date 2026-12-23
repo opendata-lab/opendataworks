@@ -82,7 +82,10 @@
         </section>
       </div>
 
-      <section v-if="showPending" class="home-section" data-testid="pending-section">
+    </template>
+
+    <!-- 待处理放在链外：没加入任何空间的平台管理员也有备份失败、容量这类平台级待处理 -->
+      <section v-if="showPending && !spaces.failed" class="home-section" data-testid="pending-section">
         <div class="sec-head">
           <h3 class="sec-title">待处理</h3>
           <router-link class="text-link" to="/me/pending" data-testid="pending-view-all">
@@ -114,6 +117,7 @@
         <div v-else class="surface-box box-state box-state--ok">当前没有待处理异常，一切运行平稳</div>
       </section>
 
+    <template v-if="!spaces.failed && visibleSpaces.length">
       <section class="home-section" data-testid="spaces-section">
         <div class="sec-head"><h3 class="sec-title">我的空间</h3></div>
         <div class="space-grid">
@@ -327,9 +331,9 @@ const stopPolling = () => { if (pollTimer != null) { clearInterval(pollTimer); p
 const startPolling = () => {
   stopPolling()
   if ((typeof document !== 'undefined' && document.visibilityState === 'hidden') || !authStore.currentUser?.userId) return
-  pollTimer = setInterval(() => { if (developableSpaces.value.length) void loadPending() }, POLL_MS)
+  pollTimer = setInterval(() => { if (showPending.value) void loadPending() }, POLL_MS)
 }
-const onVisibilityChange = () => { if (document.visibilityState === 'hidden') stopPolling(); else { if (developableSpaces.value.length) void loadPending(); startPolling() } }
+const onVisibilityChange = () => { if (document.visibilityState === 'hidden') stopPolling(); else { if (showPending.value) void loadPending(); startPolling() } }
 
 watch(() => [authStore.currentUser?.userId, authStore.isAdmin, spaces.items.map((s) => `${s.id}:${s.role}`).join(',')], () => {
   abortAll(); recents.value = []; favorites.value = []; pendingItems.value = []; pendingTotal.value = 0; pendingBySpace.value = {}; platformStatus.value = null

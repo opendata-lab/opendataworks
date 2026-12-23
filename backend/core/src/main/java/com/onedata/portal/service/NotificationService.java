@@ -186,11 +186,13 @@ public class NotificationService {
             BackupRun run = backupRuns.selectById(e.runId());
             if (run == null || !BackupRun.STATUS_FAILED.equals(run.getStatus())) return;
             LocalDateTime ts = norm(run.getFinishedAt());
+            List<Long> platformAdmins = resolvePlatformAdminUsers();
             deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), null, CAT_BACKUP + ":run:" + run.getId() + ":platform",
-                    ts, null, null, resolvePlatformAdminUsers());
+                    ts, null, null, platformAdmins);
+            // 平台管理员已收到平台级的一条，兼任空间管理员时不再重复
             for (Long sid : backups.spacesSeeing(run)) {
                 deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), sid, CAT_BACKUP + ":run:" + run.getId() + ":" + sid,
-                        ts, null, null, resolveSpaceAdminUsers(sid));
+                        ts, null, null, resolveSpaceAdminUsers(sid).stream().filter(id -> !platformAdmins.contains(id)).toList());
             }
         });
     }
@@ -458,7 +460,8 @@ public class NotificationService {
         return new NotificationItem(String.valueOf(r.getEventId()), CAT_BACKUP, r.getOccurredAt(),
                 ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), sid == null ? null : ctx.spaceNames.get(sid),
                 "数据备份失败：" + run.getDbName(),
-                open ? Objects.requireNonNullElse(run.getErrorMessage(), "备份执行失败") : "之后的备份已成功或该库已移出备份",
+                open ? Objects.requireNonNullElse(sid == null ? run.getErrorMessage()
+                        : spaces.inSpace(sid, () -> backups.spaceSafeError(run)), "备份执行失败") : "之后的备份已成功或该库已移出备份",
                 r.getReadAt(), !open, open ? "active" : "recovered", open, null);
     }
 

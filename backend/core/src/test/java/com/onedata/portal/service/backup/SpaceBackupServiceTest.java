@@ -42,19 +42,34 @@ class SpaceBackupServiceTest {
         when(visibility.visibleScopes()).thenReturn(List.of(scope(9L, "sales_dw", "ALL", null)));
         var run = new BackupRun();
         run.setId(70L); run.setClusterId(3L); run.setDbName("sales_dw");
-        when(runs.countScopeRuns(List.of(9L), "FAILED", "%orders%")).thenReturn(1L);
-        when(runs.searchScopeRuns(List.of(9L), "FAILED", "%orders%", 20, 0)).thenReturn(List.of(run));
+        // 搜索词命中两张表，空间账号只看得到 orders：只用 orders 去搜
+        var orders = new BackupRunMapper.ScopeTable(); orders.setScopeId(9L); orders.setTableName("orders");
+        var payroll = new BackupRunMapper.ScopeTable(); payroll.setScopeId(9L); payroll.setTableName("orders_payroll");
+        when(runs.matchingTables(any(), eq("%orders%"))).thenReturn(List.of(orders, payroll));
+        when(visibility.tableVisible(3L, "sales_dw", "orders")).thenReturn(true);
+        when(runs.countScopeRuns(List.of(9L), "FAILED", "%orders%", List.of("9:orders"))).thenReturn(1L);
+        when(runs.searchScopeRuns(List.of(9L), "FAILED", "%orders%", List.of("9:orders"), 20, 0)).thenReturn(List.of(run));
         when(platform.toRunResponse(run)).thenReturn(response(70L, "sales_dw"));
+        when(visibility.spaceSafeError(run)).thenReturn("UPLOAD_FAILED（无权查看的表）");
 
         var page = service.runs(1L, "failed", " orders ", 1, 20);
         verify(spaces).bind(1L);
         assertEquals(1L, page.getTotal());
         assertFalse(page.getRecords().get(0).canRetry(), "空间页不提供重试");
+        assertEquals("UPLOAD_FAILED（无权查看的表）", page.getRecords().get(0).errorMessage());
+
+        // 展开明细只含看得到的表
+        when(runs.selectById(70L)).thenReturn(run);
+        when(visibility.visible(3L, "sales_dw")).thenReturn(true);
+        when(platform.getRunDetail(70L)).thenReturn(new RunDetailResponse(response(70L, "sales_dw"), List.of(
+                new ItemResponse("orders", "WHOLE", 1L, 1L, 0, List.of(), "SUCCESS"),
+                new ItemResponse("orders_payroll", "WHOLE", 1L, 1L, 0, List.of(), "SUCCESS"))));
+        assertEquals(List.of("orders"), service.runDetail(1L, 70L).items().stream().map(ItemResponse::tableName).toList());
 
         // 看不到任何备份库：不查库，总数为 0
         when(visibility.visibleScopes()).thenReturn(List.of());
         assertEquals(0L, service.runs(1L, null, null, 1, 20).getTotal());
-        verify(runs, times(1)).countScopeRuns(any(), any(), any());
+        verify(runs, times(1)).countScopeRuns(any(), any(), any(), any());
 
         // 猜别的空间的运行 ID：和不存在一样
         var finance = new BackupRun();
@@ -65,7 +80,7 @@ class SpaceBackupServiceTest {
         assertEquals("运行记录不存在: 71", hidden.getMessage());
         assertEquals("运行记录不存在: 72",
                 assertThrows(IllegalArgumentException.class, () -> service.runDetail(1L, 72L)).getMessage());
-        verify(platform, never()).getRunDetail(anyLong());
+        verify(platform, times(1)).getRunDetail(anyLong());
 
         // 开发不能进记录页
         when(spaces.currentRole()).thenReturn("DEVELOPER");
@@ -81,6 +96,12 @@ class SpaceBackupServiceTest {
 
         when(scopes.selectOne(any())).thenReturn(null);
         assertEquals(TableBackupStatus.NOT_IN_SCOPE, service.tableStatus(table).state());
+
+        // 视图不会进快照：整库范围里也显示不在备份范围
+        var view = new DataTable();
+        view.setClusterId(3L); view.setDbName("sales_dw"); view.setTableName("v_orders"); view.setTableType("VIEW");
+        when(scopes.selectOne(any())).thenReturn(scope(9L, "sales_dw", "ALL", null));
+        assertEquals(TableBackupStatus.NOT_IN_SCOPE, service.tableStatus(view).state());
 
         when(scopes.selectOne(any())).thenReturn(scope(9L, "sales_dw", "EXCLUDE", "[\"orders\"]"));
         assertEquals(TableBackupStatus.NOT_IN_SCOPE, service.tableStatus(table).state());

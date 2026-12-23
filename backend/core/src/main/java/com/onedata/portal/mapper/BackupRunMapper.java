@@ -72,7 +72,11 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
               <if test="status != null and status != ''">AND r.status = #{status}</if>
               <if test="keyword != null and keyword != ''">
                 AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
-                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id AND LOWER(i.table_name) LIKE LOWER(#{keyword})))
+                     <if test="tableKeys != null and !tableKeys.isEmpty()">
+                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id
+                                AND CONCAT(r.scope_id, ':', i.table_name) IN
+                                <foreach collection="tableKeys" item="k" open="(" separator="," close=")">#{k}</foreach>)
+                     </if>)
               </if>
             ORDER BY r.id DESC
             LIMIT #{limit} OFFSET #{offset}
@@ -82,6 +86,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             @Param("scopeIds") Collection<Long> scopeIds,
             @Param("status") String status,
             @Param("keyword") String keyword,
+            @Param("tableKeys") Collection<String> tableKeys,
             @Param("limit") int limit,
             @Param("offset") int offset);
 
@@ -93,14 +98,37 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
               <if test="status != null and status != ''">AND r.status = #{status}</if>
               <if test="keyword != null and keyword != ''">
                 AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
-                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id AND LOWER(i.table_name) LIKE LOWER(#{keyword})))
+                     <if test="tableKeys != null and !tableKeys.isEmpty()">
+                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id
+                                AND CONCAT(r.scope_id, ':', i.table_name) IN
+                                <foreach collection="tableKeys" item="k" open="(" separator="," close=")">#{k}</foreach>)
+                     </if>)
               </if>
             </script>
             """)
     long countScopeRuns(
             @Param("scopeIds") Collection<Long> scopeIds,
             @Param("status") String status,
-            @Param("keyword") String keyword);
+            @Param("keyword") String keyword,
+            @Param("tableKeys") Collection<String> tableKeys);
+
+    /** 搜索词命中的表（scope_id + 表名），调用方再按空间账号逐表过滤，只用可见的表名去搜。 */
+    @Select("""
+            <script>
+            SELECT DISTINCT r.scope_id AS scopeId, i.table_name AS tableName
+            FROM backup_item i INNER JOIN backup_run r ON r.id = i.run_id
+            WHERE r.scope_id IN <foreach collection="scopeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+              AND LOWER(i.table_name) LIKE LOWER(#{keyword})
+            LIMIT 500
+            </script>
+            """)
+    List<ScopeTable> matchingTables(@Param("scopeIds") Collection<Long> scopeIds, @Param("keyword") String keyword);
+
+    @lombok.Data
+    class ScopeTable {
+        private Long scopeId;
+        private String tableName;
+    }
 
     /** 表详情的备份状态：该表最近一次成功入快照的备份（ABSENT 不算）。 */
     @Select("""
@@ -124,7 +152,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             INNER JOIN (
                 SELECT scope_id, MAX(id) AS max_id
                 FROM backup_run
-                WHERE run_type IN ('FULL', 'DELTA')
+                WHERE run_type IN ('FULL', 'DELTA') AND status IN ('SUCCESS', 'FAILED', 'NEEDS_ATTENTION')
                 GROUP BY scope_id
             ) latest ON latest.max_id = r.id
             INNER JOIN backup_scope s ON s.id = r.scope_id AND s.enabled = 1
