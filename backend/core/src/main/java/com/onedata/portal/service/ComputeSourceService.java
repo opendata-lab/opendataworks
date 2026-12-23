@@ -165,6 +165,7 @@ public class ComputeSourceService {
                 : cluster.getPassword();
         cluster.setPassword(plainPassword);
         validate(cluster);
+        if (keepPassword) requireSameLogin(exists, cluster);
         if (dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(exists, cluster)) {
             throw new BusinessException("已有空间引用该计算源，不能修改地址");
         }
@@ -452,15 +453,30 @@ public class ComputeSourceService {
             throw new IllegalArgumentException("请填写 FE 主机地址、查询端口和平台账号");
         }
         draft.setSourceType("DORIS");
-        String password = draft.getPassword();
-        if (!StringUtils.hasText(password) && id != null) {
-            password = access.decryptPlatformPassword(requireComputeSource(id).getPassword());
+        DorisCluster stored = id == null ? null : requireComputeSource(id);
+        if (stored != null && draft.getDatabaseName() == null) draft.setDatabaseName(stored.getDatabaseName());
+        if (stored != null && dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(stored, draft)) {
+            throw new BusinessException("已有空间引用该计算源，不能修改地址");
         }
-        if (draft.getDatabaseName() == null && id != null) {
-            draft.setDatabaseName(requireComputeSource(id).getDatabaseName());
+        String password = draft.getPassword();
+        if (!StringUtils.hasText(password) && stored != null) {
+            requireSameLogin(stored, draft);
+            password = access.decryptPlatformPassword(stored.getPassword());
         }
         verifyPlatformConnection(draft, password == null ? "" : password);
         return true;
+    }
+
+    // 已保存的密码只发给原来的地址和账号；改了任何一项就要重新填密码，免得把密码送到新地址。
+    private void requireSameLogin(DorisCluster stored, DorisCluster requested) {
+        if (!dorisClusterService.sameEndpoint(stored, requested)
+                || !java.util.Objects.equals(trim(stored.getUsername()), trim(requested.getUsername()))) {
+            throw new BusinessException("修改了地址或账号，请重新填写密码");
+        }
+    }
+
+    private static String trim(String value) {
+        return value == null ? null : value.trim();
     }
 
     public static boolean isDoris(String sourceType) {

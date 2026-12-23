@@ -247,6 +247,37 @@ describe('DataSourceManagement', () => {
     expect(wrapper.vm.typeDefinitions).toEqual([])
   })
 
+  it('编辑 PostgreSQL 数据源时保留已保存的默认数据库', async () => {
+    api.getById.mockResolvedValue({
+      id: 12, clusterId: 32, clusterName: 'pg', sourceType: 'POSTGRESQL', feHost: 'pg', fePort: 5432,
+      databaseName: 'business', defaultDatabase: 'legacy_db', connectionOptions: {},
+      accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' }, SCHEDULER: { user: 'd' } }
+    })
+    const vm = mountView({ spaceId: 4 }).vm
+    await flushPromises()
+    await vm.openEdit(12)
+    await flushPromises()
+    vm.form.clusterName = 'pg-renamed'
+    await vm.handleSubmit()
+    expect(api.update.mock.calls.at(-1)[1].defaultDatabase).toBe('legacy_db')
+  })
+
+  it('建号脚本：删掉最后一个库后，之前未返回的请求不会把旧 SQL 带回来', async () => {
+    let resolve
+    api.accountSql.mockReturnValue(new Promise(r => { resolve = r }))
+    const vm = mountView({ spaceId: 4 }).vm
+    await flushPromises()
+    vm.scriptForm.prefix = 'odw_abc'
+    vm.scriptForm.databases = ['sales']
+    const pending = vm.refreshScript()
+    vm.scriptForm.databases = []
+    await vm.refreshScript()
+    resolve({ accounts: {}, sql: 'GRANT ... ON sales.*' })
+    await pending
+    expect(vm.scriptResult).toBe(null)
+    expect(vm.scriptLoading).toBe(false)
+  })
+
   it('creates a PostgreSQL space datasource with its database', async () => {
     const vm = mountView({ spaceId: 4 }).vm
     await flushPromises()
@@ -399,6 +430,11 @@ describe('DataSourceManagement', () => {
     expect(vm.syncPasswordVar).toBe('ODW_DS_31_SYNC_PWD')
     await vm.copySyncPasswordTemplate()
     expect(writeText).toHaveBeenCalledWith("export ODW_DS_31_SYNC_PWD='<替换为同步账号密码>'")
+    // 改了 MySQL 地址后可能存成另一个端点 id，变量名等保存后再显示
+    vm.form.feHost = 'db2'
+    expect(vm.syncPasswordVar).toBe('')
+    vm.form.feHost = 'db'
+    expect(vm.syncPasswordVar).toBe('ODW_DS_31_SYNC_PWD')
 
     vm.form.syncUsername = '  sync_order2  '
     await vm.handleSubmit()

@@ -78,6 +78,7 @@ public class DorisCluster {
     private String username;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @lombok.ToString.Exclude
     private String password;
 
     private Integer isDefault;

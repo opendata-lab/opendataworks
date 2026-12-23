@@ -394,27 +394,31 @@ function openScript() {
   if (scriptForm.databases.length) void refreshScript()
 }
 
+// Its own counter: a script request must not cancel loading or saving the drawer.
+let scriptSeq = 0
 async function refreshScript() {
   manualCopy.value = false
+  // Bump first so a pending response for the old input cannot bring its SQL back.
+  const seq = ++scriptSeq
   if (!scriptForm.databases.length || !scriptForm.prefix) {
     scriptResult.value = null
+    scriptLoading.value = false
     scriptError.value = scriptForm.databases.length ? '请填写账号前缀' : '请至少填写一个授权数据库'
     return
   }
-  const seq = ++editRequestSeq
   scriptLoading.value = true
   scriptError.value = ''
   try {
     const result = await api.accountSql({ databases: [...scriptForm.databases], prefix: scriptForm.prefix, passwords: scriptPasswords })
-    if (seq !== editRequestSeq) return
+    if (seq !== scriptSeq) return
     scriptResult.value = result
     scriptPasswords = Object.fromEntries(Object.entries(result.accounts || {}).map(([role, login]) => [role, login.password]))
   } catch (error) {
-    if (seq !== editRequestSeq) return
+    if (seq !== scriptSeq) return
     scriptResult.value = null
     scriptError.value = error?.message || '生成失败，请检查库名和前缀'
   } finally {
-    if (seq === editRequestSeq) scriptLoading.value = false
+    if (seq === scriptSeq) scriptLoading.value = false
   }
 }
 
@@ -513,8 +517,12 @@ const supportsSpaceBatchSync = computed(() => Boolean(spaceId) && selectedDefini
 const batchEnabled = ref(false)
 const batchOpen = ref(false)
 const editClusterId = ref(null)
+const savedEndpoint = ref('')
+const endpointKey = () => [String(form.feHost || '').trim(), form.fePort ?? '', String(form.databaseName || '').trim()].join('|')
 // SeaTunnel reads ODW_DS_<physical cluster id>_SYNC_PWD (SeaTunnelConfigRenderer.syncPasswordPlaceholder).
+// A changed MySQL / PostgreSQL endpoint may save under another physical id, so the name waits for the save.
 const syncPasswordVar = computed(() => {
+  if (!isSpaceDoris.value && endpointKey() !== savedEndpoint.value) return ''
   const id = isSpaceDoris.value ? form.clusterId : editClusterId.value
   return id ? `ODW_DS_${id}_SYNC_PWD` : ''
 })
@@ -637,6 +645,7 @@ function resetForm() {
   batchEnabled.value = false
   batchOpen.value = false
   editClusterId.value = null
+  savedEndpoint.value = ''
   boundSpaceCount.value = 0
   draftTest.value = null
   scriptForm.databases = []
@@ -725,6 +734,7 @@ async function openEdit(id) {
       form.defaultDatabase = data.defaultDatabase || ''
       for (const role in accountRoles) slots[role].username = data.accounts?.[role]?.user || ''
       editClusterId.value = data.clusterId ?? null
+      savedEndpoint.value = endpointKey()
       form.syncUsername = data.connectionOptions?.syncUsername || ''
       batchEnabled.value = Boolean(form.syncUsername)
     } else {
@@ -778,7 +788,8 @@ async function handleSubmit() {
   const editing = isEdit.value && currentId.value != null
   if (spaceId) {
     const trimmedDefaultDb = typeof form.defaultDatabase === 'string' ? form.defaultDatabase.trim() : ''
-    payload.defaultDatabase = showDefaultDatabase.value ? (trimmedDefaultDb || null) : null
+    // Types without the field (PostgreSQL) keep what was saved before.
+    payload.defaultDatabase = trimmedDefaultDb || null
     if (supportsSpaceBatchSync.value) {
       // Off saves an empty sync user, which the backend drops.
       payload.connectionOptions.syncUsername = batchEnabled.value && typeof form.syncUsername === 'string' ? form.syncUsername.trim() : ''

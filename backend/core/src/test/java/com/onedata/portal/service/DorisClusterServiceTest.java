@@ -86,6 +86,11 @@ class DorisClusterServiceTest {
         assertEquals(8031, described.getConnectionOptions().get("feHttpPort"));
         assertEquals("space_sync", described.getConnectionOptions().get("syncUsername"));
         assertEquals(Map.of("syncUsername", "space_sync"), source.getConnectionOptions());
+
+        // 旧数据里空间自带的 HTTP 端口不生效：计算源清空后回到默认值
+        source.setConnectionOptions(new java.util.HashMap<>(Map.of("syncUsername", "space_sync", "feHttpPort", 8032)));
+        compute.setConnectionOptions(Map.of());
+        assertNull(scoped.resolveUniqueByName("orders").getConnectionOptions().get("feHttpPort"));
     }
 
     private DorisCluster datasource() {
