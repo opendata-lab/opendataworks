@@ -182,15 +182,19 @@ class McpSpaceHttpTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("X-Agent-User-Name 格式不合法"));
         assertFalse(userStore.containsKey("local:admin"));
+
+        // A legacy ID without a username still runs in the service account's space.
         mvc.perform(
                         post(path)
                                 .with(servlet)
                                 .header("Authorization", "Bearer valid")
                                 .header("X-Agent-User-Id", "3")
                                 .contentType("application/json")
+                                .accept("application/json", "text/event-stream")
                                 .content(CALL.formatted("list_tasks", "{\"keyword\":\"orders\",\"spaceId\":4}")))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("提供 X-Agent-User-Id 时必须提供 X-Agent-User-Name"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.isError").value(false))
+                .andExpect(jsonPath("$.result.structuredContent.result[0]").value("SERVICE:7:caller=7"));
 
         // 3. Disabled / soft-deleted / service-name -> 403 and no new row
         for (String blocked : List.of("disabled_u", "deleted_u", "svc_bot")) {
@@ -223,7 +227,6 @@ class McpSpaceHttpTest {
                         post(path)
                                 .with(servlet)
                                 .header("Authorization", "Bearer valid")
-                                .header("X-Agent-User-Id", "3")
                                 .header("X-Agent-User-Name", "zhangsan")
                                 .header("X-Agent-Id", "agent_sales")
                                 .contentType("application/json")
@@ -264,7 +267,6 @@ class McpSpaceHttpTest {
                         post(path)
                                 .with(servlet)
                                 .header("Authorization", "Bearer valid")
-                                .header("X-Agent-User-Id", "4")
                                 .header("X-Agent-User-Name", "new_mcp_user")
                                 .contentType("application/json")
                                 .accept("application/json", "text/event-stream")

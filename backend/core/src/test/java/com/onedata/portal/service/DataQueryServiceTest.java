@@ -184,7 +184,7 @@ class DataQueryServiceTest {
         request.setDatabase("demo");
         request.setSql("SELECT 1");
         PrincipalContextHolder.setContext(
-                CurrentPrincipal.service(19L, "agent_sales", "local:alice"));
+                CurrentPrincipal.service(19L, "agent_sales", null));
         try {
             PrincipalContextHolder.bindSpace(8L);
             queries.readQuery(request);
@@ -196,7 +196,7 @@ class DataQueryServiceTest {
             assertEquals("19", captured.getValue().getAgentId());
             assertEquals("service_native", captured.getValue().getExecutionAccount());
             assertEquals("agent_sales", captured.getValue().getReportedAgentId());
-            assertEquals("local:alice", captured.getValue().getReportedUserId());
+            assertNull(captured.getValue().getReportedUserId());
             // Only the service account's own connection is opened: no per-person check.
             verify(access).openPrincipalConnection(1L, "demo", true);
         } finally {
@@ -237,7 +237,7 @@ class DataQueryServiceTest {
         request.setDatabase("demo");
         request.setSql("SELECT 1");
         PrincipalContextHolder.setContext(
-                CurrentPrincipal.serviceUser(42L, "alice", CurrentPrincipal.ROLE_USER, CurrentPrincipal.AUTH_SOURCE_MCP, 19L, "agent_sales", "alice"));
+                CurrentPrincipal.serviceUser(42L, "alice", CurrentPrincipal.ROLE_USER, CurrentPrincipal.AUTH_SOURCE_MCP, 19L, "agent_sales", null));
         try {
             PrincipalContextHolder.bindSpace(8L);
             queries.readQuery(request);
@@ -249,7 +249,7 @@ class DataQueryServiceTest {
             assertEquals("19", captured.getValue().getAgentId());
             assertEquals("service_native", captured.getValue().getExecutionAccount());
             assertEquals("agent_sales", captured.getValue().getReportedAgentId());
-            assertEquals("alice", captured.getValue().getReportedUserId());
+            assertNull(captured.getValue().getReportedUserId());
             // Only the service account's own connection is opened: no per-person check.
             verify(access).openPrincipalConnection(1L, "demo", true);
         } finally {

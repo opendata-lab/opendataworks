@@ -108,7 +108,7 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                                     user.getAuthSource(),
                                     serviceAccountId,
                                     reportedAgentId,
-                                    reported(req.getHeader("X-Agent-User-Id"), 255));
+                                    null);
                 } catch (IllegalArgumentException e) {
                     reject(res, 400, e.getMessage());
                     return;
@@ -160,9 +160,6 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
     private static Optional<String> extractAgentUsername(HttpServletRequest req) {
         Enumeration<String> headers = req.getHeaders("X-Agent-User-Name");
         if (headers == null || !headers.hasMoreElements()) {
-            if (req.getHeader("X-Agent-User-Id") != null) {
-                throw new IllegalArgumentException("提供 X-Agent-User-Id 时必须提供 X-Agent-User-Name");
-            }
             return Optional.empty();
         }
         String first = headers.nextElement();

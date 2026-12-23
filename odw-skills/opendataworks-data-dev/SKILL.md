@@ -42,7 +42,7 @@ tools: [Bash, Read]
 - 调度：`odw_upsert_schedule`、`odw_workflow_schedule_online`、`odw_workflow_schedule_offline`。
 - 完善元数据：`odw_update_table_metadata`（给已有表补齐描述/字段注释/受控属性/数据新鲜度，草稿级写工具）。
 
-先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。调用其余 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。`X-Agent-User-Name` 传当前用户的 ODW 登录名，按其空间角色执行。`X-Agent-User-Id` 记录 DataAgent 整数账号 ID，仅供审计。表写入须为该空间 ADMIN，更新、发布和调度按资源归属检查开发权限。遇到 403「你还不是空间 X 的成员」时，请用户联系空间管理员把他本人加入该空间。
+先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。调用其余 23 个工具时，必须在 arguments 顶层填写该空间的正整数 `spaceId`。`X-Agent-User-Name` 传当前用户的 ODW 登录名，按其空间角色执行。省略用户名头时，按服务账号自己的显式空间成员关系执行。表写入须为该空间 ADMIN，更新、发布和调度按资源归属检查开发权限。遇到 403「你还不是空间 X 的成员」时，请用户联系空间管理员把他本人加入该空间。
 
 字段契约见 `reference/10-task-fields.md`，生命周期与状态机见 `reference/20-workflow-lifecycle.md`，建表 DDL 规范见 `reference/40-ddl-standards.md`，常见加工场景模板见 `reference/50-sql-scenarios.md`，命名/校验规则见 `assets/dev-policies.json`，引擎建表默认值见 `assets/engine-ddl-rules.json`，任务模板见 `assets/task-template.json`。
 

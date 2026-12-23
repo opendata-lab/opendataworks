@@ -1499,7 +1499,6 @@ public class DataQueryService {
         Long caller = PrincipalContextHolder.require().getCallerServiceAccountId();
         history.setAgentId(caller != null ? String.valueOf(caller) : PrincipalContextHolder.getCurrentUserId());
         history.setReportedAgentId(PrincipalContextHolder.require().getReportedAgentId());
-        history.setReportedUserId(PrincipalContextHolder.require().getReportedUserId());
         history.setExecutedBy(PrincipalContextHolder.getCurrentUserId());
         history.setExecutionAccount(execution.login());
         history.setPreviewRowCount(response.getRowCount());

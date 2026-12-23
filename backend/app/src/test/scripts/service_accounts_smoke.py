@@ -123,7 +123,6 @@ class Smoke:
         headers = {'Authorization': 'Bearer ' + token}
         if human:
             headers['X-Agent-User-Name'] = human['username']
-            headers['X-Agent-User-Id'] = str(human['id'])
         if spoof:
             headers['X-Agent-Id'] = str(spoof)
             headers['X-Agent-Operator'] = 'admin'
@@ -250,8 +249,9 @@ class Smoke:
         await self.query(t1['token'], s['b'], sql, human=human, allowed=False)
         self.check('delegated username uses the human account permissions')
         self.initialize_http(t1['token'], extra={'X-Agent-User-Name': 'local:missing'}, expected=400)
-        self.initialize_http(t1['token'], extra={'X-Agent-User-Id': str(human['id'])}, expected=400)
-        self.check('invalid or missing delegated username returns HTTP 400')
+        self.check('invalid delegated username returns HTTP 400')
+        self.initialize_http(t1['token'], extra={'X-Agent-User-Id': str(human['id'])})
+        self.check('service token initializes with only the legacy user ID header')
         await self.query(t_other['token'], s['b'], sql, spoof=service['id'], rows=[{'n': 2, 'total': 30.0}])
         await self.query(t_other['token'], s['a'], sql, spoof=service['id'], allowed=False)
         self.check('caller agent/operator headers cannot change bearer service identity')

@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--database', required=True)
     parser.add_argument('--space-id', type=int, required=True)
     parser.add_argument('--human-name', required=True, help='ODW login name')
-    parser.add_argument('--human-id', type=int, required=True, help='Reported DataAgent account ID')
+    parser.add_argument('--human-id', type=int, required=True, help='Numeric ID for the legacy header check')
     args = parser.parse_args()
     identity = json.loads(args.integration.read_text())
     headers = {'Authorization': 'Bearer ' + identity['token'],
@@ -46,11 +46,10 @@ def main():
 
     expected = query()
     check('obsolete identity headers cannot change the query result', query(forged) == expected)
-    reported = {'X-Agent-User-Id': str(args.human_id)}
     check('username selects the delegated user',
-          query({**reported, 'X-Agent-User-Name': args.human_name}) == expected)
-    response = rpc('tools/list', {}, reported)
-    check('reported user ID without a username returns HTTP 400', response.status_code == 400)
+          query({'X-Agent-User-Name': args.human_name}) == expected)
+    check('legacy user ID alone gives the service account query result',
+          query({'X-Agent-User-Id': str(args.human_id)}) == expected)
     listing = rpc('tools/list', {}).json()['result']['tools']
     check('space discovery and all 23 space tools remain available', len(listing) == 24)
     response = httpx.get(args.backend_url + '/v1/users', headers=headers, timeout=30)

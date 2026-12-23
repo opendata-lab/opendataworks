@@ -388,7 +388,7 @@ DataAgent 镜像由 [opendataagent](https://github.com/opendata-lab/opendataagen
 3. 在 OpenDataWorks「管理中心 → 平台设置 → 账号管理」创建服务账号并生成 Token。DataAgent 或其他外部应用配置普通 HTTP MCP，URL 为 `http://<OpenDataWorks 主机>:8080/api/mcp/`，认证头为 `Authorization: Bearer <服务账号Token>`。DataAgent 调用时以 `X-Agent-User-Name` 传用户登录名。智能体先调用 `odw_list_my_spaces` 取得本人可用空间，再带 `spaceId` 调用其他工具。某人查不到空间时，检查该用户的用户名、启用状态和空间成员关系。
 4. 用 DataAgent 已有的 Skill 导入功能导入并启用本仓库 `odw-skills/` 下所需目录；新建智能体并绑定 MCP 与 Skills。
    在 `deploy/.env` 中配置 `ODW_DATAAGENT_BASE_URL=http://<DataAgent 主机>:8900`（并重启 `backend`），使门户后端可达 DataAgent；随后在门户「配置管理 → 智能助手」填写「智能问数助手」与「智能元数据助手」ID 并保存，后端会在保存时向 DataAgent 校验助手存在性（未配置或 DataAgent 不可达时拒绝保存非空 ID）。未配置时，门户问数页会提示先配置，不会自动挑选。
-5. `X-Agent-User-Name` 须为 ODW 登录名，即 SSO 的 `preferred_username`。用户不存在时自动创建普通用户，昵称为用户名，无显式空间成员关系。停用、已删除或与服务账号同名的用户返回 403。两个用户头都省略时，按服务账号自己的显式空间成员关系执行。仅带 `X-Agent-User-Id`，或用户名头重复或格式无效时，返回 400。`X-Agent-User-Id`（DataAgent 整数账号 ID）和 `X-Agent-Id`（智能体 ID）仅用于审计。用户头不签名，只适合可信内网调用方。谁可以使用哪个智能体仍由 DataAgent 的智能体可见范围和 Widget 站点登记控制。
+5. `X-Agent-User-Name` 须为 ODW 登录名，即 SSO 的 `preferred_username`。用户不存在时自动创建普通用户，昵称为用户名，无显式空间成员关系。停用、已删除或与服务账号同名的用户返回 403。省略用户名头时，按服务账号自己的显式空间成员关系执行。用户名头重复或格式无效时返回 400。MCP 忽略旧 `X-Agent-User-Id` 头。`X-Agent-Id`（智能体 ID）仅用于审计。用户头不签名，只适合可信内网调用方。谁可以使用哪个智能体仍由 DataAgent 的智能体可见范围和 Widget 站点登记控制。
 6. DataAgent侧应使用普通可编辑的HTTP MCP记录（configured），管理员更新MCP地址、Authorization头和提示词中的工具名。本机旧portal种子仍标记为plugin，需由DataAgent运维备份并转为configured后再编辑；不要通过平台访问外部助手目录或修改DataAgent源码来鉴别服务账号。
 
 服务账号Token由平台管理，可到期或单独撤销，账号停用后所有Token失效；两边跨机器时后端 8080 端口的 MCP 入口需通过内网对 DataAgent 主机可达，门户不代理此入口。
