@@ -831,9 +831,8 @@ public class DataTableQueryService {
                                                                 database + "." + actualTableName))
                                 .ne(DataTable::getStatus, "deprecated")
                                 .orderByAsc(DataTable::getId));
-        if (matched.isEmpty()) return null;
         matched = filterVisibleTables(matched);
-        if (matched.isEmpty()) throw new ForbiddenException("无权查看");
+        if (matched.isEmpty()) return null;
         if (matched.size() > 1) {
             throw new IllegalArgumentException(
                     "database `" + database + "` 与 table `" + table + "` 命中了多张表，请改用 tableId");

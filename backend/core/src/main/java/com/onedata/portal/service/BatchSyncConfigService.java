@@ -66,6 +66,7 @@ public class BatchSyncConfigService {
     private final DataFieldMapper dataFieldMapper;
     private final DatasourceAdapterRegistry datasourceAdapterRegistry;
     private final ObjectMapper objectMapper;
+    private final DataTableService dataTableService;
 
     /**
      * 校验对外名称模型并转换为内部规范 JSON（使用 data_table.id 存储）。
@@ -171,6 +172,14 @@ public class BatchSyncConfigService {
                         ? dataTableMapper.selectById(stored.getTarget().getTableId())
                         : null;
 
+        if (TableVisibility.restrictTaskResolution()) {
+            if (!dataTableService.isVisible(sourceTable) || !dataTableService.isVisible(targetTable)) {
+                return null;
+            }
+            dataTableService.requireVisibleColumns(sourceTable);
+            dataTableService.requireVisibleColumns(targetTable);
+        }
+
         DorisCluster sourceCluster =
                 sourceTable != null && sourceTable.getClusterId() != null
                         ? dorisClusterService.getById(sourceTable.getClusterId())
@@ -268,6 +277,10 @@ public class BatchSyncConfigService {
 
         List<DataField> sourceFields = loadActiveFields(sourceTable.getId());
         List<DataField> targetFields = loadActiveFields(targetTable.getId());
+        if (TableVisibility.restrictTaskResolution()) {
+            dataTableService.requireVisibleColumns(sourceTable, sourceFields);
+            dataTableService.requireVisibleColumns(targetTable, targetFields);
+        }
         if (sourceFields.isEmpty()) {
             throw new IllegalArgumentException("源表尚未采集字段元数据: " + formatTwoPartTableName(sourceTable));
         }
@@ -396,6 +409,7 @@ public class BatchSyncConfigService {
         List<DataTable> activeCollected = new ArrayList<>();
         boolean sawDeprecated = false;
         boolean sawNotCollected = false;
+        boolean restricted = TableVisibility.restrictTaskResolution();
 
         for (DataTable candidate : candidates) {
             if (candidate == null) {
@@ -408,6 +422,9 @@ public class BatchSyncConfigService {
                 continue;
             }
             if (caseSensitive && !matchesExactSchemaAndTable(candidate, tableName)) {
+                continue;
+            }
+            if (restricted && !dataTableService.isVisible(candidate)) {
                 continue;
             }
             if ("deprecated".equalsIgnoreCase(candidate.getStatus())) {
@@ -450,8 +467,11 @@ public class BatchSyncConfigService {
 
     private DataTable requireCollectedTableById(Long tableId, String sideLabel) {
         DataTable table = dataTableMapper.selectById(tableId);
-        if (table == null || (table.getDeleted() != null && table.getDeleted() != 0)) {
-            throw new IllegalArgumentException(sideLabel + "不存在或已删除: tableId=" + tableId);
+        boolean restricted = TableVisibility.restrictTaskResolution();
+        if (table == null || (table.getDeleted() != null && table.getDeleted() != 0)
+                || (restricted && !dataTableService.isVisible(table))) {
+            throw new IllegalArgumentException(sideLabel + "不存在或已删除"
+                    + (restricted ? "" : ": tableId=" + tableId));
         }
         if ("deprecated".equalsIgnoreCase(table.getStatus())) {
             throw new IllegalArgumentException(

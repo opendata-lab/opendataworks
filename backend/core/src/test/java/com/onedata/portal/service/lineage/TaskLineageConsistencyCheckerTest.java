@@ -62,7 +62,7 @@ class TaskLineageConsistencyCheckerTest {
                 tableTaskRelationMapper,
                 workflowTaskRelationMapper,
                 properties,
-                new ObjectMapper());
+                new ObjectMapper(), org.mockito.Mockito.mock(com.onedata.portal.service.DataTableService.class));
     }
 
     private SqlTableAnalyzeResponse.TableRefMatch matched(String name, Long tableId) {

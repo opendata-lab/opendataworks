@@ -82,6 +82,7 @@ public class DataTaskService {
     private final TaskLineageWriteService taskLineageWriteService;
     private final TaskLineageConsistencyChecker taskLineageConsistencyChecker;
     private final BatchSyncConfigService batchSyncConfigService;
+    private final DataTableService dataTableService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpaceDatasourceMapper spaceDatasourceMapper;
@@ -239,6 +240,7 @@ public class DataTaskService {
             resolveAndApplySqlSpaceDatasource(task, null, task.getSpaceId());
         }
 
+        validateLineageVisibility(validationMode, effectiveInputTableIds, effectiveOutputTableIds);
         validateTask(task, effectiveInputTableIds, effectiveOutputTableIds, validationMode);
 
         // 检查任务名称是否已存在
@@ -452,6 +454,10 @@ public class DataTaskService {
                             || StringUtils.hasText(exists.getDatasourceType()));
         }
 
+        if (shouldWriteLineage) {
+            validateLineageVisibility(validationMode, inputTableIds, outputTableIds,
+                    finalInputTableIds, finalOutputTableIds);
+        }
         validateTask(task, finalInputTableIds, finalOutputTableIds, validationMode, exists);
 
         // 检查任务名称是否已被其他任务使用
@@ -1428,6 +1434,19 @@ public class DataTaskService {
         return status;
     }
 
+    @SafeVarargs
+    private final void validateLineageVisibility(LineageValidationMode mode, List<Long>... selections) {
+        if (mode != LineageValidationMode.STRICT || !TableVisibility.restrictTaskResolution()) return;
+        Set<Long> ids = new LinkedHashSet<>();
+        for (List<Long> selection : selections) {
+            if (selection != null) ids.addAll(selection);
+        }
+        ids.remove(null); // The lineage writer ignores null entries.
+        if (!dataTableService.visibleTableIds(ids).containsAll(ids)) {
+            throw new ForbiddenException("任务血缘包含不存在或不可见的表");
+        }
+    }
+
     private void validateTask(
             DataTask task,
             List<Long> finalInputTableIds,
@@ -1589,6 +1608,7 @@ public class DataTaskService {
             if (task == null || !StringUtils.hasText(task.getSyncConfigJson())) {
                 continue;
             }
+            task.setSyncConfig(null);
             try {
                 task.setSyncConfig(com.onedata.auth.context.PrincipalContextHolder.isAuthenticated()
                         ? spaces.inSpace(task.getSpaceId(), () -> batchSyncConfigService.hydrateForDisplay(task.getSyncConfigJson()))

@@ -166,7 +166,7 @@
 
 ### 测试与工程卫生
 
-- **MCP 智能体范围的全套后端验证（2026-12-22）**：聚焦测试已覆盖两种 MCP 路径。离线沙箱拒绝本地 HTTP 监听，完整套件在 Dolphin 兼容测试处受阻。待 CI 复跑包含本地模拟服务及隔离 MySQL 的后端检查。[实施计划](plans/2026-12-22-mcp-agent-space-scope-plan.md#验收)
+- **MCP 智能体范围的全套后端验证（2026-12-22）**：聚焦测试已覆盖两种 MCP 路径和表可见性。离线沙箱拒绝 Dolphin 兼容测试监听本地 HTTP，表可见性变更的全量运行也遇到 `ExportRendererTest` 期间的 JVM 中止。待 CI 复跑包含本地模拟服务及隔离 MySQL 的后端检查，并核实导出测试是否仍中止。[空间范围计划](plans/2026-12-22-mcp-agent-space-scope-plan.md#验收) · [表可见性计划](plans/2026-12-22-mcp-table-visibility-plan.md)
 
 - **v1.8 发版验收未覆盖项（2026-12-09）**：（1）访问统计写入已于 2026-12-11 在开启 auditloader 的 Doris 2.0.15 上验证，并修复了 2.0 审计表名识别（[#585](https://github.com/opendata-lab/opendataworks/issues/585)）。验证时发现后端不在 Asia/Shanghai 时区运行时同步不到记录，已在 [#604](https://github.com/opendata-lab/opendataworks/issues/604) 修复；（2）#574 的 MCP 拒权返回数据库原文未端到端验证（被上面「删除数据源后 MCP 按库名查询」问题阻断，单测覆盖同一 `permissionMessage`）。来源：[v1.8 发版验收报告](reports/2026-12-09-v1.8-release-acceptance.md)。
 

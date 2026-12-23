@@ -9,11 +9,14 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.user.McpUserProvisioner;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
+import com.onedata.portal.controller.SqlTableMatcherController;
+import com.onedata.portal.dto.SqlTableMatchRequest;
 import com.onedata.portal.dto.TableInspectionResponse;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
@@ -22,12 +25,17 @@ import com.onedata.portal.service.*;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
 import com.onedata.portal.service.datasource.model.Namespace;
+import com.onedata.portal.service.lineage.LineageConsistencyProperties;
+import com.onedata.portal.service.lineage.TaskLineageConsistencyChecker;
+import com.onedata.portal.service.lineage.TaskLineageWriteService;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -51,6 +59,13 @@ class McpSpaceHttpTest {
     private static final String FINANCE_QUERY = """
             {"spaceId":2,"database":"finance","sql":"SELECT 1"}
             """;
+    private static final String SQL_TASK = """
+            {"spaceId":1,"task":{"taskName":"load-orders","dolphinNodeType":"SQL",
+             "datasourceName":"test-source","taskSql":"INSERT INTO sales.orders SELECT * FROM finance.payroll"},
+             "inputTableIds":%s,"outputTableIds":%s}
+            """;
+    private static final long PAYROLL_ID = 99001L;
+    private static final long ORDERS_ID = 101L;
 
     @ParameterizedTest
     @ValueSource(strings = {"/mcp", "/mcp/"})
@@ -168,6 +183,137 @@ class McpSpaceHttpTest {
         }
     }
 
+    @Test
+    void developerAssistantRejectsHiddenCreateAndPartialUpdateLineageBeforeWriting() throws Exception {
+        var fixture = new Fixture("/mcp", true);
+        fixture.salesDeveloper();
+        String update = """
+                {"spaceId":1,"taskId":12,"task":{"taskName":"renamed"},"%s":[%d]}
+                """;
+        String visible = "[101]";
+        String hidden = "[101,99001]";
+        for (String args : List.of(SQL_TASK.formatted(hidden, visible), SQL_TASK.formatted(visible, hidden))) {
+            assertEquals("403 任务血缘包含不存在或不可见的表", fixture.toolError("create_task", args));
+        }
+        for (String side : List.of("inputTableIds", "outputTableIds")) {
+            assertEquals("403 任务血缘包含不存在或不可见的表",
+                    fixture.toolError("update_task", update.formatted(side, PAYROLL_ID)));
+        }
+        fixture.verifyNoTaskWrites();
+
+        fixture.ok("sales", "zhangsan", "create_task", SQL_TASK.formatted(visible, visible));
+        fixture.ok("sales", "zhangsan", "update_task", update.formatted("inputTableIds", ORDERS_ID));
+        var lineage = ArgumentCaptor.forClass(DataLineage.class);
+        var relations = ArgumentCaptor.forClass(TableTaskRelation.class);
+        verify(fixture.lineageRows, times(4)).insert(lineage.capture());
+        verify(fixture.tableRelations, times(4)).insert(relations.capture());
+        assertEquals(List.of(ORDERS_ID, ORDERS_ID), lineage.getAllValues().stream()
+                .map(DataLineage::getDownstreamTableId).filter(Objects::nonNull).toList());
+        assertTrue(relations.getAllValues().stream().allMatch(row -> ORDERS_ID == row.getTableId()));
+        verify(fixture.factory, atLeastOnce()).open(eq("MYSQL"), any(), isNull(), eq("sales_developer"), any(), eq(true));
+    }
+
+    @Test
+    void publishPreviewAndStrictSaveTreatHiddenSqlReferencesAsUnmatched() throws Exception {
+        var fixture = new Fixture("/mcp", true);
+        var preview = fixture.ok("sales", "zhangsan", "preview_publish", "{\"spaceId\":1,\"workflowId\":11}")
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(preview.contains("LINEAGE_SQL_UNRESOLVED"), preview);
+        assertTrue(preview.contains("finance.payroll"), preview);
+        assertFalse(preview.contains(Long.toString(PAYROLL_ID)), preview);
+
+        fixture.salesDeveloper();
+        fixture.ok("sales", "zhangsan", "create_task", SQL_TASK.formatted("[]", "[101]"));
+
+        var request = new SqlTableMatchRequest();
+        request.setSql("SELECT * FROM finance.payroll");
+        var controller = new SqlTableMatcherController(fixture.tableService, fixture.matcher, fixture.sources);
+        var portal = new CurrentPrincipal("42", "zhangsan", "user", "local");
+        PrincipalContextHolder.runWith(portal, () -> {
+            fixture.spaces.bind(1L);
+            var match = controller.analyze(request).getData().getInputRefs().get(0);
+            assertEquals("unmatched", match.getMatchStatus());
+            assertNull(match.getChosenTable());
+            assertTrue(match.getCandidates().isEmpty());
+            return null;
+        });
+        var task = fixture.taskRows.selectById(12L);
+        String unrestricted = fixture.checker.findHighConfidenceGap(task, List.of(), List.of(ORDERS_ID)).describe();
+        assertTrue(unrestricted.contains("finance.payroll(id=" + PAYROLL_ID + ")"), unrestricted);
+        var admin = new CurrentPrincipal("42", "zhangsan", "admin", "local");
+        assertEquals(unrestricted, PrincipalContextHolder.runWith(admin, () -> {
+            fixture.spaces.bind(1L);
+            return fixture.checker.findHighConfidenceGap(task, List.of(), List.of(ORDERS_ID)).describe();
+        }));
+    }
+
+    @Test
+    void seaTunnelRejectsHiddenTablesLikeAbsentTablesAndHidesStoredConfig() throws Exception {
+        var fixture = new Fixture("/mcp", true);
+        fixture.salesDeveloper();
+        String create = """
+                {"spaceId":1,"task":{"taskName":"sync-orders","dolphinNodeType":"SEATUNNEL",
+                "syncConfig":{"source":{"datasource":"test-source","table":"finance.payroll"},
+                "target":{"datasource":"doris-source","table":"sales.orders","writeMode":"append"}}}}
+                """;
+        when(fixture.tableRows.selectList(any())).thenReturn(List.of(fixture.payroll));
+        String hidden = fixture.toolError("create_task", create);
+        when(fixture.tableRows.selectList(any())).thenReturn(List.of());
+        assertEquals(fixture.toolError("create_task", create), hidden);
+        assertTrue(hidden.contains("不存在或未采集"), hidden);
+        fixture.verifyNoTaskWrites();
+
+        var task = new DataTask();
+        task.setId(13L);
+        task.setSpaceId(1L);
+        task.setDolphinNodeType("SEATUNNEL");
+        task.setSyncConfigJson("""
+                {"source":{"tableId":99001},"target":{"tableId":101},
+                 "columns":[{"source":"salary","target":"amount"}]}
+                """);
+        when(fixture.taskRows.selectById(13L)).thenReturn(task);
+        var response = fixture.ok("sales", "zhangsan", "get_task", "{\"spaceId\":1,\"taskId\":13}")
+                .andExpect(jsonPath("$.result.structuredContent.syncConfig").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertFalse(response.contains("payroll"), response);
+        assertFalse(response.contains("salary"), response);
+        verifyNoInteractions(fixture.fieldRows);
+    }
+
+    @Test
+    void ddlNameLookupReturnsSameErrorForInvisibleAndAbsentCatalogRows() throws Exception {
+        var fixture = new Fixture("/mcp", true);
+        String args = "{\"spaceId\":1,\"database\":\"finance\",\"table\":\"payroll\"}";
+        when(fixture.tableRows.selectList(any())).thenReturn(List.of(fixture.payroll));
+        String hidden = fixture.toolError("get_table_ddl", args);
+        when(fixture.tableRows.selectList(any())).thenReturn(List.of());
+        assertEquals(fixture.toolError("get_table_ddl", args), hidden);
+        assertTrue(hidden.contains("当前空间未找到可见的数据库"), hidden);
+    }
+
+    @Test
+    void seaTunnelRequiresVisibleColumnsBeforeBuildingMappings() throws Exception {
+        var fixture = new Fixture("/mcp", true);
+        fixture.salesDeveloper();
+        var source = table(ORDERS_ID, "sales", "orders");
+        var target = table(102L, "sales", "order_copy");
+        target.setClusterId(2L);
+        target.setTableModel("UNIQUE");
+        when(fixture.tableRows.selectList(any())).thenReturn(List.of(source), List.of(target));
+        var visible = new DataField();
+        visible.setFieldName("id");
+        var hidden = new DataField();
+        hidden.setFieldName("internal_notes");
+        when(fixture.fieldRows.selectList(any())).thenReturn(List.of(visible, hidden), List.of(visible));
+        String error = fixture.toolError("create_task", """
+                {"spaceId":1,"task":{"taskName":"sync-orders","dolphinNodeType":"SEATUNNEL",
+                "syncConfig":{"source":{"datasource":"test-source","table":"sales.orders"},
+                "target":{"datasource":"doris-source","table":"sales.order_copy","writeMode":"append"}}}}
+                """);
+        assertEquals("403 无权查看", error);
+        fixture.verifyNoTaskWrites();
+    }
+
     private static class Fixture {
         private final String path;
         private final MockMvc mvc;
@@ -181,9 +327,31 @@ class McpSpaceHttpTest {
         private final DataTaskService tasks = mock(DataTaskService.class);
         private final DataQueryHistoryMapper histories = mock(DataQueryHistoryMapper.class);
         private final DatasourceConnectionFactory factory = mock(DatasourceConnectionFactory.class);
+        private final DataTaskMapper taskRows = mock(DataTaskMapper.class);
+        private final DataTableMapper tableRows = mock(DataTableMapper.class);
+        private final DataFieldMapper fieldRows = mock(DataFieldMapper.class);
+        private final DataLineageMapper lineageRows = mock(DataLineageMapper.class);
+        private final TableTaskRelationMapper tableRelations = mock(TableTaskRelationMapper.class);
+        private final SpaceDatasourceMapper sourceRows = mock(SpaceDatasourceMapper.class);
+        private final DorisClusterMapper clusters = mock(DorisClusterMapper.class);
+        private final DatasourceAdapterRegistry adapters = mock(DatasourceAdapterRegistry.class, RETURNS_DEEP_STUBS);
+        private final SpaceAccessService spaces;
+        private final DatasourceSubjectAccessService sources;
+        private final DataTable payroll = table(PAYROLL_ID, "finance", "payroll");
+        private DataTableService tableService;
+        private SqlTableMatcherService matcher;
+        private TaskLineageConsistencyChecker checker;
 
         private Fixture(String path) throws Exception {
+            this(path, false);
+        }
+
+        private Fixture(String path, boolean testTableResolution) throws Exception {
             this.path = path;
+            if (testTableResolution) {
+                memberships.stream().filter(row -> row.getSpaceId() == 2L && row.getSubjectId() == 42L)
+                        .findFirst().orElseThrow().setRole("ADMIN");
+            }
             var tokens = mock(ServiceAccountTokenService.class);
             when(tokens.authenticate("bad")).thenThrow(new IllegalArgumentException());
             when(tokens.authenticate("sales")).thenReturn("7");
@@ -217,36 +385,34 @@ class McpSpaceHttpTest {
             });
             var workflowRows = mock(DataWorkflowMapper.class);
             var sales = new DataWorkflow();
+            sales.setId(11L);
             sales.setSpaceId(1L);
             var finance = new DataWorkflow();
             finance.setSpaceId(2L);
             when(workflowRows.selectById(11L)).thenReturn(sales);
             when(workflowRows.selectById(22L)).thenReturn(finance);
-            var taskRows = mock(DataTaskMapper.class);
             var financeTask = new DataTask();
             financeTask.setSpaceId(2L);
             when(taskRows.selectById(22L)).thenReturn(financeTask);
-            var spaces = new SpaceAccessService(catalog, members, sysUsers, workflowRows, taskRows, null, null);
+            spaces = new SpaceAccessService(catalog, members, sysUsers, workflowRows, taskRows, null, null);
             var tables = mock(DataTableQueryService.class);
             when(tables.inspect(isNull(), isNull(), isNull(), eq(12))).thenReturn(new TableInspectionResponse());
 
             var mapper = new ObjectMapper();
-            var sources = datasourceAccess(spaces);
+            sources = datasourceAccess(testTableResolution);
             var queries = new DataQueryService(null, null, histories, mapper, sources, event -> {});
             var registry = new McpToolSchemaRegistry(mapper);
-            var handlers = new McpToolHandlers(registry, mapper, tables, null, null, queries, sources,
-                    null, tasks, workflows, publish, null, spaces);
+            var handlers = testTableResolution ? tableResolutionHandlers(registry, mapper, workflowRows, queries)
+                    : new McpToolHandlers(registry, mapper, tables, null, null, queries, sources,
+                            null, tasks, workflows, publish, null, spaces);
             var auth = new HttpAuthenticationFilter(null, new HttpSecurityProperties(), null, null,
                     tokens, new McpUserProvisioner(sysUsers));
             mvc = MockMvcBuilders.routerFunctions(new McpServerConfiguration().mcpRoutes(registry, handlers))
                     .addFilters(auth).build();
         }
 
-        private DatasourceSubjectAccessService datasourceAccess(SpaceAccessService spaces) throws Exception {
-            var sourceRows = mock(SpaceDatasourceMapper.class);
+        private DatasourceSubjectAccessService datasourceAccess(boolean testTableResolution) throws Exception {
             var accountRows = mock(SpaceDatasourceAccountMapper.class);
-            var clusters = mock(DorisClusterMapper.class);
-            var adapters = mock(DatasourceAdapterRegistry.class, RETURNS_DEEP_STUBS);
             var credentials = mock(PermissionCredentialCipher.class);
             var cluster = new DorisCluster();
             cluster.setId(1L);
@@ -254,10 +420,18 @@ class McpSpaceHttpTest {
             when(clusters.selectById(1L)).thenReturn(cluster);
             when(sourceRows.selectList(any())).thenAnswer(call -> {
                 var source = new SpaceDatasource();
+                source.setId(1L);
                 source.setSpaceId(PrincipalContextHolder.spaceId());
                 source.setClusterId(1L);
                 source.setName("test-source");
-                return List.of(source);
+                source.setConnectionOptions(Map.of("syncUsername", "worker"));
+                if (!testTableResolution) return List.of(source);
+                var dorisSource = new SpaceDatasource();
+                dorisSource.setSpaceId(source.getSpaceId());
+                dorisSource.setClusterId(2L);
+                dorisSource.setName("doris-source");
+                dorisSource.setConnectionOptions(source.getConnectionOptions());
+                return List.of(source, dorisSource);
             });
             when(accountRows.slot(any(), anyString())).thenAnswer(call -> {
                 SpaceDatasource source = call.getArgument(0);
@@ -272,15 +446,114 @@ class McpSpaceHttpTest {
                 String database = PrincipalContextHolder.spaceId() == 1 ? "sales" : "finance";
                 return List.of(new Namespace(null, null, database));
             });
+            when(adapters.require("MYSQL").metadata().visibleColumns(any())).thenAnswer(call ->
+                    PrincipalContextHolder.spaceId() == 1L ? Map.of("sales\0orders", Set.of("id"))
+                            : Map.of("finance\0payroll", Set.of("salary")));
 
             var connection = mock(Connection.class, RETURNS_DEEP_STUBS);
             var statement = mock(Statement.class, RETURNS_DEEP_STUBS);
             when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
                     .thenReturn(statement);
-            when(factory.open(eq("MYSQL"), any(), nullable(String.class), anyString(), any(), eq(true)))
+            when(factory.open(anyString(), any(), nullable(String.class), anyString(), any(), eq(true)))
                     .thenReturn(connection);
+            when(adapters.require("DORIS").metadata().visibleColumns(any()))
+                    .thenReturn(Map.of("sales\0order_copy", Set.of("id")));
             return new DatasourceSubjectAccessService(spaces, sourceRows, accountRows, clusters, factory,
                     credentials, adapters);
+        }
+
+        private McpToolHandlers tableResolutionHandlers(McpToolSchemaRegistry registry, ObjectMapper mapper,
+                DataWorkflowMapper workflowRows, DataQueryService queries) {
+            TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), DataTask.class);
+            var orders = table(ORDERS_ID, "sales", "orders");
+            when(tableRows.selectById(PAYROLL_ID)).thenReturn(payroll);
+            when(tableRows.selectById(ORDERS_ID)).thenReturn(orders);
+            when(tableRows.selectBatchIds(anyCollection())).thenAnswer(call -> {
+                Collection<Long> ids = call.getArgument(0);
+                return List.of(payroll, orders).stream().filter(row -> ids.contains(row.getId())).toList();
+            });
+            when(tableRows.selectActiveByDbAndTable("finance", "payroll")).thenReturn(List.of(payroll));
+            when(tableRows.selectActiveByDbAndTable("sales", "orders")).thenReturn(List.of(orders));
+
+            var sqlTask = new DataTask();
+            sqlTask.setId(12L);
+            sqlTask.setSpaceId(1L);
+            sqlTask.setSpaceDatasourceId(1L);
+            sqlTask.setTaskName("load-orders");
+            sqlTask.setDolphinNodeType("SQL");
+            sqlTask.setTaskSql("INSERT INTO sales.orders SELECT * FROM finance.payroll");
+            when(taskRows.selectById(12L)).thenReturn(sqlTask);
+            when(taskRows.selectOne(any())).thenAnswer(call -> {
+                LambdaQueryWrapper<DataTask> query = call.getArgument(0);
+                return query.getSqlSegment().contains("FOR UPDATE") ? sqlTask : null;
+            });
+            when(taskRows.selectBatchIds(List.of(12L))).thenReturn(List.of(sqlTask));
+            when(taskRows.insert(any(DataTask.class))).thenAnswer(call -> {
+                call.<DataTask>getArgument(0).setId(20L);
+                return 1;
+            });
+
+            var workflowLinks = mock(WorkflowTaskRelationMapper.class);
+            var link = new WorkflowTaskRelation();
+            link.setWorkflowId(11L);
+            link.setTaskId(12L);
+            when(workflowLinks.selectList(any())).thenReturn(List.of(link));
+            var output = new DataLineage();
+            output.setDownstreamTableId(ORDERS_ID);
+            when(lineageRows.selectList(any())).thenReturn(List.of(output));
+
+            var sqlSource = new SpaceDatasource();
+            sqlSource.setId(1L);
+            sqlSource.setClusterId(1L);
+            sqlSource.setSpaceId(1L);
+            when(sourceRows.selectOne(any())).thenReturn(sqlSource);
+            when(sourceRows.selectById(1L)).thenReturn(sqlSource);
+            var dorisEndpoint = new DorisCluster();
+            dorisEndpoint.setId(2L);
+            dorisEndpoint.setSourceType("DORIS");
+            when(clusters.selectById(2L)).thenReturn(dorisEndpoint);
+
+            var writer = new TaskLineageWriteService(lineageRows, tableRelations, workflowLinks, workflows);
+            var clusterService = new DorisClusterService(clusters, tableRows, adapters, sources);
+            tableService = new DataTableService(spaces, null, null, null, null, tableRows, fieldRows,
+                    tableRelations, taskRows, null, lineageRows, clusters, null, adapters, null, writer, sources, null);
+            matcher = new SqlTableMatcherService(tableRows, clusters, writer);
+            checker = new TaskLineageConsistencyChecker(matcher, taskRows, workflowRows, tableRelations,
+                    workflowLinks, new LineageConsistencyProperties(), mapper, tableService);
+            var sync = new BatchSyncConfigService(clusterService, tableRows, fieldRows, adapters, mapper, tableService);
+            var realTasks = new DataTaskService(spaces, taskRows, mock(DataTaskIdentityArchiver.class), lineageRows,
+                    null, tableRelations, workflowLinks, workflowRows, null, queries, clusterService,
+                    workflows, writer, checker, sync, tableService, mapper);
+            ReflectionTestUtils.setField(realTasks, "spaceDatasourceMapper", sourceRows);
+            ReflectionTestUtils.setField(realTasks, "dorisClusterMapper", clusters);
+            var realTables = new DataTableQueryService(tableService, null, null, null, null,
+                    adapters, tableRows, fieldRows, clusters, null, sources, null);
+            var realPublish = new WorkflowPublishService(spaces, null, null, workflowRows, taskRows, workflowLinks,
+                    tableRelations, null, new WorkflowRuntimeDiffService(mapper), mock(WorkflowDeployService.class),
+                    null, workflows, null, null, checker, writer, null, mapper);
+            return new McpToolHandlers(registry, mapper, realTables, null, null, queries, sources,
+                    null, realTasks, workflows, realPublish, null, spaces);
+        }
+
+        private void salesDeveloper() {
+            memberships.removeIf(row -> "SERVICE".equals(row.getSubjectType()) && row.getSubjectId() == 7L);
+            memberships.add(member(1L, "SERVICE", 7L, "DEVELOPER"));
+        }
+
+        private String toolError(String tool, String args) throws Exception {
+            var result = call("sales", "zhangsan", tool, args)
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.result.isError").value(true)).andReturn();
+            return new ObjectMapper().readTree(result.getResponse().getContentAsByteArray())
+                    .at("/result/content/0/text").asText();
+        }
+
+        private void verifyNoTaskWrites() {
+            verify(taskRows, never()).insert(any(DataTask.class));
+            verify(taskRows, never()).updateById(any(DataTask.class));
+            verify(lineageRows, never()).insert(any(DataLineage.class));
+            verify(lineageRows, never()).delete(any());
+            verify(tableRelations, never()).insert(any(TableTaskRelation.class));
+            verify(tableRelations, never()).hardDeleteByTaskId(any());
         }
 
         private ResultActions call(String token, String user, String tool, String args) throws Exception {
@@ -301,12 +574,25 @@ class McpSpaceHttpTest {
         }
 
         private ResultActions ok(String token, String user, String tool, String args) throws Exception {
-            return call(token, user, tool, args).andExpect(status().isOk()).andExpect(jsonPath("$.result.isError").value(false));
+            return call(token, user, tool, args).andExpect(status().isOk()).andExpect(result -> {
+                var body = new ObjectMapper().readTree(result.getResponse().getContentAsByteArray());
+                assertEquals(BooleanNode.FALSE, body.at("/result/isError"), body::toString);
+            });
         }
 
         private ResultActions denied(String token, String user, String tool, String args) throws Exception {
             return call(token, user, tool, args).andExpect(status().isForbidden());
         }
+    }
+
+    private static DataTable table(long id, String database, String name) {
+        var table = new DataTable();
+        table.setId(id);
+        table.setClusterId(1L);
+        table.setDbName(database);
+        table.setTableName(name);
+        table.setIsSynced(1);
+        return table;
     }
 
     private static SysUser user(Long id, String username, String type, boolean enabled, int deleted) {
