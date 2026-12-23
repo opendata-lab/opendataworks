@@ -101,7 +101,8 @@ class WorkflowQualityChecksTest {
         assertEquals("0", doris.getSqlType());
         assertEquals("DORIS", doris.getType());
         assertEquals(8L, doris.getDatasource());
-        assertTrue(doris.getSql().contains("SELECT /* odw_quality_check */ non_nullable"));
+        assertTrue(doris.getSql().startsWith("SELECT 'odw_quality_check' AS odw_check, non_nullable"));
+        assertFalse(doris.getSql().contains("/*"), "Dolphin 3.2.2 的 Doris 数据源会截坏块注释");
         assertTrue(doris.getSql().contains("FROM `sales`.`orders` WHERE `dt` = '${biz_date}'"));
         assertTrue(doris.getSql().contains("AS r1, non_nullable(IF((SELECT 0\n) = 0"));
         assertTrue(doris.getSql().contains("AS r2"));

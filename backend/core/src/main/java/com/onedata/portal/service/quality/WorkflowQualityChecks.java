@@ -139,7 +139,7 @@ public class WorkflowQualityChecks {
             String taskName = baseName;
             for (int suffix = 2; !usedNames.add(taskName); suffix++) taskName = baseName + " (" + suffix + ")";
             String sql = StrongRuleSql.guard(check.table(), check.rules(), doris)
-                    + " /* odw_quality_rule_set:" + check.hash() + " */";
+                    + ", 'odw_quality_rule_set:" + check.hash() + "' AS odw_rule_set";
             String datasourceType = DolphinDatasourceSyncService.dolphinDatasourceType(endpoint.getSourceType());
             var producerDefinition = producerDefinitions.get(producer.getDolphinTaskCode());
             if (producerDefinition != null && "SQL".equals(producerDefinition.get("taskType"))

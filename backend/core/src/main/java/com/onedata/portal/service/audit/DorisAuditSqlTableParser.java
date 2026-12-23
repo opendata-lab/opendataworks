@@ -74,7 +74,7 @@ public class DorisAuditSqlTableParser {
     }
 
     static boolean isQualityCheck(String sql) {
-        return sql != null && sql.contains(StrongRuleSql.MARKER);
+        return sql != null && (sql.contains(StrongRuleSql.MARKER) || sql.contains(StrongRuleSql.NODE_MARKER));
     }
 
     public List<AuditTableReference> parse(String sql, String defaultDatabase) {

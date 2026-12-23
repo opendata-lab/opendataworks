@@ -10,6 +10,11 @@ import java.util.stream.Collectors;
 
 public final class StrongRuleSql {
     public static final String MARKER = "/* odw_quality_check */";
+    /**
+     * Dolphin 3.2.2 的 Doris 数据源执行前用 Druid（DbType.other）去注释，会把块注释截坏（残留半截注释），
+     * MySQL 数据源则整段删掉注释。所以下发给 Dolphin 的检查 SQL 用字面量列做标记，平台自己的 JDBC 查询仍用注释。
+     */
+    public static final String NODE_MARKER = "'odw_quality_check' AS odw_check";
 
     private StrongRuleSql() {}
 
@@ -34,7 +39,7 @@ public final class StrongRuleSql {
             String expression = doris ? "non_nullable(IF(" + condition + ", 1, NULL))"
                     : "(SELECT 1 FROM (SELECT 1 UNION ALL SELECT 1) q WHERE NOT COALESCE((" + condition + "), FALSE))";
             return expression + " AS r" + rule.id();
-        }).collect(Collectors.joining(", ", "SELECT " + MARKER + " ", ""));
+        }).collect(Collectors.joining(", ", "SELECT " + NODE_MARKER + ", ", ""));
     }
 
     private static String condition(DataTable table, Rule rule) {

@@ -88,10 +88,14 @@ public class QualityAfterRunTrigger {
     static String businessDate(DolphinSchedulerService scheduler, ObjectMapper json,
                                DataWorkflow workflow, DolphinConfig target, Long instanceId) {
         try {
-            String params = scheduler.instanceGlobalParams(target, workflow.getWorkflowCode(), instanceId);
+            var instance = scheduler.instanceAtTarget(target, workflow.getWorkflowCode(), instanceId);
+            String params = instance == null ? null : instance.getGlobalParams();
             if (params != null) {
                 for (var param : json.readTree(params)) {
-                    if ("biz_date".equals(param.path("prop").asText())) return param.path("value").asText(null);
+                    if ("biz_date".equals(param.path("prop").asText())) {
+                        return DolphinDateParam.resolve(param.path("value").asText(null),
+                                instance.getScheduleTime(), instance.getStartTime());
+                    }
                 }
             }
         } catch (Exception e) {

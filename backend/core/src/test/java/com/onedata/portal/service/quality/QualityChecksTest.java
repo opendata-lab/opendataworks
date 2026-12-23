@@ -65,8 +65,7 @@ class QualityChecksTest {
         when(registry.lockNode(80L)).thenReturn(80L);
         when(tables.selectById(1L)).thenReturn(table);
         var target = new DolphinConfig();
-        when(dolphin.instanceGlobalParams(target, 7L, 9L))
-                .thenReturn("[{\"prop\":\"biz_date\",\"value\":\"2026-12-22\"}]");
+        when(dolphin.instanceAtTarget(target, 7L, 9L)).thenReturn(instance("2026-12-22"));
         when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt()))
                 .thenReturn(50L, 150L);
         when(source.qualityNumber(eq(table), eq("SELECT 0"), isNull(), eq("2026-12-22"), anyInt()))
@@ -85,7 +84,7 @@ class QualityChecksTest {
         first.setState("FAILURE");
         first.setEndTime("2026-12-23 02:05:00");
         first.setTaskParams(json.writeValueAsString(java.util.Map.of("sql",
-                "SELECT /* odw_quality_check */ 1 /* odw_quality_rule_set:" + hash + " */")));
+                "SELECT 'odw_quality_check' AS odw_check, 1 AS r1, 'odw_quality_rule_set:" + hash + "' AS odw_rule_set")));
         var nodes = java.util.Map.of(80L, current);
         runs.record(flow, target, 9L, List.of(first), nodes);
         runs.record(flow, target, 9L, List.of(first), nodes);
@@ -183,8 +182,8 @@ class QualityChecksTest {
         when(rules.selectList(any())).thenReturn(List.of(rule));
         when(rules.lock(5L)).thenReturn(rule);
         when(quality.params(rule)).thenReturn(json.readTree(rule.getParams()));
-        when(scheduler.instanceGlobalParams(target, 700L, 99L))
-                .thenReturn("[{\"prop\":\"biz_date\",\"value\":\"2026-12-22\"}]");
+        // Dolphin 返回原文宏，平台按实例调度时间展开
+        when(scheduler.instanceAtTarget(target, 700L, 99L)).thenReturn(instance("$[yyyy-MM-dd-1]"));
         when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt())).thenReturn(15L);
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         new QualityAfterRunTrigger(relations, tables, rules, quality, checks, scheduler, json, properties, results)
@@ -221,5 +220,13 @@ class QualityChecksTest {
             ((com.fasterxml.jackson.databind.node.ObjectNode) invalid).put("sql", sql);
             assertThrows(IllegalArgumentException.class, () -> measurement.validate(table, "CUSTOM_SQL", "WEAK", invalid));
         }
+    }
+
+    private static com.onedata.portal.dto.dolphin.DolphinProcessInstance instance(String bizDate) {
+        var instance = new com.onedata.portal.dto.dolphin.DolphinProcessInstance();
+        instance.setScheduleTime("2026-12-23 00:00:00");
+        instance.setStartTime("2026-12-23 00:00:05");
+        instance.setGlobalParams("[{\"prop\":\"biz_date\",\"value\":\"" + bizDate + "\"}]");
+        return instance;
     }
 }

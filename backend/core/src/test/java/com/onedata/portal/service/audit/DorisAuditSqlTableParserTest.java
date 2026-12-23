@@ -18,6 +18,8 @@ class DorisAuditSqlTableParserTest {
     void ignoresQualityCheckSql() {
         org.junit.jupiter.api.Assertions.assertTrue(new DorisAuditSqlTableParser()
                 .parse("SELECT /* odw_quality_check */ COUNT(*) FROM warehouse.orders", "warehouse").isEmpty());
+        assertTrue(new DorisAuditSqlTableParser()
+                .parse("SELECT 'odw_quality_check' AS odw_check, non_nullable(IF((SELECT COUNT(*) FROM warehouse.orders) >= 1, 1, NULL)) AS r1", "warehouse").isEmpty());
     }
 
     @Test
