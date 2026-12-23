@@ -36,12 +36,12 @@
 
 ## 数据模型
 
-Flyway：`origin/main` 最高为 V85，备份分支已占 V84（未合并）。本功能新增 **`V86__table_quality_rules.sql`**，删表放在最后一个 PR 的 **V87**。合并前重查尾号。
+Flyway：备份 PR #698 已在 `origin/main` 占用 V86。表质量规则使用 **`V87__table_quality_rules.sql`**，最后一个 PR 删表暂用 **V88**。合并前重查尾号。
 
 | 表 | 字段与约束 |
 |---|---|
 | `table_quality_rule` | id、table_id、rule_type（`ROW_COUNT` / `CUSTOM_SQL` / `FRESHNESS`）、strength（`STRONG` / `WEAK`）、params JSON、enabled、created_by / updated_by / 时间。索引 table_id。规则属于表，不随工作流版本回滚。 |
-| `table_quality_result` | id、rule_id、table_id、strength、status（`PASS` / `FAIL` / `ERROR`）、actual_value、message、trigger（`NODE` 检查节点 / `AFTER_RUN` 产出后异步 / `DEADLINE` 到点检查 / `MANUAL`）、workflow_id、workflow_instance_id、task_instance_id、resolved_at、created_at。索引 (table_id, created_at)、(rule_id, created_at)、(status, resolved_at)。同一规则后续一次 `PASS` 时，把它之前未解决的 `FAIL` 标记为已解决。 |
+| `table_quality_result` | id、rule_id、table_id、rule_type、strength、status（`PASS` / `FAIL` / `ERROR`）、actual_value、message、trigger（`NODE` 检查节点 / `AFTER_RUN` 产出后异步 / `DEADLINE` 到点检查 / `MANUAL`）、workflow_id、workflow_instance_id、task_instance_id、resolved_at、created_at。索引 (table_id, created_at)、(rule_id, created_at)、(status, resolved_at)。同一规则后续一次 `PASS` 时，把它之前未解决的 `FAIL` 标记为已解决。 |
 | `workflow_quality_check_node` | workflow_id、table_id、producer_task_id、dolphin_task_code、published_rule_hash、updated_at。唯一 (workflow_id, table_id)。保证同一工作流、同一张表的检查节点编码不变，运行历史连续；`published_rule_hash` 用来判断「需重新发布」。 |
 
 **params 形状**
@@ -50,7 +50,7 @@ Flyway：`origin/main` 最高为 V85，备份分支已占 V84（未合并）。�
 - `CUSTOM_SQL`：`{sql, op: "=" | ">=" | "<=" | ">" | "<", expected}`。sql 必须是一条只读 SELECT，返回一行一列数值，与 DataWorks 一致。
 - `FRESHNESS`：现有新鲜度契约的字段（mode、loadedAtField、loadedAtQuery、partitionFormat、filterExpr、errorAfterCount、errorAfterPeriod），加上 `deadline: "HH:mm"`（弱规则按钟点检查用）。选强规则时，mode 只能是 column 或 partition。
 
-**迁移**：V86 把 `table_freshness_config` 每行转成一条 `FRESHNESS / WEAK` 规则（enabled 照搬），把 `table_freshness_result` 转成结果行（pass → `PASS`，warn / error → `FAIL`，runtime_error → `ERROR`）。`data_table.freshness_status` / `freshness_checked_at` 继续维护，现有列表和筛选不用改。旧的两张表在 V87 删除。
+**迁移**：V87 把 `table_freshness_config` 每行转成一条 `FRESHNESS / WEAK` 规则（enabled 照搬），把 `table_freshness_result` 转成结果行（pass → `PASS`，warn / error → `FAIL`，runtime_error → `ERROR`）。`data_table.freshness_status` / `freshness_checked_at` 继续维护，现有列表和筛选不用改。旧的两张表在 V88 删除。
 
 ## 强规则：自动插入的检查节点（UC1、UC4）
 
@@ -73,7 +73,7 @@ Flyway：`origin/main` 最高为 V85，备份分支已占 V84（未合并）。�
 
 ## 弱规则（UC2、UC4）
 
-- **产出后异步检查**。把 `WorkflowFreshnessTrigger` 推广为 `QualityAfterRunTrigger`：工作流成功后，对它写入的表执行全部弱规则（trigger=`AFTER_RUN`）。
+- **产出后异步检查**。把 `WorkflowFreshnessTrigger` 推广为 `QualityAfterRunTrigger`：工作流成功后，对它写入的表执行全部弱规则（trigger=`AFTER_RUN`）。每 5 分钟同步时，把近 24 小时内结束的成功实例都交给它，按「规则 + 实例号」在结果表里去重（不和运行记录缓存比较：打开工作流详情也会刷新缓存）。补数实例只跑与业务日期相关的规则，不跑新鲜度。自定义 SQL 里业务日期必须写成带引号的 `'${biz_date}'`。旧接口 `POST /tables/{id}/freshness/check` 已无页面调用，删除。
 - **到点检查**。新鲜度弱规则设了 `deadline` 时，分钟级任务找出今天已过截止时间、且今天还没有通过记录的规则，执行一次（trigger=`DEADLINE`）。到点仍是旧数据就写 `FAIL`。
 - 同一规则同一天的到点检查只做一次，靠「今天是否已有该规则 trigger=DEADLINE 的结果」判断。
 
@@ -121,14 +121,14 @@ Flyway：`origin/main` 最高为 V85，备份分支已占 V84（未合并）。�
   - 节点：`SHOW BACKENDS` 读 Alive、MaxDiskUsedPct、AvailCapacity、TotalCapacity、TabletNum；内存显示「不可用」（修 #691，同一解析给备份恢复的容量检查复用）。
   - 近 24 小时慢查询前 20：搬自 `SlowLargeQueryRuleHandler`。
   - 副本异常、tablet 过大 / 过多、未分区大表：搬自对应处理器。
-- 阈值：单 tablet > 10 GB 过大；分区 < 1 GB 却有多个分桶算过多；未分区且 > 200 GB 算大表；慢查询 > 60 秒。默认取 [Doris 分桶文档](https://doris.apache.org/docs/4.x/table-design/data-partitioning/data-bucketing/)。平台管理员可修改，存一张单行设置表 `cluster_health_setting`（V86 一起建）。
+- 阈值：单 tablet > 10 GB 过大；分区 < 1 GB 却有多个分桶算过多；未分区且 > 200 GB 算大表；慢查询 > 60 秒。默认取 [Doris 分桶文档](https://doris.apache.org/docs/4.x/table-design/data-partitioning/data-bucketing/)。平台管理员可修改，存一张单行设置表 `cluster_health_setting`（V87 一起建）。
 - 前端：`views/settings/DataSourceManagement.vue` 的计算源行「更多 → 集群健康」打开抽屉，顶部有「阈值设置」和「刷新」。
 
 ## 删除巡检
 
 - 后端：`InspectionService`、`service/inspection/*`（19 个处理器和支撑类）、`InspectionController`、`scheduled/InspectionScheduledTask`、实体 `InspectionRecord` / `InspectionIssue` / `InspectionRule` 和 mapper。`TableMetadataVersionService.TRIGGER_INSPECTION_FIX`（`:46`）不再产生，历史版本里的这个值原样保留、界面显示为「巡检修复（已下线）」。
 - 前端：`views/inspection/InspectionView.vue`、`api/inspection.js`、路由、菜单，`OpsOverview.vue`、`objectLocation.js`、`spaceScope.js`、`demo/mockServer.js` 中的引用，新鲜度面板里的「巡检」触发类型文字。
-- V87 删除 `inspection_record`、`inspection_issue`、`inspection_rule`、`table_freshness_config`、`table_freshness_result`。旧记录不迁移（用户已确认）。
+- V88 删除 `inspection_record`、`inspection_issue`、`inspection_rule`、`table_freshness_config`、`table_freshness_result`。旧记录不迁移（用户已确认）。
 
 ## 取舍
 

@@ -99,6 +99,9 @@
               <span class="todo-dot" :class="pendingSeverity(td.category)" />
               <div class="item-text">
                 <div class="todo-title">
+                  <span v-if="pendingQualityLabel(td.category)" class="tag" :class="td.category === 'QUALITY_STRONG' ? 'tag-red' : 'tag-orange'">
+                    {{ pendingQualityLabel(td.category) }}
+                  </span>
                   <span>{{ td.title }}</span>
                   <span v-if="td.spaceName" class="tag tag-gray">{{ td.spaceName }}</span>
                 </div>
@@ -209,7 +212,8 @@ const typeClass = (t) => `type-${String(t || '').toLowerCase()}`
 const formatObjectTitle = (i) => (i?.ref?.type === 'TABLE' && i.db ? `${i.db}.${i.name}` : i?.name || '')
 const formatTime = (v) => (v ? formatNotificationTime(v).slice(5) : '')
 const roleTagClass = (r) => (r === 'ADMIN' ? 'tag-purple' : r === 'DEVELOPER' ? 'tag-blue' : 'tag-gray')
-const pendingSeverity = (c) => (c === 'RUN_FAILED' || c === 'RO_ISOLATION' || c === 'SOURCE_SYNC' ? 'high' : 'medium')
+const pendingQualityLabel = c => ({ QUALITY_STRONG: '强规则', QUALITY_WEAK: '弱规则' })[c]
+const pendingSeverity = (c) => (c === 'QUALITY_STRONG' || c === 'RUN_FAILED' || c === 'RO_ISOLATION' || c === 'SOURCE_SYNC' ? 'high' : 'medium')
 const spacePendingCount = (id) => Number(pendingBySpace.value?.[String(id)] || 0)
 const formatPendingDesc = (i) => [i.summary, formatNotificationTime(i.openedAt)].filter(Boolean).join(' · ')
 const abortAll = () => { activeCtrls.forEach((c) => c.abort()); activeCtrls.clear() }

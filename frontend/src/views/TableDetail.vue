@@ -21,6 +21,13 @@
         {{ detail.accessCount30d ?? '暂无统计' }}
         <span v-if="detail.accessCount30d != null && detail.partialAccessStats">（仅已同步数据）</span>
       </el-descriptions-item>
+      <el-descriptions-item label="数据质量" :span="3">
+        <template v-if="quality">
+          {{ quality.ruleCount }} 条规则 · {{ quality.latest ? '最近结果 ' + RESULTS[quality.latest.status] : '暂无检查结果' }}
+          <el-button link type="primary" @click="openStudio('quality')">在 Data Studio 中查看</el-button>
+        </template>
+        <span v-else>—</span>
+      </el-descriptions-item>
     </el-descriptions>
 
     <section>
@@ -71,6 +78,8 @@ import { useSpaceStore } from '@/stores/spaces'
 import TaskLink from './spaces/TaskLink.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import { useRouter, useRoute } from 'vue-router'
+import { qualityApi } from '@/api/quality'
+import { RESULTS } from './quality/qualityDisplay'
 import { tableApi } from '@/api/table'
 import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
 import { normalizePositiveId, refKey } from '@/utils/objectLocation'
@@ -80,13 +89,14 @@ const router = useRouter()
 const spaces = useSpaceStore()
 const tasks = ref()
 const taskTypes = { writeTasks: '写入任务', readTasks: '读取任务' }
-async function openStudio() {
+const quality = ref(null)
+async function openStudio(inspector) {
   const tableId = route.params.id
   const { clusterId, dbName } = await tableApi.getById(tableId)
   if (route.params.id === tableId) {
     router.push({
       path: '/datastudio',
-      query: { clusterId, database: dbName, tableId, ...(route.query.spaceId ? { spaceId: route.query.spaceId } : {}) }
+      query: { clusterId, database: dbName, tableId, ...(inspector === 'quality' ? { inspector } : {}), ...(route.query.spaceId ? { spaceId: route.query.spaceId } : {}) }
     })
   }
 }
@@ -119,14 +129,17 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
   let active = true
   onCleanup(() => { active = false })
   tasks.value = null
+  quality.value = null
   detail.value = null
   error.value = ''
   favorite.value = false
   favoriteReady.value = false
+  if (!id) return
   try {
     const data = await tableApi.getDetail(id)
     if (!active) return
     detail.value = data
+    qualityApi.tableSummary(id).then(summary => { if (active) quality.value = summary }).catch(() => {})
     const refObj = tableRef.value
     if (refObj) {
       personalObjectsApi.recordVisit(refObj).catch(() => {})

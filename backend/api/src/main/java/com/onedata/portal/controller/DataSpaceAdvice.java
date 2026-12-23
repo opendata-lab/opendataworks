@@ -10,7 +10,8 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 @ControllerAdvice(assignableTypes = {DataQueryController.class, DataTableController.class,
         DataTableVersionController.class, TableDesignerController.class, SqlTableMatcherController.class,
         LineageController.class, DorisClusterController.class, InspectionController.class,
-        TaskExecutionController.class, DataTaskController.class, WorkflowController.class})
+        TaskExecutionController.class, DataTaskController.class, WorkflowController.class,
+        TableQualityController.class, QualityController.class})
 @RequiredArgsConstructor
 public class DataSpaceAdvice {
     private final SpaceAccessService spaces;

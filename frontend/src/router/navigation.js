@@ -27,7 +27,7 @@ export const moduleMenus = {
       { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false },
       { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' }
     ] },
-    { key: 'quality', label: '数据质量', icon: 'Warning', target: '/inspection', demo: false }
+    { key: 'quality', label: '数据质量', icon: 'Warning', target: '/quality', demo: false }
   ],
   management: [
     { key: 'space-settings', label: '空间设置', group: true, spaceAdmin: true, children: [
@@ -80,7 +80,7 @@ export function resolveNavigation(route) {
   else if (path === '/data-overview') { moduleKey = 'governance'; key = 'data-overview' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
   else if (path === '/lineage') { moduleKey = 'governance'; key = 'lineage' }
-  else if (path === '/inspection') { moduleKey = 'governance'; key = 'quality' }
+  else if (path === '/quality' || path === '/inspection') { moduleKey = 'governance'; key = 'quality' }
   else if (/^\/(intelligent-query|nl2sql)(\/|$)/.test(path)) { moduleKey = 'query'; key = 'query' }
   else if (path === '/settings') {
     moduleKey = 'management'

@@ -154,7 +154,6 @@ class TableDetailTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.message").value("无权查看"));
         mvc.perform(put("/v1/tables/2").contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/v1/tables/2/freshness/check")).andExpect(status().isForbidden());
         when(tables.selectById(1L)).thenReturn(orders);
         when(access.isVisible(7L, "dw", "orders")).thenReturn(true);
         var foreign = field("id");

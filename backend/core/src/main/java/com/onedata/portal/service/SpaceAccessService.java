@@ -212,6 +212,11 @@ public class SpaceAccessService {
         return row != null && readable(null).contains(row.getSpaceId());
     }
 
+    public boolean workflowInSpace(Long id, Long spaceId) {
+        DataWorkflow row = workflows.selectById(id);
+        return row != null && spaceId.equals(row.getSpaceId());
+    }
+
     public record Manageable(Long id, String name) {}
 
     public List<Manageable> manageable() {

@@ -736,7 +736,7 @@ watch(
 )
 
 watch(
-  () => [route.query.clusterId, route.query.database, route.query.tableId, route.query.tableName],
+  () => [route.query.clusterId, route.query.database, route.query.tableId, route.query.tableName, route.query.inspector],
   async () => {
     if (suppressRouteSync.value || (!isDemoMode && !authStore.isLoggedIn)) return
     await syncFromRoute()

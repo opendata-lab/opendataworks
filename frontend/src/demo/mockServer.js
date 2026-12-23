@@ -2892,6 +2892,18 @@ export const demoAdapter = async (config) => {
     return createResponse(config, handleTableOptions(params))
   }
 
+  if (method === 'get' && /^\/v1\/tables\/\d+\/quality-(rules(?:\/producers)?|summary)$/.test(pathname)) {
+    const id = Number(pathname.split('/')[3])
+    const table = getTableById(id)
+    if (!table) return createRejectedResponse(config, '表不存在', 404)
+    const latest = { id: 1, ruleType: 'FRESHNESS', strength: 'WEAK', status: 'PASS',
+      actualValue: '1800', createdAt: '2026-03-11T10:30:00', trigger: 'AFTER_RUN' }
+    if (pathname.endsWith('/producers')) return createResponse(config, [])
+    if (pathname.endsWith('/quality-summary')) return createResponse(config, { ruleCount: 1, latest })
+    return createResponse(config, [{ id: 1, ruleType: 'FRESHNESS', strength: 'WEAK', enabled: true,
+      params: { mode: 'metadata', errorAfterCount: 2, errorAfterPeriod: 'day' }, producers: [], recent: [latest] }])
+  }
+
   // Data Studio 对象检查器样例；仅用于独立演示，真实接口不受影响。
   if (pathname.match(/^\/v1\/tables\/\d+\/(partitions|freshness(?:\/(history|check))?|versions(?:\/\d+|\/compare)?)$/)) {
     const tableId = Number(pathname.split('/')[3])

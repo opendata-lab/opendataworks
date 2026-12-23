@@ -7,7 +7,6 @@ import static org.mockito.Mockito.*;
 
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
-import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.PendingMapper;
 import com.onedata.portal.mapper.PendingMapper.*;
@@ -21,7 +20,7 @@ class PendingServiceTest {
     private PendingMapper pendingMapper;
     private NotificationService notificationService;
     private SpaceAccessService spaces;
-    private InspectionService inspectionService;
+    private DataTableService tables;
     private PendingService service;
 
     @BeforeEach
@@ -29,8 +28,8 @@ class PendingServiceTest {
         pendingMapper = mock(PendingMapper.class);
         notificationService = mock(NotificationService.class);
         spaces = mock(SpaceAccessService.class);
-        inspectionService = mock(InspectionService.class);
-        service = new PendingService(pendingMapper, notificationService, spaces, inspectionService);
+        tables = mock(DataTableService.class);
+        service = new PendingService(pendingMapper, notificationService, spaces, tables);
         when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
     }
 
@@ -62,13 +61,13 @@ class PendingServiceTest {
         rOther.setFirstFailedAt(LocalDateTime.of(2026, 12, 17, 7, 0));
         when(pendingMapper.selectUnresolvedFailedRuns(anyCollection())).thenReturn(List.of(r1, r2, rOther));
 
-        // Quality issue (acknowledged -> still pending!) visible in space 1 owned by alice
         PendingIssueRow q1 = new PendingIssueRow();
-        q1.setIssueId(201L); q1.setRuleId(1L); q1.setRuleOwnerUserId(5L); q1.setClusterId(7L);
-        q1.setDbName("sales"); q1.setResourceType("table"); q1.setResourceId(900L); q1.setResourceName("orders");
-        q1.setStatus("acknowledged"); q1.setCreatedTime(LocalDateTime.of(2026, 12, 17, 4, 0));
+        q1.setResultId(201L); q1.setRuleId(1L); q1.setTableId(900L);
+        q1.setStrength("WEAK"); q1.setTableName("orders");
+        q1.setCreatedAt(LocalDateTime.of(2026, 12, 17, 4, 0));
         when(pendingMapper.selectOpenQualityIssues()).thenReturn(List.of(q1));
-        when(inspectionService.visibleIssues(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        when(tables.visibleTableIds(List.of(900L))).thenReturn(Set.of(900L));
+        when(notificationService.qualityOwners(anyLong(), eq(q1))).thenReturn(List.of(5L));
 
         // Space 1 datasource has BOTH RO_ISOLATION and SOURCE_SYNC failure
         SpaceDatasource sd = new SpaceDatasource();
@@ -101,6 +100,7 @@ class PendingServiceTest {
         // Filter by space 2 -> total 2, bySpace still reports all spaces
         var s2 = service.listPending(2L, 1, 5);
         assertEquals(2, s2.total());
+        assertTrue(s2.items().stream().anyMatch(i -> "QUALITY_WEAK".equals(i.category())));
         assertEquals(4L, s2.bySpace().get("1"));
     }
 

@@ -149,6 +149,12 @@ const routes = [
         redirect: (to) => ({ path: '/runs', query: to.query, hash: to.hash })
       },
       {
+        path: '/quality',
+        name: 'Quality',
+        component: lazyView(() => import('@/views/quality/QualityView.vue')),
+        meta: { title: '数据质量', space: true }
+      },
+      {
         path: '/inspection',
         name: 'Inspection',
         component: lazyView(() => import('@/views/inspection/InspectionView.vue')),

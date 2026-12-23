@@ -60,7 +60,18 @@ export function useTabRouting({
   }
 
   const syncFromRoute = async () => {
-    const { clusterId: routeClusterId, database, tableId, tableName } = route.query
+    let { clusterId: routeClusterId, database } = route.query
+    const { tableId, tableName, inspector } = route.query
+    let tableInfo = null
+    if (inspector === 'quality' && tableId && (!routeClusterId || !database)) {
+      try {
+        tableInfo = await tableApi.getById(tableId)
+        routeClusterId = tableInfo?.clusterId
+        database = tableInfo?.dbName
+      } catch {
+        return
+      }
+    }
     if (!routeClusterId || !database || (!tableId && !tableName)) return
     const currentTab = openTabs.value.find((item) => String(item.id) === String(activeTab.value))
     if (currentTab) {
@@ -69,7 +80,10 @@ export function useTabRouting({
       const sameName = !tableName || String(currentTab.tableName || '') === String(tableName)
       const currentId = tabStates[String(currentTab.id)]?.table?.id
       const sameId = !tableId || (currentId && String(currentId) === String(tableId))
-      if (sameSource && sameDb && sameName && sameId) return
+      if (sameSource && sameDb && sameName && sameId) {
+        if (inspector === 'quality' && tabStates[String(currentTab.id)]) tabStates[String(currentTab.id)].metaTab = 'quality'
+        return
+      }
     }
     activeSource.value = String(routeClusterId)
     activeSchema[String(routeClusterId)] = database
@@ -85,7 +99,7 @@ export function useTabRouting({
     }
     if (!target && tableId) {
       try {
-        const tableInfo = await tableApi.getById(tableId)
+        tableInfo ||= await tableApi.getById(tableId)
         if (tableInfo) {
           target = { ...tableInfo, sourceId: String(routeClusterId), dbName: database }
         }
@@ -98,6 +112,8 @@ export function useTabRouting({
     suppressRouteSync.value = true
     try {
       await openTableTab(target, database, routeClusterId)
+      const state = tabStates[String(activeTab.value)]
+      if (inspector === 'quality' && state) state.metaTab = 'quality'
     } finally {
       suppressRouteSync.value = previousSuppression
     }

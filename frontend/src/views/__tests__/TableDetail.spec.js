@@ -39,12 +39,13 @@ afterEach(() => {
 })
 
 it('renders metadata, freshness and 30-day usage and links to neighbors and the graph', async () => {
-  request.get.mockResolvedValue(detail)
+  request.get.mockImplementation(url => Promise.resolve(url.endsWith('/quality-summary')
+    ? { ruleCount: 2, latest: { status: 'PASS' } } : detail))
   await router.push('/tables/1')
   wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
   expect(request.get).toHaveBeenCalledWith('/v1/tables/1/detail', expect.anything())
-  for (const text of ['dw.orders', '订单明细', 'Alice', 'DWD', '交易', '销售', '2026-12-12 09:00:00', '17', '字段（2）']) {
+  for (const text of ['dw.orders', '订单明细', 'Alice', 'DWD', '交易', '销售', '2026-12-12 09:00:00', '17', '字段（2）', '2 条规则 · 最近结果 通过']) {
     expect(wrapper.text()).toContain(text)
   }
   const rows = wrapper.findAll('.el-table__row')
@@ -58,9 +59,12 @@ it('renders metadata, freshness and 30-day usage and links to neighbors and the 
 
 it('clears structure on navigation and ignores late success after denial', async () => {
   let finish
-  request.get.mockResolvedValueOnce(detail).mockResolvedValueOnce({})
-    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-    .mockRejectedValueOnce({ response: { data: { code: 403 } } })
+  request.get.mockImplementation(url => {
+    if (url === '/v1/tables/1/detail') return Promise.resolve(detail)
+    if (url === '/v1/tables/2/detail') return new Promise(resolve => { finish = resolve })
+    if (url === '/v1/tables/3/detail') return Promise.reject({ response: { data: { code: 403 } } })
+    return Promise.resolve({})
+  })
   await router.push('/tables/1')
   wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
   await flushPromises()

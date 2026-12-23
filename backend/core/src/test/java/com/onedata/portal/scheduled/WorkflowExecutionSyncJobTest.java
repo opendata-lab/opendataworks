@@ -8,7 +8,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.service.DolphinSchedulerService;
 import com.onedata.portal.service.WorkflowInstanceCacheService;
 import com.onedata.portal.service.WorkflowRunService;
-import com.onedata.portal.service.freshness.WorkflowFreshnessTrigger;
+import com.onedata.portal.service.quality.QualityAfterRunTrigger;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,69 +35,32 @@ class WorkflowExecutionSyncJobTest {
 
     private final WorkflowExecutionSyncJob job = new WorkflowExecutionSyncJob(null, null, null, null);
 
-    private WorkflowInstanceSummary instance(long id, String state, String commandType) {
-        return WorkflowInstanceSummary.builder()
-            .instanceId(id)
-            .state(state)
-            .commandType(commandType)
-            .build();
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 23, 9, 0, 0);
+
+    private WorkflowInstanceSummary instance(long id, String state, String endTime) {
+        return WorkflowInstanceSummary.builder().instanceId(id).state(state).commandType("SCHEDULER").endTime(endTime).build();
     }
 
-    private Optional<Long> pick(java.util.List<WorkflowInstanceSummary> instances, Set<Long> prior) {
-        return job.latestNewlySucceeded(instances, prior).map(WorkflowInstanceSummary::getInstanceId);
-    }
-
-    @Test
-    void scheduledSuccess_triggers() {
-        assertEquals(Optional.of(1L),
-            pick(Collections.singletonList(instance(1L, "SUCCESS", "SCHEDULER")), new HashSet<>()));
+    private List<Long> pick(List<WorkflowInstanceSummary> instances) {
+        return job.recentSuccesses(instances, NOW).stream().map(WorkflowInstanceSummary::getInstanceId).toList();
     }
 
     @Test
-    void manualSuccess_triggers() {
-        assertEquals(Optional.of(1L),
-            pick(Collections.singletonList(instance(1L, "SUCCESS", "START_PROCESS")), new HashSet<>()));
+    void everySuccessEndedInTheLastDayIsOfferedOldestFirst() {
+        // 打开工作流详情会刷新运行记录缓存，所以不再和缓存比「新变为成功」，去重交给质量结果表
+        assertEquals(List.of(3L, 4L, 5L), pick(Arrays.asList(
+            instance(5L, "SUCCESS", "2026-12-23 08:00:00"),
+            instance(3L, "SUCCESS", "2026-12-22 10:00:00"),
+            instance(4L, "SUCCESS", "2026-12-23 01:00:00"))));
     }
 
     @Test
-    void backfillSuccess_doesNotTrigger() {
-        // 补数写过去的调度日期，不改变当前新鲜度 → 不触发
-        assertFalse(pick(Collections.singletonList(instance(1L, "SUCCESS", "COMPLEMENT_DATA")), new HashSet<>())
-            .isPresent());
-    }
-
-    @Test
-    void backfillMixedWithScheduled_triggersOnScheduledOnly() {
-        assertEquals(Optional.of(2L), pick(Arrays.asList(
-            instance(1L, "SUCCESS", "COMPLEMENT_DATA"),
-            instance(2L, "SUCCESS", "SCHEDULER")), new HashSet<>()));
-    }
-
-    @Test
-    void multipleNewSuccesses_picksLatestInstanceId() {
-        assertEquals(Optional.of(5L), pick(Arrays.asList(
-            instance(3L, "SUCCESS", "SCHEDULER"),
-            instance(5L, "SUCCESS", "SCHEDULER"),
-            instance(4L, "SUCCESS", "SCHEDULER")), new HashSet<>()));
-    }
-
-    @Test
-    void onlyBackfillSuccesses_doesNotTrigger() {
-        assertFalse(pick(Arrays.asList(
-            instance(1L, "SUCCESS", "COMPLEMENT_DATA"),
-            instance(2L, "SUCCESS", "COMPLEMENT_DATA")), new HashSet<>()).isPresent());
-    }
-
-    @Test
-    void alreadyKnownSuccess_doesNotTrigger() {
-        Set<Long> prior = new HashSet<>(Collections.singletonList(1L));
-        assertFalse(pick(Collections.singletonList(instance(1L, "SUCCESS", "SCHEDULER")), prior).isPresent());
-    }
-
-    @Test
-    void nonSuccess_doesNotTrigger() {
-        assertFalse(pick(Collections.singletonList(instance(1L, "RUNNING_EXECUTION", "SCHEDULER")), new HashSet<>())
-            .isPresent());
+    void skipsOlderNonSuccessAndUnknownEndTime() {
+        assertEquals(List.of(), pick(Arrays.asList(
+            instance(1L, "SUCCESS", "2026-12-22 08:59:59"),
+            instance(2L, "RUNNING_EXECUTION", null),
+            instance(3L, "FAILURE", "2026-12-23 08:00:00"),
+            instance(4L, "SUCCESS", null))));
     }
 
     @Test
@@ -105,7 +68,7 @@ class WorkflowExecutionSyncJobTest {
         DataWorkflowMapper workflowMapper = mock(DataWorkflowMapper.class);
         WorkflowInstanceCacheService cacheService = mock(WorkflowInstanceCacheService.class);
         DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class);
-        WorkflowFreshnessTrigger freshness = mock(WorkflowFreshnessTrigger.class);
+        QualityAfterRunTrigger freshness = mock(QualityAfterRunTrigger.class);
         WorkflowRunService runService = mock(WorkflowRunService.class);
 
         DataWorkflow legacyWf = new DataWorkflow();
@@ -153,7 +116,7 @@ class WorkflowExecutionSyncJobTest {
         DataWorkflowMapper workflowMapper = mock(DataWorkflowMapper.class);
         WorkflowInstanceCacheService cacheService = mock(WorkflowInstanceCacheService.class);
         DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class);
-        WorkflowFreshnessTrigger freshness = mock(WorkflowFreshnessTrigger.class);
+        QualityAfterRunTrigger freshness = mock(QualityAfterRunTrigger.class);
         WorkflowRunService runService = mock(WorkflowRunService.class);
 
         DataWorkflow changedWf = new DataWorkflow();

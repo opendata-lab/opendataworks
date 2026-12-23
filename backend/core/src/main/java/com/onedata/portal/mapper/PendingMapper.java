@@ -21,9 +21,13 @@ public interface PendingMapper {
 
     @Data
     class PendingIssueRow {
-        private Long issueId, recordId, ruleId, ruleOwnerUserId, clusterId, resourceId;
-        private String dbName, issueType, severity, resourceType, resourceName, issueDescription, status;
-        private LocalDateTime createdTime;
+        private Long resultId, ruleId, tableId, workflowOwnerId, workflowSpaceId;
+        private String tableName, owner, strength, ruleType, message;
+        private LocalDateTime createdAt, resolvedAt;
+
+        public String label() {
+            return "STRONG".equals(strength) ? "强规则" : "弱规则";
+        }
     }
 
     @Data
@@ -48,15 +52,27 @@ public interface PendingMapper {
             </script>""")
     List<PendingRunRow> selectUnresolvedFailedRuns(@Param("spaceIds") Collection<Long> spaceIds);
 
-    @Select("""
-            SELECT i.id AS issue_id, i.record_id, i.rule_id, r.owner_user_id AS rule_owner_user_id,
-                   i.cluster_id, i.db_name, i.issue_type, i.severity, i.resource_type,
-                   i.resource_id, i.resource_name, i.issue_description, i.status, i.created_time
-            FROM inspection_issue i LEFT JOIN inspection_rule r ON r.id = i.rule_id
-            WHERE i.status IN ('open', 'acknowledged') AND i.resource_type IN ('table', 'task')
-              AND COALESCE(i.issue_type, '') <> 'task_failure'
-            ORDER BY i.created_time DESC, i.id DESC""")
+    String QUALITY_ROW = """
+            SELECT r.id AS result_id, r.rule_id, r.table_id, r.strength, r.rule_type, r.message,
+                   r.created_at, r.resolved_at, t.table_name, t.owner,
+                   w.owner_user_id AS workflow_owner_id, w.space_id AS workflow_space_id
+            FROM table_quality_result r
+            JOIN data_table t ON t.id = r.table_id AND t.deleted = 0
+            LEFT JOIN data_workflow w ON w.id = r.workflow_id AND w.deleted = 0
+            """;
+
+    @Select(QUALITY_ROW + """
+            JOIN table_quality_rule q ON q.id = r.rule_id AND q.enabled = 1
+            WHERE r.status = 'FAIL' AND r.resolved_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM table_quality_result later
+                    WHERE later.rule_id = r.rule_id AND later.status = 'FAIL' AND later.resolved_at IS NULL
+                      AND (later.created_at > r.created_at OR (later.created_at = r.created_at AND later.id > r.id)))
+            ORDER BY r.created_at DESC, r.id DESC
+            """)
     List<PendingIssueRow> selectOpenQualityIssues();
+
+    @Select(QUALITY_ROW + "WHERE r.id = #{id} AND r.status = 'FAIL'")
+    PendingIssueRow selectQualityFailure(Long id);
 
     @Select("""
             <script>

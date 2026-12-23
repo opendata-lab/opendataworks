@@ -17,10 +17,11 @@ import com.onedata.portal.dto.WorkflowFreshnessResponse;
 import com.onedata.portal.dto.WorkflowTableRelationItem;
 import com.onedata.portal.entity.DataField;
 import com.onedata.portal.entity.DataTable;
-import com.onedata.portal.entity.TableFreshnessConfig;
+import com.onedata.portal.entity.TableQualityRule;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
-import com.onedata.portal.mapper.TableFreshnessConfigMapper;
+import com.onedata.portal.mapper.TableQualityRuleMapper;
 import com.onedata.portal.mapper.TableFreshnessResultMapper;
 
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,7 @@ class TableFreshnessServiceTest {
 
     private final DataTableMapper dataTableMapper = mock(DataTableMapper.class);
     private final DataFieldMapper dataFieldMapper = mock(DataFieldMapper.class);
-    private final TableFreshnessConfigMapper configMapper = mock(TableFreshnessConfigMapper.class);
+    private final TableQualityRuleMapper configMapper = mock(TableQualityRuleMapper.class);
     private final TableFreshnessResultMapper resultMapper = mock(TableFreshnessResultMapper.class);
     private final com.onedata.portal.mapper.TableTaskRelationMapper relationMapper =
             mock(com.onedata.portal.mapper.TableTaskRelationMapper.class);
@@ -56,7 +57,7 @@ class TableFreshnessServiceTest {
                     checkService,
                     clusterMapper,
                     com.onedata.portal.service.DatasourceAdapterFixtures.registry(
-                            new com.onedata.portal.config.DatasourceJdbcProperties()), access);
+                            new com.onedata.portal.config.DatasourceJdbcProperties()), access, new ObjectMapper());
 
     private void tableExists() {
         DataTable t = new DataTable();
@@ -97,7 +98,7 @@ class TableFreshnessServiceTest {
         r.setLoadedAtField("etl_time");
 
         service.saveFreshness(1L, r, "alice");
-        verify(configMapper).insert(any(TableFreshnessConfig.class));
+        verify(configMapper).insert(any(TableQualityRule.class));
     }
 
     @Test
@@ -185,7 +186,7 @@ class TableFreshnessServiceTest {
         TableFreshnessRequest r = req("partition");
         r.setPartitionFormat("yyyyMMdd");
         service.saveFreshness(1L, r, "alice");
-        verify(configMapper).insert(any(TableFreshnessConfig.class));
+        verify(configMapper).insert(any(TableQualityRule.class));
     }
 
     private void postgresqlDatasource() {
@@ -226,21 +227,19 @@ class TableFreshnessServiceTest {
         TableFreshnessRequest r = req("column");
         r.setLoadedAtField("etl_time");
         service.saveFreshness(1L, r, "alice");
-        verify(configMapper).insert(any(TableFreshnessConfig.class));
+        verify(configMapper).insert(any(TableQualityRule.class));
     }
 
     @Test
     void getFreshness_returnsEffectiveWithSources() {
         tableExists();
-        TableFreshnessConfig cfg = new TableFreshnessConfig();
+        TableQualityRule cfg = new TableQualityRule();
         cfg.setTableId(1L);
-        cfg.setMode("column");
-        cfg.setLoadedAtField("etl_time");
-        cfg.setWarnAfterCount(2);
-        cfg.setWarnAfterPeriod("hour");
-        cfg.setErrorAfterCount(4);
-        cfg.setErrorAfterPeriod("hour");
         cfg.setEnabled(true);
+        cfg.setParams("""
+                {"mode":"column","loadedAtField":"etl_time","warnAfterCount":2,"warnAfterPeriod":"hour",
+                 "errorAfterCount":4,"errorAfterPeriod":"hour"}
+                """);
         when(configMapper.selectOne(any())).thenReturn(cfg);
         when(resultMapper.selectList(any())).thenReturn(Collections.emptyList());
 

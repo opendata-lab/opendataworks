@@ -144,8 +144,8 @@ class SpaceSqlTest {
                 when(tables.selectBatchIds(any())).thenReturn(List.of(table));
                 when(access.isVisible(7L, "db", "shared")).thenReturn(true);
                 when(relations.selectWorkflowTableRelations(2L)).thenReturn(List.of(new WorkflowTableRelationItem(100L, "write")));
-                var freshness = new TableFreshnessService(spaces, tables, null, mock(TableFreshnessConfigMapper.class),
-                        session.getMapper(TableFreshnessResultMapper.class), relations, null, null, null, null, access);
+                var freshness = new TableFreshnessService(spaces, tables, null, mock(TableQualityRuleMapper.class),
+                        session.getMapper(TableFreshnessResultMapper.class), relations, null, null, null, null, access, new com.fasterxml.jackson.databind.ObjectMapper());
                 var runs = freshness.workflowFreshness(2L).getRuns();
                 assertEquals(1, runs.size());
                 assertEquals(88L, runs.get(0).getWorkflowInstanceId());

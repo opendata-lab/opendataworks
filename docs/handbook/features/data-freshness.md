@@ -48,7 +48,7 @@
 
 **每张表各自声明自己的 SLA**（对齐 dbt——每个 source 在 `sources.yml` 里各自写 `freshness`）。没有规则级默认、没有按 layer 兜底、没有继承。
 
-- `table_freshness_config` 一张表一行：`mode` + 时间字段 + `warnAfter` / `errorAfter` + 可选 `filter`。
+- 新鲜度配置保存在 `table_quality_rule`。每条规则独立配置取值方式、时效阈值和可选过滤条件。
 - `enabled = 0` 显式关闭该表检查（等价 dbt 的 `freshness: null`）。
 - `warnAfter` 与 `errorAfter` 都没配 → 该表不检查。
 
@@ -61,7 +61,6 @@ freshness:
   check:
     enabled: true                     # 工作流完成后触发检查的开关
     query-timeout-seconds: 30
-    max-concurrent-per-cluster: 4
 ```
 
 ## 状态判定
@@ -80,29 +79,16 @@ SQL 失败 / 超时 / 列不存在  -> runtime_error
 - 「从未加载」显式判 `error` 且带 `reason = never_loaded`，问题描述直接说「该表从未产出过数据」，而非甩一个天文数字延迟。
 - `runtime_error` 独立于 `pass`：检查没跑成功不等于数据新鲜。
 
-## 触发时机
+## 配置和查看表质量规则
 
-**数据只在生产任务运行时变动，所以检查绑定到「运行」，不做固定时钟轮询。** 对上次产出后没动过的表反复取数只是浪费——两次产出之间数据年龄只是线性增长，没有新信息。这一点上本实现比 dbt 更进一步：dbt 不掌握外部 source 的加载时机，只能定时跑 `source freshness`；而本平台拥有生产工作流，知道每张表何时被写，可精确在写入后检查。
+在 Data Studio 打开表的「数据质量」页签。空间管理员可添加行数下限、数据新鲜度和自定义 SQL 规则。规则列表显示强弱、最近结果和最近七次检查。
 
-一个检查，**两个触发点**，只决定何时运行：
+- 弱新鲜度使用上面的时效阈值。写表工作流成功后，平台通过该空间的只读数据源账号异步检查。未通过时通知可见该表的负责人，并进入首页「弱规则」待处理。同一规则后续检查通过后，早先的未通过记录会标记为已解决。
+- 强新鲜度比较时间字段或最新分区是否到达业务日期。强规则配置用于发布工作流时生成检查节点。
+- 行数下限可检查整表。分区表还可检查「业务日期分区（dt = ${biz_date}）」。业务日期取工作流实例的全局参数 `biz_date`，例如在工作流中配置 `$[yyyy-MM-dd-1]`。没有实例时，「立即检查」会提示输入业务日期。
+- 自定义 SQL 使用一条只读 SELECT，返回一行一列数值。例如用 `SELECT COUNT(*) FROM orders WHERE amount < 0` 和期望值 `= 0` 检查负金额。可在规则抽屉试运行，预览实际值。
 
-1. **工作流完成后**：手动和定时工作流成功时，后台仅对关联表执行由平台生成的 `SHOW PARTITIONS` 探测。未配置、非分区模式和补数（`COMPLEMENT_DATA`）均跳过，不写入检查结果。
-2. **按需**：Data Studio「数据新鲜度」页签「立即检查」（`POST /v1/tables/{id}/freshness/check?spaceId=…`）。列模式（含过滤条件）和自定义 SQL 使用当前空间数据源的只读账号。
-
-**没有墙钟轮询，也没有每日巡检。** 工作流触发仅检查配置了分区模式的关联表，其余情况按需触发。开关 `freshness.check.enabled`（默认 true，控制工作流触发；按需路径不受影响）。
-
-## freshness 不是巡检规则，不产生巡检问题
-
-新鲜度是独立于巡检的事件驱动子系统。它**不产生 `inspection_issue`**、不参与每日巡检、`inspection_rule` 里也没有 `data_freshness` 规则。红/黄状态活在两个地方：
-
-- `data_table.freshness_status`（每表最新态，供表列表按状态过滤）；
-- `table_freshness_result`（每次检查一行，含历史，带 `workflow_instance_id` 可反查是哪次运行触发的）。
-
-这对齐 dbt——`dbt source freshness` 只写 `sources.json` 状态，不建"问题"；红了靠流水线里的下游动作（我们这里是页面可见 + 后续可接的告警）。
-
-**在哪看**：
-- **工作流详情页「数据新鲜度」页签** —— 顶部汇总（关联表总数 / 写出 / 读取 / 正常 / 预警 / 过期 / 检查失败 / 未配置），「每次运行的问题表数」表（检查时间 / 触发实例 / `问题数/总数`）一眼看出每次运行有几张表出问题，下方展示关联表最新状态，通过「写出 / 读取 / 读写」标签区分角色并支持快速筛选。**不在巡检页**（放巡检页语义错位，已移除）。
-- **Data Studio 表级「数据新鲜度」页签** —— 单表的生效契约、最近结果、历史与「立即检查」。
+数据治理 → 数据质量提供「质量大盘」「规则配置」和「运行记录」。表详情提供只读摘要，工作流详情继续提供与该工作流关联的新鲜度历史。新鲜度仍维护表列表使用的 `freshness_status` 和 `freshness_checked_at`。
 
 ## 缺少可判定字段的表怎么办
 
@@ -113,35 +99,7 @@ SQL 失败 / 超时 / 列不存在  -> runtime_error
 
 ## REST 接口
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/v1/tables/{id}/freshness` | 生效契约（含字段来源）与最近一次结果 |
-| PUT | `/v1/tables/{id}/freshness` | upsert 表级契约 |
-| DELETE | `/v1/tables/{id}/freshness` | 删除表级契约 |
-| POST | `/v1/tables/{id}/freshness/check` | 按需单表检查 |
-| GET | `/v1/tables/{id}/freshness/history?limit=` | 结果历史 |
-| GET | `/v1/workflows/{id}/freshness` | 工作流关联表（读取与写出）：状态汇总 + 每次运行问题表数 + 逐表最新结果（只读） |
-
-所有 freshness 端点都不写 `inspection_issue`。
-
-保存契约时的校验：`loadedAtField` 必须命中该表真实列名；`loadedAtQuery` 必须以 `SELECT` 开头且不含分号/注释符（上限 2048）；`filter` 不含分号/注释符（上限 512）；`loadedAtField` 与 `loadedAtQuery` 互斥；`partition` 模式要求表有分区列。
-
-## 与 dbt 的对齐与偏离
-
-| 维度 | dbt | 本实现 |
-| --- | --- | --- |
-| 未配置的资源 | 不检查 | 一致 |
-| 阈值比较 | `age > threshold` | 一致（严格大于） |
-| 判定顺序 | 先 error 后 warn | 一致 |
-| 配置继承 | `merge_freshness` 合并 source/table 两层 | 简化：只有表级一层，每表各自声明 SLA |
-| 结果产物 | `target/sources.json` | 落 `table_freshness_result` 表 + `freshness_status` |
-| 问题追踪 | 无（红了靠 CI 失败） | 不建 inspection_issue，靠状态与结果列表 |
-| 自定义取数 | 1.10 `loaded_at_query` 标量子查询 | 一致（`custom_sql`） |
-| 元数据取数 | 无字段时自动走 metadata | 偏离：metadata 为显式可选项，不自动兜底，并标注局限 |
-| 分区取数 | 无（可用表达式塞进字段） | 补充：`partition` 模式零扫描 |
-| 从未加载 | 哨兵值让 age 溢出成 error | 偏离：显式 `error` + `reason = never_loaded` |
-| 结果产物 | `target/sources.json` | 偏离：落 `table_freshness_result` 表 |
-| 触发方式 | 独立命令，不随 `dbt build` | 补充：定时 / 按需 / 工作流完成后 |
+表规则使用 `/v1/tables/{id}/quality-rules` 增删改查，使用 `/v1/tables/{id}/quality-rules/{ruleId}/check` 立即检查。旧新鲜度配置接口读写该表第一条弱新鲜度规则，旧新鲜度历史接口继续用于工作流与表详情。当前质量结果存入 `table_quality_result`。
 
 ## 常见故障排查
 

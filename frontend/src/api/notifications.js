@@ -5,6 +5,8 @@ import request from '@/utils/request'
 export const NOTIFICATION_CATEGORY_LABELS = Object.freeze({
   RUN_FAILED: '工作流运行失败',
   QUALITY: '数据质量异常',
+  QUALITY_STRONG: '强规则',
+  QUALITY_WEAK: '弱规则',
   SOURCE_SYNC: '数据源调度同步失败',
   METADATA: '元数据采集失败',
   RO_ISOLATION: '只读账号未隔离',
