@@ -16,6 +16,7 @@ export function objectLocation(ref, options = {}) {
   const id = normalizePositiveId(ref.id)
   const spaceId = normalizePositiveId(ref.spaceId)
   switch (type) {
+    case 'QUALITY_TABLE': return id && spaceId ? { path: '/datastudio', query: { spaceId, tableId: id, inspector: 'quality' } } : null
     case 'TABLE': return id && spaceId ? { path: `/tables/${id}`, query: { spaceId } } : null
     case 'WORKFLOW': return id && spaceId ? { path: `/workflows/${id}`, query: { spaceId } } : null
     case 'TASK': return id && spaceId ? { path: '/tasks', query: { spaceId, taskId: id } } : null

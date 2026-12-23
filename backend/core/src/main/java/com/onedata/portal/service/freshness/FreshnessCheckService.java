@@ -73,12 +73,17 @@ public class FreshnessCheckService {
     public FreshnessCheckResult check(DataTable table, FreshnessContract contract,
                                       String triggerType, String operator, Long workflowId, Long workflowInstanceId) {
         FreshnessCheckResult result = evaluate(table, contract);
+        record(table, result, triggerType, operator, workflowId, workflowInstanceId);
+        return result;
+    }
+
+    public void record(DataTable table, FreshnessCheckResult result, String triggerType,
+                       String operator, Long workflowId, Long workflowInstanceId) {
         result.setTableId(table.getId());
         result.setClusterId(table.getClusterId());
         result.setDbName(table.getDbName());
         result.setTableName(table.getTableName());
         persist(result, triggerType, operator, workflowId, workflowInstanceId);
-        return result;
     }
 
     public List<FreshnessCheckResult> checkBatch(List<DataTable> tables, String triggerType, String operator) {
@@ -172,7 +177,11 @@ public class FreshnessCheckService {
     /**
      * 纯判定：取数 + 状态计算，不做持久化。异常收敛为 runtime_error。
      */
-    FreshnessCheckResult evaluate(DataTable table, FreshnessContract contract) {
+    public FreshnessCheckResult evaluate(DataTable table, FreshnessContract contract) {
+        return evaluate(table, contract, null);
+    }
+
+    public FreshnessCheckResult evaluate(DataTable table, FreshnessContract contract, java.time.LocalDate bizDate) {
         FreshnessCheckResult result = new FreshnessCheckResult();
         FreshnessMode mode = contract.getMode();
         result.setMode(mode == null ? null : mode.code());
@@ -196,9 +205,12 @@ public class FreshnessCheckService {
             long age = Duration.between(probe.maxLoadedAt, probe.snapshottedAt).getSeconds();
             result.setAgeSeconds(age);
             // 严格大于，先判 error 后判 warn（对齐 dbt Time.exceeded / FreshnessThreshold.status）
-            if (errSec != null && age > errSec) {
+            boolean expired = bizDate != null
+                    ? probe.maxLoadedAt.toLocalDate().isBefore(bizDate)
+                    : errSec != null && age > errSec;
+            if (expired) {
                 result.setStatus(FreshnessCheckResult.STATUS_ERROR);
-            } else if (warnSec != null && age > warnSec) {
+            } else if (bizDate == null && warnSec != null && age > warnSec) {
                 result.setStatus(FreshnessCheckResult.STATUS_WARN);
             } else {
                 result.setStatus(FreshnessCheckResult.STATUS_PASS);

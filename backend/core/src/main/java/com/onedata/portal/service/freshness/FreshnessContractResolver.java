@@ -27,7 +27,12 @@ public class FreshnessContractResolver {
             return Optional.empty();
         }
 
-        FreshnessContract contract = FreshnessContract.builder()
+        FreshnessContract contract = fromConfig(tableConfig);
+        return contract.isCheckable() ? Optional.of(contract) : Optional.empty();
+    }
+
+    public FreshnessContract fromConfig(TableFreshnessConfig tableConfig) {
+        return FreshnessContract.builder()
             .mode(FreshnessMode.parse(tableConfig.getMode()).orElse(null), FreshnessSource.TABLE)
             .loadedAtField(trimToNull(tableConfig.getLoadedAtField()), FreshnessSource.TABLE)
             .loadedAtQuery(trimToNull(tableConfig.getLoadedAtQuery()), FreshnessSource.TABLE)
@@ -37,7 +42,6 @@ public class FreshnessContractResolver {
             .errorAfter(threshold(tableConfig.getErrorAfterCount(), tableConfig.getErrorAfterPeriod()), FreshnessSource.TABLE)
             .build();
 
-        return contract.isCheckable() ? Optional.of(contract) : Optional.empty();
     }
 
     private FreshnessThreshold threshold(Integer count, String period) {

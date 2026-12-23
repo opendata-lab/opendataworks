@@ -16,7 +16,7 @@
       <div v-for="item in items" :key="item.key" class="pending-row" data-testid="pending-item">
         <div class="pending-body">
           <div class="pending-title-row">
-            <el-tag size="small" type="info">{{ categoryLabel(item.category) }}</el-tag>
+            <el-tag size="small" :type="item.category === 'QUALITY_STRONG' ? 'danger' : item.category === 'QUALITY_WEAK' ? 'warning' : 'info'">{{ categoryLabel(item.category) }}</el-tag>
             <span class="pending-title">{{ item.title }}</span>
             <el-tag v-if="item.spaceName" size="small" effect="plain">{{ item.spaceName }}</el-tag>
           </div>

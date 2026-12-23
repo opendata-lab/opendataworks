@@ -1,0 +1,147 @@
+package com.onedata.portal.service.quality;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.config.FreshnessCheckProperties;
+import com.onedata.portal.entity.*;
+import com.onedata.portal.mapper.*;
+import com.onedata.portal.service.DolphinSchedulerService;
+import com.onedata.portal.service.DorisConnectionService;
+import com.onedata.portal.service.DorisConnectionService.FreshnessProbe;
+import com.onedata.portal.service.freshness.*;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class QualityChecksTest {
+    private final ObjectMapper json = new ObjectMapper();
+    private final DorisConnectionService source = mock(DorisConnectionService.class);
+    private final TableFreshnessService legacy = mock(TableFreshnessService.class);
+    private final FreshnessContractResolver resolver = new FreshnessContractResolver();
+    private final FreshnessCheckProperties properties = new FreshnessCheckProperties();
+    private final DataTableMapper tables = mock(DataTableMapper.class);
+    private final TableFreshnessResultMapper legacyResults = mock(TableFreshnessResultMapper.class);
+    private final FreshnessCheckService freshness = new FreshnessCheckService(source,
+            mock(TableFreshnessConfigMapper.class), legacyResults, tables, resolver, properties, mock(DataWorkflowMapper.class));
+    private final QualityMeasurement measurement = new QualityMeasurement(
+            mock(DorisClusterMapper.class), source, freshness, legacy, resolver, properties, json);
+    private final TableQualityRuleMapper rules = mock(TableQualityRuleMapper.class);
+    private final TableQualityResultMapper results = mock(TableQualityResultMapper.class);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final QualityChecks checks = new QualityChecks(measurement, rules, results, freshness, events,
+            new TransactionTemplate(transactions));
+
+    @Test
+    void workflowSuccessRecordsStaleAndLaterPassingFreshnessForWrittenTables() {
+        when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        var table = new DataTable();
+        table.setId(1L); table.setStatus("active"); table.setClusterId(2L);
+        table.setDbName("db"); table.setTableName("orders");
+
+        var rule = new TableQualityRule();
+        rule.setId(5L); rule.setTableId(1L); rule.setEnabled(true);
+        rule.setRuleType("FRESHNESS"); rule.setStrength("WEAK");
+        rule.setParams("""
+                {"mode":"column","loadedAtField":"updated_at","errorAfterCount":1,"errorAfterPeriod":"day"}
+                """);
+        when(rules.selectList(any())).thenReturn(List.of(rule));
+        when(rules.lock(5L)).thenReturn(rule);
+        when(results.insert(any(TableQualityResult.class))).thenAnswer(invocation -> {
+            TableQualityResult result = invocation.getArgument(0);
+            result.setId("FAIL".equals(result.getStatus()) ? 101L : 102L);
+            return 1;
+        });
+        var relations = mock(TableTaskRelationMapper.class);
+        when(relations.selectWriteTableIdsByWorkflow(3L)).thenReturn(List.of(1L));
+        when(tables.selectBatchIds(List.of(1L))).thenReturn(List.of(table));
+        var quality = mock(TableQualityService.class);
+        when(quality.params(rule)).thenReturn(json.valueToTree(java.util.Map.of("mode", "column",
+                "loadedAtField", "updated_at", "errorAfterCount", 1, "errorAfterPeriod", "day")));
+        var now = LocalDateTime.parse("2026-12-23T03:00:00");
+        when(source.probeMaxLoadedAt(eq(2L), eq("db"), eq("orders"), eq("updated_at"), isNull(), anyInt()))
+                .thenReturn(new FreshnessProbe(now.minusDays(2), now), new FreshnessProbe(now.minusHours(1), now));
+        var trigger = new QualityAfterRunTrigger(relations, tables, rules, quality, checks,
+                mock(DolphinSchedulerService.class), json, properties);
+        var workflow = new DataWorkflow();
+        workflow.setId(3L); workflow.setSpaceId(4L);
+
+        trigger.onWorkflowSucceeded(workflow, new DolphinConfig(), 101L);
+        trigger.onWorkflowSucceeded(workflow, new DolphinConfig(), 102L);
+
+        var written = ArgumentCaptor.forClass(TableQualityResult.class);
+        verify(results, times(2)).insert(written.capture());
+        var fail = written.getAllValues().get(0);
+        assertEquals("FAIL", fail.getStatus());
+        assertEquals("AFTER_RUN", fail.getTrigger());
+        assertEquals(101L, fail.getWorkflowInstanceId());
+        assertEquals("172800", fail.getActualValue());
+        assertEquals("PASS", written.getValue().getStatus());
+        verify(events).publishEvent(new QualityChecks.Failed(4L, 101L));
+        verify(results).resolveEarlier(written.getValue());
+        verify(legacyResults, times(2)).insert(any(TableFreshnessResult.class));
+    }
+
+    @Test
+    void usesTheResolvedBusinessDateFromTheSuccessfulInstance() throws Exception {
+        var table = new DataTable();
+        table.setId(1L); table.setClusterId(2L); table.setStatus("active");
+        var workflow = new DataWorkflow();
+        workflow.setId(3L); workflow.setSpaceId(4L); workflow.setWorkflowCode(700L);
+        var rule = new TableQualityRule();
+        rule.setId(5L); rule.setTableId(1L); rule.setEnabled(true);
+        rule.setRuleType("ROW_COUNT"); rule.setStrength("WEAK");
+        rule.setParams("""
+                {"scope":"BIZ_DATE_PARTITION","partitionColumn":"dt","minRows":10}
+                """);
+        var target = new DolphinConfig();
+        var relations = mock(TableTaskRelationMapper.class);
+        var quality = mock(TableQualityService.class);
+        var scheduler = mock(DolphinSchedulerService.class);
+        when(relations.selectWriteTableIdsByWorkflow(3L)).thenReturn(List.of(1L));
+        when(tables.selectBatchIds(List.of(1L))).thenReturn(List.of(table));
+        when(rules.selectList(any())).thenReturn(List.of(rule));
+        when(rules.lock(5L)).thenReturn(rule);
+        when(quality.params(rule)).thenReturn(json.readTree(rule.getParams()));
+        when(scheduler.instanceGlobalParams(target, 700L, 99L))
+                .thenReturn("[{\"prop\":\"biz_date\",\"value\":\"2026-12-22\"}]");
+        when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt())).thenReturn(15L);
+        when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        new QualityAfterRunTrigger(relations, tables, rules, quality, checks, scheduler, json, properties)
+                .onWorkflowSucceeded(workflow, target, 99L);
+        verify(source).qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt());
+        verify(results).insert(argThat((TableQualityResult result) -> "PASS".equals(result.getStatus())));
+    }
+
+    @Test
+    void customSqlTrialReturnsActualNumberWithoutPersistingAndSaveRejectsOtherStatements() throws Exception {
+        var table = new DataTable();
+        table.setId(1L);
+        var params = json.readTree("""
+                {"sql":"SELECT COUNT(*) FROM orders WHERE amount < 0", "op":"=", "expected":0}
+                """);
+        measurement.validate(table, "CUSTOM_SQL", "WEAK", params);
+        when(source.qualityNumber(eq(table), eq(params.path("sql").asText()), isNull(), isNull(), anyInt()))
+                .thenReturn(2L);
+        var rule = new TableQualityRule();
+        rule.setRuleType("CUSTOM_SQL"); rule.setStrength("WEAK");
+        var result = checks.check(table, rule, params, null, 4L, null, null, "alice");
+        assertEquals("FAIL", result.getStatus());
+        assertEquals("2", result.getActualValue());
+        verifyNoInteractions(results, events);
+
+        for (String sql : List.of("UPDATE orders SET amount = 0", "SELECT 0; SELECT 1", "SHOW TABLES")) {
+            var invalid = params.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode) invalid).put("sql", sql);
+            assertThrows(IllegalArgumentException.class, () -> measurement.validate(table, "CUSTOM_SQL", "WEAK", invalid));
+        }
+    }
+}

@@ -11,7 +11,7 @@ import com.onedata.portal.service.DolphinExecutionMapper;
 import com.onedata.portal.service.DolphinSchedulerService;
 import com.onedata.portal.service.WorkflowInstanceCacheService;
 import com.onedata.portal.service.WorkflowRunService;
-import com.onedata.portal.service.freshness.WorkflowFreshnessTrigger;
+import com.onedata.portal.service.quality.QualityAfterRunTrigger;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 周期同步 Dolphin 工作流实例的定时任务。同步中识别「新变为成功」的实例，
- * 触发该工作流写出表的新鲜度检查，并将已核实运行状态写入 workflow_run。
+ * 触发该工作流写出表的弱质量规则，并将已核实运行状态写入 workflow_run。
  */
 @Slf4j
 @Component
@@ -41,22 +41,22 @@ public class WorkflowExecutionSyncJob {
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowInstanceCacheService cacheService;
     private final DolphinSchedulerService dolphinSchedulerService;
-    private final WorkflowFreshnessTrigger workflowFreshnessTrigger;
+    private final QualityAfterRunTrigger qualityAfterRunTrigger;
     private final WorkflowRunService workflowRunService;
 
     public WorkflowExecutionSyncJob(DataWorkflowMapper dataWorkflowMapper, WorkflowInstanceCacheService cacheService,
-                                    DolphinSchedulerService dolphinSchedulerService, WorkflowFreshnessTrigger workflowFreshnessTrigger) {
-        this(dataWorkflowMapper, cacheService, dolphinSchedulerService, workflowFreshnessTrigger, null);
+                                    DolphinSchedulerService dolphinSchedulerService, QualityAfterRunTrigger qualityAfterRunTrigger) {
+        this(dataWorkflowMapper, cacheService, dolphinSchedulerService, qualityAfterRunTrigger, null);
     }
 
     @Autowired
     public WorkflowExecutionSyncJob(DataWorkflowMapper dataWorkflowMapper, WorkflowInstanceCacheService cacheService,
-                                    DolphinSchedulerService dolphinSchedulerService, WorkflowFreshnessTrigger workflowFreshnessTrigger,
+                                    DolphinSchedulerService dolphinSchedulerService, QualityAfterRunTrigger qualityAfterRunTrigger,
                                     WorkflowRunService workflowRunService) {
         this.dataWorkflowMapper = dataWorkflowMapper;
         this.cacheService = cacheService;
         this.dolphinSchedulerService = dolphinSchedulerService;
-        this.workflowFreshnessTrigger = workflowFreshnessTrigger;
+        this.qualityAfterRunTrigger = qualityAfterRunTrigger;
         this.workflowRunService = workflowRunService;
     }
 
@@ -82,7 +82,7 @@ public class WorkflowExecutionSyncJob {
                 else cacheService.replaceCache(workflow, instances);
                 recordSyncedKeys(syncedRunKeys, workflow, target, instances);
                 latestNewlySucceeded(instances, priorSuccess).ifPresent(instance ->
-                    workflowFreshnessTrigger.onWorkflowSucceeded(workflow.getId(), instance.getInstanceId()));
+                    qualityAfterRunTrigger.onWorkflowSucceeded(workflow, target, instance.getInstanceId()));
             } catch (Exception ex) {
                 log.warn("Failed to sync workflow {}: {}", workflow.getWorkflowName(), ex.getMessage());
             }

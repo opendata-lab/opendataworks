@@ -13,6 +13,8 @@ import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.mapper.NotificationMapper.InboxRow;
 import com.onedata.portal.mapper.PendingMapper.MetadataSyncRow;
+import com.onedata.portal.mapper.PendingMapper.PendingIssueRow;
+import com.onedata.portal.service.quality.QualityChecks;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -45,6 +47,7 @@ public class NotificationService {
     private final SpaceDatasourceMapper spaceDatasourceMapper;
     private final DorisClusterMapper dorisClusterMapper;
     private final MetadataSyncHistoryMapper syncHistoryMapper;
+    private final DataTableService tables;
     private final TransactionTemplate requiresNewTx;
     Clock clock = Clock.systemDefaultZone();
 
@@ -53,11 +56,12 @@ public class NotificationService {
             WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, InspectionIssueMapper issueMapper,
             InspectionRuleMapper ruleMapper, InspectionService inspectionService, SpaceDatasourceMapper spaceDatasourceMapper,
             DorisClusterMapper dorisClusterMapper, MetadataSyncHistoryMapper syncHistoryMapper,
-            PlatformTransactionManager txManager) {
+            PlatformTransactionManager txManager, DataTableService tables) {
         this.notifications = notifications; this.pendingMapper = pendingMapper; this.spaces = spaces;
         this.spaceMemberMapper = spaceMemberMapper; this.sysUserMapper = sysUserMapper; this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper; this.taskMapper = taskMapper; this.issueMapper = issueMapper;
         this.ruleMapper = ruleMapper; this.inspectionService = inspectionService; this.spaceDatasourceMapper = spaceDatasourceMapper;
+        this.tables = tables;
         this.dorisClusterMapper = dorisClusterMapper; this.syncHistoryMapper = syncHistoryMapper;
         TransactionTemplate tpl = new TransactionTemplate(txManager);
         tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -65,6 +69,20 @@ public class NotificationService {
     }
 
     public LocalDateTime now() { return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS); }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onQualityFailed(QualityChecks.Failed event) {
+        safeDeliver(CAT_QUALITY, event.resultId(), () -> {
+            PendingIssueRow failure = pendingMapper.selectQualityFailure(event.resultId());
+            if (failure == null) return;
+            Long spaceId = event.spaceId();
+            List<Long> recipients = qualityOwners(spaceId, failure).stream()
+                    .filter(id -> canSeeQualityTable(spaceId, id, failure.getTableId())).toList();
+            if (recipients.isEmpty()) return;
+            deliverEvent(CAT_QUALITY, ObjectRef.QUALITY_RESULT, event.resultId(), spaceId,
+                    "quality-result:" + event.resultId(), failure.getCreatedAt(), null, null, recipients);
+        });
+    }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onRunFailed(WorkflowRunService.RunFailedEvent e) {
@@ -307,6 +325,15 @@ public class NotificationService {
     private NotificationItem resolveQuality(InboxRow r, ResolveCtx ctx) {
         Long sid = r.getSpaceId();
         if (sid == null || !canDevelop(ctx.roles.get(sid))) return null;
+        if (ObjectRef.QUALITY_RESULT.equals(r.getObjectType())) {
+            PendingIssueRow failure = pendingMapper.selectQualityFailure(r.getObjectId());
+            if (failure == null || !spaces.inSpace(sid, () -> tables.isVisible(tables.getById(failure.getTableId())))) return null;
+            boolean recovered = failure.getResolvedAt() != null;
+            return new NotificationItem(String.valueOf(r.getEventId()), CAT_QUALITY, r.getOccurredAt(),
+                    ObjectRef.of(ObjectRef.QUALITY_TABLE, failure.getTableId(), sid), ctx.spaceNames.get(sid),
+                    failure.label() + "未通过：" + failure.getTableName(), failure.getMessage(),
+                    r.getReadAt(), recovered, recovered ? "recovered" : "active", !recovered, null);
+        }
         InspectionIssue issue = issueMapper.selectById(r.getObjectId());
         if (issue == null || !Boolean.TRUE.equals(spaces.inSpace(sid, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))) return null;
         String st = issue.getStatus();
@@ -437,6 +464,38 @@ public class NotificationService {
         SysUser owner = findValidSpaceDeveloperOrAdmin(spaceId, ruleOwnerUserId);
         if (owner != null && canUserSeeIssueInSpace(owner, spaceId, issue)) return List.of(owner.getId());
         return findSpaceAdminUsers(spaceId).stream().filter(u -> canUserSeeIssueInSpace(u, spaceId, issue)).map(SysUser::getId).toList();
+    }
+
+    List<Long> qualityOwners(Long spaceId, PendingIssueRow failure) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (StringUtils.hasText(failure.getOwner())) {
+            String name = failure.getOwner().trim();
+            var users = sysUserMapper.selectList(Wrappers.<SysUser>lambdaQuery()
+                    .eq(SysUser::getAccountType, "USER").eq(SysUser::getEnabled, true)
+                    .and(q -> q.eq(SysUser::getUsername, name).or().eq(SysUser::getNickname, name)));
+            var candidates = users.stream().filter(u -> findValidSpaceDeveloperOrAdmin(spaceId, u.getId()) != null).toList();
+            candidates.stream().filter(u -> name.equalsIgnoreCase(u.getUsername())).findFirst()
+                    .or(() -> candidates.size() == 1 ? Optional.of(candidates.get(0)) : Optional.empty())
+                    .ifPresent(u -> ids.add(u.getId()));
+        }
+        if ("STRONG".equals(failure.getStrength()) && spaceId.equals(failure.getWorkflowSpaceId())
+                && findValidSpaceDeveloperOrAdmin(spaceId, failure.getWorkflowOwnerId()) != null) {
+            ids.add(failure.getWorkflowOwnerId());
+        }
+        return List.copyOf(ids);
+    }
+
+    private boolean canSeeQualityTable(Long spaceId, Long userId, Long tableId) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null) return false;
+        CurrentPrincipal principal = new CurrentPrincipal(String.valueOf(userId), user.getUsername(),
+                Objects.requireNonNullElse(user.getRole(), CurrentPrincipal.ROLE_USER), CurrentPrincipal.AUTH_SOURCE_LOCAL);
+        try {
+            return PrincipalContextHolder.runIsolated(principal,
+                    () -> spaces.inSpace(spaceId, () -> tables.isVisible(tables.getById(tableId))));
+        } catch (ForbiddenException e) {
+            return false;
+        }
     }
 
     boolean canUserSeeIssueInSpace(SysUser user, Long spaceId, InspectionIssue issue) {

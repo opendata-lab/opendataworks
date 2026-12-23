@@ -35,6 +35,7 @@ class NotificationServiceTest {
     private SpaceDatasourceMapper sources;
     private DorisClusterMapper clusters;
     private MetadataSyncHistoryMapper syncHistories;
+    private DataTableService tables;
     private NotificationService service;
 
     private final Map<String, NotificationEvent> eventsByKey = new LinkedHashMap<>();
@@ -60,10 +61,11 @@ class NotificationServiceTest {
         sources = mock(SpaceDatasourceMapper.class);
         clusters = mock(DorisClusterMapper.class);
         syncHistories = mock(MetadataSyncHistoryMapper.class);
+        tables = mock(DataTableService.class);
 
         service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
                 runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories,
-                mock(org.springframework.transaction.PlatformTransactionManager.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class), tables);
         service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
 
         // In-memory stub for notification_event / recipient / preference
@@ -409,6 +411,38 @@ class NotificationServiceTest {
         var page = service.listNotifications(null, null, null, 1, 20);
         assertTrue(page.items().isEmpty());
         assertEquals(0, page.unreadCount());
+    }
+
+    @Test
+    void tableQualityNotifiesWeakOwnerAndDeduplicatesStrongOwnersAndFailureEvents() {
+        SysUser tableOwner = user(5L, "alice", "USER", "user", true);
+        SysUser workflowOwner = user(6L, "bob", "USER", "user", true);
+        when(users.selectList(any())).thenReturn(List.of(tableOwner));
+        when(users.selectById(5L)).thenReturn(tableOwner);
+        when(users.selectById(6L)).thenReturn(workflowOwner);
+        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
+        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+        var table = new DataTable();
+        when(tables.getById(9L)).thenReturn(table);
+        when(tables.isVisible(table)).thenReturn(true);
+        var row = new PendingMapper.PendingIssueRow();
+        row.setTableId(9L); row.setTableName("orders"); row.setOwner("alice"); row.setStrength("WEAK");
+        row.setWorkflowOwnerId(6L); row.setWorkflowSpaceId(1L);
+        when(pendingMapper.selectQualityFailure(anyLong())).thenReturn(row);
+
+        var failure = new com.onedata.portal.service.quality.QualityChecks.Failed(1L, 21L);
+        service.onQualityFailed(failure);
+        service.onQualityFailed(failure);
+        assertEquals(List.of(5L), recipients.stream().map(r -> r[1]).toList());
+        assertEquals(1, eventsById.size());
+
+        row.setStrength("STRONG");
+        assertEquals(List.of(5L, 6L), service.qualityOwners(1L, row));
+        row.setWorkflowOwnerId(5L);
+        assertEquals(List.of(5L), service.qualityOwners(1L, row));
+        prefMap.put("5:" + CAT_QUALITY, false);
+        service.onQualityFailed(new com.onedata.portal.service.quality.QualityChecks.Failed(1L, 22L));
+        assertEquals(1, recipients.size());
     }
 
     private static MetadataSyncRow syncRow(Long id, Long sdId, Long clusterId, String srcType,

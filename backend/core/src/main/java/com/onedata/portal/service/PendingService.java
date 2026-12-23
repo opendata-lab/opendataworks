@@ -4,7 +4,6 @@ import static com.onedata.portal.dto.portal.NotificationModels.*;
 
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.portal.dto.portal.ObjectRef;
-import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.SpaceDatasource;
 import com.onedata.portal.mapper.PendingMapper;
 import com.onedata.portal.mapper.PendingMapper.*;
@@ -20,7 +19,7 @@ public class PendingService {
     private final PendingMapper pendingMapper;
     private final NotificationService notificationService;
     private final SpaceAccessService spaces;
-    private final InspectionService inspectionService;
+    private final DataTableService tables;
 
     public PendingPage listPending(Long spaceId, int page, int size) {
         CurrentPrincipal principal = notificationService.requireHumanUser();
@@ -76,28 +75,21 @@ public class PendingService {
                                 Map<Long, String> spaceNames, Map<String, PendingItem> out) {
         List<PendingIssueRow> rows = pendingMapper.selectOpenQualityIssues();
         if (rows == null || rows.isEmpty()) return;
-        List<InspectionIssue> entities = rows.stream().map(PendingService::toIssue).toList();
-        Map<Long, PendingIssueRow> metaMap = rows.stream().filter(r -> r.getIssueId() != null)
-                .collect(Collectors.toMap(PendingIssueRow::getIssueId, r -> r, (a, b) -> a));
         for (Long sid : devOrAdmin) {
-            List<InspectionIssue> vis = spaces.inSpace(sid, () -> inspectionService.visibleIssues(entities));
-            if (vis == null) continue;
-            for (InspectionIssue issue : vis) {
-                PendingIssueRow meta = metaMap.get(issue.getId());
-                if (meta == null) continue;
-                Long owner = meta.getRuleOwnerUserId();
-                boolean mine = Objects.equals(owner, uid)
-                        || (adminSpaces.contains(sid) && !(owner != null
-                        && notificationService.resolveQualityRecipients(sid, issue, owner).contains(owner)));
-                if (!mine) continue;
-                String key = CAT_QUALITY + ":" + issue.getId() + ":" + sid;
-                String target = StringUtils.hasText(issue.getDbName()) && StringUtils.hasText(issue.getResourceName())
-                        ? issue.getDbName() + "." + issue.getResourceName() : Objects.requireNonNullElse(issue.getResourceName(), "#" + issue.getId());
-                out.putIfAbsent(key, new PendingItem(key, CAT_QUALITY, ObjectRef.of(ObjectRef.ISSUE, issue.getId(), sid),
-                        spaceNames.get(sid), "巡检问题：" + target,
-                        StringUtils.hasText(issue.getIssueDescription()) ? issue.getIssueDescription() : issue.getIssueType(),
-                        issue.getCreatedTime(), "查看问题"));
-            }
+            spaces.inSpace(sid, () -> {
+                var visible = tables.visibleTableIds(rows.stream().map(PendingIssueRow::getTableId).distinct().toList());
+                for (PendingIssueRow row : rows) {
+                    if (!visible.contains(row.getTableId())) continue;
+                    List<Long> owners = notificationService.qualityOwners(sid, row);
+                    if (!owners.contains(uid) && !(owners.isEmpty() && adminSpaces.contains(sid))) continue;
+                    String category = "STRONG".equals(row.getStrength()) ? "QUALITY_STRONG" : "QUALITY_WEAK";
+                    String key = category + ":" + row.getRuleId() + ":" + sid;
+                    out.putIfAbsent(key, new PendingItem(key, category, ObjectRef.of(ObjectRef.QUALITY_TABLE, row.getTableId(), sid),
+                            spaceNames.get(sid), row.getTableName(),
+                            Objects.requireNonNullElse(row.getMessage(), "质量检查未通过"), row.getCreatedAt(), "查看"));
+                }
+                return null;
+            });
         }
     }
 
@@ -148,13 +140,4 @@ public class PendingService {
         }
     }
 
-    private static InspectionIssue toIssue(PendingIssueRow r) {
-        InspectionIssue i = new InspectionIssue();
-        i.setId(r.getIssueId()); i.setRecordId(r.getRecordId()); i.setRuleId(r.getRuleId());
-        i.setClusterId(r.getClusterId()); i.setDbName(r.getDbName()); i.setIssueType(r.getIssueType());
-        i.setSeverity(r.getSeverity()); i.setResourceType(r.getResourceType()); i.setResourceId(r.getResourceId());
-        i.setResourceName(r.getResourceName()); i.setIssueDescription(r.getIssueDescription());
-        i.setStatus(r.getStatus()); i.setCreatedTime(r.getCreatedTime());
-        return i;
-    }
 }

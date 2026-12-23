@@ -1,0 +1,77 @@
+package com.onedata.portal.service.quality;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.config.FreshnessCheckProperties;
+import com.onedata.portal.entity.DataTable;
+import com.onedata.portal.entity.DataWorkflow;
+import com.onedata.portal.entity.DolphinConfig;
+import com.onedata.portal.entity.TableQualityRule;
+import com.onedata.portal.mapper.DataTableMapper;
+import com.onedata.portal.mapper.TableQualityRuleMapper;
+import com.onedata.portal.mapper.TableTaskRelationMapper;
+import com.onedata.portal.service.DolphinSchedulerService;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Component;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class QualityAfterRunTrigger {
+    private final TableTaskRelationMapper relations;
+    private final DataTableMapper tables;
+    private final TableQualityRuleMapper rules;
+    private final TableQualityService quality;
+    private final QualityChecks checks;
+    private final DolphinSchedulerService scheduler;
+    private final ObjectMapper json;
+    private final FreshnessCheckProperties freshness;
+
+    @Async
+    public void onWorkflowSucceeded(DataWorkflow workflow, DolphinConfig target, Long instanceId) {
+        var ids = relations.selectWriteTableIdsByWorkflow(workflow.getId());
+        if (ids.isEmpty()) return;
+        var activeTables = tables.selectBatchIds(ids).stream()
+                .filter(t -> t.getClusterId() != null && "active".equals(t.getStatus()))
+                .collect(Collectors.toMap(DataTable::getId, Function.identity()));
+        if (activeTables.isEmpty()) return;
+        var enabled = rules.selectList(Wrappers.<TableQualityRule>lambdaQuery()
+                .in(TableQualityRule::getTableId, activeTables.keySet())
+                .eq(TableQualityRule::getStrength, "WEAK").eq(TableQualityRule::getEnabled, true));
+        String date = null;
+        boolean lookedUpDate = false;
+        for (var rule : enabled) {
+            try {
+                var params = quality.params(rule);
+                if ("FRESHNESS".equals(rule.getRuleType())
+                        && (!freshness.isEnabled() || !QualityMeasurement.hasFreshnessThreshold(params))) continue;
+                if (!lookedUpDate && QualityMeasurement.needsDate(rule.getRuleType(), rule.getStrength(), params)) {
+                    lookedUpDate = true;
+                    date = businessDate(workflow, target, instanceId);
+                }
+                checks.check(activeTables.get(rule.getTableId()), rule, params, date, workflow.getSpaceId(),
+                        workflow.getId(), instanceId, "system");
+            } catch (Exception e) {
+                log.warn("Workflow {} instance {} quality rule {} failed to run", workflow.getId(), instanceId, rule.getId(), e);
+            }
+        }
+    }
+
+    private String businessDate(DataWorkflow workflow, DolphinConfig target, Long instanceId) {
+        try {
+            String params = scheduler.instanceGlobalParams(target, workflow.getWorkflowCode(), instanceId);
+            if (params != null) {
+                for (var param : json.readTree(params)) {
+                    if ("biz_date".equals(param.path("prop").asText())) return param.path("value").asText(null);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not read biz_date for workflow {} instance {}", workflow.getId(), instanceId, e);
+        }
+        return null;
+    }
+}

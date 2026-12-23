@@ -1273,6 +1273,10 @@ public class DolphinSchedulerService {
         return toSummary(requireInstance(target, workflowCode, instanceId));
     }
 
+    public String instanceGlobalParams(DolphinConfig target, long workflowCode, long instanceId) {
+        return requireInstance(target, workflowCode, instanceId).getGlobalParams();
+    }
+
     public void executeInstanceAtTarget(DolphinConfig target, long workflowCode, long instanceId,
             WorkflowInstanceAction action, Long taskCode) {
         var instance = requireInstance(target, workflowCode, instanceId);

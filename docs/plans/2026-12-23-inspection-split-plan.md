@@ -18,13 +18,13 @@
 
 ## PR 1　规则、弱规则与页面
 
-- [ ] `V86__table_quality_rules.sql`：建 `table_quality_rule`、`table_quality_result`、`workflow_quality_check_node`、`cluster_health_setting`；迁移 `table_freshness_config` / `table_freshness_result`。合并前重查尾号。
+- [ ] `V87__table_quality_rules.sql`：建 `table_quality_rule`、`table_quality_result`、`workflow_quality_check_node`、`cluster_health_setting`；迁移 `table_freshness_config` / `table_freshness_result`。合并前重查尾号。
 - [ ] 新增 `service/quality/`：规则增删改（校验数据源类型、新鲜度强规则的模式、自定义 SQL 只读单语句）、取值查询（行数、自定义 SQL、新鲜度复用 `FreshnessCheckService`）、结果写入与解决、`QualityAfterRunTrigger`（取代 `WorkflowFreshnessTrigger`）。
 - [ ] 新增 `QualityController`、`TableQualityController`（接口见设计）。`PendingMapper.selectOpenQualityIssues` 改读结果表；`NotificationModels` 的 `CAT_QUALITY` 改描述；通知收件人按强/弱区分。
 - [ ] 前端：`DataStudioRightPanelFreshness.vue` 改为 `DataStudioRightPanelQuality.vue`（规则列表、抽屉、立即检查）；新增 `views/quality/QualityView.vue`（质量大盘、规则配置、运行记录）、`api/quality.js`；路由 `/quality`，菜单「数据质量」指向它；`TableDetail.vue` 加只读摘要；`HomeView` 待处理文案。
 - [ ] **UC2** 给表配「新鲜度（弱）」：工作流成功后自动检查（trigger=AFTER_RUN），数据过期时写 FAIL，表负责人收到消息并进待处理，下游照常运行；之后产出并检查通过，待处理消失。
 - [ ] **UC4（弱）** 自定义 SQL `SELECT COUNT(*) … WHERE amount < 0`、期望 = 0：有负数时 FAIL 并写实际值；试运行返回值正确；含写语句或多语句的 SQL 保存被拒。
-- [ ] 迁移：PR 1 不删 `PendingMapper` 对 `inspection_issue` 的读取以外的巡检代码；质量待处理改读结果表后，巡检自身的问题仍在巡检页查看。V85 库上已有的新鲜度配置和结果迁移后条数一致，`data_table.freshness_status` 继续更新。DuckDB 锁住结果查询和大盘统计 SQL。
+- [ ] 迁移：PR 1 不删 `PendingMapper` 对 `inspection_issue` 的读取以外的巡检代码；质量待处理改读结果表后，巡检自身的问题仍在巡检页查看。迁移前已有的新鲜度配置和结果迁移后条数一致，`data_table.freshness_status` 继续更新。DuckDB 锁住结果查询和大盘统计 SQL。
 
 ## PR 2　强规则检查节点
 
@@ -45,7 +45,7 @@
 
 ## PR 4　删除巡检
 
-- [ ] 删除设计「删除巡检」一节列出的后端、前端文件与引用；`OpsOverview.vue` 三处改跳 `/quality` 或删除；`V87` 删表。
+- [ ] 删除设计「删除巡检」一节列出的后端、前端文件与引用；`OpsOverview.vue` 三处改跳 `/quality` 或删除；`V88` 删表。
 - [ ] **UC5** 任务失败仍只有运行失败消息、运维概览和运行记录，没有第二条告警；全仓 `inspection` 引用只剩历史迁移和 `inspection_fix` 历史值的显示。
 
 ## 验证、上线与回退

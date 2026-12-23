@@ -3,6 +3,8 @@ package com.onedata.portal.mapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.lang.reflect.Method;
+import java.time.LocalDateTime;
+import org.apache.ibatis.annotations.Update;
 import java.sql.*;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -28,12 +30,13 @@ class PendingMapperSqlTest {
         try (Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE data_workflow (id BIGINT, space_id BIGINT, workflow_name VARCHAR, owner_user_id BIGINT, deleted INTEGER)");
             st.execute("CREATE TABLE workflow_run (id BIGINT, space_id BIGINT, workflow_id BIGINT, instance_id BIGINT, state VARCHAR, first_failed_at TIMESTAMP, recovered_at TIMESTAMP)");
-            st.execute("CREATE TABLE inspection_rule (id BIGINT, owner_user_id BIGINT)");
+            st.execute("CREATE TABLE data_table (id BIGINT, table_name VARCHAR, owner VARCHAR, deleted INTEGER)");
+            st.execute("CREATE TABLE table_quality_rule (id BIGINT, enabled INTEGER)");
             st.execute("""
-                    CREATE TABLE inspection_issue (
-                        id BIGINT, record_id BIGINT, rule_id BIGINT, cluster_id BIGINT, db_name VARCHAR,
-                        issue_type VARCHAR, severity VARCHAR, resource_type VARCHAR, resource_id BIGINT,
-                        resource_name VARCHAR, issue_description VARCHAR, status VARCHAR, created_time TIMESTAMP
+                    CREATE TABLE table_quality_result (
+                        id BIGINT, rule_id BIGINT, table_id BIGINT, strength VARCHAR, rule_type VARCHAR,
+                        status VARCHAR, message VARCHAR, workflow_id BIGINT, resolved_at TIMESTAMP, created_at TIMESTAMP,
+                        actual_value VARCHAR
                     )""");
             st.execute("""
                     CREATE TABLE space_datasource (
@@ -55,14 +58,17 @@ class PendingMapperSqlTest {
                         (3, 1, 11, 903, 'failed', '2026-12-17 01:00:00', NULL),
                         (4, 2, 12, 904, 'running', '2026-12-17 01:30:00', NULL)
                     """);
-            st.execute("INSERT INTO inspection_rule VALUES (20, 5)");
+            st.execute("INSERT INTO data_table VALUES (1001, 'orders', 'alice', 0), (1002, 'deleted', NULL, 1)");
+            st.execute("INSERT INTO table_quality_rule VALUES (20, 1), (21, 1), (22, 0), (23, 1)");
             st.execute("""
-                    INSERT INTO inspection_issue VALUES
-                        (101, 1, 20, 7, 'sales', 'table_comment', 'medium', 'table', 1001, 'orders', '缺注释', 'open', '2026-12-17 01:00:00'),
-                        (102, 1, 20, 7, 'sales', 'table_comment', 'medium', 'table', 1002, 'users', '缺注释', 'acknowledged', '2026-12-17 02:00:00'),
-                        (103, 1, 20, 7, 'sales', 'table_comment', 'medium', 'table', 1003, 'done', '缺注释', 'resolved', '2026-12-17 03:00:00'),
-                        (104, 1, 20, 7, 'sales', 'table_comment', 'medium', 'table', 1004, 'ign', '缺注释', 'ignored', '2026-12-17 03:00:00'),
-                        (105, 1, 20, 7, NULL, 'slow_query', 'high', 'query', NULL, 'q1', '慢查询', 'open', '2026-12-17 03:00:00')
+                    INSERT INTO table_quality_result (id, rule_id, table_id, strength, rule_type, status, message,
+                        workflow_id, resolved_at, created_at) VALUES
+                        (101, 20, 1001, 'WEAK', 'FRESHNESS', 'FAIL', NULL, NULL, NULL, '2026-12-17 01:00:00'),
+                        (102, 20, 1001, 'WEAK', 'FRESHNESS', 'FAIL', NULL, NULL, NULL, '2026-12-17 02:00:00'),
+                        (103, 20, 1001, 'WEAK', 'FRESHNESS', 'ERROR', NULL, NULL, NULL, '2026-12-17 03:00:00'),
+                        (104, 21, 1001, 'STRONG', 'ROW_COUNT', 'FAIL', NULL, 10, '2026-12-17 03:30:00', '2026-12-17 03:00:00'),
+                        (105, 22, 1001, 'WEAK', 'CUSTOM_SQL', 'FAIL', NULL, NULL, NULL, '2026-12-17 04:00:00'),
+                        (106, 23, 1002, 'WEAK', 'CUSTOM_SQL', 'FAIL', NULL, NULL, NULL, '2026-12-17 05:00:00')
                     """);
             st.execute("""
                     INSERT INTO space_datasource VALUES
@@ -93,12 +99,40 @@ class PendingMapperSqlTest {
     }
 
     @Test
-    void openQualityIssuesKeepOpenAndAcknowledgedTableOrTaskOnly() throws Exception {
+    void openQualityIssuesKeepLatestUnresolvedFailureOfEachEnabledRule() throws Exception {
         String sql = selectSql("selectOpenQualityIssues");
         try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(sql)) {
             List<Long> ids = new ArrayList<>();
-            while (rs.next()) ids.add(rs.getLong("issue_id"));
-            assertEquals(List.of(102L, 101L), ids);
+            while (rs.next()) ids.add(rs.getLong("result_id"));
+            assertEquals(List.of(102L), ids);
+        }
+    }
+
+    @Test
+    void qualityHistorySummaryAndResolutionUseProductionSql() throws Exception {
+        var sql = TableQualityResultMapper.class.getMethod("recent", Collection.class).getAnnotation(Select.class);
+        assertEquals(List.of(103L, 102L, 101L), queryLongs(String.join("\n", sql.value()),
+                Map.of("ruleIds", List.of(20L)), "id"));
+        var counts = TableQualityResultMapper.class.getMethod("counts", Collection.class,
+                LocalDateTime.class, LocalDateTime.class).getAnnotation(Select.class);
+        var day = LocalDateTime.parse("2026-12-17T00:00:00");
+        var params = Map.<String, Object>of("tableIds", List.of(1001L), "today", day, "week", day.minusDays(6));
+        assertEquals(List.of(5L), queryLongs(String.join("\n", counts.value()), params, "weekTotal"));
+        assertEquals(List.of(3L), queryLongs(String.join("\n", counts.value()), params, "weakFailed"));
+        var problems = TableQualityResultMapper.class.getMethod("problems", Collection.class, LocalDateTime.class)
+                .getAnnotation(Select.class);
+        assertEquals(List.of(4L), queryLongs(String.join("\n", problems.value()), params, "failures"));
+
+        var update = TableQualityResultMapper.class.getMethod("resolveEarlier", com.onedata.portal.entity.TableQualityResult.class)
+                .getAnnotation(Update.class);
+        try (PreparedStatement ps = conn.prepareStatement(PARAM.matcher(String.join("\n", update.value())).replaceAll("?"))) {
+            var time = Timestamp.valueOf(day.plusHours(2));
+            ps.setTimestamp(1, time); ps.setLong(2, 20L);
+            ps.setTimestamp(3, time); ps.setTimestamp(4, time); ps.setLong(5, 110L);
+            assertEquals(2, ps.executeUpdate());
+        }
+        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(selectSql("selectOpenQualityIssues"))) {
+            assertFalse(rs.next());
         }
     }
 

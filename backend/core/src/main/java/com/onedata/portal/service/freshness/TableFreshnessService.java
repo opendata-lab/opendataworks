@@ -17,7 +17,10 @@ import com.onedata.portal.entity.TableFreshnessResult;
 import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
-import com.onedata.portal.mapper.TableFreshnessConfigMapper;
+import com.onedata.portal.mapper.TableQualityRuleMapper;
+import com.onedata.portal.entity.TableQualityRule;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.transaction.annotation.Transactional;
 import com.onedata.portal.mapper.TableFreshnessResultMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 
@@ -44,7 +47,7 @@ public class TableFreshnessService {
 
     private final DataTableMapper dataTableMapper;
     private final DataFieldMapper dataFieldMapper;
-    private final TableFreshnessConfigMapper freshnessConfigMapper;
+    private final TableQualityRuleMapper qualityRules;
     private final TableFreshnessResultMapper freshnessResultMapper;
     private final TableTaskRelationMapper tableTaskRelationMapper;
     private final FreshnessContractResolver contractResolver;
@@ -53,6 +56,7 @@ public class TableFreshnessService {
     private final com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry
             adapterRegistry;
     private final DatasourceSubjectAccessService datasourceAccess;
+    private final ObjectMapper json;
 
     /** 查询生效契约（含字段来源）与最近一次结果。 */
     public TableFreshnessResponse getFreshness(Long tableId) {
@@ -72,42 +76,34 @@ public class TableFreshnessService {
         return response;
     }
 
-    /** upsert 表级契约。校验字段白名单、SQL 形状、模式必填与互斥。 */
+    /** 旧接口及智能元数据填充使用表上第一条弱新鲜度规则。 */
+    @Transactional
     public void saveFreshness(Long tableId, TableFreshnessRequest request, String operator) {
         DataTable table = requireTable(tableId);
         validate(table, request);
-
-        TableFreshnessConfig config = findConfig(tableId);
-        boolean isNew = config == null;
+        TableQualityRule rule = findRule(tableId);
+        boolean isNew = rule == null;
         if (isNew) {
-            config = new TableFreshnessConfig();
-            config.setTableId(tableId);
-            config.setCreatedBy(operator);
+            rule = new TableQualityRule();
+            rule.setTableId(tableId);
+            rule.setRuleType("FRESHNESS");
+            rule.setStrength("WEAK");
+            rule.setCreatedBy(operator);
         }
-        config.setMode(request.getMode().trim().toLowerCase());
-        config.setLoadedAtField(trimToNull(request.getLoadedAtField()));
-        config.setLoadedAtQuery(trimToNull(request.getLoadedAtQuery()));
-        config.setPartitionFormat(trimToNull(request.getPartitionFormat()));
-        config.setFilterExpr(trimToNull(request.getFilterExpr()));
-        config.setWarnAfterCount(request.getWarnAfterCount());
-        config.setWarnAfterPeriod(normalizePeriod(request.getWarnAfterPeriod()));
-        config.setErrorAfterCount(request.getErrorAfterCount());
-        config.setErrorAfterPeriod(normalizePeriod(request.getErrorAfterPeriod()));
-        config.setEnabled(request.getEnabled() == null ? Boolean.TRUE : request.getEnabled());
-        config.setUpdatedBy(operator);
-
-        if (isNew) {
-            freshnessConfigMapper.insert(config);
-        } else {
-            freshnessConfigMapper.updateById(config);
-        }
+        request.setMode(request.getMode().trim().toLowerCase(java.util.Locale.ROOT));
+        request.setWarnAfterPeriod(normalizePeriod(request.getWarnAfterPeriod()));
+        request.setErrorAfterPeriod(normalizePeriod(request.getErrorAfterPeriod()));
+        rule.setParams(json.valueToTree(request).toString());
+        rule.setEnabled(!Boolean.FALSE.equals(request.getEnabled()));
+        rule.setUpdatedBy(operator);
+        if (isNew) qualityRules.insert(rule);
+        else qualityRules.updateById(rule);
     }
 
+    @Transactional
     public void deleteFreshness(Long tableId) {
-        TableFreshnessConfig config = findConfig(tableId);
-        if (config != null) {
-            freshnessConfigMapper.deleteById(config.getId());
-        }
+        TableQualityRule rule = findRule(tableId);
+        if (rule != null) qualityRules.deleteById(rule.getId());
     }
 
     /** 按需检查单表。无可用契约时抛出。 */
@@ -305,7 +301,7 @@ public class TableFreshnessService {
 
     // ---- 校验 ----
 
-    private void validate(DataTable table, TableFreshnessRequest request) {
+    public void validate(DataTable table, TableFreshnessRequest request) {
         FreshnessMode mode =
                 FreshnessMode.parse(request.getMode())
                         .orElseThrow(
@@ -479,11 +475,28 @@ public class TableFreshnessService {
         return table;
     }
 
+    private TableQualityRule findRule(Long tableId) {
+        return qualityRules.selectOne(new LambdaQueryWrapper<TableQualityRule>()
+                .eq(TableQualityRule::getTableId, tableId).eq(TableQualityRule::getRuleType, "FRESHNESS")
+                .eq(TableQualityRule::getStrength, "WEAK").orderByAsc(TableQualityRule::getId).last("LIMIT 1"));
+    }
+
     private TableFreshnessConfig findConfig(Long tableId) {
-        return freshnessConfigMapper.selectOne(
-                new LambdaQueryWrapper<TableFreshnessConfig>()
-                        .eq(TableFreshnessConfig::getTableId, tableId)
-                        .last("LIMIT 1"));
+        TableQualityRule rule = findRule(tableId);
+        if (rule == null) return null;
+        try {
+            TableFreshnessConfig config = json.readValue(rule.getParams(), TableFreshnessConfig.class);
+            config.setId(rule.getId());
+            config.setTableId(rule.getTableId());
+            config.setEnabled(rule.getEnabled());
+            config.setCreatedBy(rule.getCreatedBy());
+            config.setUpdatedBy(rule.getUpdatedBy());
+            config.setCreatedAt(rule.getCreatedAt());
+            config.setUpdatedAt(rule.getUpdatedAt());
+            return config;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("无法读取新鲜度规则参数", e);
+        }
     }
 
     private TableFreshnessResult findLatestResult(Long tableId) {

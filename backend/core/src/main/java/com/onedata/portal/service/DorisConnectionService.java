@@ -5,6 +5,7 @@ import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.TablePartitionInfo;
 import com.onedata.portal.dto.TableStatistics;
 import com.onedata.portal.entity.DorisCluster;
+import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.model.*;
@@ -776,7 +777,9 @@ public class DorisConnectionService {
                 + "." + quoteIdentifier(cluster, tableName);
         List<TablePartitionInfo> partitions = new ArrayList<>();
 
-        try (Connection connection = asSystem ? getSystemConnection(cluster, null) : getConnection(cluster, null);
+        try (Connection connection = asSystem ? getSystemConnection(cluster, null)
+                : DatasourceSubjectAccessService.freshnessSpace() != null
+                    ? subjectAccounts.openFreshnessConnection(cluster.getId(), null) : getConnection(cluster, null);
                 Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(sql)) {
 
@@ -879,7 +882,8 @@ public class DorisConnectionService {
         String sql =
                 "SELECT UPDATE_TIME AS max_loaded_at, NOW() AS snapshotted_at FROM"
                     + " information_schema.tables WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
-        try (Connection connection = getConnection(cluster, null);
+        try (Connection connection = DatasourceSubjectAccessService.freshnessSpace() != null
+                ? subjectAccounts.openFreshnessConnection(cluster.getId(), null) : getConnection(cluster, null);
                 PreparedStatement stmt = connection.prepareStatement(sql)) {
             if (timeoutSeconds > 0) {
                 stmt.setQueryTimeout(timeoutSeconds);
@@ -894,6 +898,29 @@ public class DorisConnectionService {
             }
         } catch (SQLException e) {
             throw new RuntimeException("查询元数据更新时间失败: " + e.getMessage(), e);
+        }
+    }
+
+    public Number qualityNumber(DataTable table, String sql, String partitionColumn, String bizDate,
+                                int timeoutSeconds) throws SQLException {
+        DorisCluster cluster = resolveCluster(table.getClusterId());
+        String database = table.getDbName();
+        if (sql == null) {
+            String tableName = TableVisibility.name(database, table.getTableName());
+            sql = "SELECT /* odw_quality_check */ COUNT(*) FROM "
+                    + quoteIdentifier(cluster, database) + "." + quoteIdentifier(cluster, tableName);
+            if (partitionColumn != null) sql += " WHERE " + quoteIdentifier(cluster, partitionColumn) + " = ?";
+        }
+        try (Connection connection = subjectAccounts.openFreshnessConnection(cluster.getId(), database);
+                PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setQueryTimeout(timeoutSeconds);
+            stmt.setMaxRows(2);
+            if (partitionColumn != null) stmt.setString(1, bizDate);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.getMetaData().getColumnCount() == 1 && rs.next()
+                        && rs.getObject(1) instanceof Number number && !rs.next()) return number;
+                throw new IllegalArgumentException("检查查询必须返回一行一列数值");
+            }
         }
     }
 

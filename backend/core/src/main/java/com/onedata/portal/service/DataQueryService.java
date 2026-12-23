@@ -1538,6 +1538,22 @@ public class DataQueryService {
         }
     }
 
+    /** Saved quality queries require a SELECT and do not use the lexical parser fallback. */
+    public static void validateQualitySelect(String sql) {
+        String normalized = maskCommentsAndQuotedText(sql);
+        if (sql.contains("/*") || MUTATING_FALLBACK_KEYWORD_PATTERN.matcher(normalized).find()
+                || Pattern.compile("\\b(INTO|FOR|LOCK)\\b", Pattern.CASE_INSENSITIVE).matcher(normalized).find()) {
+            throw new IllegalArgumentException("仅支持单条只读 SELECT");
+        }
+        try {
+            var statements = CCJSqlParserUtil.parseStatements(sql).getStatements();
+            if (statements.size() == 1 && statements.get(0) instanceof Select) return;
+        } catch (JSQLParserException e) {
+            throw new IllegalArgumentException("仅支持单条只读 SELECT", e);
+        }
+        throw new IllegalArgumentException("仅支持单条只读 SELECT");
+    }
+
     private boolean isReadOnlyStatement(Statement statement, String sql) {
         if (statement instanceof Select) {
             return true;
@@ -1584,7 +1600,7 @@ public class DataQueryService {
         return true;
     }
 
-    private String maskCommentsAndQuotedText(String sql) {
+    private static String maskCommentsAndQuotedText(String sql) {
         StringBuilder result = new StringBuilder(sql.length());
         boolean inSingleQuote = false;
         boolean inDoubleQuote = false;
@@ -1681,7 +1697,7 @@ public class DataQueryService {
         return result.toString();
     }
 
-    private boolean isLineBreak(char value) {
+    private static boolean isLineBreak(char value) {
         return value == '\n' || value == '\r';
     }
 

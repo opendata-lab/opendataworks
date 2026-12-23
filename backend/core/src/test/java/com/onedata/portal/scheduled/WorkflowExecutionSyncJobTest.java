@@ -8,7 +8,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.service.DolphinSchedulerService;
 import com.onedata.portal.service.WorkflowInstanceCacheService;
 import com.onedata.portal.service.WorkflowRunService;
-import com.onedata.portal.service.freshness.WorkflowFreshnessTrigger;
+import com.onedata.portal.service.quality.QualityAfterRunTrigger;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -105,7 +105,7 @@ class WorkflowExecutionSyncJobTest {
         DataWorkflowMapper workflowMapper = mock(DataWorkflowMapper.class);
         WorkflowInstanceCacheService cacheService = mock(WorkflowInstanceCacheService.class);
         DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class);
-        WorkflowFreshnessTrigger freshness = mock(WorkflowFreshnessTrigger.class);
+        QualityAfterRunTrigger freshness = mock(QualityAfterRunTrigger.class);
         WorkflowRunService runService = mock(WorkflowRunService.class);
 
         DataWorkflow legacyWf = new DataWorkflow();
@@ -153,7 +153,7 @@ class WorkflowExecutionSyncJobTest {
         DataWorkflowMapper workflowMapper = mock(DataWorkflowMapper.class);
         WorkflowInstanceCacheService cacheService = mock(WorkflowInstanceCacheService.class);
         DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class);
-        WorkflowFreshnessTrigger freshness = mock(WorkflowFreshnessTrigger.class);
+        QualityAfterRunTrigger freshness = mock(QualityAfterRunTrigger.class);
         WorkflowRunService runService = mock(WorkflowRunService.class);
 
         DataWorkflow changedWf = new DataWorkflow();

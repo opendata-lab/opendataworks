@@ -127,8 +127,8 @@
             <DataStudioRightPanelAccess />
           </el-tab-pane>
 
-          <el-tab-pane name="freshness" label="数据新鲜度" lazy>
-            <DataStudioRightPanelFreshness />
+          <el-tab-pane name="quality" label="数据质量" lazy>
+            <DataStudioRightPanelQuality />
           </el-tab-pane>
 
           <el-tab-pane name="versions" label="变更" lazy>
@@ -172,7 +172,7 @@ import DataStudioRightPanelBasic from './DataStudioRightPanelBasic.vue'
 import DataStudioRightPanelDoris from './DataStudioRightPanelDoris.vue'
 import DataStudioRightPanelColumns from './DataStudioRightPanelColumns.vue'
 import DataStudioRightPanelAccess from './DataStudioRightPanelAccess.vue'
-import DataStudioRightPanelFreshness from './DataStudioRightPanelFreshness.vue'
+import DataStudioRightPanelQuality from './DataStudioRightPanelQuality.vue'
 import SmartMetadataDialog from './SmartMetadataDialog.vue'
 import { isDemoMode } from '@/demo/runtime'
 import { computeMetadataCompleteness } from '../metadataGeneration'

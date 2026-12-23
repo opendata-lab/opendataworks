@@ -17,7 +17,7 @@ public final class NotificationModels {
 
     public static final List<CategorySpec> CATEGORIES = List.of(
             new CategorySpec(CAT_RUN_FAILED, "工作流运行失败", "负责或管理空间内的工作流运行失败与恢复通知", false, false),
-            new CategorySpec(CAT_QUALITY, "数据质量异常", "巡检规则触发的表或任务异常与恢复提醒", false, false),
+            new CategorySpec(CAT_QUALITY, "数据质量异常", "表质量规则未通过与恢复提醒", false, false),
             new CategorySpec(CAT_SOURCE_SYNC, "数据源调度同步失败", "空间数据源调度账号同步到 Dolphin 失败提醒", false, false),
             new CategorySpec(CAT_METADATA, "元数据采集失败", "空间数据源或计算源元数据采集异常提醒", false, false),
             new CategorySpec(CAT_RO_ISOLATION, "只读账号未隔离", "空间数据源未配置独立只读账号时的安全提醒", false, false),
