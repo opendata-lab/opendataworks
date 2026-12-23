@@ -35,7 +35,7 @@ class PortalOverviewControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(
-                new PortalOverviewController(portalOverviewService, platformStatusService)).build();
+                new PortalOverviewController(portalOverviewService, platformStatusService, org.mockito.Mockito.mock(com.onedata.portal.service.CleanupCandidateService.class))).build();
     }
 
     @Test

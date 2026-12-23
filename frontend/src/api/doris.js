@@ -17,6 +17,10 @@ export function spaceDatasourceApi(spaceId) {
 }
 
 export const computeSourceApi = {
+  // 集群健康（仅平台管理员，打开时现查）和阈值
+  health: id => request.get(`/v1/compute-sources/${id}/health`),
+  healthThresholds: () => request.get('/v1/compute-sources/health-thresholds'),
+  saveHealthThresholds: body => request.put('/v1/compute-sources/health-thresholds', body),
   spaceDatasources: () => request.get('/v1/compute-sources/space-datasources'),
   options: () => request.get('/v1/compute-sources/options'),
   list: () => request.get('/v1/compute-sources'),

@@ -178,6 +178,8 @@
         </div>
       </section>
 
+      <CleanupCandidates />
+
       <section>
         <div class="sec-head">
           <div class="sec-title">
@@ -263,6 +265,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Coin, Folder, Grid } from '@element-plus/icons-vue'
 import { getDataOverview } from '@/api/overview'
+import CleanupCandidates from './CleanupCandidates.vue'
 
 const loading = ref(false)
 const loadError = ref('')

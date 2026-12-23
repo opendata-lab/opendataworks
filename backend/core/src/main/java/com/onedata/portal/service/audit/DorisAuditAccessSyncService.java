@@ -261,7 +261,9 @@ public class DorisAuditAccessSyncService {
                     + " WHERE " + wrapIdentifier(source.timeColumn) + " >= ?"
                     + " AND " + wrapIdentifier(source.timeColumn) + " <= ?"
                     + " AND (" + String.join(" OR ", predicates) + ")"
-                    + " ORDER BY " + wrapIdentifier(source.timeColumn) + " DESC"
+                    // 只按耗时筛（集群健康）时先按耗时排再取前 N，免得更慢的早先查询被挤掉
+                    + " ORDER BY " + (maxScanRows <= 0L && maxScanBytes <= 0L && source.durationColumn != null
+                            ? wrapIdentifier(source.durationColumn) : wrapIdentifier(source.timeColumn)) + " DESC"
                     + " LIMIT " + safeLimit;
 
             List<DorisAuditQueryRecord> records = new ArrayList<>();

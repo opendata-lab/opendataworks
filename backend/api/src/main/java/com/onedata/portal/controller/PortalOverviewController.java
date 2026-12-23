@@ -24,10 +24,17 @@ public class PortalOverviewController {
 
     private final PortalOverviewService portalOverviewService;
     private final PlatformStatusService platformStatusService;
+    private final com.onedata.portal.service.CleanupCandidateService cleanupCandidateService;
 
     @GetMapping("/overview/data")
     public Result<PortalOverviewService.DataOverview> getDataOverview() {
         return Result.success(portalOverviewService.getDataOverview());
+    }
+
+    /** 数据总览的清理候选：只含当前用户在各空间看得到的表。 */
+    @GetMapping("/overview/cleanup")
+    public Result<com.onedata.portal.service.CleanupCandidateService.Candidates> getCleanupCandidates() {
+        return Result.success(cleanupCandidateService.candidates());
     }
 
     @GetMapping("/overview/ops")

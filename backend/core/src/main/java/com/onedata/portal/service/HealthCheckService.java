@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.mapper.DorisClusterMapper;
-import com.onedata.portal.service.permission.PermissionCredentialCipher;
 
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -26,8 +25,8 @@ public class HealthCheckService {
 
     private final DolphinConfigService dolphinConfigService;
     private final DorisClusterMapper dorisClusterMapper;
-    private final PermissionCredentialCipher credentialCipher;
     private final RestClient.Builder restClientBuilder;
+    private final com.onedata.portal.service.health.DorisBackends dorisBackends;
 
     /** 检查所有服务健康状态 */
     public Map<String, ServiceHealthStatus> checkAllServices() {
@@ -155,63 +154,31 @@ public class HealthCheckService {
         return details;
     }
 
-    /** 检查 Doris 计算源节点资源使用情况（使用计算源平台账号） */
-    @SuppressWarnings("unchecked")
+    /**
+     * 检查 Doris 计算源节点资源使用情况（使用计算源平台账号）。
+     * 改用 SHOW BACKENDS 的 MaxDiskUsedPct（#691：Doris 2.x 没有 DiskUsage / MemLimit / MemUsed），内存不可用、不参与判定。
+     */
     public List<DorisNodeResourceStatus> checkDorisNodeResources() {
         List<DorisNodeResourceStatus> nodeStatuses = new ArrayList<>();
-
+        DorisCluster cluster = resolveDefaultDorisComputeSource();
+        if (cluster == null) {
+            log.warn("No active Doris compute source found");
+            return nodeStatuses;
+        }
         try {
-            DorisCluster cluster = resolveDefaultDorisComputeSource();
-            if (cluster == null) {
-                log.warn("No active Doris compute source found");
-                return nodeStatuses;
-            }
-
-            int httpPort = resolveFeHttpPort(cluster);
-            RestClient client = healthClient(Duration.ofSeconds(10));
-            String backendUrl =
-                    String.format(
-                            "http://%s:%d/rest/v1/system?path=//backends",
-                            cluster.getFeHost(), httpPort);
-            String plainPassword = decryptPassword(cluster.getPassword());
-
-            try {
-                Map<String, Object> response =
-                        client.get()
-                                .uri(backendUrl)
-                                .headers(
-                                        headers -> {
-                                            String auth =
-                                                    Base64.getEncoder()
-                                                            .encodeToString(
-                                                                    (cluster.getUsername()
-                                                                                    + ":"
-                                                                                    + plainPassword)
-                                                                            .getBytes());
-                                            headers.set("Authorization", "Basic " + auth);
-                                        })
-                                .retrieve()
-                                .body(Map.class);
-
-                if (response != null && response.containsKey("data")) {
-                    Map<String, Object> data = (Map<String, Object>) response.get("data");
-                    if (data.containsKey("backends")) {
-                        List<Map<String, Object>> backends =
-                                (List<Map<String, Object>>) data.get("backends");
-                        for (Map<String, Object> backend : backends) {
-                            DorisNodeResourceStatus nodeStatus = parseBackendInfo(backend);
-                            nodeStatus.setClusterId(cluster.getId());
-                            nodeStatuses.add(nodeStatus);
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.error("Failed to get Doris backend info via REST API", e);
+            for (var backend : dorisBackends.list(cluster.getId())) {
+                DorisNodeResourceStatus status = new DorisNodeResourceStatus();
+                status.setClusterId(cluster.getId());
+                status.setHost(backend.host());
+                status.setAlive(backend.alive());
+                status.setDiskUsagePercent(backend.maxDiskUsedPct() == null ? 0.0 : backend.maxDiskUsedPct());
+                status.setHealthy(backend.alive() && status.getDiskUsagePercent() < 90.0);
+                status.setMessage("内存：不可用（Doris 2.x 的 SHOW BACKENDS 不返回）");
+                nodeStatuses.add(status);
             }
         } catch (Exception e) {
             log.error("Failed to check Doris node resources", e);
         }
-
         return nodeStatuses;
     }
 
@@ -242,80 +209,6 @@ public class HealthCheckService {
             }
         }
         return cluster.getFePort() != null ? cluster.getFePort() : 8030;
-    }
-
-    private String decryptPassword(String stored) {
-        if (stored == null || stored.isEmpty()) {
-            return "";
-        }
-        if (stored.startsWith("v1:")) {
-            return credentialCipher.decrypt(stored);
-        }
-        return stored;
-    }
-
-    private DorisNodeResourceStatus parseBackendInfo(Map<String, Object> backend) {
-        DorisNodeResourceStatus status = new DorisNodeResourceStatus();
-        try {
-            status.setNodeId(String.valueOf(backend.get("BackendId")));
-            status.setHost(String.valueOf(backend.get("Host")));
-            status.setPort(Integer.parseInt(String.valueOf(backend.get("HeartbeatPort"))));
-            status.setAlive("true".equalsIgnoreCase(String.valueOf(backend.get("Alive"))));
-
-            String diskUsage = String.valueOf(backend.getOrDefault("DiskUsage", "0%"));
-            status.setDiskUsagePercent(parseDiskUsage(diskUsage));
-
-            String memLimit = String.valueOf(backend.getOrDefault("MemLimit", "0"));
-            String memUsed = String.valueOf(backend.getOrDefault("MemUsed", "0"));
-            status.setMemoryLimitBytes(parseMemorySize(memLimit));
-            status.setMemoryUsedBytes(parseMemorySize(memUsed));
-
-            if (status.getMemoryLimitBytes() > 0) {
-                status.setMemoryUsagePercent(
-                        (double) status.getMemoryUsedBytes() / status.getMemoryLimitBytes() * 100);
-            }
-
-            status.setHealthy(
-                    status.isAlive()
-                            && status.getDiskUsagePercent() < 90.0
-                            && status.getMemoryUsagePercent() < 90.0);
-        } catch (Exception e) {
-            log.warn("Failed to parse backend info: {}", backend, e);
-        }
-        return status;
-    }
-
-    private double parseDiskUsage(String diskUsage) {
-        try {
-            return Double.parseDouble(diskUsage.replace("%", "").trim());
-        } catch (Exception e) {
-            return 0.0;
-        }
-    }
-
-    private long parseMemorySize(String memSize) {
-        try {
-            String[] parts = memSize.trim().split("\\s+");
-            if (parts.length == 2) {
-                double value = Double.parseDouble(parts[0]);
-                String unit = parts[1].toUpperCase();
-                switch (unit) {
-                    case "GB":
-                        return (long) (value * 1024 * 1024 * 1024);
-                    case "MB":
-                        return (long) (value * 1024 * 1024);
-                    case "KB":
-                        return (long) (value * 1024);
-                    case "B":
-                        return (long) value;
-                    default:
-                        return Long.parseLong(parts[0]);
-                }
-            }
-            return Long.parseLong(memSize);
-        } catch (Exception e) {
-            return 0L;
-        }
     }
 
     /** 服务健康状态 */
