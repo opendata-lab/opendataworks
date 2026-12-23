@@ -1,6 +1,6 @@
 # Doris 数据备份与按日恢复设计
 
-> **规模预警**：预计新增约 5,160 行（生产 3,760、测试 1,400），约为原估 2,400 行的 2.15 倍，超过约两倍的界线。主要增量在恢复保护、异常回滚和跨层验证。本文仅供评审，实施前先确认规模。见[执行计划](../plans/2026-12-22-data-backup-plan.md)。
+> **规模**：预计新增约 4,810 行（生产 3,510、测试 1,300），约为原估 2,400 行的 2.0 倍，在界线上。主要增量在恢复保护、异常回滚和跨层验证。2026-12-22 用户确认旧「表结构备份」无在用数据，直接删除，不做迁移（初稿 5,160 行含旧快照导入）。见[执行计划](../plans/2026-12-22-data-backup-plan.md)。
 
 ## 目标与边界
 
@@ -16,20 +16,20 @@
 
 | 环节 | 现状与取舍 |
 |---|---|
-| 旧入口 | `service/SchemaBackupService.java:418-446,724-731` 按库建仓，提交整库 BACKUP 即写最近时间。替换 `ComputeSourceController.java:174-222` 和 `DorisClusterController.java:254-301` 两套 schema-backups 接口、`api/doris.js:41-46,123-145` 和 `views/settings/DataSourceManagement.vue:34-39` 展开行。 |
+| 旧入口 | `service/SchemaBackupService.java:418-446,724-731` 按库建仓，提交整库 BACKUP 即写最近时间。无在用数据，整体删除：`ComputeSourceController.java:174-222` 和 `DorisClusterController.java:254-301` 两套 schema-backups 接口、`api/doris.js:41-46,123-145` 和 `views/settings/DataSourceManagement.vue:34-39` 展开行一并删除。 |
 | 作业 | `backend/app/src/main/java/com/onedata/portal/DataPortalApplication.java:15-16` 启用 Spring 调度及异步。用新的分钟任务取代 `scheduled/SchemaBackupAutoTask.java:27-45`，沿用 `service/InspectionService.java:71-77` 行锁模式。Dolphin 只负责受影响工作流。 |
 | 数据源 | 选库表复用 `service/ComputeSourceService.java:286-301`。系统作业限定 `service/DatasourceSubjectAccessService.java:116-130,170-210` 的单一计算源。扩展 `service/DorisConnectionService.java:766-797` 的 SHOW PARTITIONS 读列，现有时间字段不足以判变。 |
-| 存储 | `entity/MinioConfig.java:25-36`、`service/MinioConfigService.java:43-55,67-99` 提供环境、密钥和启停。沿用 `service/SchemaBackupService.java:457-472,491-534` 中 #685 的判重、地址核对和 S3 属性构造。 |
+| 存储 | `entity/MinioConfig.java:25-36`、`service/MinioConfigService.java:43-55,67-99` 提供环境、密钥和启停。把 `service/SchemaBackupService.java:457-472,491-534` 中 #685 的判重、地址核对和 S3 属性构造迁入新仓库服务。 |
 | 首页 | `service/PlatformStatusService.java:75-92,193-221`、`views/home/HomeView.vue:295-299` 当前只统计配置和最近提交。改为成功时间、失败库数、用量与上限，跳到数据备份。 |
 
 ## 门户账表
 
-GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 最高为 `V83__data_table_ddl_mediumtext.sql`，新增 **`V84__data_backup.sql`**。保留 V36/V37 原表。MySQL 8 中 ID、字节数用 BIGINT，物理名按源端大小写精确匹配。以下省略主键和通用时间列。
+GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 最高为 `V83__data_table_ddl_mediumtext.sql`，新增 **`V84__data_backup.sql`**，同时删除旧表 `schema_backup_config`（V36/V37 建，无在用数据）。MySQL 8 中 ID、字节数用 BIGINT，物理名按源端大小写精确匹配。以下省略主键和通用时间列。
 
 | 表 | 关键字段与约束 |
 |---|---|
 | `backup_policy` | 单行 id=1，minio_config_id、bucket、full_weekday/time、window_start/end、retention_weeks、cap_bytes、used_bytes、measured_at、warning_since。未配置不调度。 |
-| `backup_repository` | cluster_id、代次、repo_name、minio_config_id 或 legacy_config_id、bucket、base_path、状态 ACTIVE/READ_ONLY/RETIRED、实测字节。唯一 (cluster_id, repo_name)，按计算源串行建仓，每源只选一个写仓。 |
+| `backup_repository` | cluster_id、代次、repo_name、minio_config_id、bucket、base_path、状态 ACTIVE/READ_ONLY/RETIRED、实测字节。唯一 (cluster_id, repo_name)，按计算源串行建仓，每源只选一个写仓。 |
 | `backup_scope` | 唯一 (cluster_id, db_name)，mode=ALL/EXCLUDE/ONLY、tables_json、enabled、active_run_id。移出置停用并保留行，历史恢复仍用此行互斥。库不挂 space_id。 |
 | `backup_run` | scope_id、repo_id、业务日、类型 FULL/DELTA/RESTORE/RECOVER、尝试号、round_id、snapshot、backup_timestamp、Doris job_id、状态/步骤、起止/预计结束、实际字节、脱敏原因。索引 (scope_id,业务日,类型,尝试号)，新快照名按 run_id 唯一生成。恢复另存发起人、空间、表、目标日、原表 ID、保留名、链和当前位置。 |
 | `backup_item` | 主键 (run_id,table_name)，表 ID、WHOLE/PARTITIONS/ABSENT、结构哈希、当日整表单副本字节、分区 JSON（名、范围、PartitionId、VisibleVersion、字节、副本数、是否入快照）。按表名索引。ABSENT 只记移出或消失的边界。 |
@@ -49,7 +49,7 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 ## 容量与过期（U3、U4）
 
 - **用量**取所有在用、只读仓独立前缀的对象字节和，按快照归库，含移出后的留存。备份、清理后及定时重算，失败保留上次值并显示采样时间。首次达到或超过 80% 通知一次，降至 80% 以下后重置。上限控制配置保存，不能靠提前删保留期内快照腾空间。
-- **预估**沿用原型 `prototype.html:2310-2322` 的表大小与日变化量，另计整轮保留的边界。设 W 周、全量 F、日均变化 D，正常每周一次全量的峰值按 `(W+1) × (F+6D)` 估算。F 按单副本计，D 取最近一周增量入选字节均值（含空日），冷启动按最近一天有版本变化的分区大小估计并标注。全平台汇总各库预计值与实际留存较大者，再加未纳入估算的旧仓和移出库，避免重算同一前缀。抽屉预览和服务端保存共用计算，超限拒绝，移出不受阻。
+- **预估**沿用原型 `prototype.html:2310-2322` 的表大小与日变化量，另计整轮保留的边界。设 W 周、全量 F、日均变化 D，正常每周一次全量的峰值按 `(W+1) × (F+6D)` 估算。F 按单副本计，D 取最近一周增量入选字节均值（含空日），冷启动按最近一天有版本变化的分区大小估计并标注。全平台汇总各库预计值与实际留存较大者，再加移出库，避免重算同一前缀。抽屉预览和服务端保存共用计算，超限拒绝，移出不受阻。
 - **清理**以当天减 `7W−1` 天为最早日。仅当同库有更新的成功全量且旧轮最后覆盖日早于最早日才整轮清理，包含无变化日，绝不按全量创建日单删。已移出库以停止覆盖日封轮，整轮到期可清。锁库检查恢复引用、Doris 活动作业和仓归属，标记 DELETING 后逐份删 `<base>/__palo_repository_<repo>/__ss_<snapshot>/` 下对象，复列为空才记 EXPIRED。部分失败按原前缀重试。不得删 `__repo_info`、根前缀或未归属对象，不用生命周期规则或 DROP SNAPSHOT（A4）。只读仓清空且无引用后再注销 Doris 仓库。
 
 ## 接口、可见性与页面
@@ -77,8 +77,6 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 7. **失败 → 回滚或人工处理**。先确认 Doris 作业已终止，只删能确认属于本次回放的原名半成品。将保留表改回，验证原名物理 ID 与恢复前一致才恢复调度。原表本已删除且回放失败、归属不清、回滚失败均保留暂停和占用，记录 NEEDS_ATTENTION 并通知发起人和平台管理员。连接中断或重启先对账作业、原表及保留表身份，不能把超时当终止。
 8. **恢复调度 → 完成**。成功或已验证回滚才逐个恢复本次暂停的调度，核对线上状态后释放保护和库占用，通知发起人，回滚同时通知平台管理员。恢复调度失败仅重试未成功项并告警，不重复回放。人工处理时由平台管理员按手册核实原名数据、Doris 作业终态及调度清单后解除保护，禁止自动解锁。
 
-## 旧功能退役
+## 旧功能删除
 
-切换前导出旧配置与最近成功清单，停止旧触发并等在途作业结束。保留 `schema_backup_config` 只读，沿用 `service/SchemaBackupService.java:659-692` 的环境引用或旧内联凭据。原启用库导入 ALL，平台管理员确认统一存储、周期及保留期后首窗全量。旧仓不再写入。
-
-按旧库、仓名、Location 与旧命名规则（:707-721）核对 SHOW SNAPSHOT，再用 `SHOW SNAPSHOT ON r WHERE SNAPSHOT="s" AND TIMESTAMP="ts"` 查详情。用 [Details 的表及分区清单](https://github.com/apache/doris/blob/2.1.11-rc01/fe/fe-core/src/main/java/org/apache/doris/backup/BackupJobInfo.java#L317-L359) 入账，每个已核实的旧全量独立成轮，不与新增量拼接。旧清单缺少副本和大小时提供手动 SQL，禁止把未知量当零自动恢复。未确认归属的对象不自动删除。旧仓按相同保留规则清理，未启用库按移出处理。
+2026-12-22 用户确认旧「表结构备份」没有在用的数据，不做迁移和旧快照导入。同一变更删除 `SchemaBackupService`、`SchemaBackupAutoTask`、`SchemaBackupConfig` 及其 mapper/DTO、两套 schema-backups 接口、`api/doris.js` 旧方法、`SchemaBackupManager.vue` 和相关测试，V84 删除 `schema_backup_config`。旧命名的 Doris 仓库（`repo_<计算源>_<库>`）不由平台接管，需要时由 DBA 手动处理。

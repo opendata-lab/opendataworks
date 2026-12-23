@@ -1,6 +1,6 @@
 # Doris 数据备份执行计划
 
-> **规模预警**：预计新增约 5,160 行，超过原估 2,400 行的两倍（4,800 行）。生产 3,760 行，测试 1,400 行，不抵扣删除的旧功能。先确认规模再实施。详见[设计](../design/2026-12-22-data-backup-design.md)。
+> **规模**：预计新增约 4,810 行，约为原估 2,400 行的 2.0 倍。生产 3,510 行，测试 1,300 行，不抵扣删除的旧功能。旧「表结构备份」无在用数据，直接删除，不做迁移（2026-12-22 用户确认）。详见[设计](../design/2026-12-22-data-backup-design.md)。
 
 ## 交付顺序
 
@@ -8,19 +8,19 @@
 
 | PR | 交付 | 后端生产 | 前端生产 | 测试 | 合计 | 锚点 |
 |---|---|---:|---:|---:|---:|---|
-| 1 | 配置、账表、全量与增量、旧入口退役 | 1,000 | 360 | 400 | 1,760 | U1、U2 |
+| 1 | 配置、账表、全量与增量、删除旧功能 | 850 | 360 | 350 | 1,560 | U1、U2 |
 | 2 | 记录、空间可见性、告警与首页 | 420 | 330 | 300 | 1,050 | U3、空间隔离（读） |
 | 3 | 恢复、直接找回、调度保护与回滚 | 1,050 | 300 | 500 | 1,850 | U5、U6、空间隔离（写） |
-| 4 | 整轮清理、旧仓退役与完整恢复演练 | 300 | 0 | 200 | 500 | U4，复验 U1–U6 |
-| **合计** | | **2,770** | **990** | **1,400** | **5,160** | |
+| 4 | 整轮清理与完整恢复演练 | 200 | 0 | 150 | 350 | U4，复验 U1–U6 |
+| **合计** | | **2,520** | **990** | **1,300** | **4,810** | |
 
 文件位置沿用设计中的目录约定。测试用独立 MySQL 8 门户库、Doris 2.1.11、MinIO 测试桶、Dolphin 测试项目和两个空间。准备一个平台管理员、A/B 各一名空间管理员和一名开发。A 仅见 sales，B 仅见 finance。只在隔离环境中断服务、改表、清对象及推进业务日。
 
 ## PR 1　平台配置与每夜备份
 
-- [ ] 合并前重查 main 的 Flyway 尾号。按设计在 `backend/app/src/main/resources/db/migration/V84__data_backup.sql` 建六表，保留旧表。改 `backend/{pom.xml,core/pom.xml}` 锁定同步 S3 客户端。验证空库和 V83 升级。
-- [ ] 新增 `DataBackupController`、`service/backup/` 下的策略、仓库、清单和运行服务及对应 mapper。在 `MinioConfigService`、`ComputeSourceService` 加引用保护。复用旧建仓判重和凭据读取，将旧全量按真实标签、时间戳及归属幂等导入。替换 `SchemaBackupAutoTask`，在 `DorisConnectionService` 补齐分区版本。实现分钟扫描、按库占用、重试、完成确认和重启对账。
-- [ ] 删除两套 schema-backups 映射、旧服务写路径、`api/doris.js` 旧方法及 `SchemaBackupManager.vue` 展开行，更新引用它们的控制器和授权测试。改 `router/navigation.js`、`ConfigurationManagement.vue`，新增 `api/dataBackup.js`、`DataBackupSettings.vue`，完成图 11–11e。同步调整 `PlatformStatusService` 读数来源，避免继续报旧提交时间。
+- [ ] 合并前重查 main 的 Flyway 尾号。按设计在 `backend/app/src/main/resources/db/migration/V84__data_backup.sql` 建六表并删除 `schema_backup_config`。改 `backend/{pom.xml,core/pom.xml}` 锁定同步 S3 客户端。验证空库和 V83 升级。
+- [ ] 新增 `DataBackupController`、`service/backup/` 下的策略、仓库、清单和运行服务及对应 mapper。在 `MinioConfigService`、`ComputeSourceService` 加引用保护。把旧服务的建仓判重和 S3 属性构造迁入新仓库服务。替换 `SchemaBackupAutoTask`，在 `DorisConnectionService` 补齐分区版本。实现分钟扫描、按库占用、重试、完成确认和重启对账。
+- [ ] 删除 `SchemaBackupService`、`SchemaBackupAutoTask`、实体/mapper/DTO、两套 schema-backups 映射、`api/doris.js` 旧方法及 `SchemaBackupManager.vue` 展开行，更新引用它们的控制器和授权测试。改 `router/navigation.js`、`ConfigurationManagement.vue`，新增 `api/dataBackup.js`、`DataBackupSettings.vue`，完成图 11–11e。同步调整 `PlatformStatusService` 读数来源，避免继续报旧提交时间。
 - [ ] **U1** 从平台设置选已建桶，sales 整库、finance 排除 tmp，每周日 01:00、窗口 01:00–06:00、保留两周。下一窗口查到一座写仓、两份 FINISHED 且 OK 的全量，核对 Details 没有 tmp。重复扫描不重复建仓或备份。缺桶、不可写、超限保存均失败，换存储保留旧仓，移出后历史仍在。
 - [ ] **U2** 次夜仅写 p1222、覆盖写 p1221，另设未改表、新表、变化的非分区表和只加列的表。断言每库至多一条 BACKUP，目标表恰含两分区，未改表缺席，其余三张整表。再跑空日、失败后补差和提交后重启，验证空日有记录、失败未推进版本、重启不重发。
 
@@ -42,8 +42,8 @@
 
 ## PR 4　整轮清理与上线演练
 
-- [ ] 在 `service/backup/` 的仓库服务和分钟任务接入清理，逐份校验归属、活动引用和前缀。更新 `docs/handbook/features/users-and-data-permissions.md` 及备份操作说明，写明旧仓、失败处置、手动命令与回退边界。
-- [ ] **U4** 用可控时钟生成多轮真实小快照，令最早保留日落在一轮中间。新全量失败或恢复占用时不删。成功且整轮过期后核对旧轮目录清空、实际用量下降、相邻前缀和 `__repo_info` 完整。通过空间页实际恢复最早日，逐分区对照留存行数。覆盖批删部分失败重试、移出库、换仓、旧配置两种凭据及未知对象不删。
+- [ ] 在 `service/backup/` 的仓库服务和分钟任务接入清理，逐份校验归属、活动引用和前缀。更新 `docs/handbook/features/users-and-data-permissions.md` 及备份操作说明，写明失败处置、手动命令与回退边界。
+- [ ] **U4** 用可控时钟生成多轮真实小快照，令最早保留日落在一轮中间。新全量失败或恢复占用时不删。成功且整轮过期后核对旧轮目录清空、实际用量下降、相邻前缀和 `__repo_info` 完整。通过空间页实际恢复最早日，逐分区对照留存行数。覆盖批删部分失败重试、移出库、换仓及未知对象不删。
 - [ ] 用发布组合复跑 U1–U6 和空间隔离，留存脱敏的运行 ID、Doris 终态、对象字节、调度前后状态与行数对照。
 
 ## 验证、上线与回退
@@ -56,6 +56,6 @@ export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" &
   npm --prefix frontend run build
 ```
 
-**上线**：确认当前提交 CI 通过，检查门户、FE/BE 到存储的连通性、平台账号权限和 Dolphin 测试结果。备份门户库与旧配置，停旧调度并等作业终止，统一部署后端、前端并执行 Flyway。核对导入清单，管理员保存统一设置后检查首窗全量、可恢复日期与用量。
+**上线**：确认当前提交 CI 通过，检查门户、FE/BE 到存储的连通性、平台账号权限和 Dolphin 测试结果。备份门户库，统一部署后端、前端并执行 Flyway。管理员保存统一设置后检查首窗全量、可恢复日期与用量。
 
-**回退**：停止新提交和清理，先处理在途作业。核对原表、保留表和调度清单，未确认恢复或回滚成功时保持暂停。保留新账表及仓库，回退应用版本，按导出配置仅恢复应启用的旧任务，避免双写。已清理的过期对象不能靠回退应用找回。
+**回退**：停止新提交和清理，先处理在途作业。核对原表、保留表和调度清单，未确认恢复或回滚成功时保持暂停。保留新账表及仓库，回退应用版本。已清理的过期对象不能靠回退应用找回。
