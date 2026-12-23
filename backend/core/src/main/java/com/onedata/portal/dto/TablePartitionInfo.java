@@ -70,4 +70,14 @@ public class TablePartitionInfo {
      * 可见版本时间
      */
     private String visibleVersionTime;
+
+    /**
+     * 分区物理 ID（Doris SHOW PARTITIONS PartitionId）
+     */
+    private Long partitionId;
+
+    /**
+     * 分区可见版本号（Doris SHOW PARTITIONS VisibleVersion）
+     */
+    private Long visibleVersion;
 }

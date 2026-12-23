@@ -10,7 +10,6 @@ import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
-import com.onedata.portal.service.SchemaBackupService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,9 +55,6 @@ class DorisClusterControllerTest {
     @Mock
     private MetadataSyncHistoryService metadataSyncHistoryService;
 
-    @Mock
-    private SchemaBackupService schemaBackupService;
-
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -68,7 +64,7 @@ class DorisClusterControllerTest {
                 dorisConnectionService,
                 dataTableService,
                 metadataSyncHistoryService,
-                schemaBackupService, mock(SpaceAccessService.class));
+                mock(SpaceAccessService.class));
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

@@ -102,6 +102,20 @@ class ComputeSourceServiceTest {
 
         assertThrows(BusinessException.class, () -> service.delete(5L));
         verify(clusters, never()).deleteById(anyLong());
+
+        // Backup repository reference blocks delete, disable, and endpoint change
+        when(clusters.countSpaceBindings(5L)).thenReturn(0);
+        when(clusters.countBackupRepositories(5L)).thenReturn(1);
+        assertThrows(BusinessException.class, () -> service.delete(5L));
+        when(access.decryptPlatformPassword(existing.getPassword())).thenReturn("plain");
+        var disabled = dorisRequest("");
+        disabled.setStatus("inactive");
+        when(clusterService.sameEndpoint(any(), any())).thenReturn(true);
+        assertThrows(BusinessException.class, () -> service.update(5L, disabled));
+        var repointed = dorisRequest("");
+        repointed.setFeHost("10.0.0.99");
+        when(clusterService.sameEndpoint(any(), any())).thenReturn(false);
+        assertThrows(BusinessException.class, () -> service.update(5L, repointed));
     }
 
     @Test

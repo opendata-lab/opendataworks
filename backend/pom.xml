@@ -18,6 +18,7 @@
         <poi.version>5.2.3</poi.version>
         <jjwt.version>0.11.5</jjwt.version>
         <mcp.version>0.18.5</mcp.version>
+        <aws-sdk.version>2.29.52</aws-sdk.version>
     </properties>
     <modules>
         <module>core</module>
@@ -31,6 +32,13 @@
                 <groupId>io.modelcontextprotocol.sdk</groupId>
                 <artifactId>mcp-bom</artifactId>
                 <version>${mcp.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

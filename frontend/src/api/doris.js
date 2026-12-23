@@ -37,13 +37,7 @@ export const computeSourceApi = {
   syncDatabaseMetadata: (id, db) => request.post(`/v1/compute-sources/${id}/sync-metadata/database/${encodeURIComponent(db)}`),
   syncTableMetadataByName: (id, db, table) => request.post(
     `/v1/compute-sources/${id}/sync-metadata/database/${encodeURIComponent(db)}/table/${encodeURIComponent(table)}`
-  ),
-  listSchemaBackups: id => request.get(`/v1/compute-sources/${id}/schema-backups`),
-  getSchemaBackup: (id, schema) => request.get(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}`),
-  saveSchemaBackup: (id, schema, data) => request.put(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}`, data),
-  triggerSchemaBackup: (id, schema) => request.post(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/backup`),
-  listSchemaSnapshots: (id, schema) => request.get(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/snapshots`),
-  restoreSchemaSnapshot: (id, schema, data) => request.post(`/v1/compute-sources/${id}/schema-backups/${encodeURIComponent(schema)}/restore`, data)
+  )
 }
 
 export const dorisClusterApi = {
@@ -118,29 +112,5 @@ export const dorisClusterApi = {
 
   getSyncHistoryDetail(id, runId) {
     return request.get(`/v1/doris-clusters/${id}/sync-history/${runId}`)
-  },
-
-  listSchemaBackups(id) {
-    return request.get(`/v1/doris-clusters/${id}/schema-backups`)
-  },
-
-  getSchemaBackup(id, schema) {
-    return request.get(`/v1/doris-clusters/${id}/schema-backups/${encodeURIComponent(schema)}`)
-  },
-
-  saveSchemaBackup(id, schema, data) {
-    return request.put(`/v1/doris-clusters/${id}/schema-backups/${encodeURIComponent(schema)}`, data)
-  },
-
-  triggerSchemaBackup(id, schema) {
-    return request.post(`/v1/doris-clusters/${id}/schema-backups/${encodeURIComponent(schema)}/backup`)
-  },
-
-  listSchemaSnapshots(id, schema) {
-    return request.get(`/v1/doris-clusters/${id}/schema-backups/${encodeURIComponent(schema)}/snapshots`)
-  },
-
-  restoreSchemaSnapshot(id, schema, data) {
-    return request.post(`/v1/doris-clusters/${id}/schema-backups/${encodeURIComponent(schema)}/restore`, data)
   }
 }

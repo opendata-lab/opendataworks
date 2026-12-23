@@ -37,6 +37,7 @@ export const moduleMenus = {
     { key: 'platform-settings', label: '平台设置', group: true, admin: true, children: [
       { key: 'spaces', label: '空间', icon: 'Grid', target: '/settings?tab=spaces', admin: true },
       { key: 'compute', label: '计算源', icon: 'Monitor', target: '/settings?tab=compute', admin: true },
+      { key: 'backup', label: '数据备份', icon: 'FolderChecked', target: '/settings?tab=backup', admin: true },
       { key: 'users', label: '账号管理', icon: 'User', target: '/settings?tab=users', admin: true },
       { key: 'dolphin', label: '调度引擎', icon: 'Cpu', target: '/settings?tab=dolphin', admin: true },
       { key: 'minio', label: 'MinIO', icon: 'FolderOpened', target: '/settings?tab=minio', admin: true },
@@ -46,8 +47,8 @@ export const moduleMenus = {
   ]
 }
 
-export const managementTabs = ['members', 'datasource', 'spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent']
-export const platformManagementTabs = ['spaces', 'compute', 'users', 'dolphin', 'minio', 'retention', 'agent']
+export const managementTabs = ['members', 'datasource', 'spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent']
+export const platformManagementTabs = ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent']
 
 export function getNavigationModules({ isAdmin = false, isSpaceAdmin = false, demo = false } = {}) {
   return navigationModules.filter(item => item.key !== 'management' || (!demo && (isAdmin || isSpaceAdmin)))

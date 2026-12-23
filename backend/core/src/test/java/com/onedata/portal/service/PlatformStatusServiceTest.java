@@ -12,16 +12,19 @@ import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.config.DatasourceJdbcProperties;
+import com.onedata.portal.entity.BackupPolicy;
+import com.onedata.portal.entity.BackupScope;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.MetadataSyncHistory;
-import com.onedata.portal.entity.SchemaBackupConfig;
+import com.onedata.portal.mapper.BackupPolicyMapper;
+import com.onedata.portal.mapper.BackupRunMapper;
+import com.onedata.portal.mapper.BackupScopeMapper;
 import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DolphinConfigMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.MetadataSyncHistoryMapper;
-import com.onedata.portal.mapper.SchemaBackupConfigMapper;
 import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
 import com.onedata.portal.service.dolphin.DolphinOpenApiClient;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
@@ -45,10 +48,12 @@ class PlatformStatusServiceTest {
     private final DorisClusterMapper dorisClusterMapper = mock(DorisClusterMapper.class);
     private final DolphinConfigMapper dolphinConfigMapper = mock(DolphinConfigMapper.class);
     private final MetadataSyncHistoryMapper metadataSyncHistoryMapper = mock(MetadataSyncHistoryMapper.class);
-    private final SchemaBackupConfigMapper schemaBackupConfigMapper = mock(SchemaBackupConfigMapper.class);
+    private final BackupPolicyMapper backupPolicyMapper = mock(BackupPolicyMapper.class);
+    private final BackupScopeMapper backupScopeMapper = mock(BackupScopeMapper.class);
+    private final BackupRunMapper backupRunMapper = mock(BackupRunMapper.class);
     private final PlatformStatusService service = new PlatformStatusService(
             dorisClusterMapper, dolphinConfigMapper, metadataSyncHistoryMapper,
-            schemaBackupConfigMapper, FIXED_CLOCK);
+            backupPolicyMapper, backupScopeMapper, backupRunMapper, FIXED_CLOCK);
 
     @AfterEach
     void clearPrincipal() {
@@ -107,7 +112,8 @@ class PlatformStatusServiceTest {
     void rejectsNonPlatformAdmin() {
         PrincipalContextHolder.setContext(new CurrentPrincipal("20", "alice", "user", "local"));
         assertThrows(ForbiddenException.class, service::getPlatformStatus);
-        verifyNoInteractions(dorisClusterMapper, dolphinConfigMapper, metadataSyncHistoryMapper, schemaBackupConfigMapper);
+        verifyNoInteractions(dorisClusterMapper, dolphinConfigMapper, metadataSyncHistoryMapper,
+                backupPolicyMapper, backupScopeMapper, backupRunMapper);
     }
 
     @Test
@@ -122,7 +128,7 @@ class PlatformStatusServiceTest {
         assertEquals(PlatformStatusService.STATE_UNCONFIGURED, status.scheduler().state());
         assertEquals(PlatformStatusService.STATE_UNCONFIGURED, status.backup().state());
         assertNull(status.backup().primaryClusterId());
-        verifyNoInteractions(metadataSyncHistoryMapper, schemaBackupConfigMapper);
+        verifyNoInteractions(metadataSyncHistoryMapper, backupPolicyMapper, backupScopeMapper, backupRunMapper);
     }
 
     @Test
@@ -141,19 +147,20 @@ class PlatformStatusServiceTest {
                 history(101L, 1L, "all", "", "SUCCESS", t2),
                 history(102L, 2L, "database", "ods", "PARTIAL", t2)));
 
-        SchemaBackupConfig cfg = new SchemaBackupConfig();
-        cfg.setId(5L);
-        cfg.setClusterId(1L);
-        cfg.setBackupEnabled(1);
-        cfg.setLastBackupTime(t1);
-        cfg.setStatus("active");
-        SchemaBackupConfig inactive = new SchemaBackupConfig();
-        inactive.setId(6L);
-        inactive.setClusterId(1L);
-        inactive.setBackupEnabled(1);
-        inactive.setLastBackupTime(t2);
-        inactive.setStatus("inactive");
-        when(schemaBackupConfigMapper.selectList(any())).thenReturn(List.of(cfg, inactive));
+        BackupPolicy policy = new BackupPolicy();
+        policy.setId(BackupPolicy.SINGLETON_ID);
+        policy.setMinioConfigId(3L);
+        policy.setBucket("odw-backup");
+        policy.setUsedBytes(1024L * 1024 * 1024 * 500);
+        policy.setCapBytes(1024L * 1024 * 1024 * 2000);
+        when(backupPolicyMapper.selectById(BackupPolicy.SINGLETON_ID)).thenReturn(policy);
+        BackupScope scope = new BackupScope();
+        scope.setId(5L);
+        scope.setClusterId(1L);
+        scope.setEnabled(true);
+        when(backupScopeMapper.selectList(any())).thenReturn(List.of(scope));
+        when(backupRunMapper.findLatestSuccessTime()).thenReturn(t1);
+        when(backupRunMapper.findLatestFailedRunsForEnabledScopes()).thenReturn(List.of());
 
         PlatformStatusService.PlatformStatus status = service.getPlatformStatus();
 
@@ -177,11 +184,14 @@ class PlatformStatusServiceTest {
         assertEquals(0, status.metadata().untestedCount());
         assertEquals(t2, status.metadata().asOf());
 
-        // Backup: only active config counted, shows last submitted time only
+        // Backup: reads new policy/scope/run tables (last success time + usage/cap)
         assertEquals(PlatformStatusService.STATE_CONFIGURED, status.backup().state());
         assertEquals(1, status.backup().configuredCount());
         assertEquals(1, status.backup().enabledCount());
         assertEquals(t1, status.backup().asOf());
+        assertEquals(policy.getUsedBytes(), status.backup().usedBytes());
+        assertEquals(policy.getCapBytes(), status.backup().capBytes());
+        assertEquals(0, status.backup().failedCount());
         assertEquals("1", status.backup().primaryClusterId());
 
         String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(status);
@@ -196,7 +206,7 @@ class PlatformStatusServiceTest {
         when(dolphinConfigMapper.selectList(any())).thenReturn(List.of(scheduler(10L, true, t)));
         when(metadataSyncHistoryMapper.selectList(any())).thenReturn(List.of(
                 history(200L, 1L, "all", "", "SUCCESS", t)));
-        when(schemaBackupConfigMapper.selectList(any())).thenReturn(List.of());
+        when(backupPolicyMapper.selectById(BackupPolicy.SINGLETON_ID)).thenReturn(null);
 
         PlatformStatusService.PlatformStatus status = service.getPlatformStatus();
         assertEquals(PlatformStatusService.STATE_OK, status.compute().state());

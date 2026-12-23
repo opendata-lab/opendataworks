@@ -6,19 +6,12 @@ import com.onedata.auth.annotation.RequireRole;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.SchemaObjectCount;
-import com.onedata.portal.dto.backup.SchemaBackupConfigRequest;
-import com.onedata.portal.dto.backup.SchemaBackupItem;
-import com.onedata.portal.dto.backup.SchemaBackupRestoreRequest;
-import com.onedata.portal.dto.backup.SchemaBackupRestoreResponse;
-import com.onedata.portal.dto.backup.SchemaBackupSnapshot;
-import com.onedata.portal.dto.backup.SchemaBackupTriggerResponse;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.MetadataSyncHistory;
 import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.DorisClusterService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
-import com.onedata.portal.service.SchemaBackupService;
 import com.onedata.portal.service.datasource.model.DatasourceTypeDefinition;
 
 
@@ -47,7 +40,6 @@ public class DorisClusterController {
     private final DorisConnectionService dorisConnectionService;
     private final DataTableService dataTableService;
     private final MetadataSyncHistoryService metadataSyncHistoryService;
-    private final SchemaBackupService schemaBackupService;
     private final com.onedata.portal.service.SpaceAccessService spaces;
 
     public record DatasourceOption(Long id, String clusterName, String sourceType,
@@ -248,57 +240,6 @@ public class DorisClusterController {
             return Result.fail("同步记录不存在");
         }
         return Result.success(history);
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups")
-    public Result<List<SchemaBackupItem>> listSchemaBackups(@PathVariable Long id) {
-        return Result.success(schemaBackupService.listSchemaBackupItems(id));
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups/{schema}")
-    public Result<SchemaBackupItem> getSchemaBackup(
-            @PathVariable Long id, @PathVariable String schema) {
-        return Result.success(schemaBackupService.getSchemaBackupItem(id, schema));
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @PutMapping("/{id}/schema-backups/{schema}")
-    public Result<SchemaBackupItem> saveSchemaBackup(
-            @PathVariable Long id,
-            @PathVariable String schema,
-            @RequestBody SchemaBackupConfigRequest request) {
-        return Result.success(schemaBackupService.upsertConfig(id, schema, request));
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @PostMapping("/{id}/schema-backups/{schema}/backup")
-    public Result<SchemaBackupTriggerResponse> triggerSchemaBackup(
-            @PathVariable Long id, @PathVariable String schema) {
-        return Result.success(schemaBackupService.triggerBackup(id, schema, "manual"));
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @GetMapping("/{id}/schema-backups/{schema}/snapshots")
-    public Result<List<SchemaBackupSnapshot>> listSnapshots(
-            @PathVariable Long id, @PathVariable String schema) {
-        return Result.success(schemaBackupService.listSnapshots(id, schema));
-    }
-
-    @RequireAuth
-    @RequireRole("admin")
-    @PostMapping("/{id}/schema-backups/{schema}/restore")
-    public Result<SchemaBackupRestoreResponse> restoreSnapshot(
-            @PathVariable Long id,
-            @PathVariable String schema,
-            @RequestBody SchemaBackupRestoreRequest request) {
-        return Result.success(schemaBackupService.restoreSnapshot(id, schema, request));
     }
 
     private int normalizeObjectLimit(Integer limit) {

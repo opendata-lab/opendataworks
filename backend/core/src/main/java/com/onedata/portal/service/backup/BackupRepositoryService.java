@@ -1,0 +1,121 @@
+package com.onedata.portal.service.backup;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.portal.entity.BackupPolicy;
+import com.onedata.portal.entity.BackupRepository;
+import com.onedata.portal.entity.MinioConfig;
+import com.onedata.portal.mapper.BackupRepositoryMapper;
+import com.onedata.portal.service.MinioConfigService;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+/** Doris 数据备份仓库服务：每计算源固定一仓 odw_backup_c<id> -> s3://<bucket>/c<id>/，建仓前 SHOW REPOSITORIES 判重。 */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class BackupRepositoryService {
+
+    private static final String DEFAULT_REGION = "us-east-1";
+
+    private final BackupRepositoryMapper repositoryMapper;
+    private final MinioConfigService minioConfigService;
+    private final BackupDorisClient dorisClient;
+    private final ConcurrentHashMap<Long, Object> clusterLocks = new ConcurrentHashMap<>();
+
+    public boolean hasAnyRepository() {
+        Long count = repositoryMapper.selectCount(new LambdaQueryWrapper<BackupRepository>()
+                .ne(BackupRepository::getStatus, BackupRepository.STATUS_RETIRED));
+        return count != null && count > 0;
+    }
+
+    public BackupRepository findActiveRepository(Long clusterId) {
+        return repositoryMapper.selectOne(new LambdaQueryWrapper<BackupRepository>()
+                .eq(BackupRepository::getClusterId, clusterId)
+                .eq(BackupRepository::getStatus, BackupRepository.STATUS_ACTIVE)
+                .last("LIMIT 1"));
+    }
+
+    public BackupRepository ensureActiveRepository(Long clusterId, BackupPolicy policy) {
+        synchronized (clusterLocks.computeIfAbsent(clusterId, k -> new Object())) {
+            MinioConfig minio = minioConfigService.getEnabledById(policy.getMinioConfigId());
+            if (minio == null) {
+                throw new IllegalStateException("关联的 MinIO 环境不存在或已停用");
+            }
+            BackupRepository repo = findActiveRepository(clusterId);
+            if (repo == null) {
+                repo = new BackupRepository();
+                repo.setClusterId(clusterId);
+                repo.setRepoName("odw_backup_c" + clusterId);
+                repo.setMinioConfigId(policy.getMinioConfigId());
+                repo.setBucket(policy.getBucket());
+                repo.setBasePath("c" + clusterId);
+                repo.setStatus(BackupRepository.STATUS_ACTIVE);
+                repo.setUsedBytes(0L);
+                ensureDorisRepository(repo, minio);
+                repositoryMapper.insert(repo);
+            } else {
+                ensureDorisRepository(repo, minio);
+            }
+            return repo;
+        }
+    }
+
+    public void ensureDorisRepository(BackupRepository repo, MinioConfig minio) {
+        String expectedLocation = "s3://" + repo.getBucket().trim() + "/" + repo.getBasePath().trim() + "/";
+        for (Map<String, Object> row : dorisClient.showRepositories(repo.getClusterId())) {
+            if (!repo.getRepoName().equalsIgnoreCase(firstText(row, "RepoName", "repo_name"))) continue;
+            String existing = firstText(row, "Location", "location");
+            if (existing != null && trimTrailingSlash(existing).equals(trimTrailingSlash(expectedLocation))) {
+                return;
+            }
+            throw new IllegalStateException("Doris 仓库 " + repo.getRepoName()
+                    + " 已指向 " + existing + "，与当前备份位置 " + expectedLocation + " 不一致");
+        }
+        try {
+            dorisClient.executeDdl(repo.getClusterId(), buildCreateSql(repo.getRepoName(), expectedLocation, minio, false));
+            return;
+        } catch (RuntimeException e) {
+            log.warn("CREATE REPOSITORY with s3.* failed for repo={}, clusterId={}, falling back to AWS_*",
+                    repo.getRepoName(), repo.getClusterId());
+        }
+        try {
+            dorisClient.executeDdl(repo.getClusterId(), buildCreateSql(repo.getRepoName(), expectedLocation, minio, true));
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("在 Doris 中创建备份仓库 " + repo.getRepoName() + " 失败，请检查 FE 到 MinIO 的连通性与权限");
+        }
+    }
+
+    static String buildCreateSql(String repoName, String location, MinioConfig minio, boolean legacy) {
+        String region = StringUtils.hasText(minio.getRegion()) ? minio.getRegion().trim() : DEFAULT_REGION;
+        boolean pathStyle = minio.getUsePathStyle() == null || minio.getUsePathStyle() != 0;
+        return "CREATE REPOSITORY `" + repoName + "` WITH S3 ON LOCATION \"" + escDq(location) + "\" PROPERTIES("
+                + "\"" + (legacy ? "AWS_ENDPOINT" : "s3.endpoint") + "\" = \"" + escDq(trimTrailingSlash(minio.getEndpoint())) + "\", "
+                + "\"" + (legacy ? "AWS_REGION" : "s3.region") + "\" = \"" + escDq(region) + "\", "
+                + "\"" + (legacy ? "AWS_ACCESS_KEY" : "s3.access_key") + "\" = \"" + escDq(minio.getAccessKey()) + "\", "
+                + "\"" + (legacy ? "AWS_SECRET_KEY" : "s3.secret_key") + "\" = \"" + escDq(minio.getSecretKey()) + "\", "
+                + "\"use_path_style\" = \"" + (pathStyle ? "true" : "false") + "\")";
+    }
+
+    static String firstText(Map<String, Object> row, String... keys) {
+        if (row == null) return null;
+        for (String key : keys) {
+            Object v = row.get(key);
+            if (v == null) v = row.get(key.toLowerCase(Locale.ROOT));
+            if (v != null && StringUtils.hasText(String.valueOf(v))) return String.valueOf(v).trim();
+        }
+        return null;
+    }
+
+    static String trimTrailingSlash(String value) {
+        return value == null ? "" : value.trim().replaceAll("/+$", "");
+    }
+
+    private static String escDq(String value) {
+        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+}

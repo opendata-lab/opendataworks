@@ -165,7 +165,7 @@ describe('Layout 导航与空间切换器可见性', () => {
     const groupTitles = wrapper.findAll('.module-menu .el-menu-item-group__title').map(n => n.text().trim())
     expect(groupTitles).toEqual(['空间设置', '平台设置'])
     const leafLabels = wrapper.findAll('.module-menu .el-menu-item').map(n => n.text().trim())
-    expect(leafLabels).toEqual(['成员', '数据源', '空间', '计算源', '账号管理', '调度引擎', 'MinIO', '回收站设置', '智能助手'])
+    expect(leafLabels).toEqual(['成员', '数据源', '空间', '计算源', '数据备份', '账号管理', '调度引擎', 'MinIO', '回收站设置', '智能助手'])
 
     await router.push('/settings?tab=minio')
     await flushPromises()

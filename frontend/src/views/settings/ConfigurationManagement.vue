@@ -25,6 +25,7 @@
     </template>
     <SpaceList v-else-if="activeTab === 'spaces'" />
     <DataSourceManagement v-else-if="activeTab === 'compute'" key="compute" :space-id="0" />
+    <DataBackupSettings v-else-if="activeTab === 'backup'" />
     <UserManagement v-else-if="activeTab === 'users'" />
     <DolphinConfig v-else-if="activeTab === 'dolphin'" />
     <MinioConfigManagement v-else-if="activeTab === 'minio'" />
@@ -40,6 +41,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { platformManagementTabs } from '@/router/navigation'
 import DataSourceManagement from './DataSourceManagement.vue'
+import DataBackupSettings from './DataBackupSettings.vue'
 import UserManagement from './UserManagement.vue'
 import DolphinConfig from './DolphinConfig.vue'
 import MinioConfigManagement from './MinioConfigManagement.vue'

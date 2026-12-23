@@ -6,14 +6,18 @@ import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.portal.dto.portal.NotificationModels;
 import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.dto.portal.NotificationModels.MetadataSyncKey;
+import com.onedata.portal.entity.BackupPolicy;
+import com.onedata.portal.entity.BackupRun;
+import com.onedata.portal.entity.BackupScope;
 import com.onedata.portal.entity.DolphinConfig;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.MetadataSyncHistory;
-import com.onedata.portal.entity.SchemaBackupConfig;
+import com.onedata.portal.mapper.BackupPolicyMapper;
+import com.onedata.portal.mapper.BackupRunMapper;
+import com.onedata.portal.mapper.BackupScopeMapper;
 import com.onedata.portal.mapper.DolphinConfigMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.mapper.MetadataSyncHistoryMapper;
-import com.onedata.portal.mapper.SchemaBackupConfigMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -38,7 +42,9 @@ public class PlatformStatusService {
     private final DorisClusterMapper dorisClusterMapper;
     private final DolphinConfigMapper dolphinConfigMapper;
     private final MetadataSyncHistoryMapper metadataSyncHistoryMapper;
-    private final SchemaBackupConfigMapper schemaBackupConfigMapper;
+    private final BackupPolicyMapper backupPolicyMapper;
+    private final BackupScopeMapper backupScopeMapper;
+    private final BackupRunMapper backupRunMapper;
     private final Clock clock;
 
     @Autowired
@@ -46,21 +52,27 @@ public class PlatformStatusService {
             DorisClusterMapper dorisClusterMapper,
             DolphinConfigMapper dolphinConfigMapper,
             MetadataSyncHistoryMapper metadataSyncHistoryMapper,
-            SchemaBackupConfigMapper schemaBackupConfigMapper) {
+            BackupPolicyMapper backupPolicyMapper,
+            BackupScopeMapper backupScopeMapper,
+            BackupRunMapper backupRunMapper) {
         this(dorisClusterMapper, dolphinConfigMapper, metadataSyncHistoryMapper,
-                schemaBackupConfigMapper, Clock.systemDefaultZone());
+                backupPolicyMapper, backupScopeMapper, backupRunMapper, Clock.systemDefaultZone());
     }
 
     PlatformStatusService(
             DorisClusterMapper dorisClusterMapper,
             DolphinConfigMapper dolphinConfigMapper,
             MetadataSyncHistoryMapper metadataSyncHistoryMapper,
-            SchemaBackupConfigMapper schemaBackupConfigMapper,
+            BackupPolicyMapper backupPolicyMapper,
+            BackupScopeMapper backupScopeMapper,
+            BackupRunMapper backupRunMapper,
             Clock clock) {
         this.dorisClusterMapper = dorisClusterMapper;
         this.dolphinConfigMapper = dolphinConfigMapper;
         this.metadataSyncHistoryMapper = metadataSyncHistoryMapper;
-        this.schemaBackupConfigMapper = schemaBackupConfigMapper;
+        this.backupPolicyMapper = backupPolicyMapper;
+        this.backupScopeMapper = backupScopeMapper;
+        this.backupRunMapper = backupRunMapper;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -77,7 +89,15 @@ public class PlatformStatusService {
             LocalDateTime asOf,
             int configuredCount,
             int enabledCount,
-            String primaryClusterId) {}
+            String primaryClusterId,
+            long usedBytes,
+            long capBytes,
+            int failedCount) {
+        public BackupStatus(
+                String state, LocalDateTime asOf, int configuredCount, int enabledCount, String primaryClusterId) {
+            this(state, asOf, configuredCount, enabledCount, primaryClusterId, 0L, 0L, 0);
+        }
+    }
 
     public record PlatformStatus(
             LocalDateTime asOf,
@@ -192,33 +212,33 @@ public class PlatformStatusService {
     private BackupStatus summarizeBackup(List<DorisCluster> clusters) {
         List<Long> clusterIds = clusters.stream().map(DorisCluster::getId).filter(Objects::nonNull).toList();
         if (clusterIds.isEmpty()) {
-            return new BackupStatus(STATE_UNCONFIGURED, null, 0, 0, null);
+            return new BackupStatus(STATE_UNCONFIGURED, null, 0, 0, null, 0L, 0L, 0);
         }
-        List<SchemaBackupConfig> configs = safeList(schemaBackupConfigMapper.selectList(
-                new QueryWrapper<SchemaBackupConfig>()
+        BackupPolicy policy = backupPolicyMapper.selectById(BackupPolicy.SINGLETON_ID);
+        if (policy == null || policy.getMinioConfigId() == null) {
+            return new BackupStatus(STATE_UNCONFIGURED, null, 0, 0, null, 0L, 0L, 0);
+        }
+        List<BackupScope> enabledScopes = safeList(backupScopeMapper.selectList(
+                new QueryWrapper<BackupScope>()
                         .in("cluster_id", clusterIds)
-                        .select("id", "cluster_id", "backup_enabled", "last_backup_time", "status")));
-        List<SchemaBackupConfig> active = configs.stream()
-                .filter(c -> c.getStatus() == null || !"inactive".equalsIgnoreCase(c.getStatus().trim()))
-                .toList();
-        int configured = active.size();
-        int enabled = (int) active.stream().filter(c -> Integer.valueOf(1).equals(c.getBackupEnabled())).count();
-        LocalDateTime latestSubmitted = null;
-        for (SchemaBackupConfig cfg : active) {
-            latestSubmitted = maxTime(latestSubmitted, cfg.getLastBackupTime());
-        }
+                        .eq("enabled", true)
+                        .select("id", "cluster_id", "enabled")));
+        int enabledCount = enabledScopes.size();
+        LocalDateTime latestSuccess = backupRunMapper.findLatestSuccessTime();
+        List<BackupRun> failedRuns = safeList(backupRunMapper.findLatestFailedRunsForEnabledScopes());
+        int failedCount = failedRuns.size();
+        long usedBytes = policy.getUsedBytes() == null ? 0L : policy.getUsedBytes();
+        long capBytes = policy.getCapBytes() == null ? 0L : policy.getCapBytes();
         Long primaryClusterId = clusters.stream()
                 .filter(c -> Integer.valueOf(1).equals(c.getIsDefault()))
                 .map(DorisCluster::getId)
                 .filter(Objects::nonNull)
                 .findFirst()
-                .orElseGet(() -> active.stream()
-                        .map(SchemaBackupConfig::getClusterId)
-                        .filter(Objects::nonNull)
-                        .findFirst()
-                        .orElse(clusterIds.get(0)));
-        String state = configured > 0 ? STATE_CONFIGURED : STATE_UNCONFIGURED;
-        return new BackupStatus(state, latestSubmitted, configured, enabled, String.valueOf(primaryClusterId));
+                .orElse(clusterIds.get(0));
+        String state = failedCount > 0 ? STATE_FAILED : STATE_CONFIGURED;
+        return new BackupStatus(
+                state, latestSuccess, enabledCount, enabledCount, String.valueOf(primaryClusterId),
+                usedBytes, capBytes, failedCount);
     }
 
     private static boolean hasUnresolvedAbnormal(List<MetadataSyncHistory> sortedSeries) {

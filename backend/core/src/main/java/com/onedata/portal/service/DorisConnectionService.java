@@ -794,6 +794,8 @@ public class DorisConnectionService {
                 info.setState(readString(rs, columns, "State"));
                 info.setStorageMedium(readString(rs, columns, "StorageMedium"));
                 info.setVisibleVersionTime(readString(rs, columns, "VisibleVersionTime"));
+                info.setPartitionId(readLong(rs, columns, "PartitionId"));
+                info.setVisibleVersion(readLong(rs, columns, "VisibleVersion"));
                 partitions.add(info);
             }
         } catch (SQLException e) {
