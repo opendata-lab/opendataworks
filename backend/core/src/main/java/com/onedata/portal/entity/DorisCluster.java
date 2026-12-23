@@ -40,6 +40,11 @@ public class DorisCluster {
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private DatasourceTypeDefinition typeDefinition;
 
+    /** 绑定此计算源的空间数；只在计算源列表和详情里返回。 */
+    @TableField(exist = false)
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private Integer boundSpaceCount;
+
     /** PostgreSQL 连接数据库；其内的 schema 使用现有 dbName 表示。 */
     private String databaseName;
 
@@ -73,6 +78,7 @@ public class DorisCluster {
     private String username;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @lombok.ToString.Exclude
     private String password;
 
     private Integer isDefault;

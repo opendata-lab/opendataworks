@@ -108,11 +108,18 @@ class DorisClusterControllerTest {
         for (var call : List.of(get("/v1/spaces/2/datasources"), get(base + "/8"), delete(base + "/8"),
                 post(base + "/8/default"), put(base + "/8").contentType(MediaType.APPLICATION_JSON).content("{}")))
             mvc.perform(call).andExpect(status().isForbidden());
-        mvc.perform(post(base + "/account-sql?sourceType=MYSQL")).andExpect(status().isBadRequest());
-        mvc.perform(post(base + "/account-sql?sourceType=DORIS")).andExpect(status().isOk())
+        String body = "{\"databases\":[\"sales_dw\"],\"prefix\":\"odw_sales\"}";
+        mvc.perform(post(base + "/account-sql?sourceType=MYSQL").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/account-sql?sourceType=DORIS").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"databases\":[\"bad`name\"],\"prefix\":\"odw_sales\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/account-sql?sourceType=DORIS").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.accounts.VIEWER.password").isNotEmpty())
-                .andExpect(jsonPath("$.data.sql").value(org.hamcrest.Matchers.containsString("CREATE USER")));
+                .andExpect(jsonPath("$.data.sql").value(org.hamcrest.Matchers.containsString("CREATE USER")))
+                .andExpect(jsonPath("$.data.sql").value(org.hamcrest.Matchers.containsString("`internal`.`sales_dw`.*")));
     }
 
     @Test

@@ -249,17 +249,63 @@ class SpaceDatasourceServiceTest {
         verify(clusters, never()).reuseOrInsertEndpoint(any());
     }
 
-    @Test void templatesAreEphemeralAndGrantOnlyTheDocumentedPrivileges() {
-        var template = service.accountSql(1L, "DORIS");
-        assertNotEquals(template.accounts(), service.accountSql(1L, "DORIS").accounts());
+    @Test void accountScriptGrantsEachValidatedDatabaseAndKeepsDrawerPasswords() {
+        var request = new SpaceDatasourceService.AccountSqlRequest(List.of(" sales_dw ", "ads_sales", "sales_dw"), "odw_sales", null);
+        var template = service.accountSql(1L, "DORIS", request);
         assertEquals(4, template.accounts().size());
-        assertTrue(template.accounts().containsKey("SCHEDULER"));
-        assertTrue(template.accounts().get("SCHEDULER").username().endsWith("_sched"));
+        assertEquals("odw_sales_sched", template.accounts().get("SCHEDULER").username());
+        assertEquals("odw_sales_ro", template.accounts().get("VIEWER").username());
+        assertTrue(template.sql().contains("GRANT SELECT_PRIV, LOAD_PRIV, CREATE_PRIV, ALTER_PRIV, DROP_PRIV ON `internal`.`sales_dw`.* TO"));
+        assertTrue(template.sql().contains("GRANT SELECT_PRIV ON `internal`.`ads_sales`.* TO"));
+        assertEquals(4, template.sql().split("CREATE USER", -1).length - 1);
+        assertEquals(8, template.sql().split("\nGRANT ", -1).length - 1);
+        assertFalse(template.sql().contains("<库>"));
         assertFalse(template.sql().contains("GRANT_PRIV"));
-        assertTrue(template.sql().contains("GRANT SELECT_PRIV, LOAD_PRIV, CREATE_PRIV, ALTER_PRIV, DROP_PRIV ON"));
-        assertTrue(template.sql().contains("GRANT SELECT_PRIV ON `internal`.`<库>`.*"));
         assertFalse(template.toString().contains(template.accounts().get("ADMIN").password()));
+
+        // 同一次抽屉里改库名或前缀时，带回已生成的密码就不会换密码
+        var passwords = new LinkedHashMap<String, String>();
+        template.accounts().forEach((role, login) -> passwords.put(role, login.password()));
+        var again = service.accountSql(1L, "DORIS", new SpaceDatasourceService.AccountSqlRequest(List.of("sales_dw"), "odw_sales", passwords));
+        assertEquals(template.accounts(), again.accounts());
+        var fresh = service.accountSql(1L, "DORIS", request);
+        assertNotEquals(template.accounts().get("ADMIN").password(), fresh.accounts().get("ADMIN").password());
         verifyNoInteractions(sources, accounts, connections);
+    }
+
+    @Test void accountScriptRejectsNonIdentifierNamesAndOtherTypes() {
+        assertThrows(IllegalArgumentException.class, () -> service.accountSql(1L, "DORIS",
+                new SpaceDatasourceService.AccountSqlRequest(List.of("sales`; DROP DATABASE x; --"), "odw_sales", null)));
+        assertThrows(IllegalArgumentException.class, () -> service.accountSql(1L, "DORIS",
+                new SpaceDatasourceService.AccountSqlRequest(List.of(), "odw_sales", null)));
+        assertThrows(IllegalArgumentException.class, () -> service.accountSql(1L, "DORIS",
+                new SpaceDatasourceService.AccountSqlRequest(List.of("sales_dw"), "9bad", null)));
+        assertThrows(IllegalArgumentException.class, () -> service.accountSql(1L, "MYSQL",
+                new SpaceDatasourceService.AccountSqlRequest(List.of("sales_dw"), "odw_sales", null)));
+    }
+
+    @Test void blankSyncUsernameIsNotSavedWhenBatchSyncIsOff() throws Exception {
+        sessions("DORIS", "internal.sales: Select_priv");
+        when(clusters.endpoint(7L)).thenReturn(dorisComputeSource(7L));
+        when(sources.insert(any(SpaceDatasource.class))).thenAnswer(call -> {
+            call.getArgument(0, SpaceDatasource.class).setId(43L);
+            return 1;
+        });
+        var base = request("DORIS", "secret", false);
+        var off = new Request(base.clusterId(), base.clusterName(), base.sourceType(), null, null, null,
+                Map.of("syncUsername", "  "), 1, "active", base.accounts(), null);
+        service.save(1L, null, off);
+        var captor = ArgumentCaptor.forClass(SpaceDatasource.class);
+        verify(sources).insert(captor.capture());
+        assertFalse(captor.getValue().getConnectionOptions().containsKey("syncUsername"));
+
+        var on = new Request(base.clusterId(), base.clusterName(), base.sourceType(), null, null, null,
+                Map.of("syncUsername", " odw_sync "), 1, "active", base.accounts(), null);
+        when(sources.selectById(43L)).thenReturn(captor.getValue());
+        service.save(1L, 43L, on);
+        var update = ArgumentCaptor.forClass(SpaceDatasource.class);
+        verify(sources).updateById(update.capture());
+        assertEquals("odw_sync", update.getValue().getConnectionOptions().get("syncUsername"));
     }
 
     @Test

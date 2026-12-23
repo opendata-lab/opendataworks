@@ -165,6 +165,7 @@ public class ComputeSourceService {
                 : cluster.getPassword();
         cluster.setPassword(plainPassword);
         validate(cluster);
+        if (keepPassword) requireSameLogin(exists, cluster);
         if (dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(exists, cluster)) {
             throw new BusinessException("已有空间引用该计算源，不能修改地址");
         }
@@ -437,8 +438,45 @@ public class ComputeSourceService {
     private DorisCluster describe(DorisCluster cluster) {
         if (cluster != null) {
             cluster.setTypeDefinition(adapterRegistry.definition(cluster.getSourceType()));
+            if (cluster.getId() != null) cluster.setBoundSpaceCount(dorisClusterMapper.countBoundSpaces(cluster.getId()));
         }
         return cluster;
+    }
+
+    /**
+     * 按抽屉里尚未保存的表单测试查询端口和平台账号；编辑时密码留空就用已保存的密码。
+     * 只连 MySQL 协议的查询端口，不测 HTTP 端口。
+     */
+    public boolean testDraft(Long id, DorisCluster draft) {
+        if (draft == null || !StringUtils.hasText(draft.getFeHost()) || draft.getFePort() == null
+                || !StringUtils.hasText(draft.getUsername())) {
+            throw new IllegalArgumentException("请填写 FE 主机地址、查询端口和平台账号");
+        }
+        draft.setSourceType("DORIS");
+        DorisCluster stored = id == null ? null : requireComputeSource(id);
+        if (stored != null && draft.getDatabaseName() == null) draft.setDatabaseName(stored.getDatabaseName());
+        if (stored != null && dorisClusterMapper.countSpaceBindings(id) > 0 && !dorisClusterService.sameEndpoint(stored, draft)) {
+            throw new BusinessException("已有空间引用该计算源，不能修改地址");
+        }
+        String password = draft.getPassword();
+        if (!StringUtils.hasText(password) && stored != null) {
+            requireSameLogin(stored, draft);
+            password = access.decryptPlatformPassword(stored.getPassword());
+        }
+        verifyPlatformConnection(draft, password == null ? "" : password);
+        return true;
+    }
+
+    // 已保存的密码只发给原来的地址和账号；改了任何一项就要重新填密码，免得把密码送到新地址。
+    private void requireSameLogin(DorisCluster stored, DorisCluster requested) {
+        if (!dorisClusterService.sameEndpoint(stored, requested)
+                || !java.util.Objects.equals(trim(stored.getUsername()), trim(requested.getUsername()))) {
+            throw new BusinessException("修改了地址或账号，请重新填写密码");
+        }
+    }
+
+    private static String trim(String value) {
+        return value == null ? null : value.trim();
     }
 
     public static boolean isDoris(String sourceType) {

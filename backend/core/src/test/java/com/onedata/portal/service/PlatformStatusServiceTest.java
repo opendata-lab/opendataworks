@@ -224,10 +224,13 @@ class PlatformStatusServiceTest {
         DatasourceSubjectAccessService access = mock(DatasourceSubjectAccessService.class);
         PermissionCredentialCipher cipher = new PermissionCredentialCipher(
                 Base64.getEncoder().encodeToString(new byte[32]));
+        DorisClusterService endpoints = mock(DorisClusterService.class);
+        when(endpoints.sameEndpoint(any(), any())).thenAnswer(call -> java.util.Objects.equals(
+                call.<DorisCluster>getArgument(0).getFePort(), call.<DorisCluster>getArgument(1).getFePort()));
         ComputeSourceService computeService = new ComputeSourceService(
                 clusters, mock(DataTableMapper.class), mock(DataFieldMapper.class),
                 DatasourceAdapterFixtures.registry(new DatasourceJdbcProperties()),
-                connections, cipher, mock(DorisClusterService.class), dorisConn, access,
+                connections, cipher, endpoints, dorisConn, access,
                 mock(SpaceAccessService.class), event -> {});
 
         DorisCluster existing = cluster(7L, true, LocalDateTime.of(2026, 12, 17, 8, 0), true);
@@ -259,6 +262,7 @@ class PlatformStatusServiceTest {
         portChange.setFeHost(existing.getFeHost());
         portChange.setFePort(9031);
         portChange.setUsername(existing.getUsername());
+        portChange.setPassword("plain"); // 改了地址要重新填密码
         portChange.setStatus("active");
         computeService.update(7L, portChange);
         verify(clusters, times(1)).update(isNull(), any(UpdateWrapper.class));

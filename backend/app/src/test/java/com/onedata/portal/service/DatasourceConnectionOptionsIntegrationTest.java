@@ -43,11 +43,15 @@ class DatasourceConnectionOptionsIntegrationTest implements SpaceTestPrincipal {
         registry.validate(input.getSourceType(), ConnectionConfig.from(input));
         input.setSourceType(input.getSourceType().toUpperCase(java.util.Locale.ROOT));
         var source = new com.onedata.portal.entity.SpaceDatasource();
-        source.setConnectionOptions(input.getConnectionOptions());
+        // HTTP 端口配在计算源上，其余选项（如同步用户名）配在空间数据源上
+        Map<String, Object> sourceOptions = input.getConnectionOptions() == null ? null
+                : new LinkedHashMap<>(input.getConnectionOptions());
+        Object httpPort = sourceOptions == null ? null : sourceOptions.remove("feHttpPort");
+        source.setConnectionOptions(sourceOptions);
         source.setName(input.getClusterName());
         source.setSpaceId(1L);
         source.setRoIsolated(false);
-        input.setConnectionOptions(null);
+        input.setConnectionOptions(httpPort == null ? null : new LinkedHashMap<>(Map.of("feHttpPort", httpPort)));
         source.setClusterId(clusters.reuseOrInsertEndpoint(input));
         sources.insert(source);
         com.onedata.auth.context.PrincipalContextHolder.bindSpace(1L);

@@ -133,7 +133,15 @@ public class SpaceDatasourceService {
         String type = DatasourceAdapterRegistry.normalize(request.sourceType());
         var adapter = registry.require(type);
         var permissions = adapter.permissions();
-        Map<String, Object> options = request.connectionOptions() == null ? Map.of() : request.connectionOptions();
+        Map<String, Object> options = request.connectionOptions() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(request.connectionOptions());
+        // 批同步关掉时前端送空的同步用户名：不保存，批同步任务会明确报「未配置同步用户名」。
+        Object syncUser = options.get(BatchSyncConfigService.OPTION_SYNC_USERNAME);
+        if (syncUser == null || (syncUser instanceof String text && !StringUtils.hasText(text))) {
+            options.remove(BatchSyncConfigService.OPTION_SYNC_USERNAME);
+        } else if (syncUser instanceof String text) {
+            options.put(BatchSyncConfigService.OPTION_SYNC_USERNAME, text.trim());
+        }
         for (var field : adapter.descriptor().getConnectionFields())
             if ("password".equals(field.getControl()) && options.containsKey(field.getKey()))
                 throw new IllegalArgumentException("连接选项不能保存密码");
@@ -295,13 +303,28 @@ public class SpaceDatasourceService {
         @Override public String toString() { return "[account SQL]"; }
     }
 
-    public Template accountSql(Long spaceId, String type) {
+    /** 建号脚本的输入：授权库、账号前缀，以及本次抽屉里已经生成过的密码（为空时新生成）。 */
+    public record AccountSqlRequest(List<String> databases, String prefix, Map<String, String> passwords) {
+        @Override public String toString() { return "[account SQL request]"; }
+    }
+
+    private static final java.util.regex.Pattern IDENTIFIER = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,63}");
+
+    public Template accountSql(Long spaceId, String type, AccountSqlRequest request) {
         access.requireManager(spaceId);
-        if (!"DORIS".equals(type)) throw new IllegalArgumentException("仅 Doris 支持建号模板");
+        if (!"DORIS".equals(type)) throw new IllegalArgumentException("仅 Doris 支持建号脚本");
+        List<String> databases = request == null || request.databases() == null ? List.of()
+                : request.databases().stream().map(d -> d == null ? "" : d.trim()).filter(StringUtils::hasText).distinct().toList();
+        if (databases.isEmpty()) throw new IllegalArgumentException("请至少填写一个授权数据库");
+        for (String db : databases)
+            if (!IDENTIFIER.matcher(db).matches()) throw new IllegalArgumentException("库名只能包含字母、数字和下划线，且不能以数字开头：" + db);
+        String prefix = request.prefix() == null ? "" : request.prefix().trim();
+        if (!IDENTIFIER.matcher(prefix).matches() || prefix.length() > 40)
+            throw new IllegalArgumentException("账号前缀只能包含字母、数字和下划线，不能以数字开头，最多 40 个字符");
+        Map<String, String> kept = request.passwords() == null ? Map.of() : request.passwords();
         var doris = new DorisPermissionAdapter();
-        String prefix = "odw_" + HexFormat.of().toHexDigits(RANDOM.nextInt());
         var slots = new LinkedHashMap<String, GeneratedLogin>();
-        var sql = new StringBuilder("-- 请 DBA 替换 <库> 并逐库核对范围。库级 DROP_PRIV 可能允许删除整个库。\n");
+        var sql = new StringBuilder("-- 请 DBA 核对授权库和权限后执行。库级 DROP_PRIV 允许删除库内的表。\n");
         for (String role : ROLES) {
             String username = prefix + switch (role) {
                 case "ADMIN" -> "_admin";
@@ -309,14 +332,19 @@ public class SpaceDatasourceService {
                 case "SCHEDULER" -> "_sched";
                 default -> "_ro";
             };
-            byte[] bytes = new byte[18];
-            RANDOM.nextBytes(bytes);
-            String password = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) + "aA1!";
+            String password = kept.get(role);
+            if (!StringUtils.hasText(password)) {
+                byte[] bytes = new byte[18];
+                RANDOM.nextBytes(bytes);
+                password = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) + "aA1!";
+            }
             slots.put(role, new GeneratedLogin(username, password));
             var identity = new Identity(username, "%");
-            sql.append(doris.createLogin(identity, password)).append(";\nGRANT ")
-                    .append(String.join(", ", SpaceAccountGrants.expected(true, role)))
-                    .append(" ON `internal`.`<库>`.* TO ").append(doris.account(identity)).append(";\n");
+            sql.append(doris.createLogin(identity, password)).append(";\n");
+            for (String db : databases) {
+                sql.append("GRANT ").append(String.join(", ", SpaceAccountGrants.expected(true, role)))
+                        .append(" ON `internal`.`").append(db).append("`.* TO ").append(doris.account(identity)).append(";\n");
+            }
         }
         return new Template(slots, sql.toString());
     }

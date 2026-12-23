@@ -65,6 +65,34 @@ class DorisClusterServiceTest {
         assertEquals("global", endpoint.getClusterName());
     }
 
+    @Test
+    void spaceDorisSourceInheritsComputeHttpPortButNotItsSyncUser() {
+        var access = mock(DatasourceSubjectAccessService.class);
+        var scoped = new DorisClusterService(mapper, tableMapper, registry, access);
+        var source = new com.onedata.portal.entity.SpaceDatasource();
+        source.setClusterId(11L);
+        source.setName("orders");
+        source.setConnectionOptions(new java.util.HashMap<>(Map.of("syncUsername", "space_sync")));
+        var compute = new DorisCluster();
+        compute.setId(11L);
+        compute.setSourceType("DORIS");
+        compute.setFeHost("10.0.0.11");
+        compute.setFePort(9030);
+        compute.setConnectionOptions(Map.of("feHttpPort", 8031, "syncUsername", "compute_sync"));
+        when(mapper.selectById(11L)).thenReturn(compute);
+        when(access.active()).thenReturn(Map.of(11L, source));
+
+        var described = scoped.resolveUniqueByName("orders");
+        assertEquals(8031, described.getConnectionOptions().get("feHttpPort"));
+        assertEquals("space_sync", described.getConnectionOptions().get("syncUsername"));
+        assertEquals(Map.of("syncUsername", "space_sync"), source.getConnectionOptions());
+
+        // 旧数据里空间自带的 HTTP 端口不生效：计算源清空后回到默认值
+        source.setConnectionOptions(new java.util.HashMap<>(Map.of("syncUsername", "space_sync", "feHttpPort", 8032)));
+        compute.setConnectionOptions(Map.of());
+        assertNull(scoped.resolveUniqueByName("orders").getConnectionOptions().get("feHttpPort"));
+    }
+
     private DorisCluster datasource() {
         DorisCluster cluster = new DorisCluster();
         cluster.setClusterName("pgsql");

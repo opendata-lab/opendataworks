@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 
 const api = vi.hoisted(() => ({
   types: vi.fn(), options: vi.fn(), list: vi.fn(), getById: vi.fn(), create: vi.fn(), update: vi.fn(),
-  testConnection: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
+  testConnection: vi.fn(), testDraft: vi.fn(), setDefault: vi.fn(), accountSql: vi.fn()
 }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 const scoped = vi.hoisted(() => vi.fn(() => api))
@@ -26,6 +26,7 @@ const mountView = (props = {}) => shallowMount(DataSourceManagement, {
       'el-table': { template: '<div><slot /></div>' },
       'el-card': { template: '<div><slot name="header" /><slot /></div>' },
       'el-dialog': { template: '<div><slot /><slot name="footer" /></div>' },
+      'el-drawer': { template: '<div><slot /><slot name="footer" /></div>' },
       'el-form': { template: '<form><slot /></form>', methods: { validate: () => Promise.resolve() } },
       'el-form-item': { template: '<div><slot /></div>' },
       'el-select': { template: '<div><slot /></div>' }
@@ -58,7 +59,8 @@ describe('DataSourceManagement', () => {
     const wrapper = mount(DataSourceManagement, {
       props: { spaceId: 4 },
       global: { plugins: [pinia], stubs: {
-        ElDialog: { template: '<div><slot /><slot name="footer" /></div>' }
+        ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        ElDrawer: { template: '<div><slot /><slot name="footer" /></div>' }
       } }
     })
     await flushPromises()
@@ -85,11 +87,26 @@ describe('DataSourceManagement', () => {
     vm.form.sourceType = 'DORIS'
     vm.handleTypeChange('DORIS')
     await flushPromises()
-    Object.assign(vm.form, { clusterId: 7, clusterName: '生产' })
-    await vm.generate()
-    expect(vm.sql).toContain('CREATE USER')
-    expect(wrapper.text()).toContain('Dolphin 定时运行使用')
-    expect(wrapper.findAll('input[type=password]')).toHaveLength(4)
+    Object.assign(vm.form, { clusterId: 7, clusterName: '生产', defaultDatabase: 'sales_dw' })
+    // 建号脚本弹窗：默认带入默认数据库，后端按库名生成；复制并填入 4 个账号
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    vm.openScript()
+    await flushPromises()
+    expect(vm.scriptForm.databases).toEqual(['sales_dw'])
+    expect(api.accountSql).toHaveBeenCalledWith({ databases: ['sales_dw'], prefix: vm.scriptForm.prefix, passwords: null })
+    await vm.copyAndFill()
+    expect(writeText).toHaveBeenCalledWith('CREATE USER ...')
+    expect(vm.slots.ADMIN).toEqual({ username: 'shared', password: 'secret' })
+    expect(vm.scriptVisible).toBe(false)
+    // 再次生成时带回本次抽屉已生成的密码
+    vm.scriptForm.databases = ['sales_dw', 'ads_sales']
+    await vm.refreshScript()
+    expect(api.accountSql).toHaveBeenLastCalledWith(expect.objectContaining({
+      databases: ['sales_dw', 'ads_sales'], passwords: { ADMIN: 'secret', DEVELOPER: 'secret', VIEWER: 'secret', SCHEDULER: 'secret' }
+    }))
+    expect(wrapper.text()).toContain('Dolphin 定时任务执行')
+    expect(wrapper.findAll('input[type=password][data-testid^="account-"]')).toHaveLength(4)
     await vm.handleSubmit()
     await flushPromises()
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ clusterId: 7, sourceType: 'DORIS', accounts: same }))
@@ -100,7 +117,7 @@ describe('DataSourceManagement', () => {
     expect(alert).toHaveBeenCalled()
     expect(wrapper.text()).toContain('只读未隔离')
     expect(wrapper.text()).toContain('调度未同步')
-    expect(vm.sql).toBe('')
+    expect(vm.scriptResult).toBe(null)
     expect(vm.slots.VIEWER.password).toBe('')
     expect(vm.slots.SCHEDULER.password).toBe('')
     wrapper.unmount()
@@ -116,6 +133,7 @@ describe('DataSourceManagement', () => {
       props: { spaceId: 3 },
       global: { stubs: {
         ElDialog: { template: '<div><slot /></div>' },
+        ElDrawer: { template: '<div><slot /></div>' },
         ElForm: { template: '<form />', methods: { validate: () => Promise.resolve() } }
       } }
     })
@@ -139,7 +157,7 @@ describe('DataSourceManagement', () => {
       await flushPromises()
       expect(wrapper.find('.page-title').exists()).toBe(false)
       expect(wrapper.find('.source-heading').exists()).toBe(false)
-      expect(wrapper.text()).toContain('平台账号只用于元数据采集、巡检、审计、备份等后台作业')
+      expect(wrapper.text()).toContain('平台后台账号只用于元数据采集、审计、质量检查和备份')
       expect(wrapper.vm.availableTypes.map(t => t.type)).toEqual(['DORIS'])
       expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).some(column => column.props('label') === '操作')).toBe(false)
       auth.currentUser = { id: 1, username: 'admin', role: 'admin' }
@@ -176,8 +194,13 @@ describe('DataSourceManagement', () => {
     const vm = wrapper.vm
     vm.form.sourceType = 'POSTGRESQL'
     expect(vm.rules.databaseName[0].required).toBe(true)
+    // MySQL 只保留「默认数据库」一个库名字段（连接数据库从未被保存过）
     vm.form.sourceType = 'MYSQL'
-    expect(vm.rules.databaseName).toEqual([])
+    expect(vm.rules.databaseName).toBeUndefined()
+    expect(vm.fields.map(f => f.key)).not.toContain('databaseName')
+    expect(vm.showDefaultDatabase).toBe(true)
+    vm.form.sourceType = 'POSTGRESQL'
+    expect(vm.showDefaultDatabase).toBe(false)
   })
 
   it('renders a newly registered type in space mode and uses its fields and port without engine branches', async () => {
@@ -222,6 +245,37 @@ describe('DataSourceManagement', () => {
     await flushPromises()
     expect(wrapper.vm.typeError).toBe('描述不可用')
     expect(wrapper.vm.typeDefinitions).toEqual([])
+  })
+
+  it('编辑 PostgreSQL 数据源时保留已保存的默认数据库', async () => {
+    api.getById.mockResolvedValue({
+      id: 12, clusterId: 32, clusterName: 'pg', sourceType: 'POSTGRESQL', feHost: 'pg', fePort: 5432,
+      databaseName: 'business', defaultDatabase: 'legacy_db', connectionOptions: {},
+      accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' }, SCHEDULER: { user: 'd' } }
+    })
+    const vm = mountView({ spaceId: 4 }).vm
+    await flushPromises()
+    await vm.openEdit(12)
+    await flushPromises()
+    vm.form.clusterName = 'pg-renamed'
+    await vm.handleSubmit()
+    expect(api.update.mock.calls.at(-1)[1].defaultDatabase).toBe('legacy_db')
+  })
+
+  it('建号脚本：删掉最后一个库后，之前未返回的请求不会把旧 SQL 带回来', async () => {
+    let resolve
+    api.accountSql.mockReturnValue(new Promise(r => { resolve = r }))
+    const vm = mountView({ spaceId: 4 }).vm
+    await flushPromises()
+    vm.scriptForm.prefix = 'odw_abc'
+    vm.scriptForm.databases = ['sales']
+    const pending = vm.refreshScript()
+    vm.scriptForm.databases = []
+    await vm.refreshScript()
+    resolve({ accounts: {}, sql: 'GRANT ... ON sales.*' })
+    await pending
+    expect(vm.scriptResult).toBe(null)
+    expect(vm.scriptLoading).toBe(false)
   })
 
   it('creates a PostgreSQL space datasource with its database', async () => {
@@ -299,7 +353,9 @@ describe('DataSourceManagement', () => {
     wrapper.vm.openCreate()
     await flushPromises()
 
-    expect(wrapper.vm.syncPasswordEnvTemplate).toBe('')
+    // 计算源不再显示同步用户名和同步密码变量（只在空间数据源的批同步配置里）
+    expect(wrapper.vm.fields.map(f => f.key)).not.toContain('syncUsername')
+    expect(wrapper.vm.fields.map(f => f.key)).not.toContain('databaseName')
 
     const portValidator = wrapper.vm.rules.feHttpPort[0].validator
     const runValidator = (val) => new Promise((resolve) => portValidator({}, val, (err) => resolve(err || null)))
@@ -321,10 +377,9 @@ describe('DataSourceManagement', () => {
     wrapper.vm.form.username = 'admin'
     wrapper.vm.form.password = 'super_secret_pwd'
     wrapper.vm.form.feHttpPort = 8031
-    wrapper.vm.form.syncUsername = '  doris_sync_user  '
     await wrapper.vm.handleSubmit()
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
-      connectionOptions: { feHttpPort: 8031, syncUsername: 'doris_sync_user' }
+      connectionOptions: { feHttpPort: 8031 }
     }))
 
     api.getById.mockResolvedValue({
@@ -340,13 +395,54 @@ describe('DataSourceManagement', () => {
     await flushPromises()
 
     expect(wrapper.vm.form.feHttpPort).toBe(8031)
-    expect(wrapper.vm.form.syncUsername).toBe('doris_sync_user')
-    expect(wrapper.vm.syncPasswordEnvTemplate).toBe("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
-    expect(wrapper.vm.syncPasswordEnvTemplate).not.toContain('super_secret_pwd')
+    wrapper.unmount()
+  })
 
-    await wrapper.vm.copySyncPasswordTemplate()
-    expect(writeText).toHaveBeenCalledWith("export ODW_DS_42_SYNC_PWD='<替换为同步账号密码>'")
-    expect(messages.success).toHaveBeenCalled()
+  it('空间数据源的批同步配置：默认折叠，开启时保存去空格的同步用户名，关闭时送空，密码变量按物理端点 id', async () => {
+    const mysqlDef = definition('MYSQL', 3306, {
+      connectionFields: [
+        ...definition('MYSQL', 3306).connectionFields,
+        { key: 'syncUsername', label: '同步用户名', control: 'text', required: false, defaultValue: '' }
+      ],
+      capabilities: { ...definition('MYSQL', 3306).capabilities, batchSync: { supported: true, reason: '' } }
+    })
+    api.types.mockResolvedValue([mysqlDef])
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    api.getById.mockResolvedValue({
+      id: 11, clusterId: 31, clusterName: '订单库', sourceType: 'MYSQL', feHost: 'db', fePort: 3306,
+      connectionOptions: { syncUsername: 'sync_order' },
+      accounts: { ADMIN: { user: 'a' }, DEVELOPER: { user: 'b' }, VIEWER: { user: 'c' }, SCHEDULER: { user: 'd' } }
+    })
+    const wrapper = mountView({ spaceId: 4 })
+    await flushPromises()
+    const vm = wrapper.vm
+
+    vm.openCreate()
+    await flushPromises()
+    expect(vm.batchOpen).toBe(false)
+    expect(vm.batchEnabled).toBe(false)
+    expect(vm.syncPasswordVar).toBe('') // 新建的 MySQL 保存后才知道端点 id
+
+    await vm.openEdit(11)
+    await flushPromises()
+    expect(vm.batchEnabled).toBe(true)
+    expect(vm.syncPasswordVar).toBe('ODW_DS_31_SYNC_PWD')
+    await vm.copySyncPasswordTemplate()
+    expect(writeText).toHaveBeenCalledWith("export ODW_DS_31_SYNC_PWD='<替换为同步账号密码>'")
+    // 改了 MySQL 地址后可能存成另一个端点 id，变量名等保存后再显示
+    vm.form.feHost = 'db2'
+    expect(vm.syncPasswordVar).toBe('')
+    vm.form.feHost = 'db'
+    expect(vm.syncPasswordVar).toBe('ODW_DS_31_SYNC_PWD')
+
+    vm.form.syncUsername = '  sync_order2  '
+    await vm.handleSubmit()
+    expect(api.update.mock.calls[0][1].connectionOptions.syncUsername).toBe('sync_order2')
+
+    vm.batchEnabled = false
+    await vm.handleSubmit()
+    expect(api.update.mock.calls[1][1].connectionOptions.syncUsername).toBe('')
     wrapper.unmount()
   })
 
@@ -402,7 +498,6 @@ describe('DataSourceManagement', () => {
 
     expect(wrapper.vm.currentId).toBe(20)
     expect(wrapper.vm.form.clusterName).toBe('ds_B')
-    expect(wrapper.vm.syncPasswordEnvTemplate).toBe("export ODW_DS_20_SYNC_PWD='<替换为同步账号密码>'")
 
     await wrapper.vm.handleSubmit()
     expect(api.update).toHaveBeenCalledWith(20, expect.objectContaining({ clusterName: 'ds_B' }))
@@ -508,7 +603,8 @@ describe('DataSourceManagement', () => {
       props: { spaceId: 4 },
       global: {
         plugins: [pinia],
-        stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } }
+        stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        ElDrawer: { template: '<div><slot /><slot name="footer" /></div>' } }
       }
     })
     await flushPromises()
@@ -522,7 +618,7 @@ describe('DataSourceManagement', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="field-defaultDatabase"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('默认数据库')
-    expect(wrapper.text()).toContain('定时调度的 SQL 默认在这个库执行；不填时 SQL 需写 库名.表名')
+    expect(wrapper.text()).toContain('SQL 里没写库名时，默认在这个库执行；不填时 SQL 需写 库名.表名')
 
     Object.assign(wrapper.vm.form, { clusterId: 7, clusterName: 'new_doris', defaultDatabase: '  ods_sales  ' })
     for (const role of ['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER']) {
@@ -551,7 +647,8 @@ describe('DataSourceManagement', () => {
     api.options.mockResolvedValueOnce([])
     const spaceEmpty = mount(DataSourceManagement, {
       props: { spaceId: 4, spaceName: '销售分析' },
-      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } } }
+      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        ElDrawer: { template: '<div><slot /><slot name="footer" /></div>' } } }
     })
     await flushPromises()
     expect(spaceEmpty.text()).toContain('「销售分析」尚未接入数据源。点击「新增数据源」配置连接和访问账号。')
@@ -564,7 +661,8 @@ describe('DataSourceManagement', () => {
     api.options.mockRejectedValueOnce(new Error('timeout'))
     const optFail = mount(DataSourceManagement, {
       props: { spaceId: 4, spaceName: '销售分析' },
-      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } } }
+      global: { stubs: { ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        ElDrawer: { template: '<div><slot /><slot name="footer" /></div>' } } }
     })
     await flushPromises()
     optFail.vm.openCreate()
@@ -602,5 +700,76 @@ describe('DataSourceManagement', () => {
     expect(timeEl.text()).toBe('2026-12-17 08:15')
     expect(timeEl.attributes('title')).toBe('2026-12-17 08:15:42')
     computeList.unmount()
+  })
+
+  it('计算源已绑定空间时锁定地址和查询端口，并按表单测试查询连接（只测查询端口）', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().currentUser = { id: 1, username: 'admin', role: 'admin' }
+    api.getById.mockResolvedValue({ id: 5, clusterName: '生产 Doris', sourceType: 'DORIS', feHost: '10.0.0.11', fePort: 9030, username: 'odw_sys', boundSpaceCount: 2 })
+    api.testDraft.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('无法连接到 Doris 计算源，请核对地址、端口和平台账号'))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.vm.openEdit(5)
+    await flushPromises()
+    expect(wrapper.vm.endpointLocked).toBe(true)
+    expect(wrapper.find('[data-testid="endpoint-locked"]').attributes('title')).toContain('2 个空间')
+    await wrapper.vm.handleTestDraft()
+    expect(api.testDraft).toHaveBeenCalledWith(5, expect.objectContaining({ feHost: '10.0.0.11', fePort: 9030, username: 'odw_sys', password: '' }))
+    expect(wrapper.vm.draftTest.ok).toBe(true)
+    expect(wrapper.vm.draftTest.message).toContain('没有测 HTTP 端口')
+    await wrapper.vm.handleTestDraft()
+    expect(wrapper.vm.draftTest).toEqual({ ok: false, message: '无法连接到 Doris 计算源，请核对地址、端口和平台账号' })
+
+    wrapper.vm.openCreate()
+    expect(wrapper.vm.endpointLocked).toBe(false)
+    expect(wrapper.vm.draftTest).toBe(null)
+    wrapper.unmount()
+    setActivePinia(undefined)
+  })
+
+  it('用同一账号填充和建号脚本都先确认覆盖；剪贴板不可用时填入账号并提示手动复制', async () => {
+    const { ElMessageBox } = await import('element-plus')
+    api.accountSql.mockResolvedValue({
+      sql: 'CREATE USER ...',
+      accounts: Object.fromEntries(['ADMIN', 'DEVELOPER', 'VIEWER', 'SCHEDULER'].map(r => [r, { username: `odw_x_${r}`, password: `p_${r}` }]))
+    })
+    const wrapper = mountView({ spaceId: 4 })
+    await flushPromises()
+    const vm = wrapper.vm
+    vm.openCreate()
+    await flushPromises()
+
+    vm.openSameAccount()
+    vm.sameForm.username = 'shared'
+    vm.sameForm.password = 'pw'
+    await vm.applySameAccount()
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled() // 还没填过，不用确认
+    expect(Object.values(vm.slots).every(slot => slot.username === 'shared' && slot.password === 'pw')).toBe(true)
+
+    // 已经填过：拒绝覆盖时不动
+    ElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    vm.scriptForm.databases = ['sales_dw']
+    vm.scriptForm.prefix = 'odw_x'
+    await vm.refreshScript()
+    await vm.copyAndFill()
+    expect(vm.slots.ADMIN.username).toBe('shared')
+
+    // 同意覆盖、剪贴板被拒：账号照样填入，弹窗保留并提示手动复制
+    ElMessageBox.confirm.mockResolvedValueOnce('confirm')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true })
+    vm.scriptVisible = true
+    await vm.copyAndFill()
+    expect(vm.slots.ADMIN).toEqual({ username: 'odw_x_ADMIN', password: 'p_ADMIN' })
+    expect(vm.manualCopy).toBe(true)
+    expect(vm.scriptVisible).toBe(true)
+
+    // 库名为空时不请求后端
+    api.accountSql.mockClear()
+    vm.scriptForm.databases = []
+    await vm.refreshScript()
+    expect(api.accountSql).not.toHaveBeenCalled()
+    expect(vm.scriptError).toBe('请至少填写一个授权数据库')
+    wrapper.unmount()
   })
 })

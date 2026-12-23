@@ -94,6 +94,43 @@ class ComputeSourceServiceTest {
     }
 
     @Test
+    void draftTestUsesFormValuesAndFallsBackToStoredPasswordAndListsBoundSpaces() throws Exception {
+        var existing = dorisRequest("v1:x");
+        existing.setId(5L);
+        when(clusters.selectById(5L)).thenReturn(existing);
+        when(access.decryptPlatformPassword("v1:x")).thenReturn("stored");
+        when(connections.open(eq("DORIS"), any(), isNull(), eq("platform_root"), eq("stored"), eq(false)))
+                .thenReturn(mock(Connection.class));
+        // 地址没变：密码留空就用已保存的密码
+        when(clusterService.sameEndpoint(any(), any())).thenReturn(true);
+        assertTrue(service.testDraft(5L, dorisRequest("")));
+        verify(connections).open(eq("DORIS"), any(), isNull(), eq("platform_root"), eq("stored"), eq(false));
+
+        // 改了地址：已保存的密码不发给新地址；有空间绑定时直接拒绝改地址
+        var draft = dorisRequest("");
+        draft.setFeHost("10.0.0.2");
+        when(clusterService.sameEndpoint(any(), any())).thenReturn(false);
+        assertThrows(BusinessException.class, () -> service.testDraft(5L, draft));
+        when(clusters.countSpaceBindings(5L)).thenReturn(1);
+        var bound = dorisRequest("typed");
+        bound.setFeHost("10.0.0.2");
+        assertThrows(BusinessException.class, () -> service.testDraft(5L, bound));
+        when(clusters.countSpaceBindings(5L)).thenReturn(0);
+        verify(connections, never()).open(eq("DORIS"), argThat(config -> config != null && "10.0.0.2".equals(config.getHost())),
+                any(), any(), any(), anyBoolean());
+
+        when(connections.open(eq("DORIS"), any(), isNull(), eq("platform_root"), eq("typed"), eq(false)))
+                .thenThrow(new SQLException("denied"));
+        assertThrows(IllegalArgumentException.class, () -> service.testDraft(null, dorisRequest("typed")));
+        var missing = dorisRequest("x");
+        missing.setFeHost(" ");
+        assertThrows(IllegalArgumentException.class, () -> service.testDraft(null, missing));
+
+        when(clusters.countBoundSpaces(5L)).thenReturn(2);
+        assertEquals(2, service.get(5L).getBoundSpaceCount());
+    }
+
+    @Test
     void deleteRejectsWhileSpaceDatasourceReferencesComputeSource() {
         var existing = dorisRequest("v1:x");
         existing.setId(5L);
