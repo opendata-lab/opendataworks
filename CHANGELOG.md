@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- MCP 按 `X-Agent-User-Name` 中的 ODW 登录名匹配用户和空间权限。DataAgent 的整数账号 ID（`X-Agent-User-Id`）只用于查询审计。请求仅带用户 ID 时返回 400。
+- MCP 按 `X-Agent-User-Name` 中的 ODW 登录名匹配用户和空间权限。旧 `X-Agent-User-Id` 头会被忽略，新查询记录的 `reported_user_id` 留空。缺省用户名头时按服务账号自身的显式空间成员关系执行。
 
 ## [2.1.0] - 2026-12-17
 

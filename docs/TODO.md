@@ -235,7 +235,7 @@
 
 ### MCP 只按服务账号 Token 授权（2026-11-09）
 
-- 平台不再按 `X-Agent-User-Id` 收窄 MCP 访问，上报的智能体与用户只写入查询历史；「浏览器上报的用户可冒充他人查数」对平台数据访问不再成立，原「延期范围与本轮选择」中的可信委托改由上方 OAuth 访问令牌模式承接。见[设计](design/2026-11-09-mcp-service-token-mode-design.md)、[计划](plans/2026-11-09-mcp-service-token-mode-plan.md)。
+- 当时平台停止按 `X-Agent-User-Id` 收窄 MCP 访问，上报的智能体与用户只写入查询历史；「浏览器上报的用户可冒充他人查数」对平台数据访问不再成立，原「延期范围与本轮选择」中的可信委托改由上方 OAuth 访问令牌模式承接。2026-12-22 起，MCP 按 `X-Agent-User-Name` 识别执行用户并忽略旧 ID 头。见[原设计](design/2026-11-09-mcp-service-token-mode-design.md)、[原计划](plans/2026-11-09-mcp-service-token-mode-plan.md)和[后续设计](design/2026-12-22-mcp-user-header-design.md)。
 
 ### 数据源列表数据权限列（2026-11-05）
 

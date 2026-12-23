@@ -149,7 +149,7 @@ class HttpAuthenticationFilterTest {
     }
 
     @Test
-    void dataAgentHeadersResolveUsernameAndKeepReportedIdsWithoutGrantingAdmin()
+    void dataAgentHeadersResolveUsernameAndIgnoreLegacyUserIdWithoutGrantingAdmin()
             throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
         SysUser zhangsan = user(42L, "zhangsan", "USER", "admin", true, 0);
@@ -181,7 +181,7 @@ class HttpAuthenticationFilterTest {
                     assertEquals("sso", p.getAuthSource());
                     assertEquals(7L, p.getCallerServiceAccountId());
                     assertEquals("agent_sales", p.getReportedAgentId());
-                    assertEquals("3", p.getReportedUserId());
+                    assertNull(p.getReportedUserId());
                     assertSame(p, req.getAttribute(HttpAuthenticationFilter.PRINCIPAL_ATTRIBUTE));
                 });
         assertNull(PrincipalContextHolder.getContext());
@@ -281,7 +281,6 @@ class HttpAuthenticationFilterTest {
                     () -> {
                         var req = request("/mcp");
                         req.addHeader("Authorization", "Bearer machine");
-                        req.addHeader("X-Agent-User-Id", "4");
                         req.addHeader("X-Agent-User-Name", "race_user");
                         var res = new MockHttpServletResponse();
                         CurrentPrincipal[] seen = new CurrentPrincipal[1];
@@ -369,16 +368,20 @@ class HttpAuthenticationFilterTest {
     }
 
     @Test
-    void userIdWithoutUsernameReturns400WithoutFallingBackToService() throws Exception {
+    void legacyUserIdWithoutUsernameUsesServiceAccount() throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
-        for (String reportedId : List.of("3", "")) {
+        for (String legacyId : List.of("3", "")) {
             var req = request("/mcp");
             req.addHeader("Authorization", "Bearer machine");
-            req.addHeader("X-Agent-User-Id", reportedId);
+            req.addHeader("X-Agent-User-Id", legacyId);
             var res = new MockHttpServletResponse();
-            filter.doFilter(req, res, (r, s) -> fail("Missing username reached chain"));
-            assertEquals(400, res.getStatus());
-            assertTrue(res.getContentAsString().contains("X-Agent-User-Name"));
+            filter.doFilter(req, res, (r, s) -> {
+                CurrentPrincipal p = PrincipalContextHolder.require();
+                assertEquals(CurrentPrincipal.AccountType.SERVICE, p.getAccountType());
+                assertEquals(7L, p.getSubjectId());
+                assertNull(p.getReportedUserId());
+            });
+            assertEquals(200, res.getStatus());
         }
         verifyNoInteractions(userMapper);
     }

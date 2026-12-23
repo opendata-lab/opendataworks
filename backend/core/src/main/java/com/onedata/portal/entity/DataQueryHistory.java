@@ -52,7 +52,7 @@ public class DataQueryHistory {
     /** X-Agent-Id reported by a service-token caller; unverified, audit only. */
     private String reportedAgentId;
 
-    /** X-Agent-User-Id reported by a service-token caller; unverified, audit only. */
+    /** Legacy reported user ID, retained for existing history records. */
     private String reportedUserId;
 
     @TableField(fill = FieldFill.INSERT)

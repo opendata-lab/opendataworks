@@ -34,7 +34,7 @@ VITE_BACKEND_PROXY_TARGET=http://localhost:8082 npm --prefix frontend run dev --
 
 MCP Streamable HTTP 地址为 `http://127.0.0.1:8082/api/mcp/`，无尾斜杠的 `/api/mcp` 也直接接受 POST，无重定向和会话状态；GET / DELETE 返回 405。请求使用 `Accept: application/json, text/event-stream` 和 `Authorization: Bearer <odw_sa_服务账号Token>`。管理员在账号管理中创建 SERVICE 并签发 Token；同一 Token 不允许访问门户 USER API。先用 `odw_list_my_spaces` 获取可用空间，其余 23 个工具须在 `arguments` 顶层传正整数 `spaceId`。参数使用 camelCase，未知参数拒绝。表／数据源／血缘导出超过5000行明确失败，需缩小范围。预览不产生凭据，发布差异确认需要显式 `confirmDiff: true`。
 
-服务账号 Token 认证调用方。携带 `X-Agent-User-Name` 时，MCP 校验该单值头并按 ODW 登录名识别执行用户。目录、查询和 DDL 按执行用户的空间角色和访问账号处理。两个用户头均缺省时，使用服务账号自身的显式空间成员关系。仅传 `X-Agent-User-Id` 或用户名头非法、重复时返回 400。`X-Agent-User-Id`（DataAgent 整数账号 ID）和 `X-Agent-Id`（智能体 ID）仅写入查询历史的 `reported_user_id` 和 `reported_agent_id`。详见[账号与数据权限](features/users-and-data-permissions.md#智能问数与-mcp)。
+服务账号 Token 认证调用方。携带 `X-Agent-User-Name` 时，MCP 校验该单值头并按 ODW 登录名识别执行用户。目录、查询和 DDL 按执行用户的空间角色和访问账号处理。缺省用户名头时，使用服务账号自身的显式空间成员关系。用户名头非法或重复时返回 400。MCP 忽略旧 `X-Agent-User-Id` 头。`X-Agent-Id`（智能体 ID）写入查询历史的 `reported_agent_id`，新记录的 `reported_user_id` 留空。详见[账号与数据权限](features/users-and-data-permissions.md#智能问数与-mcp)。
 
 独立 DataAgent 需要在其仓库启动并把 MCP URL 更新为上述后端地址，同时刷新工具 Schema；智能问数还需要其模型及助手配置。本仓库不启动独立 DataAgent。门户 Nginx 拒绝 `/api/mcp` 及其子路径，外部 MCP 使用受限后端入口。MCP 默认仅允许私网客户端，受信代理必须显式列出，解析转发链时从右向左剥离受信地址。
 
