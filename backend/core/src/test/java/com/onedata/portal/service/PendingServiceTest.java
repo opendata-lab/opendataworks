@@ -21,6 +21,7 @@ class PendingServiceTest {
     private NotificationService notificationService;
     private SpaceAccessService spaces;
     private DataTableService tables;
+    private com.onedata.portal.service.backup.BackupVisibility backups;
     private PendingService service;
 
     @BeforeEach
@@ -29,12 +30,49 @@ class PendingServiceTest {
         notificationService = mock(NotificationService.class);
         spaces = mock(SpaceAccessService.class);
         tables = mock(DataTableService.class);
-        service = new PendingService(pendingMapper, notificationService, spaces, tables);
+        backups = mock(com.onedata.portal.service.backup.BackupVisibility.class);
+        service = new PendingService(pendingMapper, notificationService, spaces, tables, backups);
         when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
     }
 
     @AfterEach
     void tearDown() { PrincipalContextHolder.clear(); }
+
+    @Test
+    void backupFailuresGoToPlatformAdminsWithoutSpacesAndToSpaceAdminsWhoSeeTheDatabase() {
+        var failed = new com.onedata.portal.entity.BackupRun();
+        failed.setId(70L); failed.setClusterId(3L); failed.setDbName("sales_dw");
+        failed.setStatus("FAILED"); failed.setErrorMessage("UPLOAD_FAILED");
+        failed.setFinishedAt(LocalDateTime.of(2026, 12, 23, 2, 48));
+        var finance = new com.onedata.portal.entity.BackupRun();
+        finance.setId(71L); finance.setClusterId(3L); finance.setDbName("finance_dw"); finance.setStatus("FAILED");
+        when(backups.openFailures()).thenReturn(List.of(failed, finance));
+        var policy = new com.onedata.portal.entity.BackupPolicy();
+        policy.setCapBytes(100L); policy.setUsedBytes(85L); policy.setWarningSince(LocalDateTime.of(2026, 12, 23, 3, 0));
+        when(backups.policy()).thenReturn(policy);
+
+        // 没加入任何空间的平台管理员：两条失败 + 容量
+        CurrentPrincipal admin = new CurrentPrincipal("1", "admin", "admin", "local");
+        PrincipalContextHolder.setContext(admin);
+        when(notificationService.requireHumanUser()).thenReturn(admin);
+        when(spaces.currentUserRoles()).thenReturn(Map.of());
+        when(spaces.spaceNames()).thenReturn(Map.of());
+        var page = service.listPending(null, 1, 20);
+        assertEquals(Set.of("BACKUP:run:70:platform", "BACKUP:run:71:platform", "BACKUP:capacity"),
+                page.items().stream().map(i -> i.key()).collect(java.util.stream.Collectors.toSet()));
+
+        // 空间管理员 A：只看到自己空间能看到的库，没有容量；开发看不到备份待处理
+        CurrentPrincipal alice = new CurrentPrincipal("5", "alice", "user", "local");
+        PrincipalContextHolder.setContext(alice);
+        when(notificationService.requireHumanUser()).thenReturn(alice);
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN", 2L, "DEVELOPER"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售", 2L, "财务"));
+        when(backups.visible(3L, "sales_dw")).thenReturn(true);
+        when(backups.visible(3L, "finance_dw")).thenReturn(false);
+        var mine = service.listPending(null, 1, 20);
+        assertEquals(List.of("BACKUP:run:70:1"), mine.items().stream().map(i -> i.key()).toList());
+        assertEquals("销售", mine.items().get(0).spaceName());
+    }
 
     @Test
     void aggregatesRunsQualitySourcesAndMetadataComputesBySpaceBeforePaginationAndExcludesViewers() {

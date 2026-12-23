@@ -75,13 +75,20 @@ class BackupMapperSqlTest {
             }
         }
 
-        // findLatestFailedRunsForEnabledScopes -> only enabled scope 100 (run 2), excludes disabled scope 101 (run 3)
+        // findLatestFailedRunsForEnabledScopes -> only enabled scope 100 (run 2), excludes disabled scope 101 (run 3);
+        // a retry still queued (run 4, PENDING) does not count as recovery
+        try (Statement st = conn.createStatement()) {
+            st.execute("INSERT INTO backup_run VALUES (4, 100, 1, 'sales', 1, DATE '2026-12-21', 'DELTA', 2, 1, 'PENDING', 'INIT', 0, NULL)");
+        }
         String failedSql = selectSql(BackupRunMapper.class, "findLatestFailedRunsForEnabledScopes");
         List<Long> failedIds = new ArrayList<>();
         try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(failedSql)) {
             while (rs.next()) failedIds.add(rs.getLong("id"));
         }
         assertEquals(List.of(2L), failedIds);
+        try (Statement st = conn.createStatement()) {
+            st.execute("DELETE FROM backup_run WHERE id = 4");
+        }
 
         // listSuccessItemsInRound -> only SUCCESS items from SUCCESS runs (run 1, not failed run 2)
         String itemsSql = selectSql(BackupItemMapper.class, "listSuccessItemsInRound", Long.class, Long.class)

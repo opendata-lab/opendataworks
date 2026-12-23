@@ -345,6 +345,7 @@ const activeModuleLabel = computed(() => navigationModules.find(item => item.key
 const sidebarItems = computed(() => getModuleMenus(activeMenu.value, {
   isAdmin: authStore.isAdmin,
   isSpaceAdmin: spaces.canAdmin,
+  isCurrentSpaceAdmin: spaces.canWriteTables,
   demo: isDemoMode
 }))
 const sidebarCollapsed = ref(false)

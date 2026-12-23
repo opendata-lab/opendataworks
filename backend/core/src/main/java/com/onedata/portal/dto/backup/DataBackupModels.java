@@ -43,4 +43,14 @@ public final class DataBackupModels {
             int partitionCount, List<PartitionEntry> partitions, String status) {}
 
     public record RunDetailResponse(RunResponse run, List<ItemResponse> items) {}
+
+    /** 空间备份记录页顶部：平台统一的用量与周期，只读。 */
+    public record SpaceSummaryResponse(
+            boolean configured, long capBytes, long usedBytes, int usagePct, boolean overWarning,
+            Integer fullWeekday, String fullTime, Integer retentionWeeks, LocalDateTime measuredAt) {}
+
+    /** 表详情的备份状态，所有能看到这张表的人都可读，不含操作。 */
+    public record TableBackupStatus(String state, LocalDateTime lastBackupAt, String lastRunType) {
+        public static final String BACKED_UP = "BACKED_UP", PENDING_FIRST = "PENDING_FIRST", NOT_IN_SCOPE = "NOT_IN_SCOPE";
+    }
 }

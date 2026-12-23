@@ -83,7 +83,8 @@ class InspectionNotificationTest {
 
         var service = new NotificationService(notifications, pendingMapper, spaces, members, users,
                 null, null, null, issueMapper, ruleMapper, inspectionService, sources, null, null,
-                mock(org.springframework.transaction.PlatformTransactionManager.class), mock(DataTableService.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class), mock(DataTableService.class),
+                mock(com.onedata.portal.service.backup.BackupVisibility.class), mock(BackupRunMapper.class));
 
         InspectionIssue issue = new InspectionIssue();
         issue.setId(88L); issue.setRuleId(12L); issue.setClusterId(7L); issue.setDbName("sales");
@@ -159,7 +160,8 @@ class InspectionNotificationTest {
                 mock(org.springframework.context.ApplicationEventPublisher.class));
         var service = new NotificationService(notifications, pendingMapper, realSpaces, memberMapper, userMapper,
                 null, null, null, issueMapper, ruleMapper, inspectionService, sources, null, null,
-                mock(org.springframework.transaction.PlatformTransactionManager.class), mock(DataTableService.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class), mock(DataTableService.class),
+                mock(com.onedata.portal.service.backup.BackupVisibility.class), mock(BackupRunMapper.class));
 
         Space s1 = new Space(); s1.setId(1L); s1.setName("A");
         Space s2 = new Space(); s2.setId(2L); s2.setName("B");

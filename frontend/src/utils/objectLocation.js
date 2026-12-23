@@ -39,6 +39,11 @@ export function objectLocation(ref, options = {}) {
       return { path: '/metadata-sync', query }
     }
     case 'SPACE': return (id || spaceId) ? { path: '/workflows', query: { spaceId: id || spaceId } } : null
+    // 空间消息去空间的备份记录（只看失败）；平台级消息去平台设置的数据备份（顶部有失败重试和用量）
+    case 'BACKUP_RUN':
+      if (!id) return null
+      return spaceId ? { path: '/backup', query: { spaceId, status: 'FAILED' } } : { path: '/settings', query: { tab: 'backup' } }
+    case 'BACKUP_CAPACITY': return { path: '/settings', query: { tab: 'backup' } }
     default: return null
   }
 }

@@ -82,7 +82,10 @@
         </section>
       </div>
 
-      <section v-if="developableSpaces.length" class="home-section" data-testid="pending-section">
+    </template>
+
+    <!-- 待处理放在链外：没加入任何空间的平台管理员也有备份失败、容量这类平台级待处理 -->
+      <section v-if="showPending && !spaces.failed" class="home-section" data-testid="pending-section">
         <div class="sec-head">
           <h3 class="sec-title">待处理</h3>
           <router-link class="text-link" to="/me/pending" data-testid="pending-view-all">
@@ -96,7 +99,7 @@
         <div v-else-if="pendingItems.length" class="todo-list">
           <div v-for="td in pendingItems" :key="td.key" class="todo-item" data-testid="pending-item" @click="openPending(td)">
             <div class="todo-main">
-              <span class="todo-dot" :class="pendingSeverity(td.category)" />
+              <span class="todo-dot" :class="pendingSeverity(td.category, td.key)" />
               <div class="item-text">
                 <div class="todo-title">
                   <span v-if="pendingQualityLabel(td.category)" class="tag" :class="td.category === 'QUALITY_STRONG' ? 'tag-red' : 'tag-orange'">
@@ -114,6 +117,7 @@
         <div v-else class="surface-box box-state box-state--ok">当前没有待处理异常，一切运行平稳</div>
       </section>
 
+    <template v-if="!spaces.failed && visibleSpaces.length">
       <section class="home-section" data-testid="spaces-section">
         <div class="sec-head"><h3 class="sec-title">我的空间</h3></div>
         <div class="space-grid">
@@ -212,8 +216,12 @@ const typeClass = (t) => `type-${String(t || '').toLowerCase()}`
 const formatObjectTitle = (i) => (i?.ref?.type === 'TABLE' && i.db ? `${i.db}.${i.name}` : i?.name || '')
 const formatTime = (v) => (v ? formatNotificationTime(v).slice(5) : '')
 const roleTagClass = (r) => (r === 'ADMIN' ? 'tag-purple' : r === 'DEVELOPER' ? 'tag-blue' : 'tag-gray')
+// 平台管理员没加入空间也有备份失败、容量这类平台级待处理
+const showPending = computed(() => developableSpaces.value.length > 0 || authStore.isAdmin)
 const pendingQualityLabel = c => ({ QUALITY_STRONG: '强规则', QUALITY_WEAK: '弱规则' })[c]
-const pendingSeverity = (c) => (c === 'QUALITY_STRONG' || c === 'RUN_FAILED' || c === 'RO_ISOLATION' || c === 'SOURCE_SYNC' ? 'high' : 'medium')
+// 备份容量预警是提醒（橙），备份失败是故障（红），与原型 01 一致
+const pendingSeverity = (c, key = '') => (c === 'BACKUP' ? (key === 'BACKUP:capacity' ? 'medium' : 'high')
+  : (c === 'QUALITY_STRONG' || c === 'RUN_FAILED' || c === 'RO_ISOLATION' || c === 'SOURCE_SYNC' ? 'high' : 'medium'))
 const spacePendingCount = (id) => Number(pendingBySpace.value?.[String(id)] || 0)
 const formatPendingDesc = (i) => [i.summary, formatNotificationTime(i.openedAt)].filter(Boolean).join(' · ')
 const abortAll = () => { activeCtrls.forEach((c) => c.abort()); activeCtrls.clear() }
@@ -245,7 +253,7 @@ const loadFavorites = () => {
   return runSection('favorite', (sig) => personalObjectsApi.list('favorite', 10, sig), (rows) => { favorites.value = Array.isArray(rows) ? rows : [] })
 }
 const loadPending = () => {
-  if (!developableSpaces.value.length) { pendingItems.value = []; pendingTotal.value = 0; pendingBySpace.value = {}; sec.pending.error = false; return }
+  if (!showPending.value) { pendingItems.value = []; pendingTotal.value = 0; pendingBySpace.value = {}; sec.pending.error = false; return }
   return runSection('pending', (sig) => notificationsApi.listPending({ page: 1, size: 5 }, { signal: sig, errorNotification: 'silent', skipAuthRefresh: true }), (d) => {
     pendingItems.value = Array.isArray(d?.items) ? d.items : []
     pendingTotal.value = Number(d?.total || 0)
@@ -293,14 +301,24 @@ function formatSectionCard(key, title, section, target, { okUnit, untestedHint, 
   return { key, title, target, tagClass: 'tag-green', badge: `正常 ${section.okCount}/${section.totalCount}`, desc: timeText || '最近实测通过' }
 }
 
+// 占比算法与备份设置页、空间备份记录页一致（四舍五入的整数百分比）
+const GB = 1024 ** 3
+const fmtBackupGb = b => { const v = (Number(b) || 0) / GB; return (Number.isInteger(v) ? v : Math.round(v * 10) / 10).toLocaleString() }
+function formatBackupCard(backup) {
+  const target = { path: '/settings', query: { tab: 'backup' } }
+  if (!backup || backup.state === 'UNCONFIGURED') return { key: 'backup', title: '数据备份', target, tagClass: 'tag-gray', badge: '未配置', desc: '尚未配置数据备份' }
+  const pct = backup.capBytes > 0 ? Math.min(999, Math.round(backup.usedBytes * 100 / backup.capBytes)) : 0
+  const usage = `已用 ${fmtBackupGb(backup.usedBytes)}/${fmtBackupGb(backup.capBytes)} GB（${pct}%）`
+  const success = backup.asOf ? `最近成功 ${formatTime(backup.asOf)}` : '尚无成功备份'
+  if (backup.failedCount > 0) return { key: 'backup', title: '数据备份', target, tagClass: 'tag-red', badge: `${backup.failedCount} 项失败 · 已用 ${pct}%`, desc: [success, usage].join(' · ') }
+  if (pct >= 80) return { key: 'backup', title: '数据备份', target, tagClass: 'tag-orange', badge: `已用 ${pct}%`, desc: [success, usage].join(' · ') }
+  return { key: 'backup', title: '数据备份', target, tagClass: 'tag-green', badge: `正常 · 已用 ${pct}%`, desc: [success, usage].join(' · ') }
+}
+
 const platformCards = computed(() => {
   const ps = platformStatus.value
   if (!ps) return []
-  const backup = ps.backup
-  const backupTarget = { path: '/settings', query: { tab: 'compute' } }
-  const backupCard = !backup || backup.state === 'UNCONFIGURED'
-    ? { key: 'backup', title: '数据备份', target: backupTarget, tagClass: 'tag-gray', badge: '未配置', desc: '尚未配置 Schema 备份策略' }
-    : { key: 'backup', title: '数据备份', target: backupTarget, tagClass: 'tag-blue', badge: `已配置 ${backup.configuredCount} 项`, desc: [`自动备份 ${backup.enabledCount} 项`, backup.asOf ? `最近提交 ${formatTime(backup.asOf)}` : '尚未提交备份'].join(' · ') }
+  const backupCard = formatBackupCard(ps.backup)
   return [
     formatSectionCard('compute', '计算源连通性', ps.compute, { path: '/settings', query: { tab: 'compute' } }, { okUnit: (s) => `正常 ${s.okCount}/${s.totalCount}`, untestedHint: '尚未执行连通性测试', unconfiguredHint: '请前往配置计算源', timeLabel: '最近测试' }),
     formatSectionCard('metadata', '元数据采集', ps.metadata, { path: '/metadata-sync' }, { okUnit: (s) => `正常 ${s.okCount}/${s.totalCount}`, untestedHint: '尚未执行采集', unconfiguredHint: '请先配置计算源', timeLabel: '最近采集' }),
@@ -313,9 +331,9 @@ const stopPolling = () => { if (pollTimer != null) { clearInterval(pollTimer); p
 const startPolling = () => {
   stopPolling()
   if ((typeof document !== 'undefined' && document.visibilityState === 'hidden') || !authStore.currentUser?.userId) return
-  pollTimer = setInterval(() => { if (developableSpaces.value.length) void loadPending() }, POLL_MS)
+  pollTimer = setInterval(() => { if (showPending.value) void loadPending() }, POLL_MS)
 }
-const onVisibilityChange = () => { if (document.visibilityState === 'hidden') stopPolling(); else { if (developableSpaces.value.length) void loadPending(); startPolling() } }
+const onVisibilityChange = () => { if (document.visibilityState === 'hidden') stopPolling(); else { if (showPending.value) void loadPending(); startPolling() } }
 
 watch(() => [authStore.currentUser?.userId, authStore.isAdmin, spaces.items.map((s) => `${s.id}:${s.role}`).join(',')], () => {
   abortAll(); recents.value = []; favorites.value = []; pendingItems.value = []; pendingTotal.value = 0; pendingBySpace.value = {}; platformStatus.value = null

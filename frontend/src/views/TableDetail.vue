@@ -21,12 +21,15 @@
         {{ detail.accessCount30d ?? '暂无统计' }}
         <span v-if="detail.accessCount30d != null && detail.partialAccessStats">（仅已同步数据）</span>
       </el-descriptions-item>
-      <el-descriptions-item label="数据质量" :span="3">
+      <el-descriptions-item label="数据质量" :span="2">
         <template v-if="quality">
           {{ quality.ruleCount }} 条规则 · {{ quality.latest ? '最近结果 ' + RESULTS[quality.latest.status] : '暂无检查结果' }}
           <el-button link type="primary" @click="openStudio('quality')">在 Data Studio 中查看</el-button>
         </template>
         <span v-else>—</span>
+      </el-descriptions-item>
+      <el-descriptions-item label="数据备份">
+        <span data-testid="table-backup-status">{{ backupText }}</span>
       </el-descriptions-item>
     </el-descriptions>
 
@@ -81,6 +84,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { qualityApi } from '@/api/quality'
 import { RESULTS } from './quality/qualityDisplay'
 import { tableApi } from '@/api/table'
+import { spaceBackupApi } from '@/api/dataBackup'
 import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
 import { normalizePositiveId, refKey } from '@/utils/objectLocation'
 
@@ -90,6 +94,17 @@ const spaces = useSpaceStore()
 const tasks = ref()
 const taskTypes = { writeTasks: '写入任务', readTasks: '读取任务' }
 const quality = ref(null)
+const backup = ref(null)
+// 只显示状态，没有操作；恢复在空间的备份记录页
+const backupText = computed(() => {
+  const b = backup.value
+  if (!b) return '—'
+  if (b.state === 'BACKED_UP') {
+    return `最近备份：${String(b.lastBackupAt || '').replace('T', ' ').slice(5, 16)}（${b.lastRunType === 'FULL' ? '全量' : '增量'}）`
+  }
+  if (b.state === 'PENDING_FIRST') return '已纳入备份，尚待首次备份'
+  return '未备份（不在备份范围，可联系平台管理员）'
+})
 async function openStudio(inspector) {
   const tableId = route.params.id
   const { clusterId, dbName } = await tableApi.getById(tableId)
@@ -130,6 +145,7 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
   onCleanup(() => { active = false })
   tasks.value = null
   quality.value = null
+  backup.value = null
   detail.value = null
   error.value = ''
   favorite.value = false
@@ -140,6 +156,7 @@ watch(() => [route.params.id, route.query.spaceId], async ([id], _, onCleanup) =
     if (!active) return
     detail.value = data
     qualityApi.tableSummary(id).then(summary => { if (active) quality.value = summary }).catch(() => {})
+    spaceBackupApi.tableStatus(id).then(status => { if (active) backup.value = status }).catch(() => {})
     const refObj = tableRef.value
     if (refObj) {
       personalObjectsApi.recordVisit(refObj).catch(() => {})

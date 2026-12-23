@@ -57,6 +57,22 @@ it('renders metadata, freshness and 30-day usage and links to neighbors and the 
   expect(request.get).toHaveBeenCalledWith('/v1/tables/2/detail', expect.anything())
 })
 
+it('shows the backup status read-only: latest backup, pending first backup, or out of scope', async () => {
+  let status = { state: 'BACKED_UP', lastBackupAt: '2026-12-22T02:14:05', lastRunType: 'DELTA' }
+  request.get.mockImplementation(url => Promise.resolve(url.endsWith('/backup-status') ? status
+    : url.endsWith('/quality-summary') ? null : detail))
+  await router.push('/tables/1')
+  wrapper = mount(TableDetail, { global: { plugins: [createPinia(), router] } })
+  await flushPromises()
+  expect(request.get).toHaveBeenCalledWith('/v1/tables/1/backup-status')
+  expect(wrapper.get('[data-testid="table-backup-status"]').text()).toBe('最近备份：12-22 02:14（增量）')
+
+  status = { state: 'NOT_IN_SCOPE' }
+  await router.push('/tables/2')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="table-backup-status"]').text()).toBe('未备份（不在备份范围，可联系平台管理员）')
+})
+
 it('clears structure on navigation and ignores late success after denial', async () => {
   let finish
   request.get.mockImplementation(url => {

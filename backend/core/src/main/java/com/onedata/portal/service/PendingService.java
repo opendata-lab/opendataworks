@@ -4,7 +4,10 @@ import static com.onedata.portal.dto.portal.NotificationModels.*;
 
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.portal.dto.portal.ObjectRef;
+import com.onedata.portal.entity.BackupPolicy;
+import com.onedata.portal.entity.BackupRun;
 import com.onedata.portal.entity.SpaceDatasource;
+import com.onedata.portal.service.backup.BackupVisibility;
 import com.onedata.portal.mapper.PendingMapper;
 import com.onedata.portal.mapper.PendingMapper.*;
 import java.util.*;
@@ -20,6 +23,7 @@ public class PendingService {
     private final NotificationService notificationService;
     private final SpaceAccessService spaces;
     private final DataTableService tables;
+    private final BackupVisibility backups;
 
     public PendingPage listPending(Long spaceId, int page, int size) {
         CurrentPrincipal principal = notificationService.requireHumanUser();
@@ -33,15 +37,19 @@ public class PendingService {
         Set<Long> adminSpaces = roles.entrySet().stream()
                 .filter(e -> "ADMIN".equals(e.getValue()))
                 .map(Map.Entry::getKey).collect(Collectors.toCollection(LinkedHashSet::new));
-        if (devOrAdmin.isEmpty()) return new PendingPage(List.of(), 0, Map.of(), safePage, safeSize);
+        // 平台管理员即使没加入任何空间，也有备份失败和容量的待处理
+        if (devOrAdmin.isEmpty() && !principal.isAdmin()) return new PendingPage(List.of(), 0, Map.of(), safePage, safeSize);
 
         Map<String, PendingItem> byKey = new LinkedHashMap<>();
-        collectRuns(principal.getSubjectId(), devOrAdmin, spaceNames, byKey);
-        collectQuality(principal.getSubjectId(), devOrAdmin, adminSpaces, spaceNames, byKey);
+        if (!devOrAdmin.isEmpty()) {
+            collectRuns(principal.getSubjectId(), devOrAdmin, spaceNames, byKey);
+            collectQuality(principal.getSubjectId(), devOrAdmin, adminSpaces, spaceNames, byKey);
+        }
         if (!adminSpaces.isEmpty()) {
             collectSources(adminSpaces, spaceNames, byKey);
             collectMetadata(adminSpaces, spaceNames, byKey);
         }
+        collectBackups(principal.isAdmin(), adminSpaces, spaceNames, byKey);
 
         List<PendingItem> all = new ArrayList<>(byKey.values());
         all.sort(Comparator.comparing(PendingItem::openedAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -54,6 +62,41 @@ public class PendingService {
         int from = Math.min((safePage - 1) * safeSize, filtered.size());
         return new PendingPage(filtered.subList(from, Math.min(from + safeSize, filtered.size())),
                 filtered.size(), bySpace, safePage, safeSize);
+    }
+
+    /**
+     * 备份失败：平台管理员一条平台级待处理；空间管理员按自己能看到的库各一条（同一人已有平台级的就不重复）。
+     * 容量超过 80%：只给平台管理员。该库之后备份成功、移出范围或容量回落即消失。
+     */
+    private void collectBackups(boolean platformAdmin, Set<Long> adminSpaces, Map<Long, String> spaceNames,
+                                Map<String, PendingItem> out) {
+        if (!platformAdmin && adminSpaces.isEmpty()) return;
+        List<BackupRun> failures = backups.openFailures();
+        for (BackupRun run : failures) {
+            if (platformAdmin) {
+                addBackupFailure(run, null, null, Objects.requireNonNullElse(run.getErrorMessage(), "备份执行失败"), out);
+                continue;
+            }
+            for (Long sid : adminSpaces) {
+                String safe = spaces.inSpace(sid, () -> backups.visible(run.getClusterId(), run.getDbName())
+                        ? Objects.requireNonNullElse(backups.spaceSafeError(run), "备份执行失败") : null);
+                if (safe != null) addBackupFailure(run, sid, spaceNames.get(sid), safe, out);
+            }
+        }
+        BackupPolicy policy = platformAdmin ? backups.policy() : null;
+        if (policy != null && policy.getWarningSince() != null) {
+            String key = CAT_BACKUP + ":capacity";
+            out.putIfAbsent(key, new PendingItem(key, CAT_BACKUP, ObjectRef.of(ObjectRef.BACKUP_CAPACITY, BackupPolicy.SINGLETON_ID, null),
+                    null, "数据备份空间已用 " + BackupVisibility.usagePct(policy) + "%",
+                    "超过 80% 预警线；可调高上限、缩小范围或移出库", policy.getWarningSince(), "去处理"));
+        }
+    }
+
+    private static void addBackupFailure(BackupRun run, Long sid, String spaceName, String reason, Map<String, PendingItem> out) {
+        String key = CAT_BACKUP + ":run:" + run.getId() + ":" + (sid == null ? "platform" : sid);
+        out.putIfAbsent(key, new PendingItem(key, CAT_BACKUP, ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), spaceName,
+                "数据备份失败：" + run.getDbName(), reason,
+                run.getFinishedAt(), sid == null ? "去重试" : "查看"));
     }
 
     private void collectRuns(Long uid, Set<Long> devOrAdmin,

@@ -10,3 +10,11 @@ export const dataBackupApi = {
   getRunDetail: id => request.get(`/v1/data-backup/runs/${id}`),
   retryRun: id => request.post(`/v1/data-backup/runs/${id}/retry`)
 }
+
+// 空间管理员的备份记录（只读，只含当前空间能看到的库）和表详情的备份状态
+export const spaceBackupApi = {
+  summary: spaceId => request.get(`/v1/spaces/${spaceId}/data-backup/summary`),
+  listRuns: (spaceId, params = {}) => request.get(`/v1/spaces/${spaceId}/data-backup/runs`, { params }),
+  getRunDetail: (spaceId, id) => request.get(`/v1/spaces/${spaceId}/data-backup/runs/${id}`),
+  tableStatus: tableId => request.get(`/v1/tables/${tableId}/backup-status`)
+}

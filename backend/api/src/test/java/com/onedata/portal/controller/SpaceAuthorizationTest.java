@@ -229,7 +229,7 @@ class SpaceAuthorizationTest {
         var db = mock(DatasourceSubjectAccessService.class);
         var collector = mock(DorisMetadataSyncService.class);
         var sync = new DataTableMetadataSyncService(access, collector, null, null, tables, db);
-        var mvc = MockMvcBuilders.standaloneSetup(new DataTableController(access, tables, null, sync, null))
+        var mvc = MockMvcBuilders.standaloneSetup(new DataTableController(access, tables, null, sync, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler(), new DataSpaceAdvice(access)).build();
         var role = new SpaceMember();
         role.setSpaceId(1L);

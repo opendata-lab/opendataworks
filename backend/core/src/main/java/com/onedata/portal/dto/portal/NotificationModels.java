@@ -22,7 +22,7 @@ public final class NotificationModels {
             new CategorySpec(CAT_METADATA, "元数据采集失败", "空间数据源或计算源元数据采集异常提醒", false, false),
             new CategorySpec(CAT_RO_ISOLATION, "只读账号未隔离", "空间数据源未配置独立只读账号时的安全提醒", false, false),
             new CategorySpec(CAT_MEMBERSHIP, "空间成员与角色变更", "被加入/移出空间或角色调整时的个人通知", false, false),
-            new CategorySpec(CAT_BACKUP, "平台备份失败", "平台级元数据与配置定时备份异常（仅平台管理员生效）", true, true));
+            new CategorySpec(CAT_BACKUP, "数据备份异常", "可见库的备份失败（空间管理员与平台管理员），备份空间超过 80%（仅平台管理员）", false, false));
 
     public static final Set<String> VALID_CATEGORIES = Set.of(
             CAT_RUN_FAILED, CAT_QUALITY, CAT_SOURCE_SYNC, CAT_METADATA, CAT_RO_ISOLATION, CAT_MEMBERSHIP, CAT_BACKUP);
@@ -44,6 +44,8 @@ public final class NotificationModels {
     public record SpaceDatasourceRoUnisolatedEvent(Long spaceId, Long spaceDatasourceId, LocalDateTime since) {}
     public record SpaceDatasourceSyncFailedEvent(Long spaceId, Long spaceDatasourceId, LocalDateTime since) {}
     public record MembershipChangedEvent(String changeId, Long spaceId, Long userId, String detailCode) {}
+    public record BackupRunFailedEvent(Long runId) {}
+    public record BackupCapacityWarningEvent(LocalDateTime since) {}
 
     public record MetadataSyncKey(String sourceKind, Long sourceId, String syncKind, String scopeType, String scopeTarget) {
         public static MetadataSyncKey from(MetadataSyncHistory h) {

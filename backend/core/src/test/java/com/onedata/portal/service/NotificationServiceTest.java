@@ -36,6 +36,8 @@ class NotificationServiceTest {
     private DorisClusterMapper clusters;
     private MetadataSyncHistoryMapper syncHistories;
     private DataTableService tables;
+    private com.onedata.portal.service.backup.BackupVisibility backups;
+    private BackupRunMapper backupRuns;
     private NotificationService service;
 
     private final Map<String, NotificationEvent> eventsByKey = new LinkedHashMap<>();
@@ -48,6 +50,8 @@ class NotificationServiceTest {
     @BeforeEach
     void setUp() {
         notifications = mock(NotificationMapper.class);
+        backups = mock(com.onedata.portal.service.backup.BackupVisibility.class);
+        backupRuns = mock(BackupRunMapper.class);
         pendingMapper = mock(PendingMapper.class);
         spaces = mock(SpaceAccessService.class);
         members = mock(SpaceMemberMapper.class);
@@ -65,7 +69,7 @@ class NotificationServiceTest {
 
         service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
                 runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories,
-                mock(org.springframework.transaction.PlatformTransactionManager.class), tables);
+                mock(org.springframework.transaction.PlatformTransactionManager.class), tables, backups, backupRuns);
         service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
 
         // In-memory stub for notification_event / recipient / preference
@@ -220,6 +224,62 @@ class NotificationServiceTest {
     }
 
     @Test
+    void backupFailureGoesToPlatformAndSeeingSpaceAdminsAndCapacityOnlyToPlatformAdmins() {
+        SysUser platformAdmin = user(1L, "admin", "USER", "admin", true);
+        SysUser spaceAdmin = user(6L, "sadmin", "USER", "user", true);
+        // 平台管理员兼任空间管理员时只收平台级那一条
+        when(users.selectList(any())).thenReturn(List.of(platformAdmin), List.of(spaceAdmin, platformAdmin));
+        when(members.selectList(any())).thenReturn(List.of(member(1L, 6L, "ADMIN")));
+        when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+        BackupRun run = new BackupRun();
+        run.setId(70L); run.setScopeId(9L); run.setClusterId(3L); run.setDbName("sales_dw");
+        run.setRunType(BackupRun.TYPE_DELTA); run.setStatus(BackupRun.STATUS_FAILED);
+        run.setFinishedAt(LocalDateTime.of(2026, 12, 23, 2, 48)); run.setErrorMessage("UPLOAD_FAILED: MinIO 不可达");
+        when(backupRuns.selectById(70L)).thenReturn(run);
+        when(backups.spacesSeeing(run)).thenReturn(Set.of(1L));
+        when(backups.openFailure(run)).thenReturn(true);
+        when(backups.visible(3L, "sales_dw")).thenReturn(true);
+
+        service.onBackupRunFailed(new BackupRunFailedEvent(70L));
+        service.onBackupRunFailed(new BackupRunFailedEvent(70L));
+        assertEquals(Set.of("BACKUP:run:70:platform", "BACKUP:run:70:1"), eventsByKey.keySet());
+        assertNull(eventsByKey.get("BACKUP:run:70:platform").getSpaceId());
+        assertEquals(List.of(1L, 6L), recipients.stream().map(r -> r[1]).toList());
+
+        // 空间管理员读消息：看得到；空间不再能看到这个库后就看不到
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "ADMIN"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
+        var item = service.listNotifications(null, null, null, 1, 20).items().get(0);
+        assertEquals("数据备份失败：sales_dw", item.title());
+        assertTrue(item.hasPending());
+        when(backups.visible(3L, "sales_dw")).thenReturn(false);
+        assertTrue(service.listNotifications(null, null, null, 1, 20).items().isEmpty());
+
+        // 之后备份成功：平台管理员那条变成已恢复
+        PrincipalContextHolder.setContext(new CurrentPrincipal("1", "admin", "admin", "local"));
+        when(spaces.currentUserRoles()).thenReturn(Map.of());
+        when(backups.openFailure(run)).thenReturn(false);
+        var platformItem = service.listNotifications(null, "platform", null, 1, 20).items().get(0);
+        assertTrue(platformItem.recovered());
+
+        // 容量预警：只发给平台管理员，同一次越线不重复
+        recipients.clear();
+        when(users.selectList(any())).thenReturn(List.of(platformAdmin));
+        var since = LocalDateTime.of(2026, 12, 23, 3, 0);
+        service.onBackupCapacityWarning(new BackupCapacityWarningEvent(since));
+        service.onBackupCapacityWarning(new BackupCapacityWarningEvent(since));
+        assertEquals(List.of(1L), recipients.stream().map(r -> r[1]).toList());
+        var policy = new BackupPolicy();
+        policy.setCapBytes(100L); policy.setUsedBytes(80L); policy.setWarningSince(since);
+        when(backups.policy()).thenReturn(policy);
+        var capacity = service.listNotifications(null, "platform", null, 1, 20).items().stream()
+                .filter(i -> ObjectRef.BACKUP_CAPACITY.equals(i.ref().type())).findFirst().orElseThrow();
+        assertEquals("数据备份空间已用 80%", capacity.title());
+        assertFalse(capacity.recovered());
+    }
+
+    @Test
     void runFailedWithoutOwnerNotifiesNobodyNotEvenSpaceAdmins() {
         SysUser admin = user(6L, "sadmin", "USER", "user", true);
         when(users.selectList(any())).thenReturn(List.of(admin));
@@ -249,7 +309,7 @@ class NotificationServiceTest {
         PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
         var settings = service.getSettings();
         assertEquals(7, settings.size());
-        assertTrue(settings.stream().anyMatch(s -> CAT_BACKUP.equals(s.category()) && s.comingSoon()));
+        assertTrue(settings.stream().anyMatch(s -> CAT_BACKUP.equals(s.category()) && !s.comingSoon() && !s.adminOnly()));
 
         // Existing RO_ISOLATION notification delivered while enabled
         SpaceDatasource sd = new SpaceDatasource();

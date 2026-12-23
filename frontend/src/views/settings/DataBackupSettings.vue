@@ -78,50 +78,7 @@
 
     <!-- Tab 2: 运行记录 -->
     <template v-else>
-      <div class="filter-bar">
-        <div class="filter-left">
-          <el-select v-model="runFilter.status" size="small" style="width: 120px" data-testid="run-status-filter" @change="reloadRuns(1)">
-            <el-option label="全部结果" value="ALL" /><el-option label="仅看失败" value="FAILED" />
-          </el-select>
-          <el-input v-model="runFilter.keyword" size="small" clearable style="width: 230px" placeholder="搜索库名或表名..." data-testid="run-keyword-input" @keyup.enter="reloadRuns(1)" @clear="reloadRuns(1)" />
-        </div>
-      </div>
-
-      <el-table :data="runs" border style="width: 100%" v-loading="runsLoading" empty-text="暂无符合条件的运行记录" data-testid="runs-table">
-        <el-table-column label="执行时间" width="155"><template #default="{ row }"><span class="tnum text-muted">{{ fmtTime(row.startedAt || row.finishedAt) }}</span></template></el-table-column>
-        <el-table-column prop="dbName" label="库" width="125"><template #default="{ row }"><span class="mono cell-primary">{{ row.dbName }}</span></template></el-table-column>
-        <el-table-column label="类型" width="80"><template #default="{ row }"><el-tag size="small" :type="row.runType === 'FULL' ? 'primary' : 'info'">{{ row.runType === 'FULL' ? '全量' : '增量' }}</el-tag></template></el-table-column>
-        <el-table-column label="覆盖对象" min-width="220">
-          <template #default="{ row }">
-            <span v-if="row.emptyRun" class="text-muted">无变化（空运行）</span>
-            <template v-else>
-              <button type="button" class="scope-expand-btn tnum" @click="toggleRunExpand(row)">{{ expandedRuns[row.id] ? '▾' : '▸' }} {{ row.tableCount }} 张表 · {{ row.partitionCount }} 个分区</button>
-              <div v-if="expandedRuns[row.id]" class="run-detail-box">
-                <div v-if="expandedRuns[row.id].loading" class="text-muted">加载明细...</div>
-                <div v-for="item in expandedRuns[row.id].items" :key="item.tableName" class="run-detail-row">
-                  <span class="mono">{{ row.dbName }}.{{ item.tableName }}</span>
-                  <span class="text-muted">{{ itemPartitions(item) }}</span>
-                  <span class="tnum">{{ fmtSize(item.includedBytes) }}</span>
-                  <el-tag size="small" :type="item.status === 'SUCCESS' ? 'success' : 'danger'">{{ item.status === 'SUCCESS' ? '成功' : '失败' }}</el-tag>
-                </div>
-              </div>
-            </template>
-          </template>
-        </el-table-column>
-        <el-table-column label="大小" width="90"><template #default="{ row }"><span class="tnum">{{ row.emptyRun ? '—' : fmtSize(row.actualBytes) }}</span></template></el-table-column>
-        <el-table-column label="结果" min-width="210">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 'SUCCESS'" type="success" size="small">成功</el-tag>
-            <template v-else-if="row.status === 'FAILED' || row.status === 'NEEDS_ATTENTION'">
-              <el-tag type="danger" size="small" style="margin-right: 6px">失败</el-tag>
-              <span class="error-inline">{{ row.errorMessage }}</span>
-              <el-button v-if="row.canRetry" link type="primary" size="small" style="margin-left: 6px" @click="retrySingleRun(row.id)">重试</el-button>
-            </template>
-            <el-tag v-else type="warning" size="small">{{ row.status }}</el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="pagination-row"><el-pagination v-model:current-page="runFilter.page" :page-size="runFilter.size" :total="runsTotal" layout="total, prev, pager, next" @current-change="reloadRuns" /></div>
+      <BackupRunsTable ref="runsTable" :load="dataBackupApi.listRuns" :detail="dataBackupApi.getRunDetail" :retry="dataBackupApi.retryRun" @retried="loadInitial" />
     </template>
 
     <!-- Drawer 1: 编辑备份设置 -->
@@ -244,6 +201,7 @@ import { ElMessage } from 'element-plus'
 import { dataBackupApi } from '@/api/dataBackup'
 import { computeSourceApi } from '@/api/doris'
 import { settingsApi } from '@/api/settings'
+import BackupRunsTable from '@/components/backup/BackupRunsTable.vue'
 
 const GB = 1024 * 1024 * 1024
 const WEEKDAYS = ['每周一', '每周二', '每周三', '每周四', '每周五', '每周六', '每周日'].map((label, i) => ({ value: i + 1, label }))
@@ -261,11 +219,7 @@ const clusters = ref([])
 const selectedClusterId = ref(null)
 const scopes = ref([])
 const minioConfigs = ref([])
-const runs = ref([])
-const runsTotal = ref(0)
-const runsLoading = ref(false)
-const runFilter = reactive({ status: 'ALL', keyword: '', page: 1, size: 10 })
-const expandedRuns = reactive({})
+const runsTable = ref(null)
 
 const settingsDrawer = reactive({
   visible: false, saving: false, bucketError: '',
@@ -307,12 +261,6 @@ const fmtGb = b => { const v = (Number(b) || 0) / GB; return v === 0 ? '0' : (Nu
 const fmtSize = b => { const n = Number(b) || 0; return n <= 0 ? '—' : n >= GB ? `${fmtGb(n)} GB` : n >= 1048576 ? `${Math.round(n / 104857.6) / 10} MB` : `${Math.max(1, Math.round(n / 1024))} KB` }
 const fmtTime = (ts, short = false) => { if (!ts) return '—'; const s = String(ts).replace('T', ' '); return s.length >= 16 ? s.slice(short ? 5 : 0, 16) : s }
 const scopeLabel = r => r.mode === 'ALL' ? '整库' : `${r.mode === 'EXCLUDE' ? '排除' : '指定'} ${(r.tables || []).length} 张表`
-const itemPartitions = item => {
-  if (item.itemKind === 'WHOLE') return '整表'
-  if (item.itemKind === 'ABSENT') return '已移出/删除'
-  const inc = (item.partitions || []).filter(p => p.included).map(p => p.name)
-  return inc.length <= 3 ? inc.join(', ') : `${inc.slice(0, 2).join(', ')} 等 ${inc.length} 个变化分区`
-}
 
 async function loadInitial() {
   loading.value = true
@@ -329,25 +277,7 @@ async function loadScopes() {
   scopes.value = selectedClusterId.value ? (await dataBackupApi.listScopes({ clusterId: selectedClusterId.value }) || []) : []
 }
 
-async function reloadRuns(page = runFilter.page) {
-  runFilter.page = page; runsLoading.value = true
-  try {
-    const res = await dataBackupApi.listRuns({
-      status: runFilter.status === 'ALL' ? undefined : runFilter.status,
-      keyword: runFilter.keyword?.trim() || undefined, page: runFilter.page, size: runFilter.size
-    })
-    runs.value = res?.records || []; runsTotal.value = res?.total || 0
-  } finally { runsLoading.value = false }
-}
-
-function switchToRuns() { activeTab.value = 'runs'; void reloadRuns(1) }
-
-async function toggleRunExpand(row) {
-  if (expandedRuns[row.id]) { delete expandedRuns[row.id]; return }
-  expandedRuns[row.id] = { loading: true, items: [] }
-  try { expandedRuns[row.id] = { loading: false, items: (await dataBackupApi.getRunDetail(row.id))?.items || [] } }
-  catch { expandedRuns[row.id] = { loading: false, items: [] } }
-}
+function switchToRuns() { activeTab.value = 'runs' }
 
 async function retryLatestFailed() {
   const ids = settings.value.failedRunIds || []
@@ -357,13 +287,8 @@ async function retryLatestFailed() {
     for (const id of ids) await dataBackupApi.retryRun(id)
     ElMessage.success('已重新提交失败的备份任务')
     await loadInitial()
-    if (activeTab.value === 'runs') await reloadRuns(1)
+    if (activeTab.value === 'runs') await runsTable.value?.reload(1)
   } finally { retrying.value = false }
-}
-
-async function retrySingleRun(id) {
-  await dataBackupApi.retryRun(id); ElMessage.success('已提交重试')
-  await Promise.all([loadInitial(), reloadRuns(runFilter.page)])
 }
 
 async function openSettingsDrawer() {

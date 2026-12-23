@@ -18,6 +18,8 @@ export const moduleMenus = {
       { key: 'tasks', label: '任务', icon: 'List', target: '/tasks' },
       { key: 'runs', label: '运行记录', icon: 'Monitor', target: '/runs' }
     ] },
+    // 只给当前空间的管理员（库的可见性按当前空间算）
+    { key: 'backup-records', label: '备份', icon: 'FolderChecked', target: '/backup', currentSpaceAdmin: true, demo: false },
     { key: 'recycle', label: '回收站', icon: 'Delete', target: '/recycle-bin', demo: false }
   ],
   governance: [
@@ -54,8 +56,9 @@ export function getNavigationModules({ isAdmin = false, isSpaceAdmin = false, de
   return navigationModules.filter(item => item.key !== 'management' || (!demo && (isAdmin || isSpaceAdmin)))
 }
 
-export function getModuleMenus(moduleKey, { isAdmin = false, isSpaceAdmin = false, demo = false } = {}) {
+export function getModuleMenus(moduleKey, { isAdmin = false, isSpaceAdmin = false, isCurrentSpaceAdmin = false, demo = false } = {}) {
   const canAccess = item => (!item.admin || isAdmin) && (!item.spaceAdmin || isAdmin || isSpaceAdmin)
+    && (!item.currentSpaceAdmin || isCurrentSpaceAdmin)
   return (moduleMenus[moduleKey] || []).flatMap(item => {
     if (!canAccess(item) || (demo && (item.demo === false || moduleKey === 'management'))) return []
     if (!item.children) return [item]
@@ -71,6 +74,7 @@ export function resolveNavigation(route) {
   else if (path === '/datastudio' || path === '/datastudio-new') { moduleKey = 'development'; key = 'studio' }
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/recycle-bin') { moduleKey = 'development'; key = 'recycle' }
+  else if (path === '/backup') { moduleKey = 'development'; key = 'backup-records' }
   else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
   else if (path === '/ops-overview') { moduleKey = 'development'; key = 'ops-overview' }
   else if (/^\/workflows(\/|$)/.test(path)) { moduleKey = 'development'; key = 'workflows' }

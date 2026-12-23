@@ -95,7 +95,7 @@ beforeEach(() => {
     compute: { state: 'OK', asOf: '2026-12-17T09:30:00', totalCount: 2, okCount: 2, failedCount: 0, untestedCount: 0 },
     metadata: { state: 'FAILED', asOf: '2026-12-17T09:40:00', totalCount: 2, okCount: 1, failedCount: 1, untestedCount: 0 },
     scheduler: { state: 'UNTESTED', asOf: null, totalCount: 1, okCount: 0, failedCount: 0, untestedCount: 1 },
-    backup: { state: 'CONFIGURED', asOf: '2026-12-17T03:00:00', configuredCount: 2, enabledCount: 1, primaryClusterId: '1' }
+    backup: { state: 'FAILED', asOf: '2026-12-17T03:00:00', configuredCount: 2, enabledCount: 2, primaryClusterId: '1', usedBytes: 1680 * 1024 ** 3, capBytes: 2000 * 1024 ** 3, failedCount: 1 }
   })
 })
 
@@ -117,6 +117,19 @@ describe('HomeView', () => {
     expect(getPlatformStatusMock).not.toHaveBeenCalled()
   })
 
+  it('没加入任何空间的平台管理员也看到备份失败和容量待处理（失败红点、容量橙点）', async () => {
+    listPendingMock.mockResolvedValue({ total: 2, bySpace: {}, items: [
+      { key: 'BACKUP:run:70:platform', category: 'BACKUP', ref: { type: 'BACKUP_RUN', id: '70', spaceId: null }, title: '数据备份失败：sales_dw', summary: 'UPLOAD_FAILED', openedAt: '2026-12-23T02:48:00' },
+      { key: 'BACKUP:capacity', category: 'BACKUP', ref: { type: 'BACKUP_CAPACITY', id: '1', spaceId: null }, title: '数据备份空间已用 84%', summary: '超过 80% 预警线', openedAt: '2026-12-23T03:00:00' }
+    ] })
+    const { wrapper } = await mountHome({ user: { userId: '1', username: 'admin', nickname: '管理员', role: 'admin' }, spaceItems: [] })
+    expect(wrapper.find('[data-testid="no-spaces-empty"]').exists()).toBe(true)
+    const items = wrapper.findAll('[data-testid="pending-item"]')
+    expect(items.map(i => i.text())).toEqual([expect.stringContaining('数据备份失败：sales_dw'), expect.stringContaining('数据备份空间已用 84%')])
+    expect(items[0].find('.todo-dot').classes()).toContain('high')
+    expect(items[1].find('.todo-dot').classes()).toContain('medium')
+  })
+
   it('distinguishes spaces load failure from 0 spaces and allows retry', async () => {
     const { wrapper, spaces } = await mountHome({ spaceItems: [], spacesFailed: true })
     expect(wrapper.find('[data-testid="spaces-error"]').exists()).toBe(true)
@@ -136,8 +149,10 @@ describe('HomeView', () => {
     expect(wrapper.get('[data-testid="platform-card-compute"]').text()).toContain('正常 2/2')
     expect(wrapper.get('[data-testid="platform-card-metadata"]').text()).toContain('1 项异常')
     expect(wrapper.get('[data-testid="platform-card-scheduler"]').text()).toContain('未测试')
-    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('已配置 2 项')
-    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('最近提交')
+    // 与原型 01 一致：失败库数 + 已用占比，描述里有最近成功时间和用量/上限
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('1 项失败 · 已用 84%')
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('已用 1,680/2,000 GB（84%）')
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('最近成功')
 
     await wrapper.get('[data-testid="platform-card-compute"]').trigger('click')
     await flushPromises()
@@ -153,7 +168,7 @@ describe('HomeView', () => {
 
     await wrapper.get('[data-testid="platform-card-backup"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.fullPath).toBe('/settings?tab=compute')
+    expect(router.currentRoute.value.fullPath).toBe('/settings?tab=backup')
   })
 
   it('renders recent & favorites side by side, syncs unfavorite immediately, and hides pending/workflow-create for VIEWER (A4/A5)', async () => {

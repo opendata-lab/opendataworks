@@ -62,7 +62,7 @@ class MetadataCollectionAuthorizationTest {
         var access = mock(DatasourceSubjectAccessService.class);
         var collector = mock(DorisMetadataSyncService.class);
         var service = new DataTableMetadataSyncService(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), collector, history, clusters, tables, access);
-        var controller = proxy(new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), tables, null, service, null));
+        var controller = proxy(new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), tables, null, service, null, null));
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new com.onedata.portal.exception.GlobalExceptionHandler()).build();
         var source = new DorisCluster();
@@ -85,7 +85,7 @@ class MetadataCollectionAuthorizationTest {
         PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
         var spaces = mock(SpaceAccessService.class);
         doThrow(new ForbiddenException("需要空间管理员")).when(spaces).requireTableWriter();
-        var controller = new DataTableController(spaces, tables, null, sync, null);
+        var controller = new DataTableController(spaces, tables, null, sync, null, null);
         assertThrows(ForbiddenException.class, () -> controller.syncTableMetadataByName("dw", "orders", 1L));
         assertThrows(ForbiddenException.class, () -> controller.auditAllMetadata(1L));
         verifyNoInteractions(sync);
