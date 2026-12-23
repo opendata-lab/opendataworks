@@ -15,6 +15,9 @@ export const useSpaceStore = defineStore('spaces', () => {
   const loaded = ref(false)
   const failed = ref(false)
   const draft = ref(null)
+  // Published by the admin center's space settings for the top-bar selector; null elsewhere.
+  const adminSpaces = ref(null)
+  const adminSelected = ref(null)
   const find = id => items.value.find(item => String(item.id) === String(id))
   const currentSpaceId = computed(() => {
     if (lastId.value && find(lastId.value)) return String(lastId.value)
@@ -37,6 +40,8 @@ export const useSpaceStore = defineStore('spaces', () => {
     loaded.value = false
     draft.value = null
     failed.value = false
+    adminSpaces.value = null
+    adminSelected.value = null
   }, { flush: 'sync' })
 
   function remember(id) {
@@ -83,7 +88,7 @@ export const useSpaceStore = defineStore('spaces', () => {
   }
 
   return {
-    items, lastId, loaded, failed, draft,
+    items, lastId, loaded, failed, draft, adminSpaces, adminSelected,
     currentSpaceId, current,
     canDevelop, canAdmin, canWriteTables,
     find, remember, refresh, manageable, createTask

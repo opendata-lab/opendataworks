@@ -186,25 +186,51 @@ describe('Layout 导航与空间切换器可见性', () => {
     expect(wrapper.find('.module-sidebar').exists()).toBe(false)
   })
 
-  it('顶栏空间切换器仅在空间页面显示，在 /intelligent-query 与 /settings 等全局页隐藏，平台管理员底部为管理空间', async () => {
-    const { wrapper, router } = await mountLayout({
+  it('顶栏空间切换器：空间页面单空间，汇总页带「全部空间」，空间设置只列可管理空间，全局页隐藏', async () => {
+    const { wrapper, router, spaces } = await mountLayout({
       role: 'admin',
-      spaceItems: [{ id: 1, name: '研发', role: 'ADMIN' }],
+      spaceItems: [{ id: 1, name: '研发', role: 'ADMIN' }, { id: 2, name: '财务', role: 'VIEWER' }],
       initialPath: '/datastudio?spaceId=1'
     })
-    expect(wrapper.find('[data-testid="space-switcher"]').exists()).toBe(true)
+    const switcher = () => wrapper.find('[data-testid="space-switcher"]')
+    const optionValues = () => wrapper.vm.switcherOptions.map(o => o.value)
+    expect(switcher().exists()).toBe(true)
+    expect(optionValues()).toEqual(['1', '2'])
 
     for (const path of ['/integration?spaceId=1', '/workflows?spaceId=1', '/workflows/5?spaceId=1', '/tasks?spaceId=1', '/tables/9?spaceId=1', '/lineage?spaceId=1', '/inspection?spaceId=1']) {
       await router.push(path)
       await flushPromises()
-      expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(true)
+      expect(switcher().exists(), path).toBe(true)
+      expect(optionValues(), path).not.toContain('all')
     }
 
-    for (const path of ['/home', '/search', '/catalog', '/notifications', '/me/pending', '/intelligent-query', '/settings?tab=members', '/data-overview', '/ops-overview', '/runs', '/domains', '/metadata-sync']) {
+    for (const path of ['/search', '/catalog', '/notifications', '/me/pending', '/ops-overview', '/runs']) {
       await router.push(path)
       await flushPromises()
-      expect(wrapper.find('[data-testid="space-switcher"]').exists(), path).toBe(false)
+      expect(switcher().exists(), path).toBe(true)
+      expect(optionValues()[0], path).toBe('all')
     }
+    // 平台管理员在消息中心多一个「平台级消息」
+    await router.push('/notifications')
+    await flushPromises()
+    expect(optionValues()).toEqual(['all', '1', '2', 'platform'])
+
+    for (const path of ['/home', '/intelligent-query', '/settings?tab=members', '/settings?tab=compute', '/data-overview', '/domains', '/metadata-sync']) {
+      await router.push(path)
+      await flushPromises()
+      expect(switcher().exists(), path).toBe(false)
+    }
+
+    // 空间设置页发布可管理空间后显示，只列这些空间
+    await router.push('/settings?tab=datasource')
+    spaces.adminSpaces = [{ id: 1, name: '研发' }, { id: 7, name: '外部空间' }]
+    spaces.adminSelected = 1
+    await flushPromises()
+    expect(switcher().exists()).toBe(true)
+    expect(wrapper.vm.switcherOptions).toEqual([{ value: '1', label: '研发' }, { value: '7', label: '外部空间' }])
+    wrapper.vm.handleSpaceSwitch('7')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'datasource', spaceId: '7' })
 
     await router.push('/datastudio?spaceId=1')
     await flushPromises()
@@ -212,5 +238,72 @@ describe('Layout 导航与空间切换器可见性', () => {
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/settings')
     expect(router.currentRoute.value.query.tab).toBe('spaces')
+  })
+
+  it('汇总页切换空间改写各自的查询参数，并清掉只属于某个空间的筛选', async () => {
+    const { wrapper, router } = await mountLayout({
+      role: 'user',
+      spaceItems: [{ id: 1, name: '研发', role: 'DEVELOPER' }, { id: 2, name: '财务', role: 'VIEWER' }],
+      initialPath: '/runs?scope=current&spaceId=1&workflowId=9&status=failed&page=3'
+    })
+    expect(wrapper.vm.switcherValue).toBe('1')
+    wrapper.vm.handleSpaceSwitch('all')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ scope: 'all', status: 'failed' })
+    expect(wrapper.vm.switcherValue).toBe('all')
+
+    await router.push('/ops-overview')
+    await flushPromises()
+    expect(wrapper.vm.switcherValue).toBe('all') // 汇总页默认全部空间（与原型一致）
+    await router.push('/ops-overview?scope=current')
+    await flushPromises()
+    expect(wrapper.vm.switcherValue).toBe('1') // 旧链接 scope=current 仍指当前空间
+
+    await router.push('/catalog?q=订单&spaceId=1&sourceId=3')
+    await flushPromises()
+    wrapper.vm.handleSpaceSwitch('2')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: '订单', spaceId: '2' })
+
+    await router.push('/search?q=订单&type=table&scope=all&layer=DWD')
+    await flushPromises()
+    expect(wrapper.vm.switcherValue).toBe('all')
+    wrapper.vm.handleSpaceSwitch('2')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ q: '订单', type: 'table', scope: 'space', spaceId: '2' })
+
+    await router.push('/me/pending?spaceId=2')
+    await flushPromises()
+    wrapper.vm.handleSpaceSwitch('all')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({})
+  })
+  it('顶栏选择器的边界：带尾斜杠的路径、仅有平台级消息、设置页回退到成员、目录保留浏览维度', async () => {
+    const { wrapper, router, spaces } = await mountLayout({ role: 'admin', spaceItems: [], initialPath: '/notifications?spaceId=platform' })
+    const switcher = () => wrapper.find('[data-testid="space-switcher"]')
+    // 没加入任何空间的平台管理员仍可在全部空间与平台级消息之间切换
+    expect(switcher().exists()).toBe(true)
+    expect(wrapper.vm.switcherOptions.map(o => o.value)).toEqual(['all', 'platform'])
+    expect(wrapper.vm.switcherValue).toBe('platform')
+
+    spaces.items = [{ id: 1, name: '研发', role: 'ADMIN' }, { id: 2, name: '财务', role: 'VIEWER' }]
+    await router.push('/runs/?scope=current&spaceId=1')
+    await flushPromises()
+    expect(switcher().exists()).toBe(true)
+    expect(wrapper.vm.switcherValue).toBe('1')
+
+    // 设置页把不能打开的页签回退到成员时，仍按它发布的可管理空间显示
+    await router.push('/settings/?tab=compute')
+    spaces.adminSpaces = [{ id: 1, name: '研发' }]
+    spaces.adminSelected = 1
+    await flushPromises()
+    expect(switcher().exists()).toBe(true)
+    spaces.adminSpaces = null
+
+    await router.push('/catalog?spaceId=1&dim=domain&businessDomain=Sales&page=3')
+    await flushPromises()
+    wrapper.vm.handleSpaceSwitch('2')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ dim: 'domain', spaceId: '2' })
   })
 })

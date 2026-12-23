@@ -1,12 +1,6 @@
 <template>
   <section class="settings-content">
     <template v-if="isSpaceTab">
-      <div v-if="managed.length" class="space-picker">
-        <span class="space-picker-label">当前管理空间</span>
-        <el-select v-model="selected" @change="handleSpaceChange" aria-label="管理空间" data-testid="settings-space-select" style="width: 280px">
-          <el-option v-for="space in managed" :key="space.id" :value="space.id" :label="space.name" />
-        </el-select>
-      </div>
       <el-alert
         v-if="spacesLoadError"
         type="error"
@@ -20,7 +14,7 @@
       </el-alert>
       <el-empty v-else-if="unavailable" description="你没有该空间的管理权限。" />
       <el-empty v-else-if="!loadingSpaces && !managed.length" :description="isPlatformAdmin ? '暂无可管理的空间' : '没有管理中心访问权限'" />
-      <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="loadManagedSpaces" />
+      <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="onRevoked" />
       <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" :space-name="selectedSpace?.name || ''" />
     </template>
     <SpaceList v-else-if="activeTab === 'spaces'" />
@@ -34,7 +28,8 @@
   </section>
 </template>
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useSpaceStore } from '@/stores/spaces'
 import { getActivePinia } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
@@ -70,6 +65,16 @@ const loadingSpaces = ref(false)
 const selectedSpace = computed(() => managed.value.find(row => String(row.id) === String(selected.value)) || null)
 
 let loadSeq = 0
+let revokedName = ''
+// The user just gave up managing the selected space: move to another manageable one, as when the
+// settings page opens on a space the user cannot manage (an explicit spaceId would show 无权管理).
+async function onRevoked() {
+  revokedName = selectedSpace.value?.name || ''
+  selected.value = null
+  const { spaceId, ...rest } = route.query || {}
+  if (spaceId) await router.replace({ path: route.path, query: rest })
+  else await loadManagedSpaces()
+}
 async function loadManagedSpaces() {
   if (!isSpaceTab.value || !authStore?.currentUser?.userId || !spaces) return
   const seq = ++loadSeq
@@ -90,9 +95,16 @@ async function loadManagedSpaces() {
       unavailable.value = !target
       selected.value = target ? target.id : null
     } else {
+      const current = spaces.currentSpaceId && rows.find(row => String(row.id) === String(spaces.currentSpaceId))
       const preferred = (selected.value != null && rows.find(row => String(row.id) === String(selected.value)))
-        || (spaces.currentSpaceId && rows.find(row => String(row.id) === String(spaces.currentSpaceId)))
+        || current
         || rows[0]
+      if (revokedName && preferred) {
+        ElMessage.info(`你已不能管理「${revokedName}」，已切换到「${preferred.name}」`)
+      } else if (selected.value == null && !current && preferred && spaces.current) {
+        ElMessage.info(`你不能管理「${spaces.current.name}」，已切换到「${preferred.name}」`)
+      }
+      revokedName = ''
       selected.value = preferred ? preferred.id : null
     }
   } catch {
@@ -106,12 +118,17 @@ async function loadManagedSpaces() {
   }
 }
 
-function handleSpaceChange(nextId) {
-  unavailable.value = false
-  if (route?.query?.spaceId) {
-    router?.replace({ path: '/settings', query: { ...route.query, spaceId: String(nextId) } })
-  }
-}
+// The top-bar selector shows these spaces while a space tab is open.
+watch([isSpaceTab, managed, selected], () => {
+  if (!spaces) return
+  spaces.adminSpaces = isSpaceTab.value ? managed.value : null
+  spaces.adminSelected = isSpaceTab.value ? selected.value : null
+}, { immediate: true })
+onBeforeUnmount(() => {
+  if (!spaces) return
+  spaces.adminSpaces = null
+  spaces.adminSelected = null
+})
 
 watch(() => authStore?.currentUser?.userId, () => {
   selected.value = null
@@ -129,7 +146,5 @@ watch(() => route?.query?.tab, tab => {
 <style scoped>
 .settings-content { padding: 16px 20px; min-width: 0; height: 100%; overflow: auto; box-sizing: border-box; }
 .settings-content :deep(.dolphin-config), .settings-content :deep(.minio-config) { max-width: none; margin: 0; }
-.space-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.space-picker-label { font-size: 13px; color: var(--el-text-color-regular); white-space: nowrap; }
 .spaces-load-error { margin-bottom: 16px; }
 </style>

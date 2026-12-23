@@ -10,11 +10,6 @@
             未读 <span class="tab-count">{{ unreadCount }}</span>
           </button>
         </div>
-        <el-select v-model="spaceFilter" placeholder="全部空间" aria-label="空间筛选" data-testid="msg-space-filter" style="width: 170px" @change="handleFilterChange">
-          <el-option label="全部空间" value="all" />
-          <el-option v-for="s in spaceOptions" :key="s.id" :label="s.name" :value="String(s.id)" />
-          <el-option v-if="isPlatformAdmin" label="平台级" value="platform" />
-        </el-select>
         <el-select v-model="categoryFilter" placeholder="全部类型" aria-label="类型筛选" data-testid="msg-cat-filter" style="width: 180px" @change="handleFilterChange">
           <el-option label="全部类型" value="all" />
           <el-option v-for="(label, code) in NOTIFICATION_CATEGORY_LABELS" :key="code" :label="label" :value="code" />
@@ -62,10 +57,9 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
-import { useSpaceStore } from '@/stores/spaces'
 import { objectLocation } from '@/utils/objectLocation'
 import {
   NOTIFICATION_CATEGORY_LABELS,
@@ -77,10 +71,11 @@ import {
   syncNotificationUnread
 } from '@/api/notifications'
 
-const router = useRouter(), pinia = getActivePinia()
-const authStore = pinia ? useAuthStore(pinia) : null, spaceStore = pinia ? useSpaceStore(pinia) : null
-const isPlatformAdmin = computed(() => !!authStore?.isAdmin), spaceOptions = computed(() => spaceStore?.items || [])
-const unreadOnly = ref(false), spaceFilter = ref('all'), categoryFilter = ref('all'), page = ref(1), pageSize = 20
+const route = useRoute(), router = useRouter(), pinia = getActivePinia()
+const authStore = pinia ? useAuthStore(pinia) : null
+// The top-bar space selector writes ?spaceId= (a space id or 'platform'); none means all.
+const spaceFilter = computed(() => (route?.query?.spaceId ? String(route.query.spaceId) : 'all'))
+const unreadOnly = ref(false), categoryFilter = ref('all'), page = ref(1), pageSize = 20
 const items = ref([]), total = ref(0), loading = ref(false), markingAll = ref(false), loadError = ref('')
 const unreadCount = notificationState.unreadCount
 let seq = 0, controller = null
@@ -110,6 +105,7 @@ async function loadMessages() {
 }
 const setUnreadOnly = val => { if (unreadOnly.value !== val) { unreadOnly.value = val; page.value = 1; void loadMessages() } }
 const handleFilterChange = () => { page.value = 1; void loadMessages() }
+watch(spaceFilter, handleFilterChange)
 const handlePageChange = next => { page.value = next; void loadMessages() }
 async function handleMarkOneRead(m) {
   const res = await notificationsApi.markRead(m.eventId)
@@ -141,7 +137,7 @@ async function handleMarkAllRead() {
   } finally { markingAll.value = false }
 }
 watch(() => authStore?.currentUser?.userId, () => {
-  seq++; abortInFlight(); items.value = []; total.value = 0; spaceFilter.value = 'all'; categoryFilter.value = 'all'; page.value = 1
+  seq++; abortInFlight(); items.value = []; total.value = 0; categoryFilter.value = 'all'; page.value = 1
   resetNotificationState()
   if (authStore?.currentUser?.userId) void loadMessages()
 })

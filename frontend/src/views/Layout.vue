@@ -31,7 +31,7 @@
         <div v-if="!isDemoMode" class="user-area">
           <el-select
             v-if="authStore.currentUser && showSpaceSwitcher"
-            :model-value="currentSpaceId"
+            :model-value="switcherValue"
             size="small"
             class="space-switcher"
             data-testid="space-switcher"
@@ -40,12 +40,15 @@
             @change="handleSpaceSwitch"
           >
             <el-option
-              v-for="item in spaces.items"
-              :key="String(item.id)"
-              :value="String(item.id)"
-              :label="formatSpaceOption(item)"
+              v-for="item in switcherOptions"
+              :key="item.value"
+              :value="item.value"
+              :label="item.label"
             />
-            <template v-if="authStore.isAdmin" #footer>
+            <template v-if="switcherMode === 'admin'" #footer>
+              <span class="space-switcher-hint">只列出你能管理的空间</span>
+            </template>
+            <template v-else-if="authStore.isAdmin" #footer>
               <el-button link type="primary" size="small" class="space-switcher-manage" data-testid="manage-spaces-btn" @click="goManageSpaces">
                 管理空间
               </el-button>
@@ -151,6 +154,7 @@ import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { PORTAL_SEARCH_FOCUS_KEY } from '@/utils/portalSearchFocus'
 import { spaceRoles, useSpaceStore } from '@/stores/spaces'
 import { registerSpaceIdGetter } from '@/utils/spaceScope'
+import { isSpaceAdminRoute, selectedSummaryValue, summaryScopeFor } from '@/router/spaceScope'
 import DevelopmentScope from './spaces/DevelopmentScope.vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api/auth'
@@ -170,7 +174,32 @@ const authStore = useAuthStore()
 const spaces = useSpaceStore()
 const space = computed(() => route.meta?.space && !isDemoMode &&
   typeof route.query?.spaceId === 'string' && spaces.find(route.query.spaceId))
-const showSpaceSwitcher = computed(() => Boolean(route.meta?.space) && spaces.items.length > 0)
+const summaryScope = computed(() => (route.meta?.space ? null : summaryScopeFor(route.path)))
+// single: one space per page; summary: cross-space lists with 「全部空间」; admin: space settings,
+// limited to the spaces the user can manage (the settings page publishes that list).
+const switcherMode = computed(() => {
+  if (route.meta?.space) return 'single'
+  if (summaryScope.value) return 'summary'
+  if (isSpaceAdminRoute(route) && spaces.adminSpaces?.length) return 'admin'
+  return ''
+})
+// A summary page also shows it when the only alternative is 「平台级消息」 (admin without spaces).
+const showSpaceSwitcher = computed(() => switcherMode.value === 'admin' ||
+  (switcherMode.value === 'summary' ? switcherOptions.value.length > 1
+    : Boolean(switcherMode.value) && spaces.items.length > 0))
+const switcherOptions = computed(() => {
+  if (switcherMode.value === 'admin') {
+    return spaces.adminSpaces.map(item => ({ value: String(item.id), label: item.name }))
+  }
+  const own = spaces.items.map(item => ({ value: String(item.id), label: formatSpaceOption(item) }))
+  if (switcherMode.value !== 'summary') return own
+  return [{ value: 'all', label: '全部空间' }, ...own, ...(summaryScope.value.extra?.(authStore) || [])]
+})
+const switcherValue = computed(() => {
+  if (switcherMode.value === 'admin') return spaces.adminSelected == null ? '' : String(spaces.adminSelected)
+  if (switcherMode.value === 'summary') return selectedSummaryValue(summaryScope.value, route.query, spaces.currentSpaceId)
+  return currentSpaceId.value
+})
 const currentSpaceId = computed(() => route.meta?.space ? String(space.value?.id ?? '') : spaces.currentSpaceId)
 const canRenderGlobalPage = computed(() => !route.meta?.space)
 const showTopbarSearch = computed(() => route.path !== '/home' && route.path !== '/search')
@@ -198,6 +227,16 @@ const formatSpaceOption = item => `${item.name} · ${spaceRoles[item.role] || it
 const handleSpaceSwitch = (nextId) => {
   if (!nextId) return
   const id = String(nextId)
+  if (switcherMode.value === 'admin') {
+    if (spaces.find(id)) spaces.remember(id)
+    if (String(route.query?.spaceId || '') !== id) router.push({ path: route.path, query: { ...route.query, spaceId: id } })
+    return
+  }
+  if (switcherMode.value === 'summary') {
+    if (spaces.find(id)) spaces.remember(id)
+    router.push({ path: route.path, query: summaryScope.value.write(route.query || {}, id) })
+    return
+  }
   if (!spaces.find(id)) return
   spaces.remember(id)
   if (!route.meta?.space) return
@@ -555,6 +594,7 @@ onBeforeUnmount(() => {
   color: var(--odw-text-on-dark);
 }
 
+.space-switcher-hint { font-size: 12px; color: var(--el-text-color-secondary); }
 .space-switcher-manage {
   width: 100%;
   justify-content: flex-start;

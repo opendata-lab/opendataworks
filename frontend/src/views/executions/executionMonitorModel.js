@@ -15,8 +15,9 @@ export const resolveTimeRangeBounds = (timeRange, now = dayjs()) => {
 }
 
 export const parseRunsQuery = (query = {}, defaultSpaceId = '') => {
+  // No scope in the URL means 全部空间; a spaceId or scope=current means one space.
   const rawScope = String(query.scope || '').toLowerCase()
-  const scope = rawScope === 'all' ? 'all' : 'current'
+  const scope = rawScope !== 'all' && (rawScope === 'current' || query.spaceId) ? 'current' : 'all'
   const spaceId = scope === 'all' ? '' : String(query.spaceId || defaultSpaceId || '')
   const runId = query.runId ? String(query.runId) : ''
   const rawRange = String(query.timeRange || '')

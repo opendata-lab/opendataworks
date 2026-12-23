@@ -34,7 +34,7 @@ describe('SearchResults', () => {
     })
   })
 
-  it('loads results from URL query, switches tabs, and clears filters when changing scope', async () => {
+  it('loads results from URL query, switches tabs, and follows the top-bar space scope', async () => {
     portalSearchApi.search.mockResolvedValue({
       items: [
         {
@@ -57,21 +57,16 @@ describe('SearchResults', () => {
       expect.any(AbortSignal)
     )
     expect(wrapper.findAll('.result-card')).toHaveLength(2)
-    expect(wrapper.findAll('select[aria-label="空间范围"] option').map((o) => o.text())).toEqual([
-      '我的全部空间',
-      '空间A',
-      '空间B'
-    ])
+    // 空间范围改由顶栏选择器控制，页面里不再有自己的空间下拉
+    expect(wrapper.find('select[aria-label="空间范围"]').exists()).toBe(false)
 
-    // 切到 space:2 前清除 layer 筛选
-    await wrapper.get('select[aria-label="空间范围"]').setValue('space:2')
+    // 顶栏写入 scope=space&spaceId 后按该空间搜索
+    await router.push('/search?q=订单&type=all&scope=space&spaceId=2')
     await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ q: '订单', type: 'all', scope: 'space', spaceId: '2' })
-
-    // 切回 all 时不带 spaceId
-    await wrapper.get('select[aria-label="空间范围"]').setValue('all')
-    await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ q: '订单', type: 'all', scope: 'all' })
+    expect(portalSearchApi.search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: '订单', scope: 'space', spaceId: '2' }),
+      expect.any(AbortSignal)
+    )
   })
 
   it('triggers only one navigation on submit while preserving active tab and table filters', async () => {

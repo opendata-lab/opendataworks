@@ -2,10 +2,6 @@
   <div class="pending-page">
     <div class="control-row">
       <div class="control-left">
-        <el-select v-model="spaceFilter" placeholder="全部空间" aria-label="空间筛选" data-testid="pending-space-filter" style="width: 200px" @change="handleSpaceChange">
-          <el-option label="全部空间" value="all" />
-          <el-option v-for="s in spaceOptions" :key="s.id" :label="spaceOptionLabel(s)" :value="String(s.id)" />
-        </el-select>
         <span class="pending-count">共 {{ total }} 项待处理</span>
       </div>
     </div>
@@ -40,19 +36,18 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
-import { useSpaceStore } from '@/stores/spaces'
 import { objectLocation } from '@/utils/objectLocation'
 import { categoryLabel, formatNotificationTime, notificationsApi } from '@/api/notifications'
 
 const route = useRoute(), router = useRouter(), pinia = getActivePinia()
-const authStore = pinia ? useAuthStore(pinia) : null, spaceStore = pinia ? useSpaceStore(pinia) : null
-const spaceOptions = computed(() => spaceStore?.items || [])
-const spaceFilter = ref(route?.query?.spaceId ? String(route.query.spaceId) : 'all'), page = ref(1), pageSize = 20
-const items = ref([]), total = ref(0), bySpace = ref({}), loading = ref(false), loadError = ref('')
+const authStore = pinia ? useAuthStore(pinia) : null
+// The top-bar space selector writes ?spaceId=; none means all spaces.
+const spaceFilter = computed(() => (route?.query?.spaceId ? String(route.query.spaceId) : 'all'))
+const page = ref(1), pageSize = 20
+const items = ref([]), total = ref(0), loading = ref(false), loadError = ref('')
 let seq = 0, controller = null
 
 const abortInFlight = () => { if (controller) { controller.abort(); controller = null } }
-const spaceOptionLabel = s => (bySpace.value?.[String(s.id)] ? `${s.name} (${bySpace.value[String(s.id)]})` : s.name)
 async function loadPending() {
   abortInFlight()
   const mySeq = ++seq
@@ -64,19 +59,19 @@ async function loadPending() {
     const data = await notificationsApi.listPending(params, { signal: controller.signal, errorNotification: 'silent' })
     if (mySeq !== seq) return
     items.value = Array.isArray(data?.items) ? data.items : []
-    total.value = Number(data?.total || 0); bySpace.value = data?.bySpace || {}
+    total.value = Number(data?.total || 0)
   } catch (err) {
     if (mySeq !== seq || err?.code === 'ERR_CANCELED' || err?.name === 'AbortError') return
-    items.value = []; total.value = 0; bySpace.value = {}; loadError.value = err?.message || '加载待处理列表失败，请重试'
+    items.value = []; total.value = 0; loadError.value = err?.message || '加载待处理列表失败，请重试'
   } finally {
     if (mySeq === seq) { loading.value = false; controller = null }
   }
 }
-const handleSpaceChange = () => { page.value = 1; void loadPending() }
+watch(spaceFilter, () => { page.value = 1; void loadPending() })
 const handlePageChange = next => { page.value = next; void loadPending() }
 const handleOpen = item => { const t = objectLocation(item.ref, { category: item.category, historyId: item.historyId }); if (t) router.push(t) }
 watch(() => authStore?.currentUser?.userId, () => {
-  seq++; abortInFlight(); items.value = []; total.value = 0; bySpace.value = {}; spaceFilter.value = 'all'; page.value = 1
+  seq++; abortInFlight(); items.value = []; total.value = 0; page.value = 1
   if (authStore?.currentUser?.userId) void loadPending()
 })
 onMounted(() => { void loadPending() })
