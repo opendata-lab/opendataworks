@@ -64,7 +64,7 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 
 - `service/SpaceAccessService.java:122-150` 绑定当前空间并调用 requireTableWriter。用 `service/DataTableService.java:192-193` 同一路径 `DatasourceSubjectAccessService.databases(clusterId)`（:348-371）判库，现存表再查 isVisible（:240-275）。已删表须由后台确认物理不存在且来自该可见库的账表或 Doris 回收站，不能拿空间账号查不到表当作已删。不可连接则拒绝。筛选在计数、分页、展开、搜索、手动 SQL 和恢复前执行，异步改表前复核。平台配置与通知反查各 active 空间数据源，以其 ADMIN 账号枚举同一 namespaces（:35-43,213-223），不使用平台账号推断空间权限。
 - `router/navigation.js:11-21,37-57,66-86`、`views/settings/ConfigurationManagement.vue:26-32,55-60` 增加 `/settings?tab=backup`。按图 11–12 展示只读设置和编辑抽屉、80% 用量线、失败重试、备份对象与运行记录。对象每库一行，列可见空间、范围、最近全量/增量、实占、最近结果，添加/编辑共用抽屉，移出确认保留至到期。数据开发 `/backup` 仅当前空间 ADMIN 可见，图 13 单页展示用量与周期、失败筛选、库表搜索、分页、每库每次运行及展开明细，含恢复与回滚结果。开发无菜单及直达权限。
-- 启用 `dto/portal/NotificationModels.java:14-28` 的 BACKUP 占位，按事件分收件人。复用 `service/NotificationService.java:246-259,273-290,416-433` 的偏好、去重和收件人查询。备份失败按运行及接收范围通知平台和可见空间管理员，容量仅平台管理员。消息读取时复查可见性。扩展 `dto/portal/ObjectRef.java:7-16`、`utils/objectLocation.js:13-41`。待处理由未解决失败和当前容量计算，成功或回落消除。调整 `service/PendingService.java:25-55` 与 `views/home/HomeView.vue:27,85,243-245,312-314` 的空间前置条件，确保无空间成员身份的平台管理员也能收到。
+- 启用 `dto/portal/NotificationModels.java:14-28` 的 BACKUP 占位，按事件分收件人。复用 `service/NotificationService.java:246-259,273-290,416-433` 的偏好、去重和收件人查询。备份失败按运行及接收范围通知平台和可见空间管理员，容量仅平台管理员，恢复 NEEDS_ATTENTION 通知平台管理员和发起人并在解除前每天重发。消息读取时复查可见性。扩展 `dto/portal/ObjectRef.java:7-16`、`utils/objectLocation.js:13-41`。待处理由未解决失败和当前容量计算，成功或回落消除。调整 `service/PendingService.java:25-55` 与 `views/home/HomeView.vue:27,85,243-245,312-314` 的空间前置条件，确保无空间成员身份的平台管理员也能收到。
 
 ## 整表恢复状态机（U5、U6）
 
@@ -75,7 +75,7 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 5. **改名 → 回放 → 核对**。原表在则记录物理 ID，确认 `t_bak_yyyyMMdd` 空闲后执行 `ALTER TABLE db.t RENAME t_bak_yyyyMMdd` 并核实 ID。原表已删则跳过。每步执行 `RESTORE SNAPSHOT db.s FROM r ON (t) PROPERTIES ("backup_timestamp"="<账表值>", "reserve_replica"="true")`，增量只列该表对应 PARTITION。每步等 SHOW RESTORE 对应作业 FINISHED，禁止 AS、只回最后增量或写死三副本（A3、A6、A9、A10）。核对原名、结构、分区清单，发布 `service/MetadataRefresh.java:9`，由 `scheduled/DataSourceMetadataAutoSyncTask.java:152-162` 采集原表及保留表。
 6. **直接找回分支**。候选表为可见库的账表和 [SHOW CATALOG RECYCLE BIN](https://github.com/apache/doris/blob/2.1.11-rc01/fe/fe-core/src/main/java/org/apache/doris/analysis/ShowCatalogRecycleBinStmt.java#L41-L63) 中的表。原名空闲且库 ID 和表匹配时优先展示找回，按 DropTime 和实际 catalog_trash_expire_second（默认 86400）估剩余时间。无备份配置的库仅建停用的 scope 行用于互斥。共用读写保护，跳过下载容量与改名，重查回收项后执行 `RECOVER TABLE db.t`，核对找回对象并采集（A6）。过期后有历史备份才提示重选日期，不静默回放。门户回收站为改名机制（`service/DataTableService.java:734-751,765-795`），沿用原入口。
 7. **失败 → 回滚或人工处理**。先确认 Doris 作业已终止，只删能确认属于本次回放的原名半成品。将保留表改回，验证原名物理 ID 与恢复前一致才恢复调度。原表本已删除且回放失败、归属不清、回滚失败均保留暂停和占用，记录 NEEDS_ATTENTION 并通知发起人和平台管理员。连接中断或重启先对账作业、原表及保留表身份，不能把超时当终止。
-8. **恢复调度 → 完成**。成功或已验证回滚才逐个恢复本次暂停的调度，核对线上状态后释放保护和库占用，通知发起人，回滚同时通知平台管理员。恢复调度失败仅重试未成功项并告警，不重复回放。人工处理时由平台管理员按手册核实原名数据、Doris 作业终态及调度清单后解除保护，禁止自动解锁。
+8. **恢复调度 → 完成**。成功或已验证回滚才逐个恢复本次暂停的调度，核对线上状态后释放保护和库占用，通知发起人，回滚同时通知平台管理员。恢复调度失败仅重试未成功项并告警，不重复回放。人工处理时由平台管理员按手册核实原名数据、Doris 作业终态及调度清单后解除保护，禁止自动解锁；解除前首页待处理一直保留，每天提醒平台管理员和发起人。
 
 ## 旧功能删除
 
