@@ -27,7 +27,7 @@
 | 待处理 | `mapper/PendingMapper.java:51-59` 的 `selectOpenQualityIssues` 读 `inspection_issue`。 | 改读 `table_quality_result` 中未解决的失败。 |
 | 通知 | `dto/portal/NotificationModels.java:13,20` 已有 `CAT_QUALITY`，描述写的是「巡检规则」。 | 复用分类，改描述为表质量规则。 |
 | 部署 | `service/WorkflowDeployService.java:322-515` 逐任务构建 `definitions` 和 `relationPayloads`（`:500-515` 按上游发边）。任务编码由 `DolphinSchedulerService.nextTaskCode()`（`:1481`）本地生成。 | 在同一处追加检查节点和改接边。 |
-| 业务日期 | 工作流全局参数 `${biz_date}`（`SeaTunnelConfigRenderer.java:33-34`），部署时检查是否已定义（`WorkflowDeployService.java:669`）。 | 「当天分区」用 `${biz_date}`，同样在部署前检查。 |
+| 业务日期 | 工作流全局参数 `${biz_date}`（`SeaTunnelConfigRenderer.java:33-34`），部署时检查是否已定义（`WorkflowDeployService.java:669`）。 | 「业务日期分区」取 `${biz_date}` 的值，同样在部署前检查。平台不规定它是哪一天：值由用户在工作流全局参数里填写（常见为 `$[yyyy-MM-dd-1]`，即运行日前一天）。页面一律写「业务日期分区（dt = ${biz_date}）」，不写「当天」。 |
 | 运行态同步 / 导入 | `WorkflowRuntimeSyncService` 按 taskCode 匹配 ODW 任务（`:569`）。 | 检查节点的编码在 ODW 有登记，同步和导入按编码跳过。 |
 | 访问统计 | `service/audit/DorisAuditAccessSyncService` 把审计日志里的表引用计为访问。 | 跳过带 `/* odw_quality_check */` 标记的语句。 |
 | 集群健康 | `service/HealthCheckService.java:257-280` 读 `DiskUsage`、`MemLimit`、`MemUsed`，Doris 2.x 没有这些列（#691）。巡检里有 `DorisNodeResources`、`ReplicaCount`、`TabletCount`、`TabletSize`（默认 1～10 GB，与 Doris 文档一致）、`SlowLargeQuery`、`UnpartitionedLargeTable` 六个处理器。 | 逻辑搬进新的 `ClusterHealthService`，修 #691 的列名。 |
@@ -46,7 +46,7 @@ Flyway：`origin/main` 最高为 V85，备份分支已占 V84（未合并）。�
 
 **params 形状**
 
-- `ROW_COUNT`：`{scope: "BIZ_DATE_PARTITION" | "TABLE", partitionColumn, minRows}`。不分区的表只能选 `TABLE`。
+- `ROW_COUNT`：`{scope: "BIZ_DATE_PARTITION" | "TABLE", partitionColumn, minRows}`。不分区的表只能选 `TABLE`。`BIZ_DATE_PARTITION` 检查 `partitionColumn = ${biz_date}`；检查节点里由 Dolphin 替换参数，产出后异步检查和立即检查时，平台用该工作流实例实际解析出的 `biz_date` 值（立即检查没有实例时让用户填日期）。
 - `CUSTOM_SQL`：`{sql, op: "=" | ">=" | "<=" | ">" | "<", expected}`。sql 必须是一条只读 SELECT，返回一行一列数值，与 DataWorks 一致。
 - `FRESHNESS`：现有新鲜度契约的字段（mode、loadedAtField、loadedAtQuery、partitionFormat、filterExpr、errorAfterCount、errorAfterPeriod），加上 `deadline: "HH:mm"`（弱规则按钟点检查用）。选强规则时，mode 只能是 column 或 partition。
 
