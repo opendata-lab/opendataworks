@@ -50,6 +50,7 @@ public class DataTableController {
     private final DataTableQueryService dataTableQueryService;
     private final DataTableMetadataSyncService dataTableMetadataSyncService;
     private final TableFreshnessService tableFreshnessService;
+    private final com.onedata.portal.service.backup.SpaceBackupService spaceBackupService;
 
     /** 分页查询表列表 */
     @GetMapping
@@ -117,6 +118,12 @@ public class DataTableController {
         return dataTableQueryService.getDetail(id)
                 .map(Result::success)
                 .orElseThrow(() -> new ForbiddenException("无权查看"));
+    }
+
+    /** 表详情的备份状态：能看到这张表的人都可读，只有状态没有操作。 */
+    @GetMapping("/{id}/backup-status")
+    public Result<com.onedata.portal.dto.backup.DataBackupModels.TableBackupStatus> backupStatus(@PathVariable Long id) {
+        return Result.success(spaceBackupService.tableStatus(dataTableService.requireVisible(id, null)));
     }
 
     /** 获取表字段 */

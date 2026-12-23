@@ -79,7 +79,8 @@ class DataTableControllerTest {
                 dataTableService,
                 dataTableQueryService,
                 dataTableMetadataSyncService,
-                tableFreshnessService);
+                tableFreshnessService,
+                org.mockito.Mockito.mock(com.onedata.portal.service.backup.SpaceBackupService.class));
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 

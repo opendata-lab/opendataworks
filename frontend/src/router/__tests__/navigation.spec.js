@@ -72,4 +72,11 @@ describe('门户导航', () => {
     expect(getModuleMenus('management', { demo: true, isAdmin: true, isSpaceAdmin: true })).toEqual([])
     expect(getModuleMenus('governance', { demo: true, isAdmin: true })[0].children.map(n => n.key)).toEqual(['catalog', 'data-overview', 'lineage'])
   })
+  it('备份记录只给当前空间的管理员，其他空间的管理员身份不算', () => {
+    const keys = opts => getModuleMenus('development', opts).map(item => item.key)
+    expect(keys({ isCurrentSpaceAdmin: true })).toContain('backup-records')
+    expect(keys({ isSpaceAdmin: true, isCurrentSpaceAdmin: false })).not.toContain('backup-records')
+    expect(keys({ isAdmin: true, isCurrentSpaceAdmin: false })).not.toContain('backup-records')
+    expect(resolveNavigation({ path: '/backup', query: {} })).toMatchObject({ moduleKey: 'development', key: 'backup-records', title: '备份' })
+  })
 })

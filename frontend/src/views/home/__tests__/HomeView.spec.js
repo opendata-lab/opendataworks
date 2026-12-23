@@ -95,7 +95,7 @@ beforeEach(() => {
     compute: { state: 'OK', asOf: '2026-12-17T09:30:00', totalCount: 2, okCount: 2, failedCount: 0, untestedCount: 0 },
     metadata: { state: 'FAILED', asOf: '2026-12-17T09:40:00', totalCount: 2, okCount: 1, failedCount: 1, untestedCount: 0 },
     scheduler: { state: 'UNTESTED', asOf: null, totalCount: 1, okCount: 0, failedCount: 0, untestedCount: 1 },
-    backup: { state: 'CONFIGURED', asOf: '2026-12-17T03:00:00', configuredCount: 2, enabledCount: 1, primaryClusterId: '1' }
+    backup: { state: 'FAILED', asOf: '2026-12-17T03:00:00', configuredCount: 2, enabledCount: 2, primaryClusterId: '1', usedBytes: 1680 * 1024 ** 3, capBytes: 2000 * 1024 ** 3, failedCount: 1 }
   })
 })
 
@@ -136,8 +136,10 @@ describe('HomeView', () => {
     expect(wrapper.get('[data-testid="platform-card-compute"]').text()).toContain('正常 2/2')
     expect(wrapper.get('[data-testid="platform-card-metadata"]').text()).toContain('1 项异常')
     expect(wrapper.get('[data-testid="platform-card-scheduler"]').text()).toContain('未测试')
-    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('已配置 2 项')
-    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('最近提交')
+    // 与原型 01 一致：失败库数 + 已用占比，描述里有最近成功时间和用量/上限
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('1 项失败 · 已用 84%')
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('已用 1,680/2,000 GB（84%）')
+    expect(wrapper.get('[data-testid="platform-card-backup"]').text()).toContain('最近成功')
 
     await wrapper.get('[data-testid="platform-card-compute"]').trigger('click')
     await flushPromises()
@@ -153,7 +155,7 @@ describe('HomeView', () => {
 
     await wrapper.get('[data-testid="platform-card-backup"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.fullPath).toBe('/settings?tab=compute')
+    expect(router.currentRoute.value.fullPath).toBe('/settings?tab=backup')
   })
 
   it('renders recent & favorites side by side, syncs unfavorite immediately, and hides pending/workflow-create for VIEWER (A4/A5)', async () => {

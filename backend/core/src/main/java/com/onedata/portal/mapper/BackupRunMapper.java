@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.onedata.portal.entity.BackupRun;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -61,6 +62,56 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
             @Param("clusterId") Long clusterId,
             @Param("status") String status,
             @Param("keyword") String keyword);
+
+    /** 空间备份记录：只查给定的库范围（调用方已按空间可见性算好），计数和分页都在过滤之后。 */
+    @Select("""
+            <script>
+            SELECT r.* FROM backup_run r
+            WHERE r.scope_id IN <foreach collection="scopeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+              AND r.run_type IN ('FULL', 'DELTA')
+              <if test="status != null and status != ''">AND r.status = #{status}</if>
+              <if test="keyword != null and keyword != ''">
+                AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
+                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id AND LOWER(i.table_name) LIKE LOWER(#{keyword})))
+              </if>
+            ORDER BY r.id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<BackupRun> searchScopeRuns(
+            @Param("scopeIds") Collection<Long> scopeIds,
+            @Param("status") String status,
+            @Param("keyword") String keyword,
+            @Param("limit") int limit,
+            @Param("offset") int offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM backup_run r
+            WHERE r.scope_id IN <foreach collection="scopeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+              AND r.run_type IN ('FULL', 'DELTA')
+              <if test="status != null and status != ''">AND r.status = #{status}</if>
+              <if test="keyword != null and keyword != ''">
+                AND (LOWER(r.db_name) LIKE LOWER(#{keyword})
+                     OR EXISTS (SELECT 1 FROM backup_item i WHERE i.run_id = r.id AND LOWER(i.table_name) LIKE LOWER(#{keyword})))
+              </if>
+            </script>
+            """)
+    long countScopeRuns(
+            @Param("scopeIds") Collection<Long> scopeIds,
+            @Param("status") String status,
+            @Param("keyword") String keyword);
+
+    /** 表详情的备份状态：该表最近一次成功入快照的备份（ABSENT 不算）。 */
+    @Select("""
+            SELECT r.* FROM backup_run r
+            INNER JOIN backup_item i ON i.run_id = r.id
+            WHERE r.scope_id = #{scopeId} AND r.status = 'SUCCESS' AND r.run_type IN ('FULL', 'DELTA')
+              AND i.table_name = #{tableName} AND i.item_kind <> 'ABSENT'
+            ORDER BY r.finished_at DESC, r.id DESC
+            LIMIT 1
+            """)
+    BackupRun findLatestSuccessForTable(@Param("scopeId") Long scopeId, @Param("tableName") String tableName);
 
     @Select("""
             SELECT MAX(finished_at) FROM backup_run

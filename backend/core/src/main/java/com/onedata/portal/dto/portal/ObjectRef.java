@@ -8,7 +8,8 @@ public record ObjectRef(String type, String id, String spaceId) {
     public static final String TABLE = "TABLE", WORKFLOW = "WORKFLOW", TASK = "TASK",
             QUALITY_TABLE = "QUALITY_TABLE", QUALITY_RESULT = "QUALITY_RESULT",
             QUERY_HISTORY = "QUERY_HISTORY", RUN = "RUN", ISSUE = "ISSUE",
-            SPACE_SOURCE = "SPACE_SOURCE", COMPUTE_SOURCE = "COMPUTE_SOURCE", SPACE = "SPACE";
+            SPACE_SOURCE = "SPACE_SOURCE", COMPUTE_SOURCE = "COMPUTE_SOURCE", SPACE = "SPACE",
+            BACKUP_RUN = "BACKUP_RUN", BACKUP_CAPACITY = "BACKUP_CAPACITY";
     public static final Set<String> FAVORITABLE_TYPES = Set.of(TABLE, WORKFLOW, TASK);
     public static final Set<String> VISITABLE_TYPES = Set.of(TABLE, WORKFLOW, TASK, QUERY_HISTORY);
     private static final Pattern POSITIVE_DECIMAL = Pattern.compile("[1-9][0-9]*");

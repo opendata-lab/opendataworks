@@ -1,5 +1,8 @@
 package com.onedata.portal.service.backup;
 
+import com.onedata.portal.dto.portal.NotificationModels;
+import org.springframework.context.ApplicationEventPublisher;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.onedata.portal.entity.*;
@@ -41,6 +44,7 @@ public class BackupExecutionService {
     private final TransactionTemplate tx;
     private final Executor executor;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     /** Doris 备份作业默认 1 天超时；提交后超过这个时长仍没有结果，说明一直对不上账，不再占着这个库。 */
     static final Duration STUCK_LIMIT = Duration.ofHours(25);
     private final Set<Long> inFlightRuns = ConcurrentHashMap.newKeySet();
@@ -57,7 +61,9 @@ public class BackupExecutionService {
             BackupCapacityService capacityService,
             TransactionTemplate tx,
             @Qualifier("backupTaskExecutor") Executor executor,
-            Clock clock) {
+            Clock clock,
+            ApplicationEventPublisher events) {
+        this.events = events;
         this.policyMapper = policyMapper;
         this.scopeMapper = scopeMapper;
         this.repositoryMapper = repositoryMapper;
@@ -408,6 +414,11 @@ public class BackupExecutionService {
             if (won == 0) return;
             itemMapper.updateStatusByRunId(run.getId(), BackupItem.STATUS_FAILED);
             scopeMapper.releaseActiveRun(run.getScopeId(), run.getId());
+            // 提交后才通知（NotificationService 的 AFTER_COMMIT 监听）
+            if (BackupRun.STATUS_FAILED.equals(finalStatus)
+                    && (BackupRun.TYPE_FULL.equals(run.getRunType()) || BackupRun.TYPE_DELTA.equals(run.getRunType()))) {
+                events.publishEvent(new NotificationModels.BackupRunFailedEvent(run.getId()));
+            }
         });
     }
 

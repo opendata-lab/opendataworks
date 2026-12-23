@@ -14,6 +14,7 @@ import com.onedata.portal.mapper.*;
 import com.onedata.portal.mapper.NotificationMapper.InboxRow;
 import com.onedata.portal.mapper.PendingMapper.MetadataSyncRow;
 import com.onedata.portal.mapper.PendingMapper.PendingIssueRow;
+import com.onedata.portal.service.backup.BackupVisibility;
 import com.onedata.portal.service.quality.QualityChecks;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -48,6 +49,8 @@ public class NotificationService {
     private final DorisClusterMapper dorisClusterMapper;
     private final MetadataSyncHistoryMapper syncHistoryMapper;
     private final DataTableService tables;
+    private final BackupVisibility backups;
+    private final BackupRunMapper backupRuns;
     private final TransactionTemplate requiresNewTx;
     Clock clock = Clock.systemDefaultZone();
 
@@ -56,7 +59,9 @@ public class NotificationService {
             WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, InspectionIssueMapper issueMapper,
             InspectionRuleMapper ruleMapper, InspectionService inspectionService, SpaceDatasourceMapper spaceDatasourceMapper,
             DorisClusterMapper dorisClusterMapper, MetadataSyncHistoryMapper syncHistoryMapper,
-            PlatformTransactionManager txManager, DataTableService tables) {
+            PlatformTransactionManager txManager, DataTableService tables, BackupVisibility backups,
+            BackupRunMapper backupRuns) {
+        this.backups = backups; this.backupRuns = backupRuns;
         this.notifications = notifications; this.pendingMapper = pendingMapper; this.spaces = spaces;
         this.spaceMemberMapper = spaceMemberMapper; this.sysUserMapper = sysUserMapper; this.workflowMapper = workflowMapper;
         this.workflowRunMapper = workflowRunMapper; this.taskMapper = taskMapper; this.issueMapper = issueMapper;
@@ -170,6 +175,34 @@ public class NotificationService {
         safeDeliver(CAT_MEMBERSHIP, e.spaceId(), () -> {
             if (!isEnabledHumanUser(sysUserMapper.selectById(e.userId()))) return;
             deliverEvent(CAT_MEMBERSHIP, ObjectRef.SPACE, e.spaceId(), e.spaceId(), CAT_MEMBERSHIP + ":" + e.changeId(), now(), e.detailCode(), null, List.of(e.userId()));
+        });
+    }
+
+    /** 备份失败：平台管理员收一条平台级消息；能看到该库的每个空间，其空间管理员各收一条。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onBackupRunFailed(BackupRunFailedEvent e) {
+        if (e == null || e.runId() == null) return;
+        safeDeliver(CAT_BACKUP, e.runId(), () -> {
+            BackupRun run = backupRuns.selectById(e.runId());
+            if (run == null || !BackupRun.STATUS_FAILED.equals(run.getStatus())) return;
+            LocalDateTime ts = norm(run.getFinishedAt());
+            deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), null, CAT_BACKUP + ":run:" + run.getId() + ":platform",
+                    ts, null, null, resolvePlatformAdminUsers());
+            for (Long sid : backups.spacesSeeing(run)) {
+                deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), sid, CAT_BACKUP + ":run:" + run.getId() + ":" + sid,
+                        ts, null, null, resolveSpaceAdminUsers(sid));
+            }
+        });
+    }
+
+    /** 备份空间首次越过 80%：只通知平台管理员；回落后再越线是新的一次。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onBackupCapacityWarning(BackupCapacityWarningEvent e) {
+        if (e == null || e.since() == null) return;
+        safeDeliver(CAT_BACKUP, 0L, () -> {
+            LocalDateTime ts = norm(e.since());
+            deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_CAPACITY, BackupPolicy.SINGLETON_ID, null,
+                    CAT_BACKUP + ":capacity:" + keyTime(ts), ts, null, null, resolvePlatformAdminUsers());
         });
     }
 
@@ -308,6 +341,7 @@ public class NotificationService {
             case CAT_RO_ISOLATION -> resolveSpaceSourceEvent(r, ctx, true);
             case CAT_METADATA -> resolveMetadata(r, ctx);
             case CAT_MEMBERSHIP -> resolveMembership(r, ctx);
+            case CAT_BACKUP -> resolveBackup(r, ctx);
             default -> null;
         };
     }
@@ -400,6 +434,32 @@ public class NotificationService {
                 rec ? "同范围采集已恢复成功" : ("PARTIAL".equalsIgnoreCase(history.getStatus()) ? "采集部分失败，请查看采集记录" : "采集失败，请查看采集记录"),
                 r.getReadAt(), rec, rec ? "recovered" : "active", spaceLevel && !rec,
                 history.getId() == null ? null : String.valueOf(history.getId()));
+    }
+
+    private NotificationItem resolveBackup(InboxRow r, ResolveCtx ctx) {
+        Long sid = r.getSpaceId();
+        // 平台级消息只给平台管理员；空间消息读取时复查：仍是空间管理员，且该空间仍能看到这个库
+        if (sid == null ? !ctx.principal.isAdmin() : !"ADMIN".equals(ctx.roles.get(sid))) return null;
+        if (ObjectRef.BACKUP_CAPACITY.equals(r.getObjectType())) {
+            if (sid != null) return null;
+            BackupPolicy policy = backups.policy();
+            boolean rec = policy == null || policy.getWarningSince() == null
+                    || (r.getOccurredAt() != null && policy.getWarningSince().isAfter(r.getOccurredAt()));
+            return new NotificationItem(String.valueOf(r.getEventId()), CAT_BACKUP, r.getOccurredAt(),
+                    ObjectRef.of(ObjectRef.BACKUP_CAPACITY, BackupPolicy.SINGLETON_ID, null), null,
+                    "数据备份空间已用 " + BackupVisibility.usagePct(policy) + "%",
+                    rec ? "已回落到 80% 以下" : "超过 80% 预警线；达到上限后不能新增备份库或扩大范围",
+                    r.getReadAt(), rec, rec ? "recovered" : "active", !rec, null);
+        }
+        BackupRun run = backupRuns.selectById(r.getObjectId());
+        if (run == null) return null;
+        if (sid != null && !Boolean.TRUE.equals(spaces.inSpace(sid, () -> backups.visible(run.getClusterId(), run.getDbName())))) return null;
+        boolean open = backups.openFailure(run);
+        return new NotificationItem(String.valueOf(r.getEventId()), CAT_BACKUP, r.getOccurredAt(),
+                ObjectRef.of(ObjectRef.BACKUP_RUN, run.getId(), sid), sid == null ? null : ctx.spaceNames.get(sid),
+                "数据备份失败：" + run.getDbName(),
+                open ? Objects.requireNonNullElse(run.getErrorMessage(), "备份执行失败") : "之后的备份已成功或该库已移出备份",
+                r.getReadAt(), !open, open ? "active" : "recovered", open, null);
     }
 
     private NotificationItem resolveMembership(InboxRow r, ResolveCtx ctx) {

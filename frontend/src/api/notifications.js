@@ -11,7 +11,7 @@ export const NOTIFICATION_CATEGORY_LABELS = Object.freeze({
   METADATA: '元数据采集失败',
   RO_ISOLATION: '只读账号未隔离',
   MEMBERSHIP: '空间成员与角色变更',
-  BACKUP: '平台备份失败'
+  BACKUP: '数据备份异常'
 })
 
 export const notificationState = {

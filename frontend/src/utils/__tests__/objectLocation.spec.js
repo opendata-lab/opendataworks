@@ -28,6 +28,13 @@ describe('objectLocation', () => {
       .toEqual({ path: '/metadata-sync', query: { spaceId: '7', spaceDatasourceId: '101' } })
     expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '10', spaceId: null }))
       .toEqual({ path: '/metadata-sync', query: { sourceId: '10', tab: 'history' } })
+    // 备份失败：空间消息去空间备份记录（只看失败），平台级消息和容量去平台设置
+    expect(objectLocation({ type: 'BACKUP_RUN', id: '70', spaceId: '7' }))
+      .toEqual({ path: '/backup', query: { spaceId: '7', status: 'FAILED' } })
+    expect(objectLocation({ type: 'BACKUP_RUN', id: '70', spaceId: null }))
+      .toEqual({ path: '/settings', query: { tab: 'backup' } })
+    expect(objectLocation({ type: 'BACKUP_CAPACITY', id: '1', spaceId: null }))
+      .toEqual({ path: '/settings', query: { tab: 'backup' } })
     expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '10', spaceId: null }, { category: 'METADATA' }))
       .toEqual({ path: '/metadata-sync', query: { sourceId: '10', tab: 'history', status: 'ABNORMAL' } })
     expect(objectLocation({ type: 'COMPUTE_SOURCE', id: '10', spaceId: null }, { category: 'METADATA', historyId: '601' }))

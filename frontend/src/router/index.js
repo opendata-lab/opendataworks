@@ -161,6 +161,12 @@ const routes = [
         meta: { title: '数据质量', space: true }
       },
       {
+        path: '/backup',
+        name: 'BackupRecords',
+        component: lazyView(() => import('@/views/backup/BackupRecords.vue')),
+        meta: { title: '备份', space: true }
+      },
+      {
         path: '/recycle-bin',
         name: 'RecycleBin',
         component: lazyView(() => import('@/views/recycle/RecycleBin.vue')),

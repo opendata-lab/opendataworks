@@ -1,5 +1,8 @@
 package com.onedata.portal.service.backup;
 
+import com.onedata.portal.dto.portal.NotificationModels;
+import org.springframework.context.ApplicationEventPublisher;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.onedata.portal.entity.*;
@@ -25,6 +28,7 @@ public class BackupCapacityService {
     private final MinioConfigService minioConfigService;
     private final BackupS3Client s3Client;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     /**
      * 扫描所有活跃仓库独立前缀的对象字节和，按快照归属更新仓库、运行、库及策略总用量。
@@ -37,7 +41,8 @@ public class BackupCapacityService {
                 new LambdaQueryWrapper<BackupRepository>().eq(BackupRepository::getStatus, BackupRepository.STATUS_ACTIVE));
         if (repos == null || repos.isEmpty()) return;
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        // 账表列是秒级 DATETIME，MySQL 会把毫秒四舍五入；取整秒，存下的预警时间才和通知里的时间一致
+        LocalDateTime now = LocalDateTime.now(clock).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         Set<String> seenPrefixes = new HashSet<>();
         long platformTotal = 0L;
         Map<Long, Long> scopeTotals = new HashMap<>();
@@ -83,6 +88,8 @@ public class BackupCapacityService {
         long cap = policy.getCapBytes() == null ? 0L : policy.getCapBytes();
         boolean over80 = cap > 0 && platformTotal * 100L >= cap * 80L;
         LocalDateTime warningSince = over80 ? (policy.getWarningSince() != null ? policy.getWarningSince() : now) : null;
+        // 只在首次越过 80% 时通知；降回 80% 以下后清空，下次越线再通知
+        if (over80 && policy.getWarningSince() == null) events.publishEvent(new NotificationModels.BackupCapacityWarningEvent(now));
         policyMapper.update(null, new LambdaUpdateWrapper<BackupPolicy>()
                 .eq(BackupPolicy::getId, BackupPolicy.SINGLETON_ID)
                 .set(BackupPolicy::getUsedBytes, platformTotal)

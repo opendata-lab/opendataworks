@@ -62,7 +62,7 @@ class TableDetailTest {
         var query = new DataTableQueryService(service, connections, null, null, audit, null,
                 tables, fields, null, null, access, freshness);
         mvc = MockMvcBuilders.standaloneSetup(
-                new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, query, null, freshness),
+                new DataTableController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), service, query, null, freshness, null),
                 new DashboardController(spaces, access, service, tables, mock(com.onedata.portal.mapper.DataTaskMapper.class),
                         mock(com.onedata.portal.mapper.DataDomainMapper.class),
                         mock(com.onedata.portal.mapper.TaskExecutionLogMapper.class),

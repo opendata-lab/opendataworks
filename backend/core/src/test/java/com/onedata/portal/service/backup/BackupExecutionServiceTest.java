@@ -72,12 +72,13 @@ class BackupExecutionServiceTest {
         BackupRepositoryMapper repoMapper = mock(BackupRepositoryMapper.class);
         BackupItemMapper itemMapper = mock(BackupItemMapper.class);
         BackupDorisClient doris = mock(BackupDorisClient.class);
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
 
         BackupExecutionService exec = new BackupExecutionService(
                 policyMapper, scopeMapper, repoMapper, runMapper, itemMapper,
                 mock(BackupRepositoryService.class), mock(BackupManifestService.class),
                 doris, mock(BackupCapacityService.class), noopTx(), Runnable::run,
-                Clock.fixed(Instant.parse("2026-12-23T02:00:00Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-23T02:00:00Z"), ZoneOffset.UTC), events);
 
         when(runMapper.update(any(), any())).thenReturn(1);
         when(runMapper.advanceStep(anyLong(), anyString(), anyString(), anyString())).thenReturn(1);
@@ -127,6 +128,7 @@ class BackupExecutionServiceTest {
         BackupRun polling = new BackupRun();
         polling.setId(60L); polling.setScopeId(10L); polling.setClusterId(1L); polling.setDbName("sales");
         polling.setSnapshotName("odw_r60_20261223"); polling.setStatus(BackupRun.STATUS_RUNNING); polling.setStep(BackupRun.STEP_POLLING);
+        polling.setRunType(BackupRun.TYPE_DELTA);
         when(runMapper.selectById(60L)).thenReturn(polling);
         when(doris.showBackup(1L, "sales")).thenReturn(List.of(Map.of(
                 "JobId", "1001", "SnapshotName", "odw_r60_20261223", "State", "CANCELLED",
@@ -135,6 +137,8 @@ class BackupExecutionServiceTest {
         exec.advanceRun(60L, true);
         verify(itemMapper).updateStatusByRunId(60L, BackupItem.STATUS_FAILED);
         verify(scopeMapper).releaseActiveRun(10L, 60L);
+        // 失败的备份在提交后通知（平台管理员和能看到该库的空间管理员）
+        verify(events).publishEvent(new com.onedata.portal.dto.portal.NotificationModels.BackupRunFailedEvent(60L));
         assertFalse(BackupExecutionService.sanitizeError("secret_key=topsecret").contains("topsecret"));
 
         // 3. Retry rejected when scope is occupied

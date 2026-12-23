@@ -275,7 +275,7 @@ public class DataBackupService {
                 .eq(BackupRun::getStatus, status).orderByDesc(BackupRun::getId).last("LIMIT 1"));
     }
 
-    private RunResponse toRunResponse(BackupRun r) {
+    RunResponse toRunResponse(BackupRun r) {
         return new RunResponse(r.getId(), r.getScopeId(), r.getClusterId(), r.getDbName(), r.getBizDate(),
                 r.getRunType(), r.getAttempt() == null ? 1 : r.getAttempt(), r.getStatus(), r.getStep(),
                 r.getTriggerType(), Boolean.TRUE.equals(r.getEmptyRun()), r.getStartedAt(), r.getFinishedAt(),
