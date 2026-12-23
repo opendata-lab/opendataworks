@@ -29,9 +29,8 @@ class WorkflowQualityChecksTest {
     private final DorisClusterMapper clusters = mock(DorisClusterMapper.class);
     private final SpaceDatasourceMapper sources = mock(SpaceDatasourceMapper.class);
     private final DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class, CALLS_REAL_METHODS);
-    private final TableQualityService quality = mock(TableQualityService.class);
     private final WorkflowQualityChecks checks = new WorkflowQualityChecks(registry, rules, tables,
-            mock(DataTaskMapper.class), clusters, sources, dolphin, quality, json);
+            mock(DataTaskMapper.class), clusters, sources, dolphin, json);
     private final DataWorkflow workflow = new DataWorkflow();
     private final DataTable orders = new DataTable();
     private final DataTable totals = new DataTable();
@@ -149,7 +148,7 @@ class WorkflowQualityChecksTest {
         rule.setId(id);
         rule.setTableId(tableId);
         rule.setRuleType(type);
-        when(quality.params(rule)).thenReturn(json.readTree(params));
+        rule.setParams(params);
         return rule;
     }
 

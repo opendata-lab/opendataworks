@@ -40,7 +40,6 @@ public class WorkflowQualityChecks {
     private final DorisClusterMapper clusters;
     private final SpaceDatasourceMapper datasources;
     private final DolphinSchedulerService scheduler;
-    private final TableQualityService quality;
     private final ObjectMapper json;
 
     private record Change(Output output, DataTable table, List<Rule> rules, String snapshot, String hash, Node previous) {
@@ -85,7 +84,7 @@ public class WorkflowQualityChecks {
                                 .eq(TableQualityRule::getEnabled, true).eq(TableQualityRule::getStrength, "STRONG")
                                 .orderByAsc(TableQualityRule::getId)).stream()
                         .collect(Collectors.groupingBy(TableQualityRule::getTableId,
-                                Collectors.mapping(r -> new Rule(r.getId(), r.getRuleType(), quality.params(r)), Collectors.toList())));
+                                Collectors.mapping(r -> new Rule(r.getId(), r.getRuleType(), params(r)), Collectors.toList())));
         var affected = new LinkedHashSet<Output>();
         outputs.stream().filter(o -> byTable.containsKey(o.tableId())).forEach(affected::add);
         previous.values().stream().filter(n -> n.publishedRuleHash() != null).map(Node::output).forEach(affected::add);
@@ -198,6 +197,15 @@ public class WorkflowQualityChecks {
         }
         definition.setExplicitEdges(new ArrayList<>(collapsed));
         definition.setTasks(definition.getTasks().stream().filter(t -> !registered.contains(t.getTaskCode())).toList());
+    }
+
+    // 不依赖 TableQualityService：它经 DataTableService → WorkflowService → WorkflowQueryService 绕回这里，形成启动期循环依赖
+    private com.fasterxml.jackson.databind.JsonNode params(TableQualityRule rule) {
+        try {
+            return json.readTree(rule.getParams());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法读取质量规则参数", e);
+        }
     }
 
     static String name(DataTable table) {

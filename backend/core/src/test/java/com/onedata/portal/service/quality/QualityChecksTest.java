@@ -53,7 +53,7 @@ class QualityChecksTest {
         flow.setWorkflowCode(7L);
         var registry = mock(WorkflowQualityCheckMapper.class);
         var current = new WorkflowQualityCheckMapper.Node(3L, 1L, 8L, 80L, "current", null);
-        var definitions = new WorkflowQualityChecks(registry, rules, tables, null, null, null, null, null, json);
+        var definitions = new WorkflowQualityChecks(registry, rules, tables, null, null, null, null, json);
         var dolphin = mock(DolphinSchedulerService.class);
         var runs = new QualityNodeRunService(registry, tables, results, definitions, checks, dolphin, json,
                 new TransactionTemplate(transactions));
