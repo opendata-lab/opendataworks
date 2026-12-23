@@ -256,7 +256,7 @@ class BatchSyncConfigServiceTest {
 
         IllegalArgumentException ex =
                 assertThrows(IllegalArgumentException.class, () -> service.resolveAndValidate(input));
-        assertTrue(ex.getMessage().contains("不支持批同步"));
+        assertTrue(ex.getMessage().contains("不支持 SeaTunnel 同步"));
     }
 
     @Test

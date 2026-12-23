@@ -135,10 +135,13 @@ describe('TaskEditDrawer batch sync (SEATUNNEL)', () => {
     await wrapper.vm.open(null, { dolphinNodeType: 'SEATUNNEL' })
     await flushPromises()
 
-    // DATAX 不存在，SEATUNNEL 已就位
-    const nodeTypeOptions = wrapper.findAllComponents({ name: 'ElOption' }).map((opt) => opt.props('value'))
+    // DATAX 不存在，SEATUNNEL 已就位且展示为 SeaTunnel
+    const nodeTypeOptionComponents = wrapper.findAllComponents({ name: 'ElOption' })
+    const nodeTypeOptions = nodeTypeOptionComponents.map((opt) => opt.props('value'))
     expect(nodeTypeOptions).not.toContain('DATAX')
     expect(nodeTypeOptions).toContain('SEATUNNEL')
+    const seatunnelOption = nodeTypeOptionComponents.find((opt) => opt.props('value') === 'SEATUNNEL')
+    expect(seatunnelOption.props('label')).toBe('SeaTunnel')
 
     // 仅列出具备 batchSync 能力且配置了 syncUsername 的门户数据源
     const sourceSelect = wrapper.find('[data-test="batch-sync-source-ds"]').findComponent({ name: 'ElSelect' })

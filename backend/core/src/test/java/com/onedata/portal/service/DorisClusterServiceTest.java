@@ -178,7 +178,7 @@ class DorisClusterServiceTest {
 
         DatasourceDescriptor descriptor = customRegistry.require("CUSTOM_DB").descriptor();
         assertFalse(descriptor.supports("batchSync"));
-        assertEquals("此数据源不支持批同步", descriptor.getCapabilities().get("batchSync").getReason());
+        assertEquals("此数据源不支持SeaTunnel 同步", descriptor.getCapabilities().get("batchSync").getReason());
         assertThrows(
                 UnsupportedOperationException.class,
                 () -> customRegistry.requireCapability("CUSTOM_DB", "batchSync"));

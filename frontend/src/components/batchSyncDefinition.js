@@ -603,7 +603,7 @@ export const formatBatchSyncYaml = (config) => {
 }
 
 export const validateBatchSyncConfigForSubmit = (config, options = {}) => {
-  if (!isPlainObject(config)) return '请配置批同步定义'
+  if (!isPlainObject(config)) return '请配置 SeaTunnel 同步定义'
   const source = config.source || {}
   const target = config.target || {}
   if (!normalizeTrimmedString(source.datasource)) return '请选择源数据源'
@@ -612,10 +612,10 @@ export const validateBatchSyncConfigForSubmit = (config, options = {}) => {
   if (!normalizeTrimmedString(target.table)) return '请选择目标表'
 
   if (options.sourceIsSynced !== undefined && options.sourceIsSynced !== null && Number(options.sourceIsSynced) !== 1) {
-    return '源表尚未采集物理元数据，不可用于批同步'
+    return '源表尚未采集物理元数据，不可用于 SeaTunnel 同步'
   }
   if (options.targetIsSynced !== undefined && options.targetIsSynced !== null && Number(options.targetIsSynced) !== 1) {
-    return '目标表尚未采集物理元数据，不可用于批同步'
+    return '目标表尚未采集物理元数据，不可用于 SeaTunnel 同步'
   }
 
   const writeMode = normalizeTrimmedString(target.writeMode).toLowerCase()

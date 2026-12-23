@@ -84,7 +84,7 @@
           style="width: 100%"
         >
           <el-option label="SQL" value="SQL" />
-          <el-option label="批同步" value="SEATUNNEL" />
+          <el-option label="SeaTunnel" value="SEATUNNEL" />
           <el-option label="Shell" value="SHELL" />
           <el-option label="Python" value="PYTHON" />
         </el-select>
@@ -298,7 +298,7 @@
               class="hint-text"
               data-test="batch-sync-ds-status"
             >
-              {{ portalDatasourceError || '暂无可用于批同步的数据源，请在数据源管理中配置同步用户名（syncUsername）' }}
+              {{ portalDatasourceError || '暂无可用于 SeaTunnel 同步的数据源，请在数据源管理中配置同步用户名（syncUsername）' }}
               <el-button link type="primary" size="small" @click="fetchPortalDatasources">重试</el-button>
             </div>
           </el-form-item>
@@ -334,7 +334,7 @@
             <div v-else-if="sourceTableInfo" class="hint-text" data-test="batch-sync-source-meta">
               已加载 {{ sourceFields.length }} 列
               <span v-if="sourceTableInfo.tableModel"> · 表模型：{{ sourceTableInfo.tableModel }}</span>
-              <span v-if="sourceTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
+              <span v-if="sourceTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于 SeaTunnel 同步）</span>
             </div>
           </el-form-item>
 
@@ -406,7 +406,7 @@
             <div v-else-if="targetTableInfo" class="hint-text" data-test="batch-sync-target-meta">
               已加载 {{ targetFields.length }} 列
               <span v-if="targetTableInfo.tableModel"> · 表模型：{{ targetTableInfo.tableModel }}</span>
-              <span v-if="targetTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于批同步）</span>
+              <span v-if="targetTableInfo.isSynced !== 1" class="error-text">（未采集物理元数据，不可用于 SeaTunnel 同步）</span>
             </div>
             <el-alert
               v-if="dorisTargetModelWarning"
@@ -623,7 +623,7 @@
               <TextCodeEditor :read-only="!canWrite"
                 :model-value="batchSyncCodeText"
                 class="batch-sync-code-editor"
-                placeholder="请输入 YAML 或 JSON 格式的批同步定义"
+                placeholder="请输入 YAML 或 JSON 格式的 SeaTunnel 同步定义"
                 data-test="batch-sync-code-editor"
                 @update:model-value="handleBatchSyncCodeInput"
               />
@@ -652,7 +652,7 @@
               {{ derivedTargetLineageText }}
             </el-descriptions-item>
           </el-descriptions>
-          <div class="hint-text">批同步任务的表级血缘由同步定义自动推导并在保存时写入</div>
+          <div class="hint-text">SeaTunnel 任务的表级血缘由同步定义自动推导并在保存时写入</div>
         </el-form-item>
       </template>
 
@@ -1029,7 +1029,7 @@ const dorisWriteModeHint = computed(() => {
       : '；overwrite 需先重新采集 Unique Key 列元数据（keyColumns）'
     return `当前 Doris 目标表为 Unique Key（UNIQUE）模型，支持追加（append）与切片覆盖（overwrite），不支持 upsert${keySuffix}${partSuffix}`
   }
-  return `当前 Doris 目标表为 ${model} 模型，不支持批同步写入；仅支持 Unique Key（append / overwrite）与 Duplicate Key（仅 overwrite）表`
+  return `当前 Doris 目标表为 ${model} 模型，不支持 SeaTunnel 同步写入；仅支持 Unique Key（append / overwrite）与 Duplicate Key（仅 overwrite）表`
 })
 
 const autoMatchedColumnPairs = computed(() => {
@@ -1086,7 +1086,7 @@ const buildBatchSyncSelectTableOptions = (rawOptions, selectedValue, tableInfo) 
     seen.add(value)
     const collected = isCollectedTableRecord(option)
     const comment = option?.tableComment ? ` (${option.tableComment})` : ''
-    const disabledSuffix = collected ? '' : '（未采集物理元数据，不可用于批同步）'
+    const disabledSuffix = collected ? '' : '（未采集物理元数据，不可用于 SeaTunnel 同步）'
     result.push({
       id: option?.id ?? null,
       value,
@@ -1369,7 +1369,7 @@ const handleSourceTableChange = (tableValue) => {
   const matched = availableSourceTableOptions.value.find((opt) => opt.value === tableValue)
   if (matched?.disabled) {
     batchSync.source.table = ''
-    ElMessage.warning('该源表尚未采集物理元数据，不可用于批同步')
+    ElMessage.warning('该源表尚未采集物理元数据，不可用于 SeaTunnel 同步')
     return
   }
   if (matched?.id) {
@@ -1386,7 +1386,7 @@ const handleTargetTableChange = (tableValue) => {
   const matched = availableTargetTableOptions.value.find((opt) => opt.value === tableValue)
   if (matched?.disabled) {
     batchSync.target.table = ''
-    ElMessage.warning('该目标表尚未采集物理元数据，不可用于批同步')
+    ElMessage.warning('该目标表尚未采集物理元数据，不可用于 SeaTunnel 同步')
     return
   }
   if (matched?.id) {

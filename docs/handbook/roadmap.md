@@ -3,7 +3,7 @@
 最后更新：2026-12-01。
 关联文档：
 - [产品概览](overview.md)
-- [SeaTunnel 批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)
+- [SeaTunnel 同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)
 - [数据源适配器架构设计](../design/2026-10-22-datasource-adapter-design.md)
 - [待办清单](../TODO.md)
 
@@ -21,7 +21,7 @@
 
 | 仓库 / 子产品 | 职责定位（唯一真相来源） | 面向人群 |
 | --- | --- | --- |
-| **OpenDataWorks**（本仓库） | **物理数据与工程底座**：多源连接与原生权限、SeaTunnel 批同步、Dolphin 调度、血缘、DQC 质量、物理资产目录、受控只读查数 MCP | 数仓开发 / 运维 / DBA |
+| **OpenDataWorks**（本仓库） | **物理数据与工程底座**：多源连接与原生权限、SeaTunnel 同步、Dolphin 调度、血缘、DQC 质量、物理资产目录、受控只读查数 MCP | 数仓开发 / 运维 / DBA |
 | **OntoFoundry**（独立仓库） | **统一语义层**：业务本体（对象/属性/关系/Action）、业务术语（Glossary）、指标口径、语义数据集与物理表映射、语义版本发布与语义 MCP | 业务架构师 / 数据产品 / 分析师 |
 | **DataAgent（opendataagent）**（独立仓库） | **智能体编排与交互层**：无状态编排，问数期先查 OntoFoundry MCP 锁定口径与目标表，再调 OpenDataWorks MCP 按原生权限取数 | 业务方 / 管理层 / 运营 |
 
@@ -29,11 +29,11 @@
 
 - **正交拆分「引擎类型」与「平台角色」**：通过 `DatasourceAdapter` 与 `capabilities` 兼容多引擎，但在产品语义上明确区分 **数仓底座（Warehouse Engine）** 与 **外围业务源（External Source / Sink）**。
 - **能力三层分级（L1 / L2 / L3）**：
-  - **L1（所有数据源）**：连接测试、元数据采集、受控查询、AI 问数（MCP）、批同步（SeaTunnel）Source / Sink、原生账号与表级权限中心（按引擎能力提供，现支持 Doris / MySQL / PostgreSQL）。批同步首发组合为 MySQL / PG ↔ Doris，数据源需配置同步专用账号。
+  - **L1（所有数据源）**：连接测试、元数据采集、受控查询、AI 问数（MCP）、SeaTunnel 同步 Source / Sink、原生账号与表级权限中心（按引擎能力提供，现支持 Doris / MySQL / PostgreSQL）。SeaTunnel 同步首发组合为 MySQL / PG ↔ Doris，数据源需配置同步专用账号。
   - **L2（数仓底座引擎）**：DolphinScheduler 离线 SQL 调度、SQL 血缘解析、质量巡检。
   - **L3（仅保留主力底座 Doris 已有实现）**：可视化物理属性编辑、Tablet 巡检、审计日志接入、Schema 备份；**不向新引擎横向复制**。
 - **前台编辑边界**：见下方[前台展示与编辑边界](#前台展示与编辑边界)。
-- **不做实时流计算与 CDC**：实时 CDC 与复杂流处理交由独立 Flink 集群；本平台保持 DolphinScheduler 单调度内核，批同步由 SeaTunnel（Zeta Local 起步）承接。
+- **不做实时流计算与 CDC**：实时 CDC 与复杂流处理交由独立 Flink 集群；本平台保持 DolphinScheduler 单调度内核，批量数据同步由 SeaTunnel（Zeta Local 起步）承接。
 
 ### 前台展示与编辑边界
 
@@ -52,9 +52,9 @@
 | --- | --- | --- |
 | **元数据采集** | 多源（Doris/MySQL/PG）手动与自动全源采集、差异比对、历史、待删除表、AI 智能元数据 | 定时采集白名单范围持久化、字段级数据剖析（Profiling）、上游 Schema 变更漂移通知 |
 | **资产目录与检索** | 底层表/字段/血缘/新鲜度/访问统计数据已落库；Data Studio 单源实时树 | 跨源跨库全局检索、面向分析师/业务方的独立只读表资产详情页、标签/收藏/热门排行 |
-| **数据集成（批同步）** | SeaTunnel 批同步设计待评审；执行层已通过 Docker Compose 实测（Doris 2.0.15 ↔ MySQL 8.0 / PostgreSQL 16，[报告](../reports/2026-11-30-seatunnel-batch-sync-demo.md)） | 平台后端/前端闭环落地（替换未验证的 DataX 与外部 Dinky 批导出） |
+| **数据集成（SeaTunnel）** | SeaTunnel 同步设计待评审；执行层已通过 Docker Compose 实测（Doris 2.0.15 ↔ MySQL 8.0 / PostgreSQL 16，[报告](../reports/2026-11-30-seatunnel-batch-sync-demo.md)） | 平台后端/前端闭环落地（替换未验证的 DataX 与外部 Dinky 批导出） |
 | **数据质量（DQC）** | 15 条平台治理与运维巡检规则（命名/注释/负责人/分层/孤儿表/数据量突增/Doris Tablet 与副本）+ 表新鲜度 | 表内业务数据质量校验（唯一性/非空率/值域/表间对账/自定义 SQL 断言）与调度强阻断熔断 |
-| **数据血缘** | 表级 SQL 解析、任务血缘一致性检查、可视化血缘画布 | 变更影响分析报告、批同步两头血缘贯通、跨引擎 SQL 方言补强、字段级血缘（远期） |
+| **数据血缘** | 表级 SQL 解析、任务血缘一致性检查、可视化血缘画布 | 变更影响分析报告、SeaTunnel 两头血缘贯通、跨引擎 SQL 方言补强、字段级血缘（远期） |
 | **任务调度与运维** | 工作流版本 Diff/回滚、发布预检与审批、Dolphin 导入导出、Cron、补数 | 门户原生任务日志查看、单节点重跑/跳过/强停、统一告警中心、核心表 SLA 基线预警 |
 | **数据建模与语义联动** | 业务域/数据域维护、分层标签（ODS/DWD/DWS/ADS）、命名规范校验 | 与 OntoFoundry 统一语义层（本体/术语/指标）的轻耦合协议联动、双向跳转与套件导航 |
 | **安全与权限治理** | 数据源原生多角色权限中心、自动托管数据库登录、回读诊断、服务账号 Token、OAuth 登录、内置 MCP | 平台级功能权限（项目/空间 RBAC）、OAuth 按人问数闭环、平台关键操作审计日志 |
@@ -67,8 +67,8 @@
 
 ### P0：补齐开源离线数仓完整闭环（最高优先级）
 
-1. **批同步数据集成（SeaTunnel Zeta）**
-   - 落地 [批同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)：引用门户数据源和已采集库表、表单与 YAML / JSON 编辑同一份同步定义（参照 DataWorks）、同步专用账号、Dolphin Environment 绑定、三种写入模式（追加 / Upsert / 按业务日期覆盖）、任务定义和日志里没有明文密码、自动写两头表级血缘（同时决定 DAG 边）；同一变更删除未验证的 DataX 分支。上线后把独立 Dinky 平台上的批作业重建为批同步节点；平台代码里从未使用的 Dinky 字段另行清理。
+1. **SeaTunnel 数据集成（SeaTunnel Zeta）**
+   - 落地 [SeaTunnel 同步设计](../design/2026-11-30-seatunnel-batch-sync-design.md)：引用门户数据源和已采集库表、表单与 YAML / JSON 编辑同一份同步定义（参照 DataWorks）、同步专用账号、Dolphin Environment 绑定、三种写入模式（追加 / Upsert / 按业务日期覆盖）、任务定义和日志里没有明文密码、自动写两头表级血缘（同时决定 DAG 边）；同一变更删除未验证的 DataX 分支。上线后把独立 Dinky 平台上的批作业重建为 SeaTunnel 节点；平台代码里从未使用的 Dinky 字段另行清理。
 2. **资产目录与跨源全局检索**
    - 补齐「数据治理 → 数据地图」下延期的**资产目录**与**元数据检索**（见 [TODO.md](../TODO.md)）：支持按表名、字段名、注释、分层、业务域/数据域、负责人、数据源跨源检索，提供独立只读表资产详情页（聚合结构、统计、血缘、新鲜度、热度、样例数据），服务非研发角色；
    - 表的标签、收藏与热门排行（热度复用已落库的访问统计）。
@@ -95,7 +95,7 @@
    - 按需采集表字段的空值率、去重基数与采样分布，同时服务资产理解和 AI 问数；
    - 删表、改表结构或下线任务前提供下游影响清单（受影响表、任务与责任人）。
 8. **平台级功能权限（RBAC）与 OAuth 按人问数**
-   - 补齐门户用户与服务账号对工作流、任务、批同步、数据源、元数据的平台级功能权限与操作审计（见 [TODO.md](../TODO.md#权限与数据源)）；
+   - 补齐门户用户与服务账号对工作流、任务、SeaTunnel 同步、数据源、元数据的平台级功能权限与操作审计（见 [TODO.md](../TODO.md#权限与数据源)）；
    - 落地 MCP OAuth 访问令牌模式，实现聊天问数按人隔离权限；
    - 打通门户数据源与 Dolphin 调度数据源的显式绑定，消除 SQL 节点双份选择。
 

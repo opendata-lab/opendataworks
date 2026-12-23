@@ -71,9 +71,9 @@ odw_update_task { spaceId: 7, taskId, task: {...}, inputTableIds: [<全部输入
 SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL 中已明确解析出的表
 必须出现在最终血缘里，否则保存被拒并列出缺失表，按提示补齐后重试。
 
-### 3.2 SeaTunnel 批同步任务（`dolphinNodeType: "SEATUNNEL"`）
+### 3.2 SeaTunnel 任务（`dolphinNodeType: "SEATUNNEL"`）
 
-批同步使用 `task.syncConfig`（数据源名称 + 两段表名，不传内部表 ID）；血缘由后端从 `syncConfig` 自动推导，**创建与更新均可省略 `inputTableIds` / `outputTableIds`**（若显式传入且与推导结果冲突会被拒绝）。
+SeaTunnel 任务使用 `task.syncConfig`（数据源名称 + 两段表名，不传内部表 ID）；血缘由后端从 `syncConfig` 自动推导，**创建与更新均可省略 `inputTableIds` / `outputTableIds`**（若显式传入且与推导结果冲突会被拒绝）。
 
 ```json
 // 示例 1：入仓（MySQL -> Doris UNIQUE 表，append）
@@ -174,7 +174,7 @@ SQL 任务保存时后端会校验 `odw_analyze_sql` 的高可信匹配：SQL �
 ```
 
 ```
-# 更新批同步定义（省略血缘数组时也会自动按新 syncConfig 刷新血缘）
+# 更新 SeaTunnel 同步定义（省略血缘数组时也会自动按新 syncConfig 刷新血缘）
 odw_update_task { spaceId: 7, taskId, task: { syncConfig: {...} } }
 
 # 仅改任务描述等元数据（省略 syncConfig 时沿用已有定义）
@@ -189,10 +189,10 @@ odw_update_task { spaceId: 7, taskId, task: { taskDesc: "..." } }
 odw_create_workflow { spaceId: 7, workflow: { workflowName, tasks:[...], definitionJson:"<包含 nodes/edges 的工作流 JSON>", globalParams? } }
 odw_update_workflow { spaceId: 7, workflowId, workflow: {...} }
 ```
-含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的批同步工作流，必须在 `workflow.globalParams` 中定义 `biz_date`。注意：MCP schema 中 `workflow.globalParams` 的类型是 **JSON 字符串**（序列化后的 Dolphin 3.2.2 Property 数组字符串，而非 JSON 数组）：
+含 `overwrite` 模式或在 `source.where` 等处引用 `${biz_date}` 的 SeaTunnel 工作流，必须在 `workflow.globalParams` 中定义 `biz_date`。注意：MCP schema 中 `workflow.globalParams` 的类型是 **JSON 字符串**（序列化后的 Dolphin 3.2.2 Property 数组字符串，而非 JSON 数组）：
 
 ```json
-// odw_create_workflow（带 biz_date 全局参数的批同步工作流示例）
+// odw_create_workflow（带 biz_date 全局参数的 SeaTunnel 工作流示例）
 {
   "spaceId": 7,
   "workflow": {

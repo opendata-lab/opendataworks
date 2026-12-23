@@ -27,7 +27,7 @@ public final class Descriptors {
     }
 
     public static ConnectionField syncUsernameField() {
-        return new ConnectionField("syncUsername", "同步用户名", "text", false, "", "可选，用于批同步的专用账号");
+        return new ConnectionField("syncUsername", "同步用户名", "text", false, "", "可选，用于 SeaTunnel 同步的专用账号");
     }
 
     public static final class Builder {

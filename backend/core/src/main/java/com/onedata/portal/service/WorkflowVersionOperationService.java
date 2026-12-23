@@ -1063,7 +1063,7 @@ public class WorkflowVersionOperationService {
         if (syncConfigNode == null || syncConfigNode.isNull() || syncConfigNode.isMissingNode()) {
             throw badRequest(
                     WorkflowVersionErrorCodes.VERSION_SNAPSHOT_UNSUPPORTED,
-                    "批同步快照任务缺少 syncConfig: taskId=" + taskId);
+                    "SeaTunnel 快照任务缺少 syncConfig: taskId=" + taskId);
         }
         try {
             boolean isCanonical = syncConfigNode.path("source").hasNonNull("tableId")
@@ -1074,7 +1074,7 @@ public class WorkflowVersionOperationService {
                 if (hydrated == null) {
                     throw badRequest(
                             WorkflowVersionErrorCodes.VERSION_ROLLBACK_FAILED,
-                            "批同步快照 syncConfig 还原失败: taskId=" + taskId);
+                            "SeaTunnel 快照 syncConfig 还原失败: taskId=" + taskId);
                 }
                 return hydrated;
             }
@@ -1084,7 +1084,7 @@ public class WorkflowVersionOperationService {
         } catch (Exception ex) {
             throw badRequest(
                     WorkflowVersionErrorCodes.VERSION_ROLLBACK_FAILED,
-                    "批同步快照 syncConfig 解析失败: taskId=" + taskId + ", reason=" + ex.getMessage());
+                    "SeaTunnel 快照 syncConfig 解析失败: taskId=" + taskId + ", reason=" + ex.getMessage());
         }
     }
 
