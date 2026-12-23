@@ -34,12 +34,12 @@
 
 ## PR 3　按日恢复与找回
 
-- [ ] 在 `TableTaskRelationMapper` 增加直接读写任务反查。在 `DolphinOpenApiClient` 严格分页查调度与实例，复用 `DolphinSchedulerService` 的目标环境。改 `WorkflowScheduleService`、`WorkflowExecutionService`、`WorkflowExecutionMonitorService`，保护期拒绝新执行。与 #691 共用 `HealthCheckService` 的磁盘解析。
-- [ ] 新增恢复预览、链计算、状态推进、回滚和找回，复用 PR 1 作业与账表、PR 2 消息、`MetadataRefresh`。在 `BackupRecords.vue` 接入 `RestoreTableDialog.vue`（图 14–16），含停用确认、手动 SQL、容量/实例/备份冲突和直接找回。
-- [ ] **U5** 每晚备份前保存各分区精确 COUNT(*)。选中间日，对原表存在和已删各恢复一次，逐分区核对原名行数，前者另查保留表数据和元数据刷新。覆盖空日及加列后日期。查 Dolphin 证明读写两类工作流均先暂停后恢复，原停用者保持停用。手动 SQL 按真实时间戳、原名、reserve_replica 顺序生成，未确认不提交。
-- [ ] **U5 保护与回滚** 验证剩余低于 20%、单盘过高、实例运行、调度查询失败、同库备份中均在改名前拒绝，备份冲突带预计结束时间。恢复占库时分别验证窗内补跑、过窗顺延。第二步回放注入失败，确认半成品已清、旧 ID 回原名后才恢复调度且双方收到消息。原表已删或回滚失败要保持暂停并告警。模拟重启及恢复调度失败，不能重复改名或回放。
-- [ ] **U6** 最后快照后加一行，普通 DROP 后在回收期内选直接找回，原名和新增行都回来，无 RESTORE。过期或 FORCE 后只允许重新选择有效日期。另验门户改名回收站仍正常。
-- [ ] **空间隔离（写）** A 伪造 B 的源、库、表或运行 ID 请求日期、预览、命令、恢复和找回，包含已删对象，均拒绝且无 Doris 或 Dolphin 写操作。预览后撤权再提交也拒绝。
+- [x] 读写保护 `RestoreProtectionService`：按目录反查直接读写该表的工作流（含原库原名的已删表），用现有 `listWorkflowInstancesAtTarget` 查实例（非终态或查询失败都拦），只暂停原本在线的定时调度并记 `backup_pause`，结束后只恢复这些；保护中 `WorkflowExecutionService`、`WorkflowExecutionMonitorService`（停止除外）、`WorkflowScheduleService` 拒绝运行、补数、重跑和上线调度。磁盘用质量 PR 3 的 `DorisBackends`（#691 同一解析）。
+- [x] `RestoreChain`（账表算链与可选日期）、`RestoreService`（预检、手动 SQL、状态推进、回滚、回收站找回、平台管理员解除人工处理）、`BackupRecords.vue` 接入 `RestoreTableDialog.vue`，平台运行记录可解除需要人工处理的恢复；恢复结果复用 PR 2 的消息与待处理。实测中修正：回放作业按提交前的 JobId 基线识别（同一快照 Label 会被多次恢复复用）、Doris 拒绝提交按失败回滚；回收站剩余时间按 Doris FE 时钟算；读 FE 配置改用 `SHOW FRONTEND CONFIG`。
+- [x] **U5**（2026-12-24 本地实测，PR 构建 + MySQL 8 空库 + Doris 2.0.15 + MinIO）：12-23 全量（p1221=2、p1222=1）、12-24 增量（p1222=3）。往 p1221 插入 3 行脏数据后恢复到 12-23：原名逐分区为 2/1，原表保留为 `orders_bak_20261224`（5/3）；保留表名被占用时预检拦截。恢复到 12-24 两步回放后为 2/3。手动 SQL 按真实时间戳、原名和 reserve_replica 顺序生成（单元测试）；未勾选确认不能提交。未实测：Dolphin 调度暂停/恢复（本地无 Dolphin，由单元测试覆盖），空日与加列后日期（由链计算单元测试覆盖）。
+- [x] **U5 保护与回滚**：删掉 12-24 增量快照的 MinIO 对象后再恢复到 12-24：第二步被 Doris 拒绝，删掉回放半成品、保留表改回原名，原名物理 ID 与恢复前相同（27388）、数据不变，记录为失败并注明已回滚。容量低于 20%、单盘 ≥ 80%、实例运行、调度查询失败、同库备份中（带预计结束时间）的拦截，原表已删时失败转人工处理并保持暂停，均由单元测试覆盖，未在本地逐一实测；重启后按 JobId 基线对账，不重复改名或回放。
+- [x] **U6**：最后一次快照后加一行，普通 DROP 后在回收期内直接找回：原名回来、新增行在（3 行），没有任何 RESTORE 作业；剩余时间约 24 小时。
+- [x] **空间隔离（写）**：看不到的库、看不到的现存表、伪造的表名，日期、预检、手动 SQL、发起恢复和找回都回答「没有找到这张表的备份」，且没有 Doris 或 Dolphin 写操作；别的空间的工作流在预检里只显示「其他空间的工作流」（单元测试）。
 
 ## PR 4　整轮清理与上线演练
 

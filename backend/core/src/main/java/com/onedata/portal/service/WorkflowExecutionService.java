@@ -33,7 +33,16 @@ public class WorkflowExecutionService {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final RuntimeBindingLock runtimeBindingLock;
 
+    /** 表恢复期间的读写保护（恢复结束前拒绝新的执行）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.onedata.portal.service.backup.RestoreProtectionService restoreProtection;
+
+    private void requireNotRestoring(Long workflowId) {
+        if (restoreProtection != null) restoreProtection.requireNotProtected(workflowId);
+    }
+
     public String executeWorkflow(Long workflowId) {
+        requireNotRestoring(workflowId);
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
@@ -66,6 +75,7 @@ public class WorkflowExecutionService {
     }
 
     public String backfillWorkflow(Long workflowId, WorkflowBackfillRequest request) {
+        requireNotRestoring(workflowId);
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);

@@ -89,6 +89,78 @@ public class BackupDorisClient {
                 clusterId, () -> dorisConnectionService.getAllDatabasesAsSystem(clusterId));
     }
 
+    /** 表的物理 ID（SHOW PROC '/dbs/<库ID>'）；表不存在返回 null。改名前后用它确认是不是同一张表。 */
+    public Long tableId(Long clusterId, String dbName, String tableName) {
+        Long dbId = dbId(clusterId, dbName);
+        if (dbId == null) return null;
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs/" + dbId + "'")) {
+            if (tableName.equals(String.valueOf(row.get("TableName")))) return toLong(row.get("TableId"));
+        }
+        return null;
+    }
+
+    Long dbId(Long clusterId, String dbName) {
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs'")) {
+            String name = String.valueOf(row.get("DbName"));
+            // Doris 2.0 带 default_cluster: 前缀，2.1 不带
+            if (dbName.equals(name) || name.endsWith(":" + dbName)) return toLong(row.get("DbId"));
+        }
+        return null;
+    }
+
+    /** Doris 回收站里同名的表（DROP 后、过期前可 RECOVER）。 */
+    public List<Map<String, Object>> recycleBinTables(Long clusterId, String dbName, String tableName) {
+        Long dbId = dbId(clusterId, dbName);
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (dbId == null) return out;
+        for (Map<String, Object> row : query(clusterId,
+                "SHOW CATALOG RECYCLE BIN WHERE NAME = '" + tableName.replace("'", "''") + "'")) {
+            if ("Table".equalsIgnoreCase(String.valueOf(row.get("Type"))) && dbId.equals(toLong(row.get("DbId")))) out.add(row);
+        }
+        return out;
+    }
+
+    /** 回收站里所有的表，按库名分组（库名去掉 2.0 的 default_cluster: 前缀）。 */
+    public Map<String, List<String>> recycleBinTablesByDb(Long clusterId) {
+        Map<Long, String> dbNames = new HashMap<>();
+        for (Map<String, Object> row : query(clusterId, "SHOW PROC '/dbs'")) {
+            String name = String.valueOf(row.get("DbName"));
+            dbNames.put(toLong(row.get("DbId")), name.contains(":") ? name.substring(name.indexOf(':') + 1) : name);
+        }
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (Map<String, Object> row : query(clusterId, "SHOW CATALOG RECYCLE BIN")) {
+            if (!"Table".equalsIgnoreCase(String.valueOf(row.get("Type")))) continue;
+            String db = dbNames.get(toLong(row.get("DbId")));
+            if (db != null) out.computeIfAbsent(db, k -> new ArrayList<>()).add(String.valueOf(row.get("Name")));
+        }
+        return out;
+    }
+
+    /** catalog_trash_expire_second（默认 86400），估算回收站剩余时间。 */
+    public long trashExpireSeconds(Long clusterId) {
+        // 用 SHOW 开头的写法：JDBC 驱动按首个关键字判断是否返回结果集，ADMIN SHOW 会被拒绝
+        try {
+            for (Map<String, Object> row : query(clusterId, "SHOW FRONTEND CONFIG LIKE 'catalog_trash_expire_second'")) {
+                Long v = toLong(row.get("Value"));
+                if (v != null) return v;
+            }
+        } catch (RuntimeException e) {
+            // 读不到就按 Doris 默认值估算剩余时间
+        }
+        return 86400L;
+    }
+
+    /** Doris FE 的当前时间：回收站的 DropTime 按 FE 时区记录，算剩余时间要用同一时钟。 */
+    public java.time.LocalDateTime dorisNow(Long clusterId) {
+        Object v = query(clusterId, "SELECT NOW() AS now_time").get(0).get("now_time");
+        return v instanceof java.time.LocalDateTime t ? t : java.time.LocalDateTime.parse(String.valueOf(v).replace(' ', 'T').replaceAll("\\.\\d+$", ""));
+    }
+
+    static Long toLong(Object v) {
+        if (v == null) return null;
+        try { return Long.parseLong(String.valueOf(v).trim()); } catch (NumberFormatException e) { return null; }
+    }
+
     private List<Map<String, Object>> query(Long clusterId, String sql) {
         return DatasourceSubjectAccessService.platform(clusterId, () -> {
             try (Connection conn = access.openSystemConnection(clusterId, null);

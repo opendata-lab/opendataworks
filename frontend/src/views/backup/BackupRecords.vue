@@ -17,11 +17,17 @@
       </div>
       <BackupRunsTable
         v-if="spaceId"
+        ref="runsTable"
         :key="spaceId"
         :load="params => spaceBackupApi.listRuns(spaceId, params)"
         :detail="id => spaceBackupApi.getRunDetail(spaceId, id)"
         :initial-status="String(route.query.status || '')"
-      />
+      >
+        <template #actions>
+          <el-button type="primary" size="small" data-testid="open-restore" @click="restoreOpen = true">恢复表</el-button>
+        </template>
+      </BackupRunsTable>
+      <RestoreTableDialog v-if="spaceId" v-model="restoreOpen" :space-id="spaceId" @submitted="runsTable?.reload(1)" />
     </template>
   </div>
 </template>
@@ -32,6 +38,7 @@ import { useRoute } from 'vue-router'
 import { spaceBackupApi } from '@/api/dataBackup'
 import { useSpaceStore } from '@/stores/spaces'
 import BackupRunsTable from '@/components/backup/BackupRunsTable.vue'
+import RestoreTableDialog from './RestoreTableDialog.vue'
 import { WEEKDAY_LABELS, fmtGb } from '@/components/backup/format'
 
 const route = useRoute()
@@ -40,6 +47,8 @@ const spaceId = computed(() => String(route.query.spaceId || ''))
 // 只看当前空间的角色：库的可见性按当前空间算
 const isAdmin = computed(() => spaces.find(spaceId.value)?.role === 'ADMIN')
 const summary = ref(null)
+const restoreOpen = ref(false)
+const runsTable = ref(null)
 const weekday = computed(() => WEEKDAY_LABELS[(summary.value?.fullWeekday || 7) - 1])
 
 watch([spaceId, isAdmin], async ([id, admin]) => {

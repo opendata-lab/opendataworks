@@ -285,7 +285,9 @@ public class DataBackupService {
                 r.getActualBytes() == null ? 0L : r.getActualBytes(),
                 r.getTableCount() == null ? 0 : r.getTableCount(),
                 r.getPartitionCount() == null ? 0 : r.getPartitionCount(),
-                r.getErrorMessage(), BackupRun.STATUS_FAILED.equals(r.getStatus()));
+                r.getErrorMessage(), BackupRun.STATUS_FAILED.equals(r.getStatus())
+                        && (BackupRun.TYPE_FULL.equals(r.getRunType()) || BackupRun.TYPE_DELTA.equals(r.getRunType())),
+                r.getTargetTable(), r.getTargetDate(), r.getBackupTableName());
     }
 
     private static String normalizeMode(String mode) {

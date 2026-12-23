@@ -12,11 +12,25 @@
 
     <el-table :data="runs" border style="width: 100%" v-loading="loading" empty-text="暂无符合条件的运行记录" data-testid="runs-table">
       <el-table-column label="执行时间" width="155"><template #default="{ row }"><span class="tnum text-muted">{{ fmtTime(row.startedAt || row.finishedAt) }}</span></template></el-table-column>
-      <el-table-column prop="dbName" label="库" width="125"><template #default="{ row }"><span class="mono cell-primary">{{ row.dbName }}</span></template></el-table-column>
-      <el-table-column label="类型" width="80"><template #default="{ row }"><el-tag size="small" :type="row.runType === 'FULL' ? 'primary' : 'info'">{{ row.runType === 'FULL' ? '全量' : '增量' }}</el-tag></template></el-table-column>
+      <el-table-column label="库 / 表" min-width="170">
+        <template #default="{ row }">
+          <template v-if="isRestore(row)">
+            <div class="mono cell-primary">{{ row.dbName }}.{{ row.targetTable }} → {{ restoreState(row) }}</div>
+            <div v-if="row.backupTableName && row.status === 'SUCCESS'" class="text-muted small">原表保留为 <span class="mono">{{ row.backupTableName }}</span></div>
+          </template>
+          <span v-else class="mono cell-primary">{{ row.dbName }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="类型" width="80">
+        <template #default="{ row }">
+          <el-tag size="small" :type="isRestore(row) ? 'warning' : row.runType === 'FULL' ? 'primary' : 'info'">{{ typeLabel(row) }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="覆盖对象" min-width="220">
         <template #default="{ row }">
-          <span v-if="row.emptyRun" class="text-muted">无变化（空运行）</span>
+          <span v-if="row.runType === 'RECOVER'" class="text-muted">从 Doris 回收站找回</span>
+          <span v-else-if="row.runType === 'RESTORE'" class="text-muted">{{ row.targetDate }} 的数据（整表）</span>
+          <span v-else-if="row.emptyRun" class="text-muted">无变化（空运行）</span>
           <template v-else>
             <button type="button" class="scope-expand-btn tnum" :data-testid="`expand-${row.id}`" @click="toggle(row)">{{ expanded[row.id] ? '▾' : '▸' }} {{ row.tableCount }} 张表 · {{ row.partitionCount }} 个分区</button>
             <div v-if="expanded[row.id]" class="run-detail-box">
@@ -40,8 +54,11 @@
             <span class="error-inline">{{ row.errorMessage }}</span>
             <el-button v-if="retry && row.canRetry" link type="primary" size="small" style="margin-left: 6px" @click="onRetry(row.id)">重试</el-button>
           </template>
+          <template v-if="row.status === 'NEEDS_ATTENTION' && resolve">
+            <el-button link type="primary" size="small" style="margin-left: 6px" :data-testid="`resolve-${row.id}`" @click="onResolve(row.id)">核实后解除保护</el-button>
+          </template>
           <el-tag v-else-if="row.status === 'SKIPPED'" type="info" size="small">{{ row.errorMessage || '已跳过' }}</el-tag>
-          <el-tag v-else type="warning" size="small">进行中</el-tag>
+          <el-tag v-else-if="row.status === 'RUNNING' || row.status === 'PENDING'" type="primary" size="small">{{ isRestore(row) ? '恢复中' : '进行中' }}</el-tag>
         </template>
       </el-table-column>
     </el-table>
@@ -59,6 +76,8 @@ const props = defineProps({
   load: { type: Function, required: true },
   detail: { type: Function, required: true },
   retry: { type: Function, default: null },
+  // 平台管理员：解除需要人工处理的恢复
+  resolve: { type: Function, default: null },
   initialStatus: { type: String, default: 'ALL' }
 })
 const emit = defineEmits(['retried'])
@@ -101,6 +120,17 @@ async function toggle(row) {
   catch { expanded[row.id] = { loading: false, items: [] } }
 }
 
+const isRestore = row => row.runType === 'RESTORE' || row.runType === 'RECOVER'
+const typeLabel = row => (isRestore(row) ? (row.runType === 'RECOVER' ? '找回' : '恢复') : row.runType === 'FULL' ? '全量' : '增量')
+const restoreState = row => ({ SUCCESS: row.runType === 'RECOVER' ? '已找回' : '已恢复', FAILED: '恢复失败', NEEDS_ATTENTION: '需要人工处理' })[row.status] || '恢复中'
+
+async function onResolve(id) {
+  await props.resolve(id)
+  ElMessage.success('已解除保护，调度已恢复')
+  emit('retried')
+  await reload(filter.page)
+}
+
 async function onRetry(id) {
   await props.retry(id)
   ElMessage.success('已提交重试')
@@ -124,4 +154,5 @@ defineExpose({ reload })
 .run-detail-box { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); display: flex; flex-direction: column; gap: 4px; }
 .run-detail-row { display: grid; grid-template-columns: 1.4fr 1.2fr 70px 56px; gap: 8px; font-size: 12px; align-items: center; }
 .pagination-row { display: flex; justify-content: flex-end; margin-top: 12px; }
+.small { font-size: 12px; }
 </style>

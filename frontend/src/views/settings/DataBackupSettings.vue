@@ -78,7 +78,7 @@
 
     <!-- Tab 2: 运行记录 -->
     <template v-else>
-      <BackupRunsTable ref="runsTable" :load="dataBackupApi.listRuns" :detail="dataBackupApi.getRunDetail" :retry="dataBackupApi.retryRun" @retried="loadInitial" />
+      <BackupRunsTable ref="runsTable" :load="dataBackupApi.listRuns" :detail="dataBackupApi.getRunDetail" :retry="dataBackupApi.retryRun" :resolve="dataBackupApi.resolveRestore" @retried="loadInitial" />
     </template>
 
     <!-- Drawer 1: 编辑备份设置 -->

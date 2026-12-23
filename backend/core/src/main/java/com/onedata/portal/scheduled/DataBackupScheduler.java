@@ -21,11 +21,14 @@ public class DataBackupScheduler {
 
     private final BackupExecutionService executionService;
     private final BackupCapacityService capacityService;
+    private final com.onedata.portal.service.backup.RestoreService restoreService;
 
     @Scheduled(fixedDelay = 60_000)
     public void scanBackupJobs() {
         try { executionService.tick(); }
         catch (Exception e) { log.error("Data backup minute scan failed", e); }
+        try { restoreService.tick(); }
+        catch (Exception e) { log.error("Table restore minute scan failed", e); }
     }
 
     @Scheduled(fixedDelay = 900_000, initialDelay = 120_000)

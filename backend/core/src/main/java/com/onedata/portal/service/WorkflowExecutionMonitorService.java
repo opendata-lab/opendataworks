@@ -69,6 +69,14 @@ public class WorkflowExecutionMonitorService {
     private final WorkflowInstanceCacheService workflowInstanceCacheService;
     private final WorkflowRunService workflowRunService;
 
+    /** 表恢复期间的读写保护（恢复结束前拒绝新的执行）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.onedata.portal.service.backup.RestoreProtectionService restoreProtection;
+
+    private void requireNotRestoring(Long workflowId) {
+        if (restoreProtection != null) restoreProtection.requireNotProtected(workflowId);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     private QualityNodeRunService qualityNodeRuns;
 
@@ -171,6 +179,8 @@ public class WorkflowExecutionMonitorService {
         if (instanceId <= 0 || (taskCode != null && taskCode <= 0) || action.isTaskAction() != (taskCode != null)) {
             throw new IllegalArgumentException("实例 ID 或任务编码与操作不匹配");
         }
+        // 停止实例不受恢复保护限制；重跑、从失败处重跑、单跑节点都要等恢复结束
+        if (action != WorkflowInstanceAction.STOP) requireNotRestoring(workflowId);
         DataWorkflow workflow = requireDeployedWorkflow(workflowId);
         if (action != WorkflowInstanceAction.STOP && !isOnline(workflow)) {
             throw new IllegalStateException("工作流未上线，请先上线后再执行");

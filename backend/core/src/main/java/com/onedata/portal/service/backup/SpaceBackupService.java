@@ -53,8 +53,8 @@ public class SpaceBackupService {
         String st = StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status.trim()) ? status.trim().toUpperCase(Locale.ROOT) : null;
         // 表名只按当前空间看得到的表去搜，搜不到看不见的表，计数和分页也不会因此变化
         List<String> tableKeys = like == null ? List.of() : visibleTableKeys(scopes, like);
-        long total = runMapper.countScopeRuns(scopeIds, st, like, tableKeys);
-        List<BackupRun> rows = total == 0 ? List.of() : runMapper.searchScopeRuns(scopeIds, st, like, tableKeys, s, (p - 1) * s);
+        long total = runMapper.countScopeRuns(spaceId, scopeIds, st, like, tableKeys);
+        List<BackupRun> rows = total == 0 ? List.of() : runMapper.searchScopeRuns(spaceId, scopeIds, st, like, tableKeys, s, (p - 1) * s);
         // 空间页不提供重试（由平台管理员处理）；失败原因里看不到的表名会被换掉
         return PageResult.of(total, rows.stream().map(r -> forSpace(platform.toRunResponse(r), r)).toList());
     }
@@ -63,7 +63,10 @@ public class SpaceBackupService {
         requireSpaceAdmin(spaceId);
         BackupRun run = runMapper.selectById(runId);
         // 不存在和看不到给同样的回答，猜 ID 拿不到别的空间的库表
-        if (run == null || !visibility.visible(run.getClusterId(), run.getDbName())) {
+        boolean restore = run != null && (BackupRun.TYPE_RESTORE.equals(run.getRunType()) || BackupRun.TYPE_RECOVER.equals(run.getRunType()));
+        // 恢复记录和列表一样只属于发起的空间（表名可能是别的空间看不到的）
+        if (run == null || !visibility.visible(run.getClusterId(), run.getDbName())
+                || (restore && !java.util.Objects.equals(run.getSpaceId(), spaceId))) {
             throw new IllegalArgumentException("运行记录不存在: " + runId);
         }
         RunDetailResponse detail = platform.getRunDetail(runId);
@@ -116,6 +119,7 @@ public class SpaceBackupService {
     private RunResponse forSpace(RunResponse r, BackupRun run) {
         return new RunResponse(r.id(), r.scopeId(), r.clusterId(), r.dbName(), r.bizDate(), r.runType(), r.attempt(),
                 r.status(), r.step(), r.triggerType(), r.emptyRun(), r.startedAt(), r.finishedAt(), r.actualBytes(),
-                r.tableCount(), r.partitionCount(), r.errorMessage() == null ? null : visibility.spaceSafeError(run), false);
+                r.tableCount(), r.partitionCount(), r.errorMessage() == null ? null : visibility.spaceSafeError(run), false,
+                r.targetTable(), r.targetDate(), r.backupTableName());
     }
 }
