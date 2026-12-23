@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.WorkflowQualityChecks;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -372,6 +374,9 @@ public class WorkflowDefinitionLifecycleService {
         return response;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowQualityChecks qualityChecks;
+
     private ImportContext analyze(ImportSource source, Long spaceId) {
         ImportContext context = new ImportContext();
         context.setSourceType(source.getSourceType());
@@ -385,6 +390,7 @@ public class WorkflowDefinitionLifecycleService {
         if (definition == null) {
             return context;
         }
+        if (qualityChecks != null) qualityChecks.stripNodes(definition);
         context.setDefinition(definition);
 
         validateWorkflowHeader(context);

@@ -71,6 +71,10 @@ public class QualityMeasurement {
     }
 
     Outcome measure(DataTable table, String type, String strength, JsonNode params, String bizDate) throws Exception {
+        // 强新鲜度手动检查和检查节点用同一个取值（分区列最大值），不按分区名判断，免得预建的空分区被当成已到达
+        if ("FRESHNESS".equals(type) && "STRONG".equals(strength)) {
+            return measureNode(table, new StrongRuleSql.Rule(null, type, params), bizDate);
+        }
         if ("FRESHNESS".equals(type)) {
             var contract = contract(params);
             boolean strong = "STRONG".equals(strength);
@@ -117,6 +121,21 @@ public class QualityMeasurement {
                 passed ? null : "期望 " + op + " " + expected + "，实际 " + actual, null);
     }
 
+    Outcome measureNode(DataTable table, StrongRuleSql.Rule rule, String date) throws Exception {
+        if (!"FRESHNESS".equals(rule.type())) {
+            return measure(table, rule.type(), "STRONG", rule.params(), date);
+        }
+        var expected = parseDate(date);
+        String sql = "SELECT " + StrongRuleSql.MARKER + " COALESCE(("
+                + StrongRuleSql.freshnessValue(table, rule.params()) + "), 0)";
+        int value = connection.qualityNumber(table, sql, null, null, properties.getQueryTimeoutSeconds()).intValue();
+        if (value == 0) return new Outcome("FAIL", null, "未发现已加载的数据", null);
+        var actual = parseDate(Integer.toString(value));
+        boolean pass = !actual.isBefore(expected);
+        return new Outcome(pass ? "PASS" : "FAIL", actual.toString(),
+                pass ? null : "最新数据未到达业务日期 " + date, null);
+    }
+
     static boolean needsDate(String type, String strength, JsonNode params) {
         return switch (type) {
             case "ROW_COUNT" -> "BIZ_DATE_PARTITION".equals(params.path("scope").asText());
@@ -152,7 +171,7 @@ public class QualityMeasurement {
         require(sql != null && !sql.isBlank(), "请填写自定义 SQL");
         // 业务日期按字符串替换进 SQL，必须写成带引号的 '${biz_date}'；裸写 dt = 2026-12-22 会被当成减法
         require(sql.replace("'" + BIZ_DATE + "'", "").indexOf(BIZ_DATE) < 0, "业务日期请写成带引号的 '${biz_date}'");
-        DataQueryService.validateQualitySelect(sql.replace(BIZ_DATE, "2000-01-01"));
+        DataQueryService.normalizeQualitySelect(sql);
     }
 
     private static void require(boolean condition, String message) {

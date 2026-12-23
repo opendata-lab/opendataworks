@@ -13,6 +13,7 @@ public class TableQualityResult {
     private Long ruleId;
     private Long tableId;
     private String ruleType;
+    private String ruleLabel;
     private String strength;
     private String status;
     private String actualValue;

@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.QualityNodeRunService;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
 import com.onedata.portal.dto.execution.TaskInstanceLogChunk;
@@ -66,6 +68,9 @@ public class WorkflowExecutionMonitorService {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowInstanceCacheService workflowInstanceCacheService;
     private final WorkflowRunService workflowRunService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private QualityNodeRunService qualityNodeRuns;
 
     public WorkflowExecutionMonitorService(DataWorkflowMapper dataWorkflowMapper, WorkflowTaskRelationMapper workflowTaskRelationMapper,
                                            DataTaskMapper dataTaskMapper, TaskExecutionLogMapper executionLogMapper,
@@ -149,7 +154,7 @@ public class WorkflowExecutionMonitorService {
         List<DolphinTaskInstance> instances = dolphinSchedulerService.verifiedTasks(
                 dolphinSchedulerService.target(workflow), workflow.getWorkflowCode(), instanceId);
         Map<Long, DataTask> taskByCode = loadWorkflowTasksByCode(workflow);
-        return instances.stream()
+        var rows = instances.stream()
                 .filter(Objects::nonNull)
                 .map(instance -> mapTaskInstance(instance, taskByCode.get(instance.getTaskCode())))
                 .sorted(Comparator
@@ -158,6 +163,8 @@ public class WorkflowExecutionMonitorService {
                         .thenComparing(WorkflowTaskInstanceExecution::getTaskInstanceId,
                                 Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
+        if (qualityNodeRuns != null) qualityNodeRuns.decorate(workflowId, instanceId, rows, taskByCode);
+        return rows;
     }
 
     public void executeInstance(long workflowId, long instanceId, WorkflowInstanceAction action, Long taskCode) {

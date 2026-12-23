@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.WorkflowQualityChecks;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -394,6 +396,9 @@ public class WorkflowRuntimeSyncService {
         return response;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowQualityChecks qualityChecks;
+
     private PreviewContext buildPreviewContext(
             Long spaceId,
             Long dolphinConfigId,
@@ -447,6 +452,7 @@ public class WorkflowRuntimeSyncService {
             return context;
         }
 
+        if (qualityChecks != null) qualityChecks.stripNodes(definition);
         context.setDefinition(definition);
         context.setProjectCode(definition.getProjectCode());
         context.setWorkflowCode(definition.getWorkflowCode());

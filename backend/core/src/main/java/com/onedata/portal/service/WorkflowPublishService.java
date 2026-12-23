@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.WorkflowQualityChecks;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -103,6 +105,9 @@ public class WorkflowPublishService {
     private final TableTaskRelationMapper tableTaskRelationMapper;
     private final DolphinRuntimeDefinitionService runtimeDefinitionService;
     private final WorkflowRuntimeDiffService runtimeDiffService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowQualityChecks qualityChecks;
+
     private final WorkflowDeployService workflowDeployService;
     private final DolphinSchedulerService dolphinSchedulerService;
     private final WorkflowService workflowService;
@@ -267,6 +272,7 @@ public class WorkflowPublishService {
             DataWorkflow workflow, boolean previewOnly) {
         WorkflowPublishPreviewResponse response = new WorkflowPublishPreviewResponse();
         response.setWorkflowId(workflow.getId());
+        if (qualityChecks != null) response.setQualityChecks(qualityChecks.status(workflow.getId()).checks());
         response.setProjectCode(workflow.getProjectCode());
         boolean firstDeploy = isFirstDeploy(workflow);
         response.setWorkflowCode(firstDeploy ? null : workflow.getWorkflowCode());
@@ -381,7 +387,8 @@ public class WorkflowPublishService {
 
         RuntimeDiffSummary diffSummary = normalizePublishDiffSummary(rawDiffSummary);
         response.setDiffSummary(diffSummary);
-        response.setRequireConfirm(diffSummary != null && Boolean.TRUE.equals(diffSummary.getChanged()));
+        response.setRequireConfirm((diffSummary != null && Boolean.TRUE.equals(diffSummary.getChanged()))
+                || response.getQualityChecks().stream().anyMatch(check -> check.change() != null));
         response.setCanPublish(response.getErrors().isEmpty());
         return response;
     }
@@ -523,8 +530,10 @@ public class WorkflowPublishService {
     }
 
     private RuntimeWorkflowDefinition loadRuntimeDefinitionFromExport(DataWorkflow workflow) {
-        return runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(
+        var definition = runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(
                 dolphinSchedulerService.target(workflow), workflow.getProjectCode(), workflow.getWorkflowCode());
+        if (qualityChecks != null && definition != null) qualityChecks.stripNodes(definition);
+        return definition;
     }
 
     private boolean isFirstDeploy(DataWorkflow workflow) {

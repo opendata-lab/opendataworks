@@ -1277,6 +1277,10 @@ public class DolphinSchedulerService {
         return requireInstance(target, workflowCode, instanceId).getGlobalParams();
     }
 
+    public com.onedata.portal.dto.dolphin.DolphinProcessInstance instanceAtTarget(DolphinConfig target, long workflowCode, long instanceId) {
+        return requireInstance(target, workflowCode, instanceId);
+    }
+
     public void executeInstanceAtTarget(DolphinConfig target, long workflowCode, long instanceId,
             WorkflowInstanceAction action, Long taskCode) {
         var instance = requireInstance(target, workflowCode, instanceId);

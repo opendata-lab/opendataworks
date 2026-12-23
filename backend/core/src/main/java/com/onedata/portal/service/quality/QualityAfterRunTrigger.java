@@ -75,7 +75,7 @@ public class QualityAfterRunTrigger {
                         && (!freshness.isEnabled() || !QualityMeasurement.hasFreshnessThreshold(params))) continue;
                 if (!lookedUpDate && QualityMeasurement.needsDate(rule.getRuleType(), rule.getStrength(), params)) {
                     lookedUpDate = true;
-                    date = businessDate(workflow, target, instanceId);
+                    date = businessDate(scheduler, json, workflow, target, instanceId);
                 }
                 checks.check(activeTables.get(rule.getTableId()), rule, params, date, workflow.getSpaceId(),
                         workflow.getId(), instanceId, "system");
@@ -85,12 +85,17 @@ public class QualityAfterRunTrigger {
         }
     }
 
-    private String businessDate(DataWorkflow workflow, DolphinConfig target, Long instanceId) {
+    static String businessDate(DolphinSchedulerService scheduler, ObjectMapper json,
+                               DataWorkflow workflow, DolphinConfig target, Long instanceId) {
         try {
-            String params = scheduler.instanceGlobalParams(target, workflow.getWorkflowCode(), instanceId);
+            var instance = scheduler.instanceAtTarget(target, workflow.getWorkflowCode(), instanceId);
+            String params = instance == null ? null : instance.getGlobalParams();
             if (params != null) {
                 for (var param : json.readTree(params)) {
-                    if ("biz_date".equals(param.path("prop").asText())) return param.path("value").asText(null);
+                    if ("biz_date".equals(param.path("prop").asText())) {
+                        return DolphinDateParam.resolve(param.path("value").asText(null),
+                                instance.getScheduleTime(), instance.getStartTime());
+                    }
                 }
             }
         } catch (Exception e) {

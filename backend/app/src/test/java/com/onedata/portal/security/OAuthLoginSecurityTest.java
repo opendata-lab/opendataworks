@@ -31,6 +31,7 @@ import com.onedata.portal.controller.TaskExecutionController;
 import com.onedata.portal.service.ServiceAccountTokenService;
 import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.service.WorkflowExecutionMonitorService;
+import com.onedata.portal.service.quality.QualityNodeRunService;
 import com.sun.net.httpserver.HttpServer;
 
 import jakarta.servlet.Filter;
@@ -325,6 +326,7 @@ class OAuthLoginSecurityTest {
         contextRunner()
                 .withUserConfiguration(TaskExecutionController.class)
                 .withBean(SpaceAccessService.class, () -> mock(SpaceAccessService.class))
+                .withBean(QualityNodeRunService.class, () -> mock(QualityNodeRunService.class))
                 .withBean(WorkflowExecutionMonitorService.class, () -> mock(WorkflowExecutionMonitorService.class))
                 .run(context -> buildMvc(context)
                         .perform(post("/api" + path).contextPath("/api").servletPath(path).param("action", "STOP"))
@@ -337,6 +339,7 @@ class OAuthLoginSecurityTest {
         contextRunner()
                 .withUserConfiguration(TaskExecutionController.class)
                 .withBean(SpaceAccessService.class, () -> mock(SpaceAccessService.class))
+                .withBean(QualityNodeRunService.class, () -> mock(QualityNodeRunService.class))
                 .withBean(WorkflowExecutionMonitorService.class, () -> mock(WorkflowExecutionMonitorService.class))
                 .run(context -> buildMvc(context)
                         .perform(apiGet("/v1/executions/workflows/10/task-instances/456/log"))

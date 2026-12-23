@@ -28,10 +28,12 @@
 
 ## PR 2　强规则检查节点
 
-- [ ] `WorkflowDeployService`：构建定义后追加检查节点（Doris / MySQL 两种写法、数据源选择、`${biz_date}` 检查），改接依赖，登记编码。`WorkflowPublishService` 的比较加「质量检查」一类，`published_rule_hash` 决定「需重新发布」。
-- [ ] `WorkflowRuntimeSyncService`、`WorkflowDefinitionLifecycleService`：登记的编码跳过。`DorisAuditAccessSyncService`：跳过带 `/* odw_quality_check */` 的语句。
-- [ ] 执行监控：检查节点任务实例结束后逐条计算实际值写结果（trigger=NODE），失败时通知表负责人和工作流负责人。
-- [ ] 前端：工作流详情「需重新发布」提示和发布预览一节；画布任务小标记；运行记录子行，「从产出任务重跑」「重跑检查」。
+V88 扩展登记主键以支持存量多产出者，按检查编码与规则哈希保存已发布快照。详情接口附带画布信息，待重新发布状态同时出现在工作流列表。运行记录复用实例的展开表格。
+
+- [x] `WorkflowDeployService`：构建定义后追加检查节点（Doris / MySQL 两种写法、数据源选择、`${biz_date}` 检查），改接依赖，登记编码。`WorkflowPublishService` 的比较加「质量检查」一类，`published_rule_hash` 决定「需重新发布」。
+- [x] `WorkflowRuntimeSyncService`、`WorkflowDefinitionLifecycleService`：登记的编码跳过。`DorisAuditAccessSyncService`：跳过带 `/* odw_quality_check */` 的语句。
+- [x] 执行监控：检查节点任务实例结束后逐条计算实际值写结果（trigger=NODE），失败时通知表负责人和工作流负责人。
+- [x] 前端：工作流详情「需重新发布」提示和发布预览一节；画布任务小标记；运行记录子行，「从产出任务重跑」「重跑检查」。
 - [ ] **UC1**（本地 Dolphin 3.2.2 + Doris 2.1.11 端到端）：dws 表配「行数下限 100（强，业务日期分区，biz_date = $[yyyy-MM-dd-1]）」→ 工作流显示需重新发布 → 发布预览列出新增节点 → 发布 → 产出任务写 50 行，检查节点 FAILURE、下游无实例，结果表有实际值 50，待处理和消息到达；补数写够后「从产出任务重跑」通过，待处理消失。再改规则，节点编码不变。
 - [ ] **UC4（强）** 一张表两条强规则（行数下限 + 自定义 SQL）合成一个节点；只有一条不通过时节点失败，结果表逐条正确。Doris 多列 `non_nullable(IF((标量子查询)…))` 报错行为在此实测。MySQL 目标表（SeaTunnel 导出）的强规则同样阻断。
 - [ ] 运行态同步：Dolphin 侧有检查节点的工作流同步回 ODW，不产生新任务、不报差异；访问统计不计检查 SQL。
@@ -45,7 +47,7 @@
 
 ## PR 4　删除巡检
 
-- [ ] 删除设计「删除巡检」一节列出的后端、前端文件与引用；`OpsOverview.vue` 三处改跳 `/quality` 或删除；`V88` 删表。
+- [ ] 删除设计「删除巡检」一节列出的后端、前端文件与引用；`OpsOverview.vue` 三处改跳 `/quality` 或删除；用合并时下一个空闲 Flyway 版本删表。
 - [ ] **UC5** 任务失败仍只有运行失败消息、运维概览和运行记录，没有第二条告警；全仓 `inspection` 引用只剩历史迁移和 `inspection_fix` 历史值的显示。
 
 ## 验证、上线与回退

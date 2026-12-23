@@ -25,6 +25,7 @@ public class WorkflowPublishPreviewResponse {
     private Boolean requireConfirm = false;
 
     private RuntimeDiffSummary diffSummary;
+    private List<WorkflowQualityCheckView.Check> qualityChecks = new ArrayList<>();
 
     private List<WorkflowPublishRepairIssue> repairIssues = new ArrayList<>();
 
