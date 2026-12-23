@@ -254,7 +254,10 @@ describe('Layout 导航与空间切换器可见性', () => {
 
     await router.push('/ops-overview')
     await flushPromises()
-    expect(wrapper.vm.switcherValue).toBe('1') // 默认当前空间
+    expect(wrapper.vm.switcherValue).toBe('all') // 汇总页默认全部空间（与原型一致）
+    await router.push('/ops-overview?scope=current')
+    await flushPromises()
+    expect(wrapper.vm.switcherValue).toBe('1') // 旧链接 scope=current 仍指当前空间
 
     await router.push('/catalog?q=订单&spaceId=1&sourceId=3')
     await flushPromises()

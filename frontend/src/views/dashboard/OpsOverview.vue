@@ -270,8 +270,9 @@ let controller = null
 let seq = 0
 
 const syncFromRoute = () => {
+  // No scope in the URL means 全部空间; a spaceId or scope=current means one space.
   const qScope = String(route.query?.scope || '').toLowerCase()
-  scope.value = qScope === 'all' ? 'all' : 'current'
+  scope.value = qScope !== 'all' && (qScope === 'current' || route.query?.spaceId) ? 'current' : 'all'
   spaceId.value = scope.value === 'all' ? '' : String(route.query?.spaceId || spaces.currentSpaceId || '')
   if (scope.value === 'current' && spaceId.value && spaces.find(spaceId.value)) {
     spaces.remember(spaceId.value)
