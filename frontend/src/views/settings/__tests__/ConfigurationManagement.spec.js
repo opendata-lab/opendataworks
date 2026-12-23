@@ -125,6 +125,36 @@ describe('ConfigurationManagement', () => {
     expect(spaces.adminSpaces).toBe(null)
   })
 
+  it('自己不再是所选空间的管理员时，切换到另一个可管理空间并提示', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const authStore = useAuthStore()
+    authStore.initialized = true
+    authStore.currentUser = { userId: '7', role: 'user' }
+    const spaces = useSpaceStore()
+    spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }, { id: 3, name: '数仓', role: 'ADMIN' }]
+    spaces.loaded = true
+    spaces.remember('3')
+    const wrapper = mountView({ tab: 'members' }, pinia)
+    await flushPromises()
+    expect(spaces.adminSelected).toBe(3)
+    spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }, { id: 3, name: '数仓', role: 'VIEWER' }]
+    wrapper.findComponent(stubs.SpaceAdmin).vm.$emit('revoked')
+    await flushPromises()
+    expect(spaces.adminSelected).toBe(2)
+    expect(ElMessage.info).toHaveBeenCalledWith('你已不能管理「数仓」，已切换到「研发」')
+    wrapper.unmount()
+
+    // 顶栏写过 spaceId 时去掉它，由页面重新选（而不是显示无权管理）
+    spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }, { id: 3, name: '数仓', role: 'ADMIN' }]
+    const withId = mountView({ tab: 'members', spaceId: '3' }, pinia)
+    await flushPromises()
+    withId.findComponent(stubs.SpaceAdmin).vm.$emit('revoked')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'members' } })
+    withId.unmount()
+  })
+
   it('binds the editor only to an authorized management space, including for a non-platform admin', async () => {
     const pinia = createPinia()
     useAuthStore(pinia).currentUser = { userId: '7', role: 'user' }

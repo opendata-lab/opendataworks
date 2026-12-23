@@ -183,8 +183,10 @@ const switcherMode = computed(() => {
   if (isSpaceAdminRoute(route) && spaces.adminSpaces?.length) return 'admin'
   return ''
 })
+// A summary page also shows it when the only alternative is 「平台级消息」 (admin without spaces).
 const showSpaceSwitcher = computed(() => switcherMode.value === 'admin' ||
-  (Boolean(switcherMode.value) && spaces.items.length > 0))
+  (switcherMode.value === 'summary' ? switcherOptions.value.length > 1
+    : Boolean(switcherMode.value) && spaces.items.length > 0))
 const switcherOptions = computed(() => {
   if (switcherMode.value === 'admin') {
     return spaces.adminSpaces.map(item => ({ value: String(item.id), label: item.name }))

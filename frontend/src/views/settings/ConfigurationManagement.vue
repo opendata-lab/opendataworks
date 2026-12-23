@@ -14,7 +14,7 @@
       </el-alert>
       <el-empty v-else-if="unavailable" description="你没有该空间的管理权限。" />
       <el-empty v-else-if="!loadingSpaces && !managed.length" :description="isPlatformAdmin ? '暂无可管理的空间' : '没有管理中心访问权限'" />
-      <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="loadManagedSpaces" />
+      <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="onRevoked" />
       <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" :space-name="selectedSpace?.name || ''" />
     </template>
     <SpaceList v-else-if="activeTab === 'spaces'" />
@@ -65,6 +65,16 @@ const loadingSpaces = ref(false)
 const selectedSpace = computed(() => managed.value.find(row => String(row.id) === String(selected.value)) || null)
 
 let loadSeq = 0
+let revokedName = ''
+// The user just gave up managing the selected space: move to another manageable one, as when the
+// settings page opens on a space the user cannot manage (an explicit spaceId would show 无权管理).
+async function onRevoked() {
+  revokedName = selectedSpace.value?.name || ''
+  selected.value = null
+  const { spaceId, ...rest } = route.query || {}
+  if (spaceId) await router.replace({ path: route.path, query: rest })
+  else await loadManagedSpaces()
+}
 async function loadManagedSpaces() {
   if (!isSpaceTab.value || !authStore?.currentUser?.userId || !spaces) return
   const seq = ++loadSeq
@@ -89,9 +99,12 @@ async function loadManagedSpaces() {
       const preferred = (selected.value != null && rows.find(row => String(row.id) === String(selected.value)))
         || current
         || rows[0]
-      if (selected.value == null && !current && preferred && spaces.current) {
+      if (revokedName && preferred) {
+        ElMessage.info(`你已不能管理「${revokedName}」，已切换到「${preferred.name}」`)
+      } else if (selected.value == null && !current && preferred && spaces.current) {
         ElMessage.info(`你不能管理「${spaces.current.name}」，已切换到「${preferred.name}」`)
       }
+      revokedName = ''
       selected.value = preferred ? preferred.id : null
     }
   } catch {

@@ -278,4 +278,32 @@ describe('Layout 导航与空间切换器可见性', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({})
   })
+  it('顶栏选择器的边界：带尾斜杠的路径、仅有平台级消息、设置页回退到成员、目录保留浏览维度', async () => {
+    const { wrapper, router, spaces } = await mountLayout({ role: 'admin', spaceItems: [], initialPath: '/notifications?spaceId=platform' })
+    const switcher = () => wrapper.find('[data-testid="space-switcher"]')
+    // 没加入任何空间的平台管理员仍可在全部空间与平台级消息之间切换
+    expect(switcher().exists()).toBe(true)
+    expect(wrapper.vm.switcherOptions.map(o => o.value)).toEqual(['all', 'platform'])
+    expect(wrapper.vm.switcherValue).toBe('platform')
+
+    spaces.items = [{ id: 1, name: '研发', role: 'ADMIN' }, { id: 2, name: '财务', role: 'VIEWER' }]
+    await router.push('/runs/?scope=current&spaceId=1')
+    await flushPromises()
+    expect(switcher().exists()).toBe(true)
+    expect(wrapper.vm.switcherValue).toBe('1')
+
+    // 设置页把不能打开的页签回退到成员时，仍按它发布的可管理空间显示
+    await router.push('/settings/?tab=compute')
+    spaces.adminSpaces = [{ id: 1, name: '研发' }]
+    spaces.adminSelected = 1
+    await flushPromises()
+    expect(switcher().exists()).toBe(true)
+    spaces.adminSpaces = null
+
+    await router.push('/catalog?spaceId=1&dim=domain&businessDomain=Sales&page=3')
+    await flushPromises()
+    wrapper.vm.handleSpaceSwitch('2')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ dim: 'domain', spaceId: '2' })
+  })
 })

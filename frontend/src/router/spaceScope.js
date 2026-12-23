@@ -32,7 +32,8 @@ export const summaryScopes = {
   '/catalog': {
     defaultAll: true,
     read: spaceIdRead,
-    write: (query, value) => ({ ...pick(query, ['q']), ...(value === 'all' ? {} : { spaceId: value }) })
+    // The browsing dimension stays; the selected node, filters and page belong to one space.
+    write: (query, value) => ({ ...pick(query, ['q', 'dim']), ...(value === 'all' ? {} : { spaceId: value }) })
   },
   '/search': {
     defaultAll: true,
@@ -56,7 +57,10 @@ export const summaryScopes = {
   }
 }
 
-export const summaryScopeFor = path => summaryScopes[path] || null
+// Vue Router also matches a trailing slash (/runs/), so compare without it.
+const canonical = path => String(path || '').replace(/\/+$/, '') || '/'
+
+export const summaryScopeFor = path => summaryScopes[canonical(path)] || null
 
 // The selected value for the top bar: 'all', a space id, or the current space when the page
 // defaults to one space and the query names none.
@@ -66,7 +70,7 @@ export function selectedSummaryValue(scope, query, currentSpaceId) {
   return scope.defaultAll ? 'all' : String(currentSpaceId || '')
 }
 
-// Space administration tabs in the admin center use the top-bar selector, limited to the spaces
-// the user can manage.
-export const isSpaceAdminRoute = route =>
-  route?.path === '/settings' && ['members', 'datasource', undefined, ''].includes(route.query?.tab)
+// Space administration in the admin center uses the top-bar selector, limited to the spaces the user
+// can manage. The settings page publishes that list only while a space tab is shown (including its
+// fallback to 成员 for a tab the user cannot open), so the path alone decides here.
+export const isSpaceAdminRoute = route => canonical(route?.path) === '/settings'
