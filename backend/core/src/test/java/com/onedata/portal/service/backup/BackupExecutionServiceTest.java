@@ -113,8 +113,15 @@ class BackupExecutionServiceTest {
         flaky.setSnapshotName("odw_r55_20261223"); flaky.setStatus(BackupRun.STATUS_RUNNING); flaky.setStep(BackupRun.STEP_POLLING);
         when(runMapper.selectById(55L)).thenReturn(flaky);
         when(doris.showBackup(1L, "hr")).thenThrow(new RuntimeException("Communications link failure"));
+        flaky.setStartedAt(LocalDateTime.of(2026, 12, 22, 3, 0));
         exec.advanceRun(55L, true);
         verify(scopeMapper, never()).releaseActiveRun(eq(11L), anyLong());
+
+        // 1d. The same error past the 25h limit after submission -> failed, occupancy released
+        flaky.setStartedAt(LocalDateTime.of(2026, 12, 22, 0, 59));
+        exec.advanceRun(55L, true);
+        verify(scopeMapper).releaseActiveRun(11L, 55L);
+        verify(itemMapper).updateStatusByRunId(55L, BackupItem.STATUS_FAILED);
 
         // 2. CANCELLED -> marks items FAILED, releases occupancy, sanitizes credentials
         BackupRun polling = new BackupRun();
