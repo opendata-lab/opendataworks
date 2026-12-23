@@ -19,6 +19,7 @@ import lombok.Data;
 public class WorkflowDetailResponse {
 
     private DataWorkflow workflow;
+    private WorkflowQualityCheckView qualityChecks;
 
     private List<WorkflowTaskRelation> taskRelations;
 

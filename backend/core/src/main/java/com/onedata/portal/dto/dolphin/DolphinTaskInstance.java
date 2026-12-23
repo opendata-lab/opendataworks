@@ -2,6 +2,7 @@ package com.onedata.portal.dto.dolphin;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 
@@ -20,6 +21,8 @@ public class DolphinTaskInstance {
     private String name;
     private String taskType;
     private Long taskCode;
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String taskParams;
     private String flag;
     private String state;
     private String startTime;

@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.StrongRuleSql;
+
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.TablePartitionInfo;
@@ -907,9 +909,11 @@ public class DorisConnectionService {
         String database = table.getDbName();
         if (sql == null) {
             String tableName = TableVisibility.name(database, table.getTableName());
-            sql = "SELECT /* odw_quality_check */ COUNT(*) FROM "
+            sql = "SELECT " + StrongRuleSql.MARKER + " COUNT(*) FROM "
                     + quoteIdentifier(cluster, database) + "." + quoteIdentifier(cluster, tableName);
             if (partitionColumn != null) sql += " WHERE " + quoteIdentifier(cluster, partitionColumn) + " = ?";
+        } else if (!sql.contains(StrongRuleSql.MARKER)) {
+            sql = StrongRuleSql.MARKER + " " + sql;
         }
         try (Connection connection = subjectAccounts.openFreshnessConnection(cluster.getId(), database);
                 PreparedStatement stmt = connection.prepareStatement(sql)) {

@@ -8,6 +8,7 @@
             <el-tag v-if="workflow?.workflow?.status" :type="getWorkflowStatusType(workflow.workflow.status)" size="small">
               {{ getWorkflowStatusText(workflow.workflow.status) }}
             </el-tag>
+            <el-tag v-if="workflow?.qualityChecks?.needsRepublish" type="warning" size="small">需重新发布</el-tag>
             <FavoriteButton v-if="workflowRef && workflow?.workflow" :object-ref="workflowRef" v-model="workflowFavorite" :disabled="!workflowFavoriteReady" />
           </div>
           <div class="actions">
@@ -201,6 +202,12 @@
         <el-tabs v-model="activeTab" class="detail-tabs">
           <el-tab-pane label="Tasks" name="tasks">
           <div class="tab-content">
+            <WorkflowQualityCanvas
+              v-if="workflow?.qualityChecks?.checks?.length"
+              :definition="workflow.workflow.definitionJson"
+              :checks="workflow.qualityChecks.checks"
+              :space-id="workflow.workflow.spaceId"
+            />
             <WorkflowTaskManager 
               v-if="workflow?.workflow?.id" 
               :workflow-id="workflow.workflow.id"
@@ -835,7 +842,7 @@
 
 <script setup>
 import { useDevelopment } from '@/views/spaces/development'
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, h } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, h, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
 import { Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
@@ -885,6 +892,8 @@ import { useInlineFieldEditing } from './composables/useInlineFieldEditing'
 import { useScheduleForm } from './composables/useScheduleForm'
 import { useVersionCompare } from './composables/useVersionCompare'
 import { useVersionMutations } from './composables/useVersionMutations'
+
+const WorkflowQualityCanvas = defineAsyncComponent(() => import('./WorkflowQualityCanvas.vue'))
 
 const { workflowApi, taskApi, space, canWrite, signal } = useDevelopment()
 const route = useRoute()

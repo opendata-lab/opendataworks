@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.portal.config.FreshnessCheckProperties;
+import com.onedata.portal.dto.dolphin.DolphinTaskInstance;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.service.DolphinSchedulerService;
@@ -39,6 +40,71 @@ class QualityChecksTest {
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final QualityChecks checks = new QualityChecks(measurement, rules, results, freshness, events,
             new TransactionTemplate(transactions));
+
+    @Test
+    void terminalCheckUsesExecutedRuleSetOnceAndRecordsEachRule() throws Exception {
+        when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        var table = new DataTable();
+        table.setId(1L);
+        table.setClusterId(2L);
+        var flow = new DataWorkflow();
+        flow.setId(3L);
+        flow.setSpaceId(4L);
+        flow.setWorkflowCode(7L);
+        var registry = mock(WorkflowQualityCheckMapper.class);
+        var current = new WorkflowQualityCheckMapper.Node(3L, 1L, 8L, 80L, "current", null);
+        var definitions = new WorkflowQualityChecks(registry, rules, tables, null, null, null, null, null, json);
+        var dolphin = mock(DolphinSchedulerService.class);
+        var runs = new QualityNodeRunService(registry, tables, results, definitions, checks, dolphin, json,
+                new TransactionTemplate(transactions));
+        String hash = "a".repeat(64);
+        when(registry.ruleSet(80L, hash)).thenReturn("""
+                [{"id":10,"type":"ROW_COUNT","params":{"scope":"BIZ_DATE_PARTITION","partitionColumn":"dt","minRows":100}},
+                 {"id":11,"type":"CUSTOM_SQL","params":{"sql":"SELECT 0","op":"=","expected":0}}]
+                """);
+        when(registry.lockNode(80L)).thenReturn(80L);
+        when(tables.selectById(1L)).thenReturn(table);
+        var target = new DolphinConfig();
+        when(dolphin.instanceGlobalParams(target, 7L, 9L))
+                .thenReturn("[{\"prop\":\"biz_date\",\"value\":\"2026-12-22\"}]");
+        when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt()))
+                .thenReturn(50L, 150L);
+        when(source.qualityNumber(eq(table), eq("SELECT 0"), isNull(), eq("2026-12-22"), anyInt()))
+                .thenReturn(0L);
+        var saved = new java.util.ArrayList<TableQualityResult>();
+        when(results.nodeResults(3L, 9L)).thenAnswer(call -> List.copyOf(saved));
+        when(results.insert(any(TableQualityResult.class))).thenAnswer(call -> {
+            TableQualityResult result = call.getArgument(0);
+            result.setId(100L + saved.size());
+            saved.add(result);
+            return 1;
+        });
+        var first = new DolphinTaskInstance();
+        first.setId(81L);
+        first.setTaskCode(80L);
+        first.setState("FAILURE");
+        first.setEndTime("2026-12-23 02:05:00");
+        first.setTaskParams(json.writeValueAsString(java.util.Map.of("sql",
+                "SELECT /* odw_quality_check */ 1 /* odw_quality_rule_set:" + hash + " */")));
+        var nodes = java.util.Map.of(80L, current);
+        runs.record(flow, target, 9L, List.of(first), nodes);
+        runs.record(flow, target, 9L, List.of(first), nodes);
+
+        assertEquals(List.of("FAIL", "PASS"), saved.stream().map(TableQualityResult::getStatus).toList());
+        var fail = saved.get(0);
+        assertEquals("NODE", fail.getTrigger());
+        assertEquals(9L, fail.getWorkflowInstanceId());
+        assertEquals(81L, fail.getTaskInstanceId());
+        assertEquals("50", fail.getActualValue());
+        verify(events).publishEvent(new QualityChecks.Failed(4L, 100L));
+
+        first.setId(82L);
+        first.setState("SUCCESS");
+        runs.record(flow, target, 9L, List.of(first), nodes);
+        assertEquals(4, saved.size());
+        assertEquals("150", saved.get(2).getActualValue());
+        verify(results).resolveEarlier(saved.get(2));
+    }
 
     @Test
     void workflowSuccessRecordsStaleAndLaterPassingFreshnessForWrittenTables() {

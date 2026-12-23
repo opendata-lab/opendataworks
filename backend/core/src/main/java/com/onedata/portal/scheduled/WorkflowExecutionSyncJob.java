@@ -11,6 +11,7 @@ import com.onedata.portal.service.DolphinSchedulerService;
 import com.onedata.portal.service.WorkflowInstanceCacheService;
 import com.onedata.portal.service.WorkflowRunService;
 import com.onedata.portal.service.quality.QualityAfterRunTrigger;
+import com.onedata.portal.service.quality.QualityNodeRunService;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,6 +42,9 @@ public class WorkflowExecutionSyncJob {
     private final DolphinSchedulerService dolphinSchedulerService;
     private final QualityAfterRunTrigger qualityAfterRunTrigger;
     private final WorkflowRunService workflowRunService;
+
+    @Autowired
+    private QualityNodeRunService qualityNodeRuns;
 
     public WorkflowExecutionSyncJob(DataWorkflowMapper dataWorkflowMapper, WorkflowInstanceCacheService cacheService,
                                     DolphinSchedulerService dolphinSchedulerService, QualityAfterRunTrigger qualityAfterRunTrigger) {
@@ -77,6 +81,7 @@ public class WorkflowExecutionSyncJob {
                 if (workflowRunService != null) cacheService.replaceCache(workflow, target, instances, observedAt);
                 else cacheService.replaceCache(workflow, instances);
                 recordSyncedKeys(syncedRunKeys, workflow, target, instances);
+                if (qualityNodeRuns != null) qualityNodeRuns.sync(workflow, target, instances, observedAt);
                 for (WorkflowInstanceSummary instance : recentSuccesses(instances, observedAt)) {
                     qualityAfterRunTrigger.onWorkflowSucceeded(workflow, target, instance.getInstanceId(),
                         isBackfill(instance.getCommandType()));

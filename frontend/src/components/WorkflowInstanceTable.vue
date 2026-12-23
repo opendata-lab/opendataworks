@@ -53,7 +53,9 @@
             </el-table-column>
             <el-table-column prop="taskName" label="任务名称" min-width="180">
               <template #default="{ row: task }">
-                {{ task.taskName }}
+                <span :class="{ 'quality-child-name': task.qualityProducerTaskId }">
+                  {{ task.qualityProducerTaskId ? '↳ ' : '' }}{{ task.taskName }}
+                </span>
                 <el-tag v-if="task.flag === 'NO'" type="info" size="small">历史</el-tag>
               </template>
             </el-table-column>
@@ -62,6 +64,18 @@
                 <el-tag :type="getInstanceStatusType(task.status)" size="small">
                   {{ getInstanceStatusText(task.status) }}
                 </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="tasks(row).hasQualityChecks" label="规则与实际值" min-width="230">
+              <template #default="{ row: task }">
+                <template v-if="task.qualityProducerTaskId">
+                  <div v-for="(result, index) in task.qualityResults" :key="index" class="quality-result">
+                    {{ result.rule }} · {{ qualityStatus[result.status] }}
+                    <span v-if="result.actualValue != null"> · 实际 {{ result.actualValue }}</span>
+                    <div v-if="result.message && result.status === 'ERROR'" class="quality-error">{{ result.message }}</div>
+                  </div>
+                  <span v-if="!task.qualityResults?.length">等待结果</span>
+                </template>
               </template>
             </el-table-column>
             <el-table-column prop="host" label="主机" min-width="150">
@@ -79,7 +93,7 @@
             <el-table-column prop="durationSeconds" label="时长" width="100">
               <template #default="{ row: task }">{{ formatDurationSeconds(task.durationSeconds) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="110" fixed="right">
+            <el-table-column label="操作" :width="tasks(row).hasQualityChecks ? 200 : 110" fixed="right">
               <template #default="{ row: task }">
                 <el-button
                   v-if="task.taskInstanceId != null"
@@ -87,8 +101,19 @@
                   type="primary"
                   @click="selectedLog = { workflowId: row.workflowId, instanceId: row.instanceId, spaceId: row.spaceId, task }"
                 >日志</el-button>
+                <template v-if="canRerun(row) && task.flag !== 'NO' && task.qualityNodeActive">
+                  <el-button
+                    v-if="task.qualityProducerTaskCode"
+                    link type="primary"
+                    @click="pending = { row, task, code: task.qualityProducerTaskCode, action: 'TASK_POST', label: '从产出任务重跑' }"
+                  >从产出任务重跑</el-button>
+                  <el-button
+                    link type="primary"
+                    @click="pending = { row, task, code: task.dolphinTaskCode, action: 'TASK_ONLY', label: '重跑检查' }"
+                  >重跑检查</el-button>
+                </template>
                 <el-button
-                  v-if="canRerun(row) && task.flag !== 'NO' && task.dolphinTaskCode > 0"
+                  v-if="!task.qualityProducerTaskId && canRerun(row) && task.flag !== 'NO' && task.dolphinTaskCode > 0"
                   link type="primary"
                   @click="pending = { row, task, action: 'TASK_ONLY', label: '运行' }"
                 >运行</el-button>
@@ -219,8 +244,8 @@
   >
     <p>{{ pending.row.workflowName }} · 实例 #{{ pending.row.instanceId }}</p>
     <template v-if="pending.task">
-      <p>节点：{{ pending.task.taskName }}</p>
-      <el-radio-group v-model="pending.action" :disabled="submitting" aria-label="运行范围">
+      <p v-if="pending.action !== 'TASK_POST' || !pending.code">节点：{{ pending.task.taskName }}</p>
+      <el-radio-group v-if="!pending.code" v-model="pending.action" :disabled="submitting" aria-label="运行范围">
         <el-radio value="TASK_ONLY">只跑本节点</el-radio>
         <el-radio value="TASK_POST">加下游</el-radio>
       </el-radio-group>
@@ -323,10 +348,10 @@ const refreshAfterSubmit = row => {
 
 const submit = async () => {
   if (submitting.value) return
-  const { row, action, task, label } = pending.value
+  const { row, action, task, label, code } = pending.value
   submitting.value = true
   try {
-    await executionClientFor(row).executeWorkflowInstance(row.workflowId, row.instanceId, action, task?.dolphinTaskCode)
+    await executionClientFor(row).executeWorkflowInstance(row.workflowId, row.instanceId, action, code ?? task?.dolphinTaskCode)
     if (dev?.signal?.aborted || localController.signal.aborted) return
     ElMessage.success(`${label}请求已提交`)
     pending.value = null
@@ -344,8 +369,23 @@ const taskInstances = ref({})
 const tasks = row => taskInstances.value[getInstanceRowKey(row)]
 const visibleTasks = row => {
   const { records, showHistory } = tasks(row)
-  return showHistory ? records : records.filter(task => task.flag !== 'NO')
+  const visible = showHistory ? records : records.filter(task => task.flag !== 'NO')
+  const parentById = new Map(visible.filter(task => task.platformTaskId)
+    .map(task => [task.platformTaskId, task]))
+  const children = new Map()
+  const roots = []
+  for (const task of visible) {
+    const parent = parentById.get(task.qualityProducerTaskId)
+    if (!parent) {
+      roots.push(task)
+      continue
+    }
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent).push(task)
+  }
+  return roots.flatMap(task => [task, ...(children.get(task) || [])])
 }
+const qualityStatus = { PASS: '通过', FAIL: '未通过', ERROR: '检查失败' }
 
 watch(
   () => props.instances,
@@ -376,6 +416,7 @@ const loadTaskInstances = async (row) => {
   try {
     state.records = await executionClientFor(row).getWorkflowExecutionTasks(row.workflowId, row.instanceId)
     state.historyCount = state.records.filter(task => task.flag === 'NO').length
+    state.hasQualityChecks = state.records.some(task => task.qualityProducerTaskId != null)
   } catch (error) {
     state.error = `任务实例加载失败：${error.message}`
   } finally {
@@ -389,6 +430,16 @@ const openDolphinInstance = (row) => {
 </script>
 
 <style scoped>
+.quality-child-name {
+  padding-left: 12px;
+}
+.quality-result + .quality-result {
+  margin-top: 4px;
+}
+.quality-error {
+  color: var(--el-text-color-secondary);
+}
+
 .task-instance-panel {
   padding: 12px 24px 18px 68px;
 }

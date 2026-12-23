@@ -42,6 +42,9 @@ public class DataWorkflow {
 
     private String definitionJson;
 
+    @TableField(exist = false)
+    private Boolean qualityNeedsRepublish;
+
     private String entryTaskIds;
 
     private String exitTaskIds;

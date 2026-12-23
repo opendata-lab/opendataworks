@@ -55,6 +55,7 @@
               <el-tag size="small" :type="getWorkflowStatusType(row.status)">
                 {{ getWorkflowStatusText(row.status) }}
               </el-tag>
+              <el-tag v-if="row.qualityNeedsRepublish" size="small" type="warning">需重新发布</el-tag>
             </div>
             <div class="workflow-meta">
               <span>ID: {{ row.id }}</span>

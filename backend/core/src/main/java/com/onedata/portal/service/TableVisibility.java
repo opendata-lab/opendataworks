@@ -14,7 +14,7 @@ public final class TableVisibility {
                 && !(principal.getAuthenticationMethod() == AuthenticationMethod.SESSION && principal.isAdmin());
     }
 
-    static String name(String database, String table) {
+    public static String name(String database, String table) {
         String prefix = database + ".";
         return table != null && table.startsWith(prefix) ? table.substring(prefix.length()) : table;
     }

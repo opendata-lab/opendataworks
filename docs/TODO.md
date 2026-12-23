@@ -17,7 +17,9 @@
 
 - 弱新鲜度规则已有产出后检查。到点检查延期，后续增加每日截止时间和触发记录。
 - 质量大盘已有全空间覆盖汇总。按数据分层统计规则覆盖延期。
-- PR 2 接入强规则检查节点、工作流发布提示、强规则执行记录和重跑。PR 1 已支持保存强规则配置。
+- PR 2 现场复核：在隔离 Dolphin、Doris 和 MySQL 部署上完成 UC1、UC4（强）和运行态同步，验证 V88、重跑、消息、待处理和 Doris 多列检查。来源为 2026-12-23 [PR 2 执行计划](plans/2026-12-23-inspection-split-plan.md#pr-2强规则检查节点)。
+- PR 2 运行记录仍只显示 Dolphin 返回的任务实例。复核原型时补充历史工作流版本的拓扑查询，才能准确展示检查阻断后「未运行」的下游节点。来源为 2026-12-23 [强规则运行记录设计](design/2026-12-23-inspection-split-design.md)。
+- 本地后端复核：沙箱禁止两个既有 HTTP mock 绑定本地端口。待无此限制的环境复跑 `DolphinOpenApiClientExportCompatibilityTest` 和 `OAuthLoginSecurityTest` 的假 IdP 登录流程。来源为 2026-12-23 [PR 2 执行计划](plans/2026-12-23-inspection-split-plan.md)。
 - PR 3 增加数据总览的清理候选和集群健康页，包括 Doris 2.x 节点资源字段修正。
 - PR 4 删除巡检入口、规则和存量表，并移除旧新鲜度表。
 - PR 1 本地复核：在隔离 MySQL 上执行 V87，并通过 DolphinScheduler 验证工作流成功、弱规则失败、负责人消息与待处理、下一次通过消除待处理。内存测试覆盖 SQL 映射与状态计算，当前沙箱无法使用 Docker 或绑定本地测试端口。

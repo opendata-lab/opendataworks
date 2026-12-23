@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.WorkflowQualityChecks;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -49,6 +51,9 @@ public class WorkflowQueryService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
     };
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowQualityChecks qualityChecks;
+
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final WorkflowPublishRecordMapper workflowPublishRecordMapper;
@@ -95,6 +100,10 @@ public class WorkflowQueryService {
         attachLatestInstanceInfo(result.getRecords());
         attachCurrentVersionInfo(result.getRecords());
         attachOwnerDisplayNames(result.getRecords());
+        if (qualityChecks != null) {
+            var pending = qualityChecks.needsRepublish(result.getRecords().stream().map(DataWorkflow::getId).toList());
+            result.getRecords().forEach(workflow -> workflow.setQualityNeedsRepublish(pending.contains(workflow.getId())));
+        }
         return result;
     }
 
@@ -124,6 +133,7 @@ public class WorkflowQueryService {
         List<WorkflowInstanceCache> recentInstances = resolveRecentInstances(workflow, 10);
         List<WorkflowVersion> safeVersions = redactVersionsForApi(versions);
         return WorkflowDetailResponse.builder()
+                .qualityChecks(qualityChecks == null ? null : qualityChecks.status(workflowId))
                 .workflow(workflow)
                 .taskRelations(relations)
                 .versions(safeVersions)

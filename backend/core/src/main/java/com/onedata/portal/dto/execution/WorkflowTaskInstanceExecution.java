@@ -1,6 +1,7 @@
 package com.onedata.portal.dto.execution;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import lombok.Builder;
 import lombok.Data;
 
@@ -27,4 +28,10 @@ public class WorkflowTaskInstanceExecution {
     private LocalDateTime startTime;
     private LocalDateTime endTime;
     private Integer durationSeconds;
+    private Long qualityProducerTaskId;
+    private Long qualityProducerTaskCode;
+    private Boolean qualityNodeActive;
+    private List<RuleResult> qualityResults;
+
+    public record RuleResult(String rule, String status, String actualValue, String message) {}
 }

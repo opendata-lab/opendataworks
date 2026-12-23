@@ -55,6 +55,13 @@ public interface TableQualityResultMapper extends BaseMapper<TableQualityResult>
             """)
     int resolveEarlier(TableQualityResult pass);
 
+    @Select("""
+            SELECT * FROM table_quality_result
+            WHERE workflow_id = #{workflowId} AND workflow_instance_id = #{instanceId} AND `trigger` = 'NODE'
+            ORDER BY id
+            """)
+    List<TableQualityResult> nodeResults(Long workflowId, Long instanceId);
+
     @Select("SELECT COUNT(*) FROM table_quality_result WHERE rule_id = #{ruleId} AND workflow_instance_id = #{instanceId}")
     long countForInstance(Long ruleId, Long instanceId);
 }

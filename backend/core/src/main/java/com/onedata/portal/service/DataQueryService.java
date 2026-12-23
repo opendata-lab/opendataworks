@@ -1539,7 +1539,7 @@ public class DataQueryService {
     }
 
     /** Saved quality queries require a SELECT and do not use the lexical parser fallback. */
-    public static void validateQualitySelect(String sql) {
+    public static String normalizeQualitySelect(String sql) {
         String normalized = maskCommentsAndQuotedText(sql);
         // 不按关键字拦 REPLACE 等：它也是只读的字符串函数，已有新鲜度查询在用；写语句由下面的解析和只读账号拦住
         if (sql.contains("/*")
@@ -1548,7 +1548,7 @@ public class DataQueryService {
         }
         try {
             var statements = CCJSqlParserUtil.parseStatements(sql).getStatements();
-            if (statements.size() == 1 && statements.get(0) instanceof Select) return;
+            if (statements.size() == 1 && statements.get(0) instanceof Select select) return select.toString();
         } catch (JSQLParserException e) {
             throw new IllegalArgumentException("仅支持单条只读 SELECT", e);
         }

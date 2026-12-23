@@ -1,5 +1,7 @@
 package com.onedata.portal.service.audit;
 
+import com.onedata.portal.service.quality.StrongRuleSql;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -71,7 +73,12 @@ public class DorisAuditSqlTableParser {
         return SYSTEM_SCHEMAS.contains(normalized);
     }
 
+    static boolean isQualityCheck(String sql) {
+        return sql != null && sql.contains(StrongRuleSql.MARKER);
+    }
+
     public List<AuditTableReference> parse(String sql, String defaultDatabase) {
+        if (isQualityCheck(sql)) return List.of();
         if (!StringUtils.hasText(sql)) {
             return new ArrayList<>();
         }

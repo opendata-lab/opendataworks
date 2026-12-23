@@ -105,6 +105,28 @@ it.each(['TASK_ONLY', 'TASK_POST'])('confirms %s with the task code and reloads 
   expect(getWorkflowExecutionTasks).toHaveBeenCalledTimes(2)
 })
 
+it.each([
+  ['从产出任务重跑', 'TASK_POST', 7001],
+  ['重跑检查', 'TASK_ONLY', 7002]
+])('shows rule values under the producer and submits %s', async (label, action, code) => {
+  const producer = { ...task, platformTaskId: 11 }
+  const check = {
+    taskInstanceId: 8002, dolphinTaskCode: 7002, flag: 'YES', taskName: '质量检查：orders',
+    qualityNodeActive: true, qualityProducerTaskId: 11, qualityProducerTaskCode: 7001,
+    qualityResults: [{ rule: '行数下限 ≥ 100', status: 'FAIL', actualValue: '50' }]
+  }
+  getWorkflowExecutionTasks.mockResolvedValue([producer, { ...task, taskName: '独立任务' }, check])
+  const wrapper = await render('failed')
+  await expand(wrapper)
+  const names = wrapper.findAll('td').map(item => item.text())
+  expect(names.indexOf('↳ 质量检查：orders')).toBeLessThan(names.indexOf('独立任务'))
+  expect(wrapper.text()).toContain('实际 50')
+  await click(wrapper, label)
+  expect(wrapper.findAll('label')).toHaveLength(0)
+  await click(wrapper, '确认' + label)
+  expect(executeWorkflowInstance).toHaveBeenCalledWith(10, 456, action, code)
+})
+
 it('folds superseded attempts and retains their logs without run buttons', async () => {
   getWorkflowExecutionTasks.mockResolvedValue([{ ...task, taskInstanceId: 3, taskName: '旧记录', flag: 'NO' }, task])
   const wrapper = await render('failed')

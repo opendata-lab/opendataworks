@@ -76,14 +76,50 @@ public class QualityChecks {
         });
     }
 
+    void recordNode(DataTable table, StrongRuleSql.Rule rule, String date, Long spaceId,
+                    Long workflowId, Long instanceId, Long taskInstanceId) {
+        var outcome = DatasourceSubjectAccessService.inFreshnessSpace(spaceId,
+                () -> measureNode(table, rule, date));
+        var result = new TableQualityResult();
+        result.setRuleId(rule.id());
+        result.setTableId(table.getId());
+        result.setRuleType(rule.type());
+        result.setRuleLabel(rule.label());
+        result.setStrength("STRONG");
+        result.setTrigger("NODE");
+        result.setWorkflowId(workflowId);
+        result.setWorkflowInstanceId(instanceId);
+        result.setTaskInstanceId(taskInstanceId);
+        result.setStatus(outcome.status());
+        result.setActualValue(outcome.value());
+        result.setMessage(outcome.message());
+        result.setCreatedAt(now());
+        results.insert(result);
+        if ("PASS".equals(result.getStatus())) results.resolveEarlier(result);
+        if ("FAIL".equals(result.getStatus())) events.publishEvent(new Failed(spaceId, result.getId()));
+    }
+
+    private QualityMeasurement.Outcome measureNode(DataTable table, StrongRuleSql.Rule rule, String date) {
+        try {
+            if (rule.needsDate()) QualityMeasurement.parseDate(date);
+            return measurement.measureNode(table, rule, date);
+        } catch (Exception e) {
+            return measurementError(e);
+        }
+    }
+
     private QualityMeasurement.Outcome measure(DataTable table, TableQualityRule rule, JsonNode params, String date) {
         try {
             if (QualityMeasurement.needsDate(rule.getRuleType(), rule.getStrength(), params)) QualityMeasurement.parseDate(date);
             return measurement.measure(table, rule.getRuleType(), rule.getStrength(), params, date);
         } catch (Exception e) {
-            String message = Objects.requireNonNullElse(e.getMessage(), "质量检查执行失败");
-            return new QualityMeasurement.Outcome("ERROR", null, message.substring(0, Math.min(message.length(), 500)), null);
+            return measurementError(e);
         }
+    }
+
+    private static QualityMeasurement.Outcome measurementError(Exception e) {
+        String message = Objects.requireNonNullElse(e.getMessage(), "质量检查执行失败");
+        return new QualityMeasurement.Outcome("ERROR", null, message.substring(0, Math.min(message.length(), 500)), null);
     }
 
     private static LocalDateTime now() {

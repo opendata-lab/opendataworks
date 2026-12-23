@@ -50,6 +50,31 @@
           </div>
         </section>
 
+        <section v-if="qualityChanges.length" class="publish-preview-dialog__section">
+          <div class="publish-preview-dialog__section-title">质量检查</div>
+          <el-table :data="qualityChanges" size="small">
+            <el-table-column label="变更" width="75">
+              <template #default="{ row }">
+                <el-tag :type="qualityAction[row.change].type" size="small">{{ qualityAction[row.change].text }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="检查节点" min-width="160">
+              <template #default="{ row }">质量检查：{{ row.tableName }}</template>
+            </el-table-column>
+            <el-table-column label="位置" min-width="145">
+              <template #default="{ row }">{{ row.producerName || row.producerTaskId }} 之后</template>
+            </el-table-column>
+            <el-table-column label="规则" min-width="160">
+              <template #default="{ row }">
+                <div v-for="rule in row.rules" :key="rule.id">
+                  <strong v-if="row.change === 'CHANGE' && !rule.published">{{ rule.label }}</strong>
+                  <template v-else>{{ rule.label }}</template>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
+
         <section v-if="taskAddedSection.count" class="publish-preview-dialog__section">
           <div class="publish-preview-dialog__section-title">任务新增（{{ taskAddedSection.count }}）</div>
           <div class="publish-preview-dialog__tag-list">
@@ -311,6 +336,12 @@ const createSectionState = (value, limit = MAX_RENDER_COUNT) => {
 }
 
 const summary = computed(() => props.preview?.diffSummary || {})
+const qualityChanges = computed(() => normalizeArray(props.preview?.qualityChecks).filter(check => check.change))
+const qualityAction = {
+  ADD: { type: 'success', text: '新增' },
+  CHANGE: { type: 'primary', text: '修改' },
+  REMOVE: { type: 'danger', text: '删除' }
+}
 const warnings = computed(() => normalizeArray(props.preview?.warnings))
 const workflowFieldSection = computed(() => createSectionState(summary.value.workflowFieldChanges))
 const taskAddedSection = computed(() => createSectionState(summary.value.taskAdded))

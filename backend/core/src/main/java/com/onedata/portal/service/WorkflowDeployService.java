@@ -1,5 +1,8 @@
 package com.onedata.portal.service;
 
+import com.onedata.portal.service.quality.WorkflowQualityChecks;
+import com.onedata.portal.mapper.WorkflowQualityCheckMapper.Node;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -84,6 +87,9 @@ public class WorkflowDeployService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpaceMapper spaceMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowQualityChecks qualityChecks;
 
     void setSpaceDatasourceDependencies(
             SpaceDatasourceMapper spaceDatasourceMapper,
@@ -526,6 +532,10 @@ public class WorkflowDeployService {
                     offsetInLevel));
         }
 
+        var checkNodes = qualityChecks == null ? List.<Node>of()
+                : qualityChecks.append(workflow, deployConfig, hasGlobalParam(workflow.getGlobalParams(), "biz_date"),
+                        taskMap, definitions, relationPayloads, locationPayloads);
+
         // 所有本地校验（任务元数据、DAG 环检测、批同步预检与渲染）全部通过后，再触达 Dolphin 远端
         Long actualProjectCode = dolphinSchedulerService.getProjectCodeAtTarget(deployConfig, true);
         if (actualProjectCode == null || actualProjectCode <= 0) throw new IllegalStateException("请先绑定 Dolphin 项目");
@@ -554,6 +564,7 @@ public class WorkflowDeployService {
                 locationPayloads,
                 workflow.getGlobalParams());
 
+        if (!checkNodes.isEmpty()) qualityChecks.recordPublished(workflow.getId(), checkNodes);
         updateTaskProcessCode(orderedTasks, deployedCode);
 
         // Update task status to published

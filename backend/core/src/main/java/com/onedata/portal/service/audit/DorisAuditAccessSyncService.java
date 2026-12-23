@@ -393,7 +393,7 @@ public class DorisAuditAccessSyncService {
                         lastCursorKey = cursor;
                     }
                     String sqlText = resultSet.getString("statement_text");
-                    if (eventTime == null || !StringUtils.hasText(sqlText)) {
+                    if (eventTime == null || !StringUtils.hasText(sqlText) || DorisAuditSqlTableParser.isQualityCheck(sqlText)) {
                         continue;
                     }
                     String defaultDatabase = normalizeIdentifier(resultSet.getString("database_name"));

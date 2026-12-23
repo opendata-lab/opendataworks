@@ -15,6 +15,12 @@ class DorisAuditSqlTableParserTest {
     private final DorisAuditSqlTableParser parser = new DorisAuditSqlTableParser();
 
     @Test
+    void ignoresQualityCheckSql() {
+        org.junit.jupiter.api.Assertions.assertTrue(new DorisAuditSqlTableParser()
+                .parse("SELECT /* odw_quality_check */ COUNT(*) FROM warehouse.orders", "warehouse").isEmpty());
+    }
+
+    @Test
     void classifiesInsertSelectSourcesAndTargetWithoutDoubleCounting() {
         List<AuditTableReference> references = parser.parse(
                 "INSERT INTO ads.order_summary "
