@@ -10,7 +10,7 @@ export function spaceDatasourceApi(spaceId) {
     update: (id, data) => request.put(`${base}/${id}`, data),
     remove: id => request.delete(`${base}/${id}`),
     setDefault: id => request.post(`${base}/${id}/default`),
-    accountSql: () => request.post(`${base}/account-sql`, null, { params: { sourceType: 'DORIS' } }),
+    accountSql: body => request.post(`${base}/account-sql`, body, { params: { sourceType: 'DORIS' } }),
     collection: () => request.get(`${base}/collection`),
     collect: id => request.post(`${base}/${id}/collect`)
   }
@@ -26,6 +26,7 @@ export const computeSourceApi = {
   remove: id => request.delete(`/v1/compute-sources/${id}`),
   setDefault: id => request.post(`/v1/compute-sources/${id}/default`),
   testConnection: id => request.post(`/v1/compute-sources/${id}/test`),
+  testDraft: (id, draft) => request.post('/v1/compute-sources/test-draft', draft, { params: id ? { id } : {} }),
   metadataScope: (id, database) => request.get(`/v1/compute-sources/${id}/metadata-scope`, {
     params: database ? { database } : {}, errorNotification: 'silent'
   }),

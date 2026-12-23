@@ -94,6 +94,31 @@ class ComputeSourceServiceTest {
     }
 
     @Test
+    void draftTestUsesFormValuesAndFallsBackToStoredPasswordAndListsBoundSpaces() throws Exception {
+        var existing = dorisRequest("v1:x");
+        existing.setId(5L);
+        when(clusters.selectById(5L)).thenReturn(existing);
+        when(access.decryptPlatformPassword("v1:x")).thenReturn("stored");
+        when(connections.open(eq("DORIS"), any(), isNull(), eq("platform_root"), eq("stored"), eq(false)))
+                .thenReturn(mock(Connection.class));
+        var draft = dorisRequest("");
+        draft.setFeHost("10.0.0.2");
+        assertTrue(service.testDraft(5L, draft));
+        verify(connections).open(eq("DORIS"), argThat(config -> config != null && "10.0.0.2".equals(config.getHost())),
+                isNull(), eq("platform_root"), eq("stored"), eq(false));
+
+        when(connections.open(eq("DORIS"), any(), isNull(), eq("platform_root"), eq("typed"), eq(false)))
+                .thenThrow(new SQLException("denied"));
+        assertThrows(IllegalArgumentException.class, () -> service.testDraft(null, dorisRequest("typed")));
+        var missing = dorisRequest("x");
+        missing.setFeHost(" ");
+        assertThrows(IllegalArgumentException.class, () -> service.testDraft(null, missing));
+
+        when(clusters.countBoundSpaces(5L)).thenReturn(2);
+        assertEquals(2, service.get(5L).getBoundSpaceCount());
+    }
+
+    @Test
     void deleteRejectsWhileSpaceDatasourceReferencesComputeSource() {
         var existing = dorisRequest("v1:x");
         existing.setId(5L);

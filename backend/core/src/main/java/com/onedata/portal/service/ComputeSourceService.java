@@ -437,8 +437,30 @@ public class ComputeSourceService {
     private DorisCluster describe(DorisCluster cluster) {
         if (cluster != null) {
             cluster.setTypeDefinition(adapterRegistry.definition(cluster.getSourceType()));
+            if (cluster.getId() != null) cluster.setBoundSpaceCount(dorisClusterMapper.countBoundSpaces(cluster.getId()));
         }
         return cluster;
+    }
+
+    /**
+     * 按抽屉里尚未保存的表单测试查询端口和平台账号；编辑时密码留空就用已保存的密码。
+     * 只连 MySQL 协议的查询端口，不测 HTTP 端口。
+     */
+    public boolean testDraft(Long id, DorisCluster draft) {
+        if (draft == null || !StringUtils.hasText(draft.getFeHost()) || draft.getFePort() == null
+                || !StringUtils.hasText(draft.getUsername())) {
+            throw new IllegalArgumentException("请填写 FE 主机地址、查询端口和平台账号");
+        }
+        draft.setSourceType("DORIS");
+        String password = draft.getPassword();
+        if (!StringUtils.hasText(password) && id != null) {
+            password = access.decryptPlatformPassword(requireComputeSource(id).getPassword());
+        }
+        if (draft.getDatabaseName() == null && id != null) {
+            draft.setDatabaseName(requireComputeSource(id).getDatabaseName());
+        }
+        verifyPlatformConnection(draft, password == null ? "" : password);
+        return true;
     }
 
     public static boolean isDoris(String sourceType) {

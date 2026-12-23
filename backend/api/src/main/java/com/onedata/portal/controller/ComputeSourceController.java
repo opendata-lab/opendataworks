@@ -80,6 +80,13 @@ public class ComputeSourceController {
         return Result.success();
     }
 
+    /** 按抽屉里尚未保存的表单测试查询端口和平台账号；id 为空表示新增。 */
+    @RequireRole("admin")
+    @PostMapping("/test-draft")
+    public Result<Boolean> testDraft(@RequestParam(required = false) Long id, @RequestBody DorisCluster draft) {
+        return Result.success(computeSourceService.testDraft(id, draft));
+    }
+
     @RequireRole("admin")
     @PostMapping("/{id}/test")
     public Result<Boolean> testConnection(@PathVariable Long id) {

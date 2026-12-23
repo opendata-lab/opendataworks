@@ -23,6 +23,9 @@ public interface DorisClusterMapper extends BaseMapper<DorisCluster> {
     @Select("SELECT COUNT(*) FROM space_datasource WHERE cluster_id = #{id}")
     int countSpaceBindings(Long id);
 
+    @Select("SELECT COUNT(DISTINCT space_id) FROM space_datasource WHERE cluster_id = #{id}")
+    int countBoundSpaces(Long id);
+
     @Select("SELECT COUNT(*) FROM backup_repository WHERE cluster_id = #{id} AND status <> 'RETIRED'")
     int countBackupRepositories(Long id);
 

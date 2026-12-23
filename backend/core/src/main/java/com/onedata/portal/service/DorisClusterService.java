@@ -75,7 +75,13 @@ public class DorisClusterService {
         cluster.setClusterName(source.getName());
         cluster.setIsDefault(source.getIsDefault());
         cluster.setStatus(source.getStatus());
-        cluster.setConnectionOptions(source.getConnectionOptions());
+        // HTTP 端口只在计算源上配置；空间数据源继承它。其他选项（如同步用户名）只用空间数据源自己的。
+        Map<String, Object> options = new LinkedHashMap<>();
+        if (source.getConnectionOptions() != null) options.putAll(source.getConnectionOptions());
+        Object httpPort = physical.getConnectionOptions() == null ? null
+                : physical.getConnectionOptions().get(com.onedata.portal.service.datasource.adapters.doris.DorisAdapter.OPTION_FE_HTTP_PORT);
+        if (httpPort != null) options.put(com.onedata.portal.service.datasource.adapters.doris.DorisAdapter.OPTION_FE_HTTP_PORT, httpPort);
+        cluster.setConnectionOptions(options);
         cluster.setAutoSync(source.getAutoSync());
         cluster.setSyncCron(source.getSyncCron());
         cluster.setLastSyncTime(source.getLastSyncTime());

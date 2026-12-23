@@ -64,8 +64,9 @@ public class SpaceDatasourceController {
     }
 
     @PostMapping("/account-sql")
-    public ResponseEntity<Result<Template>> accountSql(@PathVariable Long spaceId, @RequestParam String sourceType) {
+    public ResponseEntity<Result<Template>> accountSql(@PathVariable Long spaceId, @RequestParam String sourceType,
+                                                       @RequestBody SpaceDatasourceService.AccountSqlRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(Result.success(service.accountSql(spaceId, sourceType)));
+                .body(Result.success(service.accountSql(spaceId, sourceType, request)));
     }
 }
