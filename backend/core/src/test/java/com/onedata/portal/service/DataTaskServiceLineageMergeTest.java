@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -92,6 +93,7 @@ class DataTaskServiceLineageMergeTest {
                         taskLineageWriteService,
                         checker,
                         batchSyncConfigService,
+                        mock(DataTableService.class),
                         new com.fasterxml.jackson.databind.ObjectMapper());
         service.setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper);
 
@@ -169,7 +171,7 @@ class DataTaskServiceLineageMergeTest {
         initService(new TaskLineageConsistencyChecker(matcher, dataTaskMapper, dataWorkflowMapper,
                 tableTaskRelationMapper, workflowTaskRelationMapper,
                 new com.onedata.portal.service.lineage.LineageConsistencyProperties(),
-                new com.fasterxml.jackson.databind.ObjectMapper()));
+                new com.fasterxml.jackson.databind.ObjectMapper(), mock(DataTableService.class)));
         when(tableTaskRelationMapper.selectDeletedReferences(TASK_ID))
                 .thenReturn(List.of(new TableTaskRelationMapper.DeletedReference(1L, 23L)));
         var fresh = new com.onedata.portal.entity.DataTable();

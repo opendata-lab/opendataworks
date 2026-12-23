@@ -73,7 +73,8 @@ class BatchSyncConfigServiceTest {
         dorisClusterService = mock(DorisClusterService.class);
         objectMapper = new ObjectMapper();
         service = new BatchSyncConfigService(
-                dorisClusterService, dataTableMapper, dataFieldMapper, adapterRegistry, objectMapper);
+                dorisClusterService, dataTableMapper, dataFieldMapper, adapterRegistry, objectMapper,
+                mock(DataTableService.class));
     }
 
     @Test

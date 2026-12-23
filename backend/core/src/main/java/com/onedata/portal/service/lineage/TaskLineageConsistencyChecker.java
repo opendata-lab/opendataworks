@@ -16,7 +16,9 @@ import com.onedata.portal.mapper.DataTaskMapper;
 import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.TableTaskRelationMapper;
 import com.onedata.portal.mapper.WorkflowTaskRelationMapper;
+import com.onedata.portal.service.DataTableService;
 import com.onedata.portal.service.SqlTableMatcherService;
+import com.onedata.portal.service.TableVisibility;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -65,6 +67,7 @@ public class TaskLineageConsistencyChecker {
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final LineageConsistencyProperties properties;
     private final ObjectMapper objectMapper;
+    private final DataTableService dataTableService;
 
     /** 仅替换 SQL 仍在相应方向引用、且同一数据源同名重建的表，保留手工补充的关系。 */
     public TaskLineageResponse resolveRecreated(DataTask task, Collection<Long> reads, Collection<Long> writes) {
@@ -302,6 +305,11 @@ public class TaskLineageConsistencyChecker {
         extraInputs.removeAll(sqlOutputs);
         Set<Long> extraOutputs = new LinkedHashSet<>(writes);
         extraOutputs.removeAll(sqlOutputs);
+        if (TableVisibility.restrictTaskResolution()) {
+            Set<Long> visibleExtras = visibleIds(extraInputs, extraOutputs);
+            extraInputs.retainAll(visibleExtras);
+            extraOutputs.retainAll(visibleExtras);
+        }
         if (!extraInputs.isEmpty() || !extraOutputs.isEmpty()) {
             issues.add(buildIssue(task,
                     CODE_RELATION_EXTRA,
@@ -407,8 +415,18 @@ public class TaskLineageConsistencyChecker {
                                 taskLabel(task))));
                 continue;
             }
-            if (persisted.getInputs().equals(reads) && persisted.getOutputs().equals(writes)) {
+            Set<Long> persistedInputs = persisted.getInputs();
+            Set<Long> persistedOutputs = persisted.getOutputs();
+            if (persistedInputs.equals(reads) && persistedOutputs.equals(writes)) {
                 continue;
+            }
+            if (TableVisibility.restrictTaskResolution()) {
+                Set<Long> visible = visibleIds(reads, writes, persistedInputs, persistedOutputs);
+                reads = intersect(reads, visible);
+                writes = intersect(writes, visible);
+                persistedInputs = intersect(persistedInputs, visible);
+                persistedOutputs = intersect(persistedOutputs, visible);
+                if (persistedInputs.equals(reads) && persistedOutputs.equals(writes)) continue;
             }
             issues.add(buildIssue(task,
                     CODE_DEFINITION_DRIFT,
@@ -417,8 +435,8 @@ public class TaskLineageConsistencyChecker {
                     "workflow.definitionJson",
                     String.format("任务[%s] 的工作流定义与当前血缘不一致（定义 输入%s/输出%s，血缘 输入%s/输出%s）。",
                             taskLabel(task),
-                            persisted.getInputs(),
-                            persisted.getOutputs(),
+                            persistedInputs,
+                            persistedOutputs,
                             reads,
                             writes)));
         }
@@ -605,12 +623,25 @@ public class TaskLineageConsistencyChecker {
             return null;
         }
         try {
-            return sqlTableMatcherService.analyze(task.getTaskSql(), "SQL");
+            return TableVisibility.restrictTaskResolution()
+                    ? sqlTableMatcherService.analyze(task.getTaskSql(), "SQL", dataTableService::isVisible)
+                    : sqlTableMatcherService.analyze(task.getTaskSql(), "SQL");
         } catch (Exception ex) {
             // 解析失败不应阻断保存或发布：这里只做一致性提示，解析器对方言 SQL 存在误判空间。
             log.debug("SQL analyze failed for task {}: {}", task.getId(), ex.getMessage());
             return null;
         }
+    }
+
+    @SafeVarargs
+    private final Set<Long> visibleIds(Set<Long>... groups) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Set<Long> group : groups) ids.addAll(group);
+        return dataTableService.visibleTableIds(ids);
+    }
+
+    private Set<Long> intersect(Set<Long> ids, Set<Long> visible) {
+        return ids.stream().filter(visible::contains).collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /**

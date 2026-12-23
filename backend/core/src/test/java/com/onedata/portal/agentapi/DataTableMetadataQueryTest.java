@@ -263,6 +263,9 @@ class DataTableMetadataQueryTest {
         when(dataTableMapper.selectById(8L)).thenReturn(table);
         when(dataTableMapper.selectList(any())).thenReturn(List.of(table));
         when(datasourceAccess.isVisible(12L, "dw", "private_orders")).thenReturn(false);
+        var datasource = new DatasourceResolutionDto();
+        datasource.setClusterId(12L);
+        when(datasourceAccess.resolveDatasource("dw", null)).thenReturn(datasource);
         var request = new MetadataCompleteRequest();
         request.setTableId(8L);
         request.setTableComment("changed");

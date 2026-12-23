@@ -87,6 +87,14 @@ public class DataTableService {
         return TableVisibility.allowed(datasourceAccess, table);
     }
 
+    public Set<Long> visibleTableIds(Collection<Long> ids) {
+        if (ids.isEmpty()) return Set.of();
+        return dataTableMapper.selectBatchIds(ids).stream()
+                .filter(this::isVisible)
+                .map(DataTable::getId)
+                .collect(Collectors.toSet());
+    }
+
     public DataTable requireVisible(Long id, Long clusterId) {
         DataTable table = getById(id);
         if (!isVisible(table) || (clusterId != null && !clusterId.equals(table.getClusterId()))) {
@@ -103,7 +111,11 @@ public class DataTableService {
     }
 
     public void requireVisibleColumns(DataTable table) {
-        if (listFields(table.getId()).stream().anyMatch(
+        requireVisibleColumns(table, listFields(table.getId()));
+    }
+
+    void requireVisibleColumns(DataTable table, List<DataField> fields) {
+        if (fields.stream().anyMatch(
                 field -> !TableVisibility.column(datasourceAccess, table, field.getFieldName()))) {
             throw new ForbiddenException("无权查看");
         }
