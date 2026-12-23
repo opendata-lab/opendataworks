@@ -92,6 +92,7 @@ public class DataTaskController {
             SpaceAccessService.match(request.getSpaceId(), request.getTask().getSpaceId());
             request.getTask().setSpaceId(request.getSpaceId());
         }
+        requireVisibleLineage(request.getInputTableIds(), request.getOutputTableIds());
         DataTask task =
                 dataTaskService.create(
                         request.getTask(), request.getInputTableIds(), request.getOutputTableIds());
@@ -102,8 +103,17 @@ public class DataTaskController {
     @RequireAuth
     @PutMapping("/{id}")
     public Result<DataTask> update(@PathVariable Long id, @RequestBody TaskUpdateRequest request) {
+        requireVisibleLineage(request.getInputTableIds(), request.getOutputTableIds());
         DataTask updatedTask = dataTaskService.updateFromRequest(id, request);
         return Result.success(updatedTask);
+    }
+
+    /** 门户保存只能引用当前用户看得到的表（界面只列可见表，这里拦住手工构造的请求）。 */
+    private void requireVisibleLineage(List<Long> inputTableIds, List<Long> outputTableIds) {
+        java.util.stream.Stream.of(inputTableIds, outputTableIds)
+                .filter(java.util.Objects::nonNull).flatMap(List::stream)
+                .filter(java.util.Objects::nonNull).distinct()
+                .forEach(tableId -> tables.requireVisible(tableId, null));
     }
 
     /** 执行整个工作流（包含所有依赖关系） */
