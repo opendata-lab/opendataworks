@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.user.SysUser;
@@ -9,6 +10,7 @@ import com.onedata.auth.user.SysUserMapper;
 import com.onedata.portal.dto.portal.NotificationModels.MembershipChangedEvent;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
+import com.onedata.portal.service.permission.SubjectAccessService;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -28,20 +30,49 @@ public class SpaceAccessService {
     private final DolphinConfigMapper configs;
     private final ApplicationEventPublisher events;
 
-    private record Access(List<Space> all, Map<Long, String> roles) {}
+    private static final List<String> ROLE_ORDER = List.of("VIEWER", "DEVELOPER", "ADMIN");
+
+    private record Access(List<Space> all, Map<Long, String> roles, Set<Long> explicit, Set<Long> publicSpaces) {}
 
     private Access access() {
         var principal = PrincipalContextHolder.getContext();
         if (principal == null) throw new ForbiddenException("缺少空间访问主体");
         return PrincipalContextHolder.cached(SpaceAccessService.class, () -> {
             List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().orderByAsc(Space::getId));
+            Long caller = principal.getAccountType() == CurrentPrincipal.AccountType.USER
+                    && principal.getAuthenticationMethod() == CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN
+                    ? principal.getCallerServiceAccountId() : null;
             Map<Long, String> roles = new LinkedHashMap<>();
-            for (var m : members.selectList(SpaceMemberMapper.effectiveFor(principal))) {
-                if (SpaceMember.ALL.equals(m.getSubjectType())) roles.putIfAbsent(m.getSpaceId(), "VIEWER");
-                else roles.put(m.getSpaceId(), m.getRole());
+            Map<Long, String> callerRoles = new HashMap<>();
+            Set<Long> explicit = new HashSet<>();
+            Set<Long> publicSpaces = new HashSet<>();
+            for (var m : members.selectList(SpaceMemberMapper.effectiveFor(principal, caller))) {
+                Long id = m.getSpaceId();
+                if (SpaceMember.ALL.equals(m.getSubjectType())) {
+                    publicSpaces.add(id);
+                    roles.putIfAbsent(id, "VIEWER");
+                } else if (caller != null && "SERVICE".equals(m.getSubjectType())) {
+                    callerRoles.put(id, m.getRole());
+                } else {
+                    explicit.add(id);
+                    roles.put(id, m.getRole());
+                }
             }
-            return new Access(all, roles);
+            if (caller != null) {
+                roles.keySet().retainAll(callerRoles.keySet());
+                roles.replaceAll((id, role) ->
+                        ROLE_ORDER.indexOf(role) <= ROLE_ORDER.indexOf(callerRoles.get(id)) ? role : callerRoles.get(id));
+            }
+            return new Access(all, roles, explicit, publicSpaces);
         });
+    }
+
+    public List<SubjectAccessService.Access> currentMemberships() {
+        Access scope = access();
+        return scope.all.stream().filter(s -> scope.roles.containsKey(s.getId()))
+                .map(s -> new SubjectAccessService.Access(s.getId(), s.getName(), scope.roles.get(s.getId()),
+                        scope.explicit.contains(s.getId()) ? "MEMBER" : "ALL", scope.publicSpaces.contains(s.getId())))
+                .toList();
     }
 
     public record Summary(Long id, String name, boolean isDefault, String role,

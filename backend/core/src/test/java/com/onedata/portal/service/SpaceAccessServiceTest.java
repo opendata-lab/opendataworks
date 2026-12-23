@@ -14,6 +14,8 @@ import com.onedata.portal.dto.workflow.*;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,6 +51,47 @@ class SpaceAccessServiceTest {
     }
 
     @AfterEach void clear() { PrincipalContextHolder.clear(); }
+
+    @Test
+    void delegatedScopeUsesBothMembershipsAndKeepsExplicitRoleAheadOfPublicRead() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2), space(3), space(4), space(5)));
+        var explicitAdmin = role(1, "ADMIN");
+        var explicitDeveloper = role(2, "DEVELOPER");
+        var userOnly = role(4, "ADMIN");
+        for (var row : List.of(explicitAdmin, explicitDeveloper, userOnly)) row.setSubjectType("USER");
+        var assistantDeveloper = role(1, "DEVELOPER");
+        var assistantAdmin = role(2, "ADMIN");
+        var publicAssistant = role(3, "ADMIN");
+        var assistantOnly = role(5, "ADMIN");
+        for (var row : List.of(assistantDeveloper, assistantAdmin, publicAssistant, assistantOnly))
+            row.setSubjectType("SERVICE");
+        var publicWithExplicit = role(1, "VIEWER");
+        var publicOnly = role(3, "VIEWER");
+        publicWithExplicit.setSubjectType(SpaceMember.ALL);
+        publicOnly.setSubjectType(SpaceMember.ALL);
+        when(members.selectList(any())).thenReturn(List.of(explicitAdmin, explicitDeveloper, userOnly,
+                assistantDeveloper, assistantAdmin, publicAssistant, assistantOnly, publicWithExplicit, publicOnly));
+
+        PrincipalContextHolder.setContext(CurrentPrincipal.serviceUser(5L, "alice", "user", "local", 9L, null, null));
+        assertEquals(Map.of(1L, "DEVELOPER", 2L, "DEVELOPER", 3L, "VIEWER"), access.currentUserRoles());
+        assertEquals(Set.of(1L, 2L, 3L), access.readable(null));
+        var listed = access.currentMemberships();
+        assertEquals(List.of(1L, 2L, 3L), listed.stream().map(row -> row.spaceId()).toList());
+        assertEquals("MEMBER", listed.get(0).via());
+        assertTrue(listed.get(0).publicReadOnly());
+        assertEquals("ALL", listed.get(2).via());
+        assertThrows(ForbiddenException.class, () -> access.bind(4L));
+        assertThrows(ForbiddenException.class, () -> access.bind(5L));
+        assertThrows(ForbiddenException.class, () -> access.require(3L, true));
+        access.bind(1L);
+        assertEquals("DEVELOPER", access.currentRole());
+        assertThrows(ForbiddenException.class, access::requireTableWriter);
+
+        when(members.selectList(any())).thenReturn(List.of(explicitAdmin, explicitDeveloper, userOnly,
+                publicWithExplicit, publicOnly));
+        PrincipalContextHolder.setContext(alice);
+        assertEquals(Map.of(1L, "ADMIN", 2L, "DEVELOPER", 3L, "VIEWER", 4L, "ADMIN"), access.currentUserRoles());
+    }
 
     @Test
     void oldServiceTokenUsesOnlyDefaultAndEachRequestReloadsMembership() {

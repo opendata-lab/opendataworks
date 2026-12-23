@@ -23,7 +23,7 @@ class McpContractTest {
     private final DataQueryService queries = mock(DataQueryService.class);
     private final TableCreateService createTable = mock(TableCreateService.class);
     private final DataTableQueryService tables = mock(DataTableQueryService.class);
-    private final com.onedata.portal.service.permission.SubjectAccessService access = mock(com.onedata.portal.service.permission.SubjectAccessService.class);
+    private final SpaceAccessService spaces = mock(SpaceAccessService.class);
     private final WorkflowService workflows = mock(WorkflowService.class);
 
     @BeforeEach
@@ -42,18 +42,18 @@ class McpContractTest {
                         tasks,
                         workflows,
                         publish,
-                        mock(WorkflowScheduleService.class), mock(SpaceAccessService.class), access);
+                        mock(WorkflowScheduleService.class), spaces);
         PrincipalContextHolder.setContext(CurrentPrincipal.service(7L, "agent_x", "local:admin"));
     }
 
     @Test
     void listMySpacesNeedsNoSpaceAndReturnsOnlyTheCallersSpaces() {
-        when(access.spaces(7L)).thenReturn(List.of(
+        when(spaces.currentMemberships()).thenReturn(List.of(
                 new com.onedata.portal.service.permission.SubjectAccessService.Access(19L, "销售分析", "DEVELOPER", "MEMBER")));
         var result = handlers.call("odw_list_my_spaces", Map.of());
         assertFalse(result.isError());
         assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) result.content().get(0)).text().contains("销售分析"));
-        verify(access).spaces(7L);
+        verify(spaces).currentMemberships();
     }
 
     @Test

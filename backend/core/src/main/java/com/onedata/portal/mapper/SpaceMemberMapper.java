@@ -23,12 +23,15 @@ public interface SpaceMemberMapper extends BaseMapper<SpaceMember> {
     java.util.List<com.onedata.portal.service.permission.SubjectAccessService.Access> memberships(
             @Param("id") Long id, @Param("type") String type);
 
-    static LambdaQueryWrapper<SpaceMember> effectiveFor(CurrentPrincipal principal) {
+    static LambdaQueryWrapper<SpaceMember> effectiveFor(CurrentPrincipal principal, Long callerServiceAccountId) {
         var query = Wrappers.<SpaceMember>lambdaQuery()
                 .eq(SpaceMember::getSubjectType, principal.getAccountType().name())
                 .eq(SpaceMember::getSubjectId, principal.getSubjectId());
         if (principal.getAccountType() == CurrentPrincipal.AccountType.USER)
             query.or().eq(SpaceMember::getSubjectType, SpaceMember.ALL).eq(SpaceMember::getSubjectId, 0L);
+        if (callerServiceAccountId != null)
+            query.or().eq(SpaceMember::getSubjectType, CurrentPrincipal.AccountType.SERVICE.name())
+                    .eq(SpaceMember::getSubjectId, callerServiceAccountId);
         return query;
     }
 }
