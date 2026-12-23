@@ -29,8 +29,6 @@
 
 - `backend_mcp_smoke.py` 已迁移至空间 API。2026-12-22 在隔离部署（main 镜像 + MySQL）中复跑，28 项全部通过；自动建号用户的审计行检查需要本机 `mysql` 客户端，未跑。剩余：补跑审计行检查，并通过本地 DataAgent 验证接入。来源为[用户头修正](plans/2026-12-22-mcp-user-header-plan.md)，运行参数见[本地验证](handbook/backend-runtime.md#验证)。
 
-- **门户 REST 任务血缘表可见性（2026-12-22）**：`DataTaskService` 的 `LineageValidationMode.LENIENT` 保存路径未核对提交的输入／输出表 ID 对会话用户是否可见。界面只提供可见表，手工构造的请求可写入不可见 ID。`AuthenticationRoutePolicy` 只允许服务令牌调用 `/mcp`。后续为门户任务保存补上可见性校验。来源为 [#692 评审](https://github.com/opendata-lab/opendataworks/pull/692)。
-
 - **MCP 参数校验报错文案误导（2026-12-23）**：工具入参不符合 `tools.json` 的 inputSchema 时，`McpToolSchemaRegistry.validate` 返回「参数无效: Validation failed: structuredContent does not match tool outputSchema. Validation errors: [...]」。前半句是 MCP Java SDK 校验器的通用文案，读起来像返回值出错。2026-12-23 部署端到端测试中，DataAgent 开发助手调用 `odw_create_task` 漏传 `inputTableIds`／`outputTableIds` 时收到此文案。后续改为只返回字段级错误（如「缺少参数 inputTableIds」），让模型能按提示补参。来源为 2026-12-23 ODW + DataAgent 部署端到端测试。
 
 ### 首页发布 PR0 运行事实的后续项（2026-12-17）
@@ -195,6 +193,10 @@
 - **用户看不到智能体代其执行的查询历史**（2026-11-10 评审 PR #511 发现）：服务令牌模式下 MCP 查询历史的 `executed_by` 为空，只写 `reported_user_id`（未认证）；查询历史列表对非管理员按 `executed_by` 过滤（`DataQueryService` 查询历史分页），所以普通用户看不到智能体替自己跑的查询，只有管理员可见。需决定是否按 `reported_user_id` 展示（它可被调用方改写，只能作展示，不能当作归属依据），或等 OAuth 访问令牌模式落地后以真实主体记录。见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
 
 ## 已完成
+
+### 门户任务保存校验血缘表可见性（2026-12-23）
+
+`DataTaskController` 的创建和更新在调用服务前逐个核对提交的输入/输出表是否对当前用户可见，与读取任务血缘接口一致；运行态同步、Dolphin 导入、版本回滚不经过此入口。来源为 [#692 评审](https://github.com/opendata-lab/opendataworks/pull/692)。
 
 ### MCP smoke 脚本迁移到空间权限（2026-12-22）
 

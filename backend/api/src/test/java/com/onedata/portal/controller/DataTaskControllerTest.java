@@ -36,14 +36,14 @@ class DataTaskControllerTest {
 
     @Mock private DataTaskService dataTaskService;
     @Mock private DolphinSchedulerService dolphinSchedulerService;
+    @Mock private com.onedata.portal.service.DataTableService tables;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         DataTaskController controller =
-                new DataTaskController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dataTaskService, dolphinSchedulerService,
-                        org.mockito.Mockito.mock(com.onedata.portal.service.DataTableService.class));
+                new DataTaskController(org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class), dataTaskService, dolphinSchedulerService, tables);
         mockMvc =
                 MockMvcBuilders.standaloneSetup(controller)
                         .setControllerAdvice(new GlobalExceptionHandler())
@@ -134,5 +134,27 @@ class DataTaskControllerTest {
         mockMvc.perform(put("/v1/tasks/7").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(500));
+    }
+
+    @Test
+    void saveRejectsLineageTablesTheCallerCannotSee() throws Exception {
+        when(tables.requireVisible(2L, null))
+                .thenThrow(new com.onedata.auth.exception.ForbiddenException("无权查看"));
+
+        mockMvc.perform(
+                        put("/v1/tasks/7")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"task\":{\"taskName\":\"t\"},"
+                                        + "\"inputTableIds\":[1],\"outputTableIds\":[2]}"))
+                .andExpect(jsonPath("$.code").value(Matchers.not(200)));
+        org.mockito.Mockito.verify(dataTaskService, org.mockito.Mockito.never()).updateFromRequest(any(), any());
+
+        mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/v1/tasks")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"task\":{\"taskName\":\"t\"},"
+                                        + "\"inputTableIds\":[1],\"outputTableIds\":[2]}"))
+                .andExpect(jsonPath("$.code").value(Matchers.not(200)));
+        org.mockito.Mockito.verify(dataTaskService, org.mockito.Mockito.never()).create(any(), any(), any());
     }
 }
