@@ -60,7 +60,10 @@ public final class DataBackupModels {
     /** 恢复弹窗的候选表：空间能看到的备份库里，保留期内出现过的表（含已删除）。 */
     public record RestoreTable(Long clusterId, String dbName, String tableName, boolean exists) {}
 
-    public record RestoreDates(List<LocalDate> dates, LocalDate earliest, LocalDate latest) {}
+    /** 可选日期（新到旧），每天带恢复后预计占用（单副本 × 副本数）。 */
+    public record RestoreDate(LocalDate date, long restoreBytes) {}
+
+    public record RestoreDates(List<RestoreDate> dates, LocalDate earliest, LocalDate latest) {}
 
     /** mode = RESTORE（恢复到某天）或 RECOVER（回收站直接找回）；历史恢复必须 confirmed=true。 */
     public record RestoreRequest(Long clusterId, String dbName, String tableName, LocalDate targetDate,

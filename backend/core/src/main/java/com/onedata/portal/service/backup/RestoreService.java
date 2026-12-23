@@ -110,8 +110,13 @@ public class RestoreService {
     public RestoreDates dates(Long spaceId, Long clusterId, String dbName, String table) {
         Target t = resolve(spaceId, clusterId, dbName, table);
         LocalDate earliest = earliestDate(), latest = LocalDate.now(clock);
-        return new RestoreDates(RestoreChain.selectableDates(scopeRuns(t.scope()), history(t), earliest, latest,
-                manifest::parsePartitions), earliest, latest);
+        var runs = scopeRuns(t.scope());
+        var rows = history(t);
+        List<RestoreDate> dates = new ArrayList<>(RestoreChain.selectableDates(runs, rows, earliest, latest, manifest::parsePartitions)
+                .stream().map(d -> new RestoreDate(d, RestoreChain.chainFor(runs, rows, d, manifest::parsePartitions)
+                        .map(RestoreChain.Chain::restoreBytes).orElse(0L))).toList());
+        Collections.reverse(dates);
+        return new RestoreDates(dates, earliest, latest);
     }
 
     public RestorePreview preview(Long spaceId, RestoreRequest req) {
@@ -288,31 +293,35 @@ public class RestoreService {
     }
 
     /** 逐步回放：每步提交一次 RESTORE，等 SHOW RESTORE 里本次作业 FINISHED 再走下一步。 */
+    /**
+     * 回放一步。同一快照的 Label 会被多次恢复复用，所以提交前记下当时 SHOW RESTORE 里最大的 JobId，
+     * 只认比它新的作业：dorisJobId 为负数表示「已提交、等新作业出现」，值是 -(基线 + 1)；为正数就是本步的作业 ID。
+     */
     private void replay(BackupRun run) {
         List<ChainStep> steps = read(run.getChainJson());
         int index = run.getChainIndex() == null ? 0 : run.getChainIndex();
         if (index >= steps.size()) { advanceStep(run, STEP_RESTORE, STEP_VERIFY); return; }
         ChainStep step = steps.get(index);
         if (run.getDorisJobId() == null) {
-            // 先标记「已提交」再执行，重启后按 Label 找回作业，不盲目重发
+            long baseline = maxRestoreJobId(run);
+            long marker = -(baseline + 1);
             if (runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
-                    .isNull(BackupRun::getDorisJobId).set(BackupRun::getDorisJobId, -1L)) == 0) return;
-            doris.executeDdl(run.getClusterId(), restoreSql(run.getDbName(), run.getTargetTable(), step));
-            run.setDorisJobId(-1L);
-        }
-        Map<String, Object> job = latestRestoreJob(run, step.snapshot());
-        if (job == null) {
-            if (run.getDorisJobId() == -1L) {
-                // 标记了但 Doris 里没有作业：上次提交没成功，清掉标记下一分钟重提
-                runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
-                        .set(BackupRun::getDorisJobId, null));
+                    .isNull(BackupRun::getDorisJobId).set(BackupRun::getDorisJobId, marker)) == 0) return;
+            run.setDorisJobId(marker);
+            try {
+                doris.executeDdl(run.getClusterId(), restoreSql(run.getDbName(), run.getTargetTable(), step));
+            } catch (RuntimeException e) {
+                // Doris 拒绝了这条 RESTORE（快照缺件、库表状态不对等）：按失败回滚；回滚前会再确认没有作业在跑
+                throw new BusinessException("第 " + (index + 1) + " 步回放提交失败：" + BackupExecutionService.sanitizeError(e));
             }
-            return;
         }
+        Map<String, Object> job = currentRestoreJob(run, step.snapshot());
+        if (job == null) return; // 新作业还没出现在 SHOW RESTORE 里，下一分钟再看
         Long jobId = BackupDorisClient.toLong(job.get("JobId"));
         if (!Objects.equals(jobId, run.getDorisJobId())) {
             runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
                     .set(BackupRun::getDorisJobId, jobId));
+            run.setDorisJobId(jobId);
         }
         String state = String.valueOf(job.get("State"));
         if ("FINISHED".equalsIgnoreCase(state)) {
@@ -323,6 +332,34 @@ public class RestoreService {
             throw new BusinessException("第 " + (index + 1) + " 步回放被 Doris 取消："
                     + BackupExecutionService.sanitizeError(String.valueOf(job.getOrDefault("Status", ""))));
         }
+    }
+
+    private long maxRestoreJobId(BackupRun run) {
+        long max = 0;
+        for (var row : doris.showRestore(run.getClusterId(), run.getDbName())) {
+            Long id = BackupDorisClient.toLong(row.get("JobId"));
+            if (id != null && id > max) max = id;
+        }
+        return max;
+    }
+
+    /** 本步的作业：已知 ID 就按 ID 找；还在等就找该 Label 下比基线新的。 */
+    private Map<String, Object> currentRestoreJob(BackupRun run, String label) {
+        Long marker = run.getDorisJobId();
+        if (marker == null) return null;
+        Map<String, Object> found = null;
+        long foundId = -1;
+        for (var row : doris.showRestore(run.getClusterId(), run.getDbName())) {
+            Long id = BackupDorisClient.toLong(row.get("JobId"));
+            if (id == null) continue;
+            if (marker > 0) {
+                if (id.equals(marker)) return row;
+            } else if (label.equals(String.valueOf(row.get("Label"))) && id > -marker - 1 && id > foundId) {
+                found = row;
+                foundId = id;
+            }
+        }
+        return found;
     }
 
     private void recover(BackupRun run) {
@@ -387,7 +424,7 @@ public class RestoreService {
         if (jobId != null) {
             List<ChainStep> steps = read(run.getChainJson());
             int index = run.getChainIndex() == null ? 0 : run.getChainIndex();
-            Map<String, Object> job = index < steps.size() ? latestRestoreJob(run, steps.get(index).snapshot()) : null;
+            Map<String, Object> job = index < steps.size() ? currentRestoreJob(run, steps.get(index).snapshot()) : null;
             String state = job == null ? "CANCELLED" : String.valueOf(job.get("State"));
             if (!"FINISHED".equalsIgnoreCase(state) && !"CANCELLED".equalsIgnoreCase(state)) {
                 doris.executeDdl(run.getClusterId(), "CANCEL RESTORE FROM " + q(run.getDbName()));
@@ -522,8 +559,9 @@ public class RestoreService {
                 .map(v -> LocalDateTime.parse(String.valueOf(v).replace(' ', 'T')))
                 .max(Comparator.naturalOrder()).orElse(null);
         long expire = doris.trashExpireSeconds(t.scope().getClusterId());
+        // DropTime 是 Doris FE 时区的时间，和 FE 自己的 NOW() 比，不和后台时钟比
         Long remaining = dropped == null ? null
-                : Math.max(0L, expire - Duration.between(dropped, LocalDateTime.now(clock)).getSeconds());
+                : Math.max(0L, expire - Duration.between(dropped, doris.dorisNow(t.scope().getClusterId())).getSeconds());
         return new RecycleOption(true, dropped, remaining);
     }
 
@@ -574,17 +612,6 @@ public class RestoreService {
         BackupPolicy policy = visibility.policy();
         int weeks = policy == null || policy.getRetentionWeeks() == null ? 2 : policy.getRetentionWeeks();
         return LocalDate.now(clock).minusDays(7L * weeks - 1);
-    }
-
-    private Map<String, Object> latestRestoreJob(BackupRun run, String label) {
-        Map<String, Object> latest = null;
-        Long latestId = null;
-        for (var row : doris.showRestore(run.getClusterId(), run.getDbName())) {
-            if (!label.equals(String.valueOf(row.get("Label")))) continue;
-            Long id = BackupDorisClient.toLong(row.get("JobId"));
-            if (latest == null || (id != null && (latestId == null || id > latestId))) { latest = row; latestId = id; }
-        }
-        return latest;
     }
 
     static String restoreSql(String db, String table, ChainStep s) {

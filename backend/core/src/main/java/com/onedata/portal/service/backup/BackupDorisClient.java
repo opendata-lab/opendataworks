@@ -122,11 +122,22 @@ public class BackupDorisClient {
 
     /** catalog_trash_expire_second（默认 86400），估算回收站剩余时间。 */
     public long trashExpireSeconds(Long clusterId) {
-        for (Map<String, Object> row : query(clusterId, "ADMIN SHOW FRONTEND CONFIG LIKE 'catalog_trash_expire_second'")) {
-            Long v = toLong(row.get("Value"));
-            if (v != null) return v;
+        // 用 SHOW 开头的写法：JDBC 驱动按首个关键字判断是否返回结果集，ADMIN SHOW 会被拒绝
+        try {
+            for (Map<String, Object> row : query(clusterId, "SHOW FRONTEND CONFIG LIKE 'catalog_trash_expire_second'")) {
+                Long v = toLong(row.get("Value"));
+                if (v != null) return v;
+            }
+        } catch (RuntimeException e) {
+            // 读不到就按 Doris 默认值估算剩余时间
         }
         return 86400L;
+    }
+
+    /** Doris FE 的当前时间：回收站的 DropTime 按 FE 时区记录，算剩余时间要用同一时钟。 */
+    public java.time.LocalDateTime dorisNow(Long clusterId) {
+        Object v = query(clusterId, "SELECT NOW() AS now_time").get(0).get("now_time");
+        return v instanceof java.time.LocalDateTime t ? t : java.time.LocalDateTime.parse(String.valueOf(v).replace(' ', 'T').replaceAll("\\.\\d+$", ""));
     }
 
     static Long toLong(Object v) {

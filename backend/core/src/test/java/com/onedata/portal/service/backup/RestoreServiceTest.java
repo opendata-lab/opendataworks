@@ -166,6 +166,20 @@ class RestoreServiceTest {
     }
 
     @Test
+    void aRejectedStepIsNotMistakenForAnOlderFinishedJobWithTheSameLabel() {
+        // 本地实测发现：上一次恢复留下同 Label（odw_r2）的 FINISHED 作业，本次第二步被 Doris 拒绝，不能当成功
+        tables.put("orders", 42L);
+        jobs.add(Map.of("Label", "odw_r2", "JobId", "900", "State", "FINISHED", "Status", "[OK]"));
+        jobOutcomes.add("FINISHED"); jobOutcomes.add("REJECT");
+        Long runId = service.submit(11L, req(D22, true));
+        BackupRun run = runs.get(runId);
+        assertEquals(BackupRun.STATUS_FAILED, run.getStatus(), run.getErrorMessage());
+        assertTrue(run.getErrorMessage().contains("第 2 步回放提交失败"), run.getErrorMessage());
+        assertTrue(run.getErrorMessage().contains(RestoreService.ROLLED_BACK));
+        assertEquals(42L, tables.get("orders"), "回滚到原表");
+    }
+
+    @Test
     void failureWhenTheOriginalWasAlreadyDroppedKeepsProtectionAndNeedsAttention() {
         jobOutcomes.add("CANCELLED");
         Long runId = service.submit(11L, req(D22, true));
@@ -231,6 +245,8 @@ class RestoreServiceTest {
     void recoversADroppedTableFromTheRecycleBinWithoutRestore() {
         when(doris.recycleBinTables(2L, "sales", "orders")).thenReturn(List.of(Map.of("DropTime", "2026-12-23 01:00:00")));
         when(doris.trashExpireSeconds(2L)).thenReturn(86400L);
+        // Doris FE 的时钟（FE 时区），不是后台时钟
+        when(doris.dorisNow(2L)).thenReturn(LocalDateTime.of(2026, 12, 23, 2, 0));
         var preview = service.preview(11L, new RestoreRequest(2L, "sales", "orders", null, "RECOVER", null));
         assertTrue(preview.recycle().available());
         assertEquals(82800L, preview.recycle().remainingSeconds());
@@ -252,6 +268,7 @@ class RestoreServiceTest {
             tables.put(m.group(1), nextTableId++);
         } else if ((m = Pattern.compile("RESTORE SNAPSHOT `sales`\\.`(\\w+)` FROM .* ON \\(`(\\w+)`.*").matcher(statement)).matches()) {
             String state = jobOutcomes.isEmpty() ? "FINISHED" : jobOutcomes.poll();
+            if ("REJECT".equals(state)) throw new IllegalStateException("系统数据库操作失败");
             jobs.add(Map.of("Label", m.group(1), "JobId", String.valueOf(1000 + jobs.size()), "State", state, "Status", "[OK]"));
             // 回放创建原名下的新表（失败的作业也可能留下半成品）
             tables.putIfAbsent(m.group(2), nextTableId++);

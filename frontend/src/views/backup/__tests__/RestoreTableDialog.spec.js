@@ -1,0 +1,90 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import ElementPlus from 'element-plus'
+
+const api = vi.hoisted(() => ({ restoreTables: vi.fn(), restoreDates: vi.fn(), restorePreview: vi.fn(), manualSql: vi.fn(), restore: vi.fn() }))
+vi.mock('@/api/dataBackup', () => ({ spaceBackupApi: api }))
+import RestoreTableDialog from '../RestoreTableDialog.vue'
+
+const GB = 1024 ** 3
+const preview = (extra = {}) => ({
+  tableExists: true, targetDate: '2026-12-22', stepCount: 2, stepDates: ['2026-12-21', '2026-12-22'], restoreBytes: 168 * GB,
+  estimatedMinutes: 40, backupTableName: 'orders_bak_20261223', blockers: [], availableAfterPct: 20.6, maxDiskUsedPct: 40,
+  recycle: { available: false }, occupiedUntil: null,
+  workflows: [{ workflowName: 'wf_sales_daily', otherSpace: false, writers: ['load_sales_orders'], readers: [], scheduleOnline: true },
+    { workflowName: '其他空间的工作流', otherSpace: true, writers: [], readers: [], scheduleOnline: true }],
+  ...extra
+})
+
+async function open() {
+  const wrapper = mount(RestoreTableDialog, { props: { modelValue: true, spaceId: '11' }, global: { plugins: [ElementPlus] }, attachTo: document.body })
+  await flushPromises()
+  return wrapper
+}
+
+describe('RestoreTableDialog', () => {
+  beforeEach(() => {
+    Object.values(api).forEach(f => f.mockReset())
+    api.restoreTables.mockResolvedValue([
+      { clusterId: 2, dbName: 'sales', tableName: 'orders', exists: true },
+      { clusterId: 2, dbName: 'sales', tableName: 'channel_kpi', exists: false }
+    ])
+    api.restoreDates.mockResolvedValue({ dates: [{ date: '2026-12-22', restoreBytes: 56 * GB }, { date: '2026-12-21', restoreBytes: 55 * GB }] })
+  })
+
+  it('选表后默认选最近一天，显示容量、受影响工作流和停用提示；必须勾选确认才能开始', async () => {
+    api.restorePreview.mockResolvedValue(preview())
+    api.restore.mockResolvedValue(101)
+    const wrapper = await open()
+    wrapper.vm.tableKey = '2|sales|orders'
+    await wrapper.vm.onTableChange()
+    await flushPromises()
+    expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ tableName: 'orders', targetDate: '2026-12-22', mode: 'RESTORE' }))
+    const text = document.body.textContent
+    expect(text).toContain('集群空间检查通过')
+    expect(text).toContain('wf_sales_daily')
+    expect(text).toContain('其他空间的工作流')
+    expect(text).toContain('预计约 40 分钟')
+    expect(text).toContain('orders_bak_20261223')
+    expect(wrapper.vm.canSubmit).toBeFalsy()
+    wrapper.vm.confirmed = true
+    await flushPromises()
+    expect(wrapper.vm.canSubmit).toBeTruthy()
+    await wrapper.vm.submit()
+    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ targetDate: '2026-12-22', confirmed: true }))
+    expect(wrapper.emitted('submitted')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('有拦截原因时不能开始；手动命令按自选库生成', async () => {
+    api.restorePreview.mockResolvedValue(preview({ blockers: ['该库正在备份，预计 03:40 结束，请稍后再试'] }))
+    api.manualSql.mockResolvedValue({ sql: 'RESTORE SNAPSHOT `sales_restore`.`odw_r1` ...' })
+    const wrapper = await open()
+    wrapper.vm.tableKey = '2|sales|orders'
+    await wrapper.vm.onTableChange()
+    wrapper.vm.confirmed = true
+    await flushPromises()
+    expect(document.body.textContent).toContain('预计 03:40 结束')
+    expect(wrapper.vm.canSubmit).toBeFalsy()
+    wrapper.vm.manual.targetDb = 'sales_restore'
+    await wrapper.vm.generateManual()
+    expect(api.manualSql).toHaveBeenCalledWith('11', expect.objectContaining({ tableName: 'orders' }), 'sales_restore')
+    expect(wrapper.vm.manual.sql).toContain('sales_restore')
+    wrapper.unmount()
+  })
+
+  it('已删的表在回收期内默认直接找回，不需要勾选确认', async () => {
+    api.restorePreview.mockResolvedValue(preview({ tableExists: false, backupTableName: null, recycle: { available: true, remainingSeconds: 64800 } }))
+    api.restore.mockResolvedValue(102)
+    const wrapper = await open()
+    wrapper.vm.tableKey = '2|sales|channel_kpi'
+    await wrapper.vm.onTableChange()
+    await flushPromises()
+    expect(wrapper.vm.mode).toBe('RECOVER')
+    expect(document.body.textContent).toContain('剩余约 18 小时')
+    expect(wrapper.vm.canSubmit).toBeTruthy()
+    await wrapper.vm.submit()
+    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ mode: 'RECOVER', targetDate: null }))
+    wrapper.unmount()
+  })
+})
