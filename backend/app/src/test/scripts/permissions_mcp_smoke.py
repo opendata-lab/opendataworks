@@ -1,7 +1,7 @@
 """Verify real Portal MCP using explicit test identities and kept native ACL fixtures.
 
-Run with DataAgent's prepared Python environment (httpx + mcp). Identity headers
-remain the existing local contract; this is not trusted delegated-user acceptance.
+Run with DataAgent's prepared Python environment (httpx + mcp). The fixture
+username selects the delegated account and its numeric ID stands in for DataAgent's ID.
 A short-lived test token is issued for the fixture SERVICE account,
 never printed and revoked at exit, and no runtime is started/restarted.
 """
@@ -20,7 +20,8 @@ base=f"/v1/doris-clusters/{s['source']}/permissions"
 def agent():return next(m for m in api('GET',base)['members'] if m['subjectType']=='SERVICE' and str(m['subjectId'])==str(s['service']['id']))
 def assign(ids):return api('PUT',base+f"/members/SERVICE/{s['service']['id']}",{'roleIds':ids,'expectedRevision':agent()['revision']})
 async def query(user,db,table,allowed):
- headers={'Authorization':'Bearer '+token['token'],'X-Agent-User-Id':'local:'+user['username']}
+ headers={'Authorization':'Bearer '+token['token'],'X-Agent-User-Name':user['username'],
+          'X-Agent-User-Id':str(user['id'])}
  async with streamablehttp_client(a.mcp_url,headers=headers) as (read,write,_):
   async with ClientSession(read,write) as c:
    await c.initialize();r=await c.call_tool('odw_query_readonly',{'database':db,'sql':'SELECT COUNT(*) AS n,SUM(amount) AS total FROM '+table,'preferredEngine':a.engine})

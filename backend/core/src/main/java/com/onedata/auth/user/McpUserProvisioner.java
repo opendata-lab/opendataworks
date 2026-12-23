@@ -22,10 +22,10 @@ public class McpUserProvisioner {
 
     private final SysUserMapper sysUserMapper;
 
-    public SysUser resolveOrCreate(String rawUsername, String rawDisplayName) {
+    public SysUser resolveOrCreate(String rawUsername) {
         String username = rawUsername == null ? "" : rawUsername.trim();
         if (!UserProvisioningSupport.isValidUsername(username)) {
-            throw new IllegalArgumentException("X-Agent-User-Id 格式不合法");
+            throw new IllegalArgumentException("X-Agent-User-Name 格式不合法");
         }
         SysUser existing = sysUserMapper.findAllByUsername(username);
         if (existing != null) {
@@ -33,10 +33,9 @@ public class McpUserProvisioner {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        String nickname = UserProvisioningSupport.normalizeNickname(rawDisplayName, username);
         SysUser created =
                 UserProvisioningSupport.newUser(
-                        username, nickname, null, CurrentPrincipal.AUTH_SOURCE_MCP, now, null);
+                        username, username, null, CurrentPrincipal.AUTH_SOURCE_MCP, now, null);
         try {
             sysUserMapper.insert(created);
             if (created.getId() == null) {
@@ -56,10 +55,10 @@ public class McpUserProvisioner {
     private static SysUser validateExisting(SysUser existing, String expectedUsername) {
         if (!UserProvisioningSupport.isUserAccount(existing)
                 || !UserProvisioningSupport.isActive(existing)) {
-            throw new ForbiddenException("指定用户已停用、已删除或为服务账号");
+            throw new ForbiddenException("X-Agent-User-Name 指定的用户已停用、已删除或为服务账号");
         }
         if (!expectedUsername.equals(existing.getUsername())) {
-            throw new IllegalArgumentException("X-Agent-User-Id 与已有账号用户名不完全一致");
+            throw new IllegalArgumentException("X-Agent-User-Name 与已有账号用户名不完全一致");
         }
         return existing;
     }

@@ -5,9 +5,9 @@ import com.onedata.auth.context.*;
 import com.onedata.auth.exception.ForbiddenException;
 import com.onedata.auth.jwt.JwtService;
 import com.onedata.auth.user.McpUserProvisioner;
-import com.onedata.auth.user.OAuthUserProvisioner;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserService;
+import com.onedata.auth.user.UserProvisioningSupport;
 import com.onedata.portal.service.ServiceAccountTokenService;
 
 import jakarta.servlet.*;
@@ -87,21 +87,18 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
             String reportedAgentId = reported(req.getHeader("X-Agent-Id"), 191);
-            Optional<String> agentUserId;
+            Optional<String> agentUsername;
             try {
-                agentUserId = extractAgentUserId(req);
+                agentUsername = extractAgentUsername(req);
             } catch (IllegalArgumentException e) {
                 reject(res, 400, e.getMessage());
                 return;
             }
-            if (agentUserId.isEmpty()) {
+            if (agentUsername.isEmpty()) {
                 principal = CurrentPrincipal.service(serviceAccountId, reportedAgentId, null);
             } else {
-                String username = agentUserId.get();
                 try {
-                    SysUser user =
-                            mcpUsers.resolveOrCreate(
-                                    username, req.getHeader("X-Agent-User-Name"));
+                    SysUser user = mcpUsers.resolveOrCreate(agentUsername.get());
                     principal =
                             CurrentPrincipal.serviceUser(
                                     user.getId(),
@@ -111,7 +108,7 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
                                     user.getAuthSource(),
                                     serviceAccountId,
                                     reportedAgentId,
-                                    username);
+                                    reported(req.getHeader("X-Agent-User-Id"), 255));
                 } catch (IllegalArgumentException e) {
                     reject(res, 400, e.getMessage());
                     return;
@@ -160,18 +157,21 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
         return origin.equals(request.getScheme() + "://" + host);
     }
 
-    private static Optional<String> extractAgentUserId(HttpServletRequest req) {
-        Enumeration<String> headers = req.getHeaders("X-Agent-User-Id");
+    private static Optional<String> extractAgentUsername(HttpServletRequest req) {
+        Enumeration<String> headers = req.getHeaders("X-Agent-User-Name");
         if (headers == null || !headers.hasMoreElements()) {
+            if (req.getHeader("X-Agent-User-Id") != null) {
+                throw new IllegalArgumentException("提供 X-Agent-User-Id 时必须提供 X-Agent-User-Name");
+            }
             return Optional.empty();
         }
         String first = headers.nextElement();
         if (headers.hasMoreElements()) {
-            throw new IllegalArgumentException("X-Agent-User-Id 请求头不能重复");
+            throw new IllegalArgumentException("X-Agent-User-Name 请求头不能重复");
         }
         String trimmed = first == null ? "" : first.trim();
-        if (!OAuthUserProvisioner.isValidUsername(trimmed)) {
-            throw new IllegalArgumentException("X-Agent-User-Id 格式不合法");
+        if (!UserProvisioningSupport.isValidUsername(trimmed)) {
+            throw new IllegalArgumentException("X-Agent-User-Name 格式不合法");
         }
         return Optional.of(trimmed);
     }

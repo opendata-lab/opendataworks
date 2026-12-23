@@ -122,7 +122,8 @@ class Smoke:
     async def query(self, token, database, sql, allowed=True, human=None, spoof=None, rows=None):
         headers = {'Authorization': 'Bearer ' + token}
         if human:
-            headers['X-Agent-User-Id'] = human
+            headers['X-Agent-User-Name'] = human['username']
+            headers['X-Agent-User-Id'] = str(human['id'])
         if spoof:
             headers['X-Agent-Id'] = str(spoof)
             headers['X-Agent-Operator'] = 'admin'
@@ -245,10 +246,12 @@ class Smoke:
         await self.query(t1['token'], s['denied'], sql, allowed=False)
         await self.query(t1['token'], s['a'], 'DELETE FROM orders', allowed=False)
         self.check('service rejects unauthorized schema and non-read SQL')
-        await self.query(t1['token'], s['a'], sql, human='local:' + human['username'], rows=[{'n': 2, 'total': 30.0}])
-        await self.query(t1['token'], s['b'], sql, human='local:' + human['username'], allowed=False)
-        await self.query(t1['token'], s['a'], sql, human='local:missing' + s['suffix'], allowed=False)
-        self.check('explicit human header intersects native permissions; invalid human never falls back')
+        await self.query(t1['token'], s['a'], sql, human=human, rows=[{'n': 2, 'total': 30.0}])
+        await self.query(t1['token'], s['b'], sql, human=human, allowed=False)
+        self.check('delegated username uses the human account permissions')
+        self.initialize_http(t1['token'], extra={'X-Agent-User-Name': 'local:missing'}, expected=400)
+        self.initialize_http(t1['token'], extra={'X-Agent-User-Id': str(human['id'])}, expected=400)
+        self.check('invalid or missing delegated username returns HTTP 400')
         await self.query(t_other['token'], s['b'], sql, spoof=service['id'], rows=[{'n': 2, 'total': 30.0}])
         await self.query(t_other['token'], s['a'], sql, spoof=service['id'], allowed=False)
         self.check('caller agent/operator headers cannot change bearer service identity')

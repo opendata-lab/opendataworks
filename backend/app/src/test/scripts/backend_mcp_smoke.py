@@ -38,16 +38,16 @@ def main():
         checks.append(label)
         print('PASS', label, flush=True)
 
-    def rpc(method, params, url=None, extra=None):
-        response = httpx.post(url or args.mcp_url, headers={**headers, **(extra or {})},
+    def rpc(method, params, url=None):
+        response = httpx.post(url or args.mcp_url, headers=headers,
                               json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}, timeout=90)
         assert response.status_code == 200, (method, response.status_code)
         assert 'mcp-session-id' not in response.headers
         return response.json()['result']
 
-    def call(name, arguments, error=False, extra=None):
+    def call(name, arguments, error=False):
         seen.add(name)
-        result = rpc('tools/call', {'name': name, 'arguments': arguments}, extra=extra)
+        result = rpc('tools/call', {'name': name, 'arguments': arguments})
         assert bool(result.get('isError')) == error, (name, result.get('content'))
         return result.get('structuredContent') if not error else result
 
@@ -56,6 +56,8 @@ def main():
                             'WHERE table_schema=%s AND table_name=%s', (state['a'], 'orders'))[0]['TABLE_COMMENT']
 
     try:
+        smoke.initialize_http(token, extra={'X-Agent-User-Name': 'local:missing-smoke-human'}, expected=400)
+        check('invalid delegated username is rejected before any tool call')
         tools = rpc('tools/list', {})['tools']
         check('23 tools available on both concrete routes without sessions',
               len(tools) == len(rpc('tools/list', {}, args.mcp_url.rstrip('/'))['tools']) == 23)
@@ -106,9 +108,8 @@ def main():
         op = smoke.api('POST', smoke.base + f"/roles/{role['id']}/apply", {'previewId': preview['previewId']})
         assert op['state'] == 'SUCCESS'
         smoke.assign('SERVICE', service_id, [*state['roles'][:2], write_role])
-        applied = call('odw_update_table_metadata', {'tableId': table_id, 'tableComment': 'MCP native DDL verified'},
-                       extra={'X-Agent-User-Id': 'local:missing-smoke-human'})
-        check('physical DDL uses SERVICE mapping even with invalid delegated reader',
+        applied = call('odw_update_table_metadata', {'tableId': table_id, 'tableComment': 'MCP native DDL verified'})
+        check('physical DDL uses the SERVICE account permissions on a service-only call',
               'table_comment' in applied['applied'] and not applied['failed'] and comment() == 'MCP native DDL verified')
         call('odw_update_table_metadata', {'tableId': table_id, 'tableComment': before or 'orders'})
         preview_args = {'dbName': database, 'layer': 'ods', 'businessDomain': 'test', 'dataDomain': 'test',
