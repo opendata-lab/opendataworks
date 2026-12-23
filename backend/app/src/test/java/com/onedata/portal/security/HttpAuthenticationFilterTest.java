@@ -101,7 +101,7 @@ class HttpAuthenticationFilterTest {
 
         req = request("/mcp");
         req.addHeader("Authorization", "Bearer human-jwt");
-        req.addHeader("X-Agent-User-Id", "newuser");
+        req.addHeader("X-Agent-User-Name", "newuser");
         res = new MockHttpServletResponse();
         when(tokens.authenticate("human-jwt")).thenThrow(new IllegalArgumentException());
         filter.doFilter(req, res, new MockFilterChain());
@@ -114,7 +114,7 @@ class HttpAuthenticationFilterTest {
         var req = request("/mcp");
         req.setRemoteAddr("203.0.113.10");
         req.addHeader("Authorization", "Bearer machine");
-        req.addHeader("X-Agent-User-Id", "newuser");
+        req.addHeader("X-Agent-User-Name", "newuser");
         var res = new MockHttpServletResponse();
         filter.doFilter(req, res, (r, s) -> fail("public client reached MCP"));
         assertEquals(403, res.getStatus());
@@ -149,18 +149,18 @@ class HttpAuthenticationFilterTest {
     }
 
     @Test
-    void mcpWithExistingUserResolvesUserPrincipalAndPreservesCallerServiceAccountId()
+    void dataAgentHeadersResolveUsernameAndKeepReportedIdsWithoutGrantingAdmin()
             throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
-        SysUser alice = user(42L, "alice", "USER", "admin", true, 0);
-        alice.setAuthSource("sso");
-        alice.setNickname("Alice Existing");
-        when(userMapper.findAllByUsername("alice")).thenReturn(alice);
+        SysUser zhangsan = user(42L, "zhangsan", "USER", "admin", true, 0);
+        zhangsan.setAuthSource("sso");
+        zhangsan.setNickname("张三");
+        when(userMapper.findAllByUsername("zhangsan")).thenReturn(zhangsan);
 
         var req = request("/mcp/");
         req.addHeader("Authorization", "Bearer machine");
-        req.addHeader("X-Agent-User-Id", "  alice  ");
-        req.addHeader("X-Agent-User-Name", "Ignored Display");
+        req.addHeader("X-Agent-User-Id", "3");
+        req.addHeader("X-Agent-User-Name", "  zhangsan  ");
         req.addHeader("X-Agent-Id", "agent_sales");
         var res = new MockHttpServletResponse();
         filter.doFilter(
@@ -174,45 +174,42 @@ class HttpAuthenticationFilterTest {
                             p.getAuthenticationMethod());
                     assertEquals(42L, p.getSubjectId());
                     assertEquals("42", p.getUserId());
-                    assertEquals("alice", p.getUsername());
+                    assertEquals("zhangsan", p.getUsername());
                     // A platform admin reported over MCP is still only a normal user.
                     assertEquals("user", p.getRole());
                     assertFalse(p.isAdmin());
                     assertEquals("sso", p.getAuthSource());
                     assertEquals(7L, p.getCallerServiceAccountId());
                     assertEquals("agent_sales", p.getReportedAgentId());
-                    assertEquals("alice", p.getReportedUserId());
+                    assertEquals("3", p.getReportedUserId());
                     assertSame(p, req.getAttribute(HttpAuthenticationFilter.PRINCIPAL_ATTRIBUTE));
                 });
         assertNull(PrincipalContextHolder.getContext());
-        assertEquals("Alice Existing", alice.getNickname());
+        assertEquals(200, res.getStatus());
+        assertEquals("张三", zhangsan.getNickname());
+        verify(userMapper, never()).findAllByUsername("3");
         verify(userMapper, never()).insert(any());
         verify(userMapper, never()).insertIdentity(any(), any(), any());
     }
 
     @Test
-    void unknownUsernameAutoProvisionsEnabledMcpUserWithDisplayNameOrFallback() throws Exception {
+    void usernameAloneAutoProvisionsEnabledMcpUserWithUsernameAsNickname() throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
-        when(userMapper.findAllByUsername("new.user")).thenReturn(null);
-        when(userMapper.findAllByUsername("plain_user")).thenReturn(null);
-        AtomicLong seq = new AtomicLong(100);
         when(userMapper.insert(any(SysUser.class)))
                 .thenAnswer(
                         call -> {
                             SysUser u = call.getArgument(0);
-                            u.setId(seq.incrementAndGet());
+                            u.setId(101L);
                             return 1;
                         });
 
-        var req1 = request("/mcp");
-        req1.addHeader("Authorization", "Bearer machine");
-        req1.addHeader("X-Agent-User-Id", "new.user");
-        req1.addHeader("X-Agent-User-Name", "  新用户  ");
-        req1.addHeader("X-Agent-Id", "agent_sales");
-        var res1 = new MockHttpServletResponse();
+        var req = request("/mcp");
+        req.addHeader("Authorization", "Bearer machine");
+        req.addHeader("X-Agent-User-Name", "new.user");
+        var res = new MockHttpServletResponse();
         filter.doFilter(
-                req1,
-                res1,
+                req,
+                res,
                 (r, s) -> {
                     CurrentPrincipal p = PrincipalContextHolder.require();
                     assertEquals(101L, p.getSubjectId());
@@ -224,36 +221,25 @@ class HttpAuthenticationFilterTest {
                             CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN,
                             p.getAuthenticationMethod());
                     assertEquals(7L, p.getCallerServiceAccountId());
-                    assertEquals("new.user", p.getReportedUserId());
+                    assertNull(p.getReportedUserId());
                 });
-        assertEquals(200, res1.getStatus());
-
-        var req2 = request("/mcp");
-        req2.addHeader("Authorization", "Bearer machine");
-        req2.addHeader("X-Agent-User-Id", "plain_user");
-        var res2 = new MockHttpServletResponse();
-        filter.doFilter(req2, res2, (r, s) -> assertEquals(102L, PrincipalContextHolder.require().getSubjectId()));
-        assertEquals(200, res2.getStatus());
+        assertEquals(200, res.getStatus());
 
         ArgumentCaptor<SysUser> inserted = ArgumentCaptor.forClass(SysUser.class);
-        verify(userMapper, times(2)).insert(inserted.capture());
+        verify(userMapper).insert(inserted.capture());
         verify(userMapper, never()).insertIdentity(any(), any(), any());
 
-        SysUser first = inserted.getAllValues().get(0);
-        assertEquals("new.user", first.getUsername());
-        assertEquals("新用户", first.getNickname());
-        assertEquals("USER", first.getAccountType());
-        assertEquals("user", first.getRole());
-        assertNull(first.getPasswordHash());
-        assertNull(first.getEmail());
-        assertNull(first.getLastLoginAt());
-        assertEquals("mcp", first.getAuthSource());
-        assertTrue(Boolean.TRUE.equals(first.getEnabled()));
-        assertEquals(0, first.getDeleted());
-
-        SysUser second = inserted.getAllValues().get(1);
-        assertEquals("plain_user", second.getUsername());
-        assertEquals("plain_user", second.getNickname());
+        SysUser created = inserted.getValue();
+        assertEquals("new.user", created.getUsername());
+        assertEquals("new.user", created.getNickname());
+        assertEquals("USER", created.getAccountType());
+        assertEquals("user", created.getRole());
+        assertNull(created.getPasswordHash());
+        assertNull(created.getEmail());
+        assertNull(created.getLastLoginAt());
+        assertEquals("mcp", created.getAuthSource());
+        assertTrue(Boolean.TRUE.equals(created.getEnabled()));
+        assertEquals(0, created.getDeleted());
     }
 
     @Test
@@ -295,8 +281,8 @@ class HttpAuthenticationFilterTest {
                     () -> {
                         var req = request("/mcp");
                         req.addHeader("Authorization", "Bearer machine");
-                        req.addHeader("X-Agent-User-Id", "race_user");
-                        req.addHeader("X-Agent-User-Name", "Race User");
+                        req.addHeader("X-Agent-User-Id", "4");
+                        req.addHeader("X-Agent-User-Name", "race_user");
                         var res = new MockHttpServletResponse();
                         CurrentPrincipal[] seen = new CurrentPrincipal[1];
                         filter.doFilter(req, res, (r, s) -> seen[0] = PrincipalContextHolder.require());
@@ -335,7 +321,7 @@ class HttpAuthenticationFilterTest {
         for (String name : List.of("disabled_user", "deleted_user", "svc_bot")) {
             var req = request("/mcp");
             req.addHeader("Authorization", "Bearer machine");
-            req.addHeader("X-Agent-User-Id", name);
+            req.addHeader("X-Agent-User-Name", name);
             var res = new MockHttpServletResponse();
             filter.doFilter(req, res, (r, s) -> fail("Rejected account reached chain: " + name));
             assertEquals(403, res.getStatus(), name);
@@ -344,78 +330,57 @@ class HttpAuthenticationFilterTest {
     }
 
     @Test
-    void invalidDuplicateOrCaseMismatchedAgentUserIdReturns400WithoutCreatingUser()
+    void invalidDuplicateOrCaseMismatchedAgentUsernameReturns400WithoutCreatingUser()
             throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
         for (String invalid :
                 List.of("", "   ", "local:admin", "-bad", "张三", "alice, bob", "a".repeat(129))) {
             var req = request("/mcp");
             req.addHeader("Authorization", "Bearer machine");
-            req.addHeader("X-Agent-User-Id", invalid);
+            req.addHeader("X-Agent-User-Name", invalid);
             var res = new MockHttpServletResponse();
             filter.doFilter(req, res, (r, s) -> fail("Invalid username reached chain: " + invalid));
             assertEquals(400, res.getStatus(), invalid);
+            assertTrue(res.getContentAsString().contains("X-Agent-User-Name"));
         }
 
         // Duplicate headers
         var dupReq = request("/mcp");
         dupReq.addHeader("Authorization", "Bearer machine");
-        dupReq.addHeader("X-Agent-User-Id", "alice");
-        dupReq.addHeader("X-Agent-User-Id", "bob");
+        dupReq.addHeader("X-Agent-User-Name", "alice");
+        dupReq.addHeader("X-Agent-User-Name", "alice");
         var dupRes = new MockHttpServletResponse();
         filter.doFilter(dupReq, dupRes, (r, s) -> fail("Duplicate header reached chain"));
         assertEquals(400, dupRes.getStatus());
+        assertTrue(dupRes.getContentAsString().contains("X-Agent-User-Name"));
 
         // Case-insensitive DB hit whose actual username differs in case
         when(userMapper.findAllByUsername("alice"))
                 .thenReturn(user(15L, "Alice", "USER", "user", true, 0));
         var caseReq = request("/mcp");
         caseReq.addHeader("Authorization", "Bearer machine");
-        caseReq.addHeader("X-Agent-User-Id", "alice");
+        caseReq.addHeader("X-Agent-User-Name", "alice");
         var caseRes = new MockHttpServletResponse();
         filter.doFilter(caseReq, caseRes, (r, s) -> fail("Case-mismatched user reached chain"));
         assertEquals(400, caseRes.getStatus());
+        assertTrue(caseRes.getContentAsString().contains("X-Agent-User-Name"));
 
         verify(userMapper, never()).insert(any());
     }
 
     @Test
-    void displayNameHeaderIsDisplayOnlyAndNeverUsedForIdentity() throws Exception {
+    void userIdWithoutUsernameReturns400WithoutFallingBackToService() throws Exception {
         when(tokens.authenticate("machine")).thenReturn("7");
-        // Without X-Agent-User-Id, X-Agent-User-Name alone must not select or create a user.
-        var noIdReq = request("/mcp");
-        noIdReq.addHeader("Authorization", "Bearer machine");
-        noIdReq.addHeader("X-Agent-User-Name", "alice");
-        var noIdRes = new MockHttpServletResponse();
-        filter.doFilter(
-                noIdReq,
-                noIdRes,
-                (r, s) -> {
-                    CurrentPrincipal p = PrincipalContextHolder.require();
-                    assertEquals(CurrentPrincipal.AccountType.SERVICE, p.getAccountType());
-                    assertEquals(7L, p.getSubjectId());
-                });
-        assertEquals(200, noIdRes.getStatus());
+        for (String reportedId : List.of("3", "")) {
+            var req = request("/mcp");
+            req.addHeader("Authorization", "Bearer machine");
+            req.addHeader("X-Agent-User-Id", reportedId);
+            var res = new MockHttpServletResponse();
+            filter.doFilter(req, res, (r, s) -> fail("Missing username reached chain"));
+            assertEquals(400, res.getStatus());
+            assertTrue(res.getContentAsString().contains("X-Agent-User-Name"));
+        }
         verifyNoInteractions(userMapper);
-
-        // With X-Agent-User-Id: alice and X-Agent-User-Name: bob, identity is alice, never bob.
-        when(userMapper.findAllByUsername("alice"))
-                .thenReturn(user(42L, "alice", "USER", "user", true, 0));
-        var bothReq = request("/mcp");
-        bothReq.addHeader("Authorization", "Bearer machine");
-        bothReq.addHeader("X-Agent-User-Id", "alice");
-        bothReq.addHeader("X-Agent-User-Name", "bob");
-        var bothRes = new MockHttpServletResponse();
-        filter.doFilter(
-                bothReq,
-                bothRes,
-                (r, s) -> {
-                    CurrentPrincipal p = PrincipalContextHolder.require();
-                    assertEquals(42L, p.getSubjectId());
-                    assertEquals("alice", p.getUsername());
-                });
-        assertEquals(200, bothRes.getStatus());
-        verify(userMapper, never()).findAllByUsername("bob");
     }
 
     @Test

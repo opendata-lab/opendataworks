@@ -185,7 +185,7 @@ class OAuthUserProvisionerTest {
                             return 1;
                         });
 
-        SysUser mcpCreated = mcpProvisioner.resolveOrCreate("alice", null);
+        SysUser mcpCreated = mcpProvisioner.resolveOrCreate("alice");
         assertEquals(55L, mcpCreated.getId());
         assertEquals("alice", mcpCreated.getUsername());
         assertEquals("alice", mcpCreated.getNickname());

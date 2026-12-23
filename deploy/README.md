@@ -44,7 +44,7 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 2. **Flyway V72–V75 自动执行**：默认空间原成员（含服务账号）全部降为只读并加入「所有用户 · 只读」，其他空间保留原角色；原 Doris 数据源原样成为**计算源**，原全局账号成为它的**平台账号**（启动时自动加密），只用于元数据采集、巡检、审计、表结构备份、到期表清理等后台作业；所有原数据源导入默认空间，原账号同时填入管理员、开发、只读三个访问账号并标「只读未隔离」。旧的按人授权表随 V73 删除，MySQL/PostgreSQL 源上的全局账号被清空。V75 清空已删除端点的密码和连接选项，并为慢查询巡检问题添加可空的执行登录名。
 3. **启动后核对**：`SELECT COUNT(*) FROM space_datasource_import_pending;` 应为 0；「管理中心 → 平台设置 → 计算源」能看到原 Doris 源且「测试连接」成功；后台作业照常运行（采集历史、巡检记录有新记录）；后端日志有一次「旧个人账号清单」。
 4. **恢复对外服务前必须完成——替换只读账号**：在 DBA 换掉只读访问账号之前，默认空间的所有成员（含「所有用户」）都用原账号，能写数据。请在「管理中心 → 空间设置 → 数据源」把导入的数据源换成只读、开发、管理员各自的账号（列表顶部的黄色提示与「只读未隔离」标记会随之消失），并核对默认空间的「所有用户」与成员角色；用一个只读成员验证 SELECT 成功、INSERT 被数据库拒绝后再开放。确需三个角色共用原账号的，请记录这一决定。
-5. **智能问数**：MCP 工具全部要求 `spaceId`，新增 `odw_list_my_spaces`；带 `X-Agent-User-Id` 时按该用户执行。请同步更新 DataAgent 中的技能（`odw-skills`）。
+5. **智能问数**：先调用 `odw_list_my_spaces`，其余 MCP 工具均要求 `spaceId`。调用时以 `X-Agent-User-Name` 传 ODW 登录名，按用户的空间权限执行。请同步更新 DataAgent 中的技能（`odw-skills`）。
 6. **回退**：停写，恢复升级前门户库和旧版镜像。Dolphin 定义未改动，无需处理；旧个人登录在 DBA 回收前仍可用。
 
 **旧个人账号清单**：升级到空间数据源账号版本后，首次启动时 backend 日志以 WARN 打印一次平台以前自动创建的个人数据库账号（不含密码，可能含建号失败的记录），交 DBA 核对后自行回收；之后可随时在门户库查询：`SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;`。
@@ -385,10 +385,10 @@ DataAgent 镜像由 [opendataagent](https://github.com/opendata-lab/opendataagen
    在 DataAgent「Widget 接入」中登记与后端环境变量 `ODW_DATAAGENT_WEBSITE_ID` 一致的站点标识（默认 `opendataworks-portal`）。允许来源（`allowed_origins`）填门户的访问地址（如 `https://portal.example.com`），无需配置访问密钥。
    DataAgent 信任「已登记站点 + Origin 白名单 + 纯用户名」：门户前端直接发送 `/auth/me` 的 `username`（不再拼 `local:` 前缀；SSO 用户名与 DataAgent 同规则），DataAgent 绑定或自动注册同名账号，并使门户与 DataAgent 网页共用同一套个人会话。
    注意：因为没有站点访问密钥，浏览器或任何能访问 DataAgent API 的内网调用方都可为已登记站点宣称任意用户名（仅影响 DataAgent 会话归属，不影响 ODW MCP 的服务账号数据权限）。只在可信内网使用，并保证 DataAgent 的 8900 端口不对外暴露（风险已记入 `docs/TODO.md`）。
-3. 在OpenDataWorks「管理中心 → 平台设置 → 账号管理」创建服务账号并生成Token（服务账号不需要加入任何空间）。DataAgent或其他外部应用配置普通HTTP MCP，URL为`http://<OpenDataWorks 主机>:8080/api/mcp/`，header为`Authorization: Bearer <服务账号Token>`。DataAgent 调用时带上当前用户的 `X-Agent-User-Id`（ODW 用户名），MCP 按这个人在各空间的角色和访问账号执行，与门户一致；智能体先调用 `odw_list_my_spaces` 取得本人可用空间，再带 `spaceId` 调用其他工具。某人查不到某个空间时，检查这个人（不是服务账号）的用户名、启用状态和空间成员关系。
+3. 在 OpenDataWorks「管理中心 → 平台设置 → 账号管理」创建服务账号并生成 Token。DataAgent 或其他外部应用配置普通 HTTP MCP，URL 为 `http://<OpenDataWorks 主机>:8080/api/mcp/`，认证头为 `Authorization: Bearer <服务账号Token>`。DataAgent 调用时以 `X-Agent-User-Name` 传用户登录名。智能体先调用 `odw_list_my_spaces` 取得本人可用空间，再带 `spaceId` 调用其他工具。某人查不到空间时，检查该用户的用户名、启用状态和空间成员关系。
 4. 用 DataAgent 已有的 Skill 导入功能导入并启用本仓库 `odw-skills/` 下所需目录；新建智能体并绑定 MCP 与 Skills。
    在 `deploy/.env` 中配置 `ODW_DATAAGENT_BASE_URL=http://<DataAgent 主机>:8900`（并重启 `backend`），使门户后端可达 DataAgent；随后在门户「配置管理 → 智能助手」填写「智能问数助手」与「智能元数据助手」ID 并保存，后端会在保存时向 DataAgent 校验助手存在性（未配置或 DataAgent 不可达时拒绝保存非空 ID）。未配置时，门户问数页会提示先配置，不会自动挑选。
-5. 平台根据服务Token识别调用的服务账号。带 `X-Agent-User-Id`（须等于 ODW 用户名，即 SSO preferred_username）时按该用户在各空间的角色执行，用户不存在时按 SSO 首登规则自动建普通用户（无空间成员），停用、已删除或与服务账号同名的用户被拒绝；不带时按服务账号自己的空间成员关系执行。`X-Agent-User-Name` 只作显示名，`X-Agent-Id` 只记审计。用户头不签名，只适合可信内网调用方；谁可以使用哪个智能体仍由DataAgent（智能体可见范围、Widget站点登记）控制。
+5. `X-Agent-User-Name` 须为 ODW 登录名，即 SSO 的 `preferred_username`。用户不存在时自动创建普通用户，昵称为用户名，无显式空间成员关系。停用、已删除或与服务账号同名的用户返回 403。两个用户头都省略时，按服务账号自己的显式空间成员关系执行。仅带 `X-Agent-User-Id`，或用户名头重复或格式无效时，返回 400。`X-Agent-User-Id`（DataAgent 整数账号 ID）和 `X-Agent-Id`（智能体 ID）仅用于审计。用户头不签名，只适合可信内网调用方。谁可以使用哪个智能体仍由 DataAgent 的智能体可见范围和 Widget 站点登记控制。
 6. DataAgent侧应使用普通可编辑的HTTP MCP记录（configured），管理员更新MCP地址、Authorization头和提示词中的工具名。本机旧portal种子仍标记为plugin，需由DataAgent运维备份并转为configured后再编辑；不要通过平台访问外部助手目录或修改DataAgent源码来鉴别服务账号。
 
 服务账号Token由平台管理，可到期或单独撤销，账号停用后所有Token失效；两边跨机器时后端 8080 端口的 MCP 入口需通过内网对 DataAgent 主机可达，门户不代理此入口。

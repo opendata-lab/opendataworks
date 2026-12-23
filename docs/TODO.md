@@ -15,12 +15,15 @@
 
 - 来源为[空间数据源账号设计](design/2026-12-16-space-db-accounts-design.md)。以下为用户确认推迟、本次不做的部分：
   - MySQL/PostgreSQL 的建号 SQL 模板（本次只做 Doris；其他引擎直接填账号）。
-  - 2026-12-17 端到端验收发现（已有或非本次范围，未修）：`X-Agent-User-Name` 为中文时无法直接作为 HTTP 头发送，需与 DataAgent 约定编码（如 URL 编码）后由后端解码。
   - 2026-12-17 发布前产品与 UI 评审中决定后续处理的项：新建空间表单必填标识与授权说明；数据源与计算源页的空状态和加载失败文案；Studio 数据库选择器被截断（保留库名末尾）；元数据采集页计算源区仍用「数据源」「采集账号」等旧称及「个人映射账号」旧说明；计算源与账号列表 1440px 下列被遮挡；移除显式成员后仍经「所有用户」保留只读，提示与筛选文案需说明；查询历史显示实际登录并提示跨空间重跑；保存数据源前就地提示三位同号；空间管理员删表后的恢复入口（仅平台管理员可在计算源详情恢复）。
 
 ### 2.0 验收后修正的环境复核（2026-12-17）
 
 - [本轮验证](plans/2026-12-16-space-db-accounts-plan.md#20-验收后修正2026-12-17)时，沙箱禁止监听端口、连接 MySQL 和访问 Docker。待 CI 复跑后端完整套件，按[验收场景](design/2026-12-16-space-db-accounts-design.md#20-验收后修正2026-12-17)在隔离门户验证 V76、同端点双空间采集、回收站恢复及全局页导航。
+
+### MCP smoke 脚本迁移到空间权限（2026-12-22）
+
+- 检查[用户头修正](plans/2026-12-22-mcp-user-header-plan.md)时发现 `service_accounts_smoke.py`、`permissions_mcp_smoke.py` 和 `backend_mcp_smoke.py` 仍依赖旧 `/v1/doris-clusters/{id}/permissions` 夹具和缺少 `spaceId` 的工具调用。需迁移夹具和调用到现有空间权限模型，再用本地 DataAgent 验证真实 HTTP 查询及审计记录。
 
 ### 首页发布 PR0 运行事实的后续项（2026-12-17）
 
@@ -178,6 +181,8 @@
 - **用户看不到智能体代其执行的查询历史**（2026-11-10 评审 PR #511 发现）：服务令牌模式下 MCP 查询历史的 `executed_by` 为空，只写 `reported_user_id`（未认证）；查询历史列表对非管理员按 `executed_by` 过滤（`DataQueryService` 查询历史分页），所以普通用户看不到智能体替自己跑的查询，只有管理员可见。需决定是否按 `reported_user_id` 展示（它可被调用方改写，只能作展示，不能当作归属依据），或等 OAuth 访问令牌模式落地后以真实主体记录。见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
 
 ## 已完成
+
+- **MCP 调用用户头（2026-12-17 端到端验收发现，2026-12-22 修正）**：验收时发现 `X-Agent-User-Name` 填写中文显示名会遇到 HTTP 编码问题。现在该头传 DataAgent 登录名，建号昵称取用户名，显示名无需经由请求头传递。见[设计](design/2026-12-22-mcp-user-header-design.md)。
 
 - **首页、全局搜索、数据目录、消息中心与双总览（2026-12-17 完成，PR0–PR4）**：新增首页（`/home`，大搜索框、快捷入口、最近访问与我的收藏两列、个人待处理、我的空间卡、平台管理员四项平台状态）、统一 `GlobalSearch` 与 `⌘K/Ctrl+K`、跨空间数据目录（`/catalog`，归属「数据治理 → 数据地图」）、消息铃铛与通知中心（`/notifications`、`/notifications/settings`、`/me/pending`）、任务调度可展开组与统一运行记录（`/ops-overview`、`/runs`）、数据总览（`/data-overview`），移除旧控制台与 `GlobalTableSearch` 并完成各页标题与外框清理；V78–V81 覆盖运行事实与责任人、个人访问/收藏、站内消息与偏好及已保存连接测试快照。完整 MySQL 8 V77–V81 升级与真实 Dolphin 联合冒烟（A1–A8）待协调者合并后验收。见[设计](design/2026-12-17-home-search-messages-design.md)、[实施计划](plans/2026-12-17-home-search-messages-plan.md)、[使用说明](handbook/features/users-and-data-permissions.md#首页跨空间搜索消息与数据总览)。
 

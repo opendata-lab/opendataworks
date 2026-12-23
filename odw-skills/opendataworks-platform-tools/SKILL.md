@@ -20,5 +20,5 @@ tools: [Read]
 
 ## 当前 MCP 契约
 
-连接后端 `/api/mcp/`（`/api/mcp` 同样支持），使用平台服务账号 Bearer Token。先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。其余 23 个工具的 arguments 顶层必须传正整数 `spaceId`。带 `X-Agent-User-Id` 时按该用户在空间里的角色执行（服务账号不必加入空间），不带时按服务账号自己的空间成员关系执行；数据库操作使用对应角色的访问账号，受数据库原生权限约束。
+连接后端 `/api/mcp/`（`/api/mcp` 同样支持），使用平台服务账号 Bearer Token。先调 `odw_list_my_spaces`（不带 spaceId）取可用空间和角色：只有一个空间就直接用，有多个且用户没说明时先问用户。其余 23 个工具的 arguments 顶层必须传正整数 `spaceId`。`X-Agent-User-Name` 传 ODW 登录名，工具按该用户在空间里的角色执行。两个用户头都省略时，按服务账号自己的显式空间成员关系执行。`X-Agent-User-Id` 记录 DataAgent 整数账号 ID，仅供审计，单独发送会返回 400。数据库操作使用对应角色的访问账号，受数据库原生权限约束。
 参数直接放在工具 arguments 顶层；固定参数及嵌套字段统一 camelCase，不添加 params 包装或旧参数别名。展示意图仅使用可选 description。发布时重新执行领域预检，confirmDiff 缺省 false，仅在接受当前差异时显式设为 true；预览不签发凭据。
