@@ -16,6 +16,8 @@ vi.mock('vue-router', async (importOriginal) => ({
   })
 }))
 
+vi.mock('element-plus', async (importOriginal) => ({ ...(await importOriginal()), ElMessage: { info: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useSpaceStore } from '@/stores/spaces'
 import ConfigurationManagement from '../ConfigurationManagement.vue'
@@ -104,9 +106,10 @@ describe('ConfigurationManagement', () => {
 
     const membersWrapper = mountView({ tab: 'members' }, pinia)
     await flushPromises()
-    const options = membersWrapper.findAll('.opt').map(o => o.text())
-    expect(options).toEqual(['研发', '数仓'])
-    expect(options).not.toContain('平台数据源')
+    // 页面里不再有「当前管理空间」下拉；可管理空间交给顶栏选择器
+    expect(membersWrapper.find('[data-testid="settings-space-select"]').exists()).toBe(false)
+    expect(spaces.adminSpaces.map(o => o.name)).toEqual(['研发', '数仓'])
+    expect(spaces.adminSelected).toBe(3)
     expect(membersWrapper.get('[data-testid="members-view"]').attributes('data-space-id')).toBe('3')
     expect(membersWrapper.get('[data-testid="members-view"]').attributes('data-inline')).toBe('true')
     membersWrapper.unmount()
@@ -116,7 +119,10 @@ describe('ConfigurationManagement', () => {
     const dsWrapper = mountView({ tab: 'datasource' }, pinia)
     await flushPromises()
     expect(dsWrapper.get('[data-testid="ds-view"]').attributes('data-space-id')).toBe('2')
+    expect(ElMessage.info).toHaveBeenCalledWith('你不能管理「财务」，已切换到「研发」')
     dsWrapper.unmount()
+    // 离开空间设置后顶栏不再显示可管理空间
+    expect(spaces.adminSpaces).toBe(null)
   })
 
   it('binds the editor only to an authorized management space, including for a non-platform admin', async () => {

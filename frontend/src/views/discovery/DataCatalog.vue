@@ -10,10 +10,6 @@
       <div class="filter-bar">
         <input v-model="keywordInput" class="catalog-filter-input" type="text" placeholder="筛选表名、中文名、字段..."
           aria-label="筛选数据目录" autocomplete="off" spellcheck="false" @input="onKeywordInput" @keydown.enter="applyKeyword" />
-        <select class="filter-select" aria-label="空间范围" :value="state.spaceId" @change="onSpaceChange($event.target.value)">
-          <option value="">我的全部空间</option>
-          <option v-for="sp in spaces.items" :key="sp.id" :value="String(sp.id)">{{ sp.name }}</option>
-        </select>
         <select class="filter-select" aria-label="数据源" :value="state.sourceId" @change="pushQuery({ sourceId: $event.target.value, db: '', page: 1 })">
           <option value="">全部数据源</option>
           <option v-for="src in facets.sources" :key="src.id" :value="src.id">{{ src.name }}（{{ src.spaceName }}）</option>
@@ -127,7 +123,6 @@ function pushQuery(patch) {
 const applyKeyword = () => { if (kwTimer) { clearTimeout(kwTimer); kwTimer = null } pushQuery({ q: keywordInput.value.trim(), page: 1 }) }
 const onKeywordInput = () => { if (kwTimer) clearTimeout(kwTimer); kwTimer = setTimeout(applyKeyword, 200) }
 const switchDim = (dim) => pushQuery({ dim, sourceId: '', db: '', layer: '', businessDomain: '', dataDomain: '', page: 1 })
-const onSpaceChange = (spaceId) => pushQuery({ spaceId, sourceId: '', db: '', layer: '', businessDomain: '', dataDomain: '', owner: '', page: 1 })
 const clearTreeFilter = () => pushQuery({ sourceId: '', db: '', layer: '', businessDomain: '', dataDomain: '', page: 1 })
 const clearAllFilters = () => { keywordInput.value = ''; pushQuery({ q: '', spaceId: '', sourceId: '', db: '', layer: '', businessDomain: '', dataDomain: '', owner: '', page: 1 }) }
 

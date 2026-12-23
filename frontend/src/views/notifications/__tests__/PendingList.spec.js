@@ -62,6 +62,12 @@ describe('PendingList', () => {
     await flushPromises()
 
     expect(wrapper.findAll('[data-testid="pending-item"]')).toHaveLength(1)
+    expect(notificationsApi.listPending).toHaveBeenLastCalledWith({ page: 1, size: 20 }, expect.any(Object))
+    // 空间由顶栏选择器写入 ?spaceId=，页面跟着重新加载
+    expect(wrapper.find('[data-testid="pending-space-filter"]').exists()).toBe(false)
+    await router.push('/me/pending?spaceId=1')
+    await flushPromises()
+    expect(notificationsApi.listPending).toHaveBeenLastCalledWith({ page: 1, size: 20, spaceId: '1' }, expect.any(Object))
     await wrapper.find('[data-testid="pending-action"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/settings?tab=datasource&spaceId=1&sourceId=301')

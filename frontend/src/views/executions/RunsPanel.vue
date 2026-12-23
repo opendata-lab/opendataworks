@@ -3,17 +3,6 @@
     <div class="filter-bar">
       <template v-if="!isWorkflowMode">
         <el-select
-          v-model="filters.scope"
-          size="small"
-          style="width: 136px"
-          aria-label="空间范围"
-          data-testid="runs-scope-select"
-          @change="handleScopeChange"
-        >
-          <el-option value="current" label="当前空间" />
-          <el-option value="all" label="我的全部空间" />
-        </el-select>
-        <el-select
           v-model="filters.workflowId"
           size="small"
           placeholder="全部工作流"
@@ -343,17 +332,6 @@ const applyFilters = () => {
   } else {
     pushRouteQuery()
   }
-}
-
-const handleScopeChange = (nextScope) => {
-  clearScopeState()
-  filters.scope = nextScope
-  filters.spaceId = nextScope === 'all' ? '' : spaces.currentSpaceId
-  lastScopeKey = `${filters.scope}:${filters.spaceId}`
-  filters.workflowId = ''
-  filters.ownerId = ''
-  filters.runId = ''
-  applyFilters()
 }
 
 const handleTimeRangeChange = () => {

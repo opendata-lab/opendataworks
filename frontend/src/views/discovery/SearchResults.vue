@@ -10,10 +10,6 @@
       <div class="search-controls">
         <div class="search-bar-row">
           <GlobalSearch ref="searchBox" variant="results" :model-value="state.q" :scope="state.scope" :space-id="state.spaceId" :current-space-id="spaces.currentSpaceId" :navigate-on-submit="false" @submit="onSearchSubmit" />
-          <select class="filter-select scope-select" aria-label="空间范围" :value="scopeSelectValue" @change="onScopeChange($event.target.value)">
-            <option value="all">我的全部空间</option>
-            <option v-for="sp in spaces.items" :key="sp.id" :value="`space:${sp.id}`">{{ sp.name }}</option>
-          </select>
           <button type="button" class="search-btn" @click="searchBox?.submitCurrent?.()">搜索</button>
         </div>
 
@@ -108,7 +104,6 @@ const state = computed(() => {
 })
 
 const noSpaces = computed(() => spaces.loaded && !spaces.failed && spaces.items.length === 0)
-const scopeSelectValue = computed(() => (state.value.scope === 'all' ? 'all' : state.value.spaceId ? `space:${state.value.spaceId}` : 'all'))
 const hasTableFilters = computed(() => Boolean(state.value.sourceId || state.value.layer || state.value.owner))
 const tabs = computed(() => [
   { key: 'all', label: '全部', count: counts.value.all || 0 },
@@ -129,12 +124,6 @@ function pushQuery(patch) {
 }
 
 const onSearchSubmit = ({ q }) => pushQuery({ q, page: 1 })
-function onScopeChange(val) {
-  const clear = { sourceId: '', layer: '', owner: '', page: 1 }
-  if (val === 'all') pushQuery({ scope: 'all', spaceId: '', ...clear })
-  else if (val.startsWith('space:')) pushQuery({ scope: 'space', spaceId: val.slice(6), ...clear })
-}
-
 async function fetchResults() {
   if (controller) controller.abort()
   const callSeq = ++seq
@@ -180,7 +169,6 @@ onBeforeUnmount(() => { searchFocusRegistry?.unregister(); if (controller) contr
 .tab-btn.active .tab-count { background: #ecf5ff; color: #409eff; }
 .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .filter-select { height: 32px; padding: 0 8px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; font-size: 12.5px; color: #606266; }
-.scope-select { height: 36px; }
 .clear-btn, .state-link { border: none; background: transparent; color: #409eff; font-size: 12.5px; cursor: pointer; text-decoration: none; }
 .retry-btn { margin-top: 8px; height: 30px; padding: 0 12px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; cursor: pointer; }
 .results-list { display: flex; flex-direction: column; gap: 10px; }

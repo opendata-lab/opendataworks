@@ -7,27 +7,6 @@
 
     <template v-else>
       <div class="control-row">
-        <div class="seg-switch" role="group" aria-label="空间范围">
-          <button
-            type="button"
-            class="seg-btn"
-            :class="{ active: scope === 'current' }"
-            data-testid="ops-scope-current"
-            @click="switchScope('current')"
-          >
-            当前空间
-          </button>
-          <button
-            type="button"
-            class="seg-btn"
-            :class="{ active: scope === 'all' }"
-            data-testid="ops-scope-all"
-            @click="switchScope('all')"
-          >
-            我的全部空间
-          </button>
-        </div>
-
         <span v-if="data" class="freshness-note" data-testid="ops-freshness">
           <template v-if="data.hasRunData">
             <template v-if="data.lastSyncedAt">最近同步 {{ formatDateTime(data.lastSyncedAt) }} · </template>
@@ -322,14 +301,6 @@ const loadOps = async () => {
   }
 }
 
-const switchScope = (nextScope) => {
-  if (scope.value === nextScope) return
-  const query = nextScope === 'all'
-    ? { scope: 'all' }
-    : { scope: 'current', ...(spaces.currentSpaceId ? { spaceId: spaces.currentSpaceId } : {}) }
-  router.push({ path: '/ops-overview', query })
-}
-
 const goRuns = (status, range) => {
   const query = { scope: scope.value }
   if (scope.value === 'current' && spaceId.value) query.spaceId = spaceId.value
@@ -534,9 +505,6 @@ onBeforeUnmount(() => controller?.abort())
 .page-flow { display: flex; flex-direction: column; gap: 16px; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .freshness-note { font-size: 12px; color: #94a3b8; font-weight: 400; }
-.seg-switch { display: inline-flex; align-items: center; background: #edf2f7; padding: 2px; border-radius: 6px; border: 1px solid var(--odw-border, #e2e8f0); }
-.seg-btn { border: none; background: transparent; padding: 4px 12px; font-size: 12.5px; border-radius: 4px; cursor: pointer; color: #606266; transition: all 0.15s; white-space: nowrap; }
-.seg-btn.active { background: #fff; color: var(--odw-primary, #2c5282); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
 .kpi-grid-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .stat-card { padding: 13px 14px; background: #fff; border: 1px solid var(--odw-border, #e2e8f0); border-radius: 8px; }
 .stat-card--link { cursor: pointer; transition: border-color 0.15s, background 0.15s; }

@@ -128,9 +128,10 @@ describe('OpsOverview', () => {
     wrapper.unmount()
   })
 
-  it('switches to all scope, shows combined count, and opens per-space picker for tasks', async () => {
+  it('follows the top-bar 全部空间 (scope=all), shows combined count, and opens per-space picker for tasks', async () => {
     const { wrapper, router } = await mountOps()
-    await wrapper.get('[data-testid="ops-scope-all"]').trigger('click')
+    expect(wrapper.find('[data-testid="ops-scope-all"]').exists()).toBe(false)
+    await router.push({ path: '/ops-overview', query: { scope: 'all' } })
     await flushPromises()
     expect(getOpsOverview).toHaveBeenLastCalledWith({ scope: 'all' }, expect.any(Object))
     expect(wrapper.get('[data-testid="ops-kpi-today-failed"]').text()).toContain('3')
