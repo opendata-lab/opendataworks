@@ -2,8 +2,10 @@ package com.onedata.portal.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.onedata.portal.dto.task.BatchSyncConfig;
 import java.time.LocalDateTime;
+import java.util.List;
 import lombok.Data;
 
 
@@ -49,6 +51,8 @@ public class DataTask {
     @TableField("task_sql")
     private String taskSql;
 
+    private Integer lineageManual;
+
     private String taskDesc;
 
     private String scheduleCron;
@@ -89,6 +93,10 @@ public class DataTask {
 
     @TableField(exist = false)
     private String workflowName;
+
+    @TableField(exist = false)
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private List<String> warnings;
 
     @TableField(exist = false)
     private Integer upstreamTaskCount;

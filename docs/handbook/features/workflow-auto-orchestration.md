@@ -213,3 +213,27 @@
 - 当自动编排未完全覆盖或业务需要精细控制时，任务表单提供“继承上游工作流”“指定工作流”“新建工作流”选项。
 - 任务上游/下游调整会立即触发工作流版本更新，并在审批通过后写入 Dolphin。
 - 平台巡检每周扫描 `manual_select` 任务，确保跨工作流依赖被正确声明并提示责任人确认。
+
+## 升级前检查同一工作流的多写者
+
+同一工作流内，每张表只能新增一个写者。已有多写者时，保留原有写者的保存仍可通过。升级前运行以下查询，每行列出冲突中的一个任务，同一工作流和表按 ID 排在一起。
+
+```sql
+WITH writers AS (
+    SELECT DISTINCT w.id AS workflow_id, w.workflow_name, dt.id AS table_id,
+           CONCAT_WS('.', dt.db_name, dt.table_name) AS table_name, t.id AS task_id, t.task_name
+    FROM table_task_relation r
+    JOIN data_task t ON t.id = r.task_id AND t.deleted = 0
+    JOIN data_table dt ON dt.id = r.table_id AND dt.deleted = 0
+    JOIN workflow_task_relation wtr ON wtr.task_id = r.task_id AND wtr.deleted = 0
+    JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
+    WHERE r.relation_type = 'write' AND r.deleted = 0
+), conflicts AS (
+    SELECT workflow_id, table_id FROM writers
+    GROUP BY workflow_id, table_id HAVING COUNT(*) > 1
+)
+SELECT writers.*
+FROM writers
+JOIN conflicts USING (workflow_id, table_id)
+ORDER BY writers.workflow_id, writers.table_id, writers.task_id;
+```

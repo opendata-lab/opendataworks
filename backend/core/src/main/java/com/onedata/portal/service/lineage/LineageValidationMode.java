@@ -8,7 +8,7 @@ package com.onedata.portal.service.lineage;
 public enum LineageValidationMode {
 
     /**
-     * 只校验最终输出表非空。平台 UI、运行态同步、版本回滚使用。
+     * 校验任务定义及 SQL 任务最终输出表非空。平台 UI、运行态同步、版本回滚使用。
      */
     LENIENT,
 

@@ -17,7 +17,7 @@
     <el-form
       v-if="visible"
       v-loading="drawerOpening"
-      :disabled="!canWrite"
+      :disabled="!canWrite || loading"
       ref="formRef"
       :model="form"
       :rules="rules"
@@ -156,7 +156,7 @@
 
         <el-form-item label="SQL 脚本" prop="task.taskSql" class="sql-editor-item">
           <div class="sql-workbench">
-            <SqlEditor :read-only="!canWrite"
+            <SqlEditor :read-only="!canWrite || loading"
               ref="sqlEditorRef"
               v-model="form.task.taskSql"
               class="sql-codemirror"
@@ -177,14 +177,6 @@
                     @click="handleReAnalyzeClick"
                   >
                     重新解析
-                  </el-button>
-                  <el-button
-                    type="primary"
-                    link
-                    :disabled="!hasMatchedSuggestions"
-                    @click="applyMatchedSuggestions()"
-                  >
-                    应用建议
                   </el-button>
                   <el-button
                     v-if="analysisSummary.unmatched > 0 && authStore.isAdmin"
@@ -213,6 +205,14 @@
                 title="请人工核对解析结果；自动解析不会覆盖你已手工选择的输入/输出表。"
                 class="analysis-alert"
               />
+
+              <div v-if="hasLineageDiff" data-test="sql-lineage-diff">
+                <div v-if="lineageDiff.added.length">将新增：{{ lineageDiff.added.join('、') }}</div>
+                <div v-if="lineageDiff.removed.length">将移除：{{ lineageDiff.removed.join('、') }}</div>
+                <el-button type="primary" link data-test="apply-lineage-diff" @click="applyMatchedSuggestions()">
+                  应用
+                </el-button>
+              </div>
 
               <div class="analysis-grid">
                 <section class="analysis-group">
@@ -674,6 +674,7 @@
         <el-form-item label="输入表" prop="inputTableIds">
           <el-select
             v-model="form.inputTableIds"
+            @change="form.task.lineageManual = 1"
             multiple
             filterable
             remote
@@ -695,6 +696,7 @@
         <el-form-item label="输出表" prop="outputTableIds">
           <el-select
             v-model="form.outputTableIds"
+            @change="form.task.lineageManual = 1"
             multiple
             filterable
             remote
@@ -713,6 +715,13 @@
           </el-select>
         </el-form-item>
       </template>
+
+      <p
+        v-if="isScriptNode && !form.inputTableIds.length && !form.outputTableIds.length"
+        class="query-target-hint"
+      >
+        未登记输入输出表的任务，会和入口任务同时开始。
+      </p>
 
       <el-form-item label="优先级" prop="task.priority">
         <el-slider v-model="form.task.priority" :min="1" :max="10" show-stops />
@@ -734,7 +743,7 @@
 
 <script setup>
 import { useDevelopment } from '@/views/spaces/development'
-import { ref, reactive, computed, watch, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -856,14 +865,14 @@ const sqlAnalysis = reactive({
   ambiguous: []
 })
 
-const inputSelectionTouched = ref(false)
-const outputSelectionTouched = ref(false)
-const isSyncingSelection = ref(false)
+const analysisReady = ref(false)
 
 let tableSearchTimer = null
 let taskNameCheckTimer = null
 let sqlAnalyzeTimer = null
 let analyzeSeq = 0
+let pendingAnalysis = null
+let releaseAnalysis = null
 
 const form = reactive({
   task: createDefaultTaskModel(),
@@ -876,6 +885,8 @@ const batchSync = form.batchSync
 const isBatchSyncNode = computed(() => (
   String(form.task.dolphinNodeType || '').trim().toUpperCase() === BATCH_SYNC_NODE_TYPE
 ))
+
+const isScriptNode = computed(() => ['SHELL', 'PYTHON'].includes(form.task.dolphinNodeType))
 
 const batchSyncEditorMode = ref('form')
 const batchSyncCodeText = ref('')
@@ -1650,9 +1661,9 @@ const rules = computed(() => {
     }
   }
 
-  if (['SHELL', 'PYTHON'].includes(form.task.dolphinNodeType)) {
+  if (isScriptNode.value) {
     return {
-      ...nonBatchSyncBase,
+      ...baseRules,
       'task.taskSql': [{ required: true, message: '脚本内容不能为空', trigger: 'blur' }]
     }
   }
@@ -1695,11 +1706,32 @@ const analysisSummary = computed(() => {
   return { matched, ambiguous, unmatched }
 })
 
-const hasMatchedSuggestions = computed(() => {
-  const inCount = (sqlAnalysis.inputRefs || []).filter((item) => item?.matchStatus === 'matched' && item?.chosenTable?.tableId).length
-  const outCount = (sqlAnalysis.outputRefs || []).filter((item) => item?.matchStatus === 'matched' && item?.chosenTable?.tableId).length
-  return inCount > 0 || outCount > 0
+const matchedTableIds = (refs) => [...new Set(refs
+  .filter((item) => item?.matchStatus === 'matched' && item?.chosenTable?.tableId)
+  .map((item) => item.chosenTable.tableId))]
+
+const suggestedInputs = computed(() => matchedTableIds(sqlAnalysis.inputRefs))
+const suggestedOutputs = computed(() => matchedTableIds(sqlAnalysis.outputRefs))
+
+const lineageDiff = computed(() => {
+  const added = []
+  const removed = []
+  for (const [label, selected, suggested, refs] of [
+    ['输入表', form.inputTableIds, suggestedInputs.value, sqlAnalysis.inputRefs],
+    ['输出表', form.outputTableIds, suggestedOutputs.value, sqlAnalysis.outputRefs]
+  ]) {
+    const name = (id) => tableOptionCache[id]?.qualifiedName
+      || refs.find((item) => item.chosenTable?.tableId === id)?.rawName || String(id)
+    const selectedSet = new Set(selected)
+    const suggestedSet = new Set(suggested)
+    added.push(...suggested.filter((id) => !selectedSet.has(id)).map((id) => `${label} ${name(id)}`))
+    removed.push(...[...selectedSet].filter((id) => !suggestedSet.has(id)).map((id) => `${label} ${name(id)}`))
+  }
+  return { added, removed }
 })
+
+const hasLineageDiff = computed(() => analysisReady.value
+  && (lineageDiff.value.added.length > 0 || lineageDiff.value.removed.length > 0))
 
 const canReAnalyze = computed(() => {
   const sqlText = String(form.task.taskSql || '').trim()
@@ -1807,15 +1839,12 @@ const ensureTableOptionsLoaded = async (ids = []) => {
 }
 
 const setTableSelections = (inputIds = [], outputIds = []) => {
-  isSyncingSelection.value = true
   form.inputTableIds = [...new Set((inputIds || []).filter(Boolean))]
   form.outputTableIds = [...new Set((outputIds || []).filter(Boolean))]
-  nextTick(() => {
-    isSyncingSelection.value = false
-  })
 }
 
 const clearSqlAnalysis = () => {
+  analysisReady.value = false
   analysisLoading.value = false
   analysisError.value = ''
   sqlAnalysis.inputRefs = []
@@ -1826,6 +1855,10 @@ const clearSqlAnalysis = () => {
 
 const cancelPendingAnalyze = () => {
   analyzeSeq += 1
+  releaseAnalysis?.()
+  releaseAnalysis = null
+  pendingAnalysis = null
+  analysisReady.value = false
   if (sqlAnalyzeTimer) {
     clearTimeout(sqlAnalyzeTimer)
     sqlAnalyzeTimer = null
@@ -1833,10 +1866,9 @@ const cancelPendingAnalyze = () => {
   analysisLoading.value = false
 }
 
-const runSqlAnalyze = async (sqlText, options = {}) => {
-  const { autoApply = true } = options
-  const seq = ++analyzeSeq
+const runSqlAnalyze = async (sqlText, autoApply, seq) => {
   analysisLoading.value = true
+  analysisReady.value = false
   analysisError.value = ''
 
   try {
@@ -1852,8 +1884,12 @@ const runSqlAnalyze = async (sqlText, options = {}) => {
     sqlAnalysis.unmatched = Array.isArray(result?.unmatched) ? result.unmatched : []
     sqlAnalysis.ambiguous = Array.isArray(result?.ambiguous) ? result.ambiguous : []
 
-    if (autoApply && !inputSelectionTouched.value && !outputSelectionTouched.value) {
-      await applyMatchedSuggestions({ silent: true, mode: 'replace' })
+    analysisReady.value = true
+    if (autoApply && !form.task.lineageManual) {
+      const inputs = suggestedInputs.value.length ? suggestedInputs.value : form.inputTableIds
+      const outputs = suggestedOutputs.value.length ? suggestedOutputs.value : form.outputTableIds
+      setTableSelections(inputs, outputs)
+      void ensureTableOptionsLoaded([...inputs, ...outputs])
     }
   } catch (error) {
     if (seq !== analyzeSeq || !visible.value) return
@@ -1863,82 +1899,57 @@ const runSqlAnalyze = async (sqlText, options = {}) => {
     sqlAnalysis.outputRefs = []
     sqlAnalysis.unmatched = []
     sqlAnalysis.ambiguous = []
-  } finally {
-    if (seq === analyzeSeq) {
-      analysisLoading.value = false
-    }
   }
 }
 
+const startSqlAnalyze = (sqlText, autoApply = true) => {
+  const seq = ++analyzeSeq
+  const invalidated = new Promise((resolve) => { releaseAnalysis = resolve })
+  pendingAnalysis = Promise.race([runSqlAnalyze(sqlText, autoApply, seq), invalidated]).finally(() => {
+    if (seq === analyzeSeq) {
+      analysisLoading.value = false
+      pendingAnalysis = null
+      releaseAnalysis = null
+    }
+  })
+}
+
 const scheduleSqlAnalyze = () => {
-  if (sqlAnalyzeTimer) {
-    clearTimeout(sqlAnalyzeTimer)
-    sqlAnalyzeTimer = null
-  }
-
-  if (!visible.value || form.task.dolphinNodeType !== 'SQL') {
-    clearSqlAnalysis()
-    return
-  }
-
+  cancelPendingAnalyze()
+  clearSqlAnalysis()
   const sqlText = String(form.task.taskSql || '').trim()
-  if (!sqlText) {
-    clearSqlAnalysis()
-    return
-  }
+  if (!visible.value || form.task.dolphinNodeType !== 'SQL' || !sqlText) return
 
   sqlAnalyzeTimer = setTimeout(() => {
-    runSqlAnalyze(sqlText, { autoApply: true })
+    sqlAnalyzeTimer = null
+    startSqlAnalyze(sqlText)
   }, 600)
 }
 
 const handleReAnalyzeClick = () => {
+  if (!canReAnalyze.value) return
   cancelPendingAnalyze()
-
-  const sqlText = String(form.task.taskSql || '').trim()
-  if (!visible.value || form.task.dolphinNodeType !== 'SQL' || !sqlText || analysisLoading.value) {
-    return
-  }
-
-  runSqlAnalyze(sqlText, { autoApply: false })
+  startSqlAnalyze(String(form.task.taskSql).trim(), false)
 }
 
-const applyMatchedSuggestions = async ({ silent = false, mode = 'merge' } = {}) => {
-  const inputIds = (sqlAnalysis.inputRefs || [])
-    .filter((item) => item?.matchStatus === 'matched' && item?.chosenTable?.tableId)
-    .map((item) => item.chosenTable.tableId)
-
-  const outputIds = (sqlAnalysis.outputRefs || [])
-    .filter((item) => item?.matchStatus === 'matched' && item?.chosenTable?.tableId)
-    .map((item) => item.chosenTable.tableId)
-
-  const uniqInputs = [...new Set(inputIds.filter(Boolean))]
-  const uniqOutputs = [...new Set(outputIds.filter(Boolean))]
-
-  const mergedInputs =
-    mode === 'replace'
-      ? (uniqInputs.length ? uniqInputs : [...(form.inputTableIds || [])])
-      : [...new Set([...(form.inputTableIds || []), ...uniqInputs])]
-  const mergedOutputs =
-    mode === 'replace'
-      ? (uniqOutputs.length ? uniqOutputs : [...(form.outputTableIds || [])])
-      : [...new Set([...(form.outputTableIds || []), ...uniqOutputs])]
-
-  const changed =
-    mergedInputs.length !== (form.inputTableIds || []).length ||
-    mergedOutputs.length !== (form.outputTableIds || []).length
-
-  if (!changed) {
-    if (!silent) ElMessage.info('没有可应用的新建议')
-    return
+const waitForSqlAnalyze = async (openSeq) => {
+  while (visible.value && openSeq === drawerOpenSeq) {
+    if (sqlAnalyzeTimer) {
+      cancelPendingAnalyze()
+      startSqlAnalyze(String(form.task.taskSql).trim())
+    }
+    if (!pendingAnalysis) return
+    await pendingAnalysis
   }
+}
 
-  setTableSelections(mergedInputs, mergedOutputs)
-  await ensureTableOptionsLoaded([...mergedInputs, ...mergedOutputs])
-
-  if (!silent) {
-    ElMessage.success('已应用 SQL 解析建议')
-  }
+const applyMatchedSuggestions = () => {
+  if (!hasLineageDiff.value) return
+  const inputs = suggestedInputs.value
+  const outputs = suggestedOutputs.value
+  setTableSelections(inputs, outputs)
+  void ensureTableOptionsLoaded([...inputs, ...outputs])
+  ElMessage.success('已应用 SQL 解析建议')
 }
 
 const analysisStatusText = (status) => {
@@ -2031,6 +2042,7 @@ const open = async (id = null, initialData = {}) => {
         const taskData = (await taskApi.getById(id)) || {}
         if (seq !== drawerOpenSeq || !visible.value) return
         Object.assign(form.task, taskData)
+        form.task.lineageManual = Number(taskData.lineageManual) === 1 ? 1 : 0
         form.task.dolphinFlag = normalizeDolphinFlag(taskData.dolphinFlag)
         originalTaskName.value = form.task.taskName
         const refObj = taskObjectRef.value
@@ -2111,8 +2123,6 @@ const open = async (id = null, initialData = {}) => {
       }
     }
 
-    inputSelectionTouched.value = false
-    outputSelectionTouched.value = false
     scheduleSqlAnalyze()
   } finally {
     if (seq === drawerOpenSeq) drawerOpening.value = false
@@ -2248,65 +2258,69 @@ const handleSave = async () => {
     return
   }
 
-  let syncConfigToSubmit = null
-  if (isBatchSyncNode.value) {
-    if (batchSyncEditorMode.value === 'code') {
-      const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
-      if (!parsed.ok) {
-        batchSyncCodeError.value = parsed.error
-        notifyError(`同步定义存在错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列）：${parsed.error.message}`)
-        return
-      }
-      batchSyncCodeError.value = null
-      applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
-      syncConfigToSubmit = parsed.value
-    } else {
-      syncConfigToSubmit = buildBatchSyncConfigFromForm(batchSync)
-    }
-  }
-
-  try {
-    await formRef.value.validate()
-  } catch {
-    return
-  }
-
-  if (isBatchSyncNode.value) {
-    if (batchSyncEditorMode.value === 'form') {
-      if (sourceMetaLoading.value || targetMetaLoading.value) {
-        ElMessage.warning('表元数据正在加载中，请等待加载完成后再保存')
-        return
-      }
-      if (sourceMetaError.value || targetMetaError.value) {
-        notifyError(sourceMetaError.value || targetMetaError.value)
-        return
-      }
-    }
-    const sourceCluster = batchSyncDatasourceOptions.value.find(
-      (item) => item.clusterName === syncConfigToSubmit?.source?.datasource
-    )
-    const targetCluster = batchSyncDatasourceOptions.value.find(
-      (item) => item.clusterName === syncConfigToSubmit?.target?.datasource
-    )
-    const targetLoaded = batchSyncEditorMode.value === 'form' && isTargetMetaLoaded.value
-    const validationError = validateBatchSyncConfigForSubmit(syncConfigToSubmit, {
-      sourceType: sourceCluster?.sourceType || '',
-      targetType: targetCluster?.sourceType || '',
-      targetMetaLoaded: targetLoaded,
-      targetTableModel: targetLoaded ? targetTableInfo.value?.tableModel : '',
-      targetKeyColumns: targetLoaded ? targetTableInfo.value?.keyColumns : '',
-      targetPartitionColumn: targetLoaded ? targetTableInfo.value?.partitionColumn : '',
-      sourceIsSynced: batchSyncEditorMode.value === 'form' ? sourceTableInfo.value?.isSynced : undefined,
-      targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
-    })
-    if (validationError) {
-      notifyError(validationError)
-      return
-    }
-  }
-
+  const openSeq = drawerOpenSeq
   loading.value = true
   try {
+    await waitForSqlAnalyze(openSeq)
+    if (openSeq !== drawerOpenSeq || !visible.value || signal?.aborted) return
+
+    let syncConfigToSubmit = null
+    if (isBatchSyncNode.value) {
+      if (batchSyncEditorMode.value === 'code') {
+        const parsed = parseBatchSyncDefinition(batchSyncCodeText.value)
+        if (!parsed.ok) {
+          batchSyncCodeError.value = parsed.error
+          notifyError(`同步定义存在错误（第 ${parsed.error.line} 行第 ${parsed.error.col} 列）：${parsed.error.message}`)
+          return
+        }
+        batchSyncCodeError.value = null
+        applyBatchSyncFormState(toBatchSyncFormState(parsed.value))
+        syncConfigToSubmit = parsed.value
+      } else {
+        syncConfigToSubmit = buildBatchSyncConfigFromForm(batchSync)
+      }
+    }
+
+    try {
+      await formRef.value.validate()
+    } catch {
+      return
+    }
+
+    if (isBatchSyncNode.value) {
+      if (batchSyncEditorMode.value === 'form') {
+        if (sourceMetaLoading.value || targetMetaLoading.value) {
+          ElMessage.warning('表元数据正在加载中，请等待加载完成后再保存')
+          return
+        }
+        if (sourceMetaError.value || targetMetaError.value) {
+          notifyError(sourceMetaError.value || targetMetaError.value)
+          return
+        }
+      }
+      const sourceCluster = batchSyncDatasourceOptions.value.find(
+        (item) => item.clusterName === syncConfigToSubmit?.source?.datasource
+      )
+      const targetCluster = batchSyncDatasourceOptions.value.find(
+        (item) => item.clusterName === syncConfigToSubmit?.target?.datasource
+      )
+      const targetLoaded = batchSyncEditorMode.value === 'form' && isTargetMetaLoaded.value
+      const validationError = validateBatchSyncConfigForSubmit(syncConfigToSubmit, {
+        sourceType: sourceCluster?.sourceType || '',
+        targetType: targetCluster?.sourceType || '',
+        targetMetaLoaded: targetLoaded,
+        targetTableModel: targetLoaded ? targetTableInfo.value?.tableModel : '',
+        targetKeyColumns: targetLoaded ? targetTableInfo.value?.keyColumns : '',
+        targetPartitionColumn: targetLoaded ? targetTableInfo.value?.partitionColumn : '',
+        sourceIsSynced: batchSyncEditorMode.value === 'form' ? sourceTableInfo.value?.isSynced : undefined,
+        targetIsSynced: batchSyncEditorMode.value === 'form' ? targetTableInfo.value?.isSynced : undefined
+      })
+      if (validationError) {
+        notifyError(validationError)
+        return
+      }
+    }
+
     const taskPayload = buildTaskPayload({
       ...form.task,
       syncConfig: isBatchSyncNode.value ? syncConfigToSubmit : null
@@ -2326,7 +2340,8 @@ const handleSave = async () => {
       savedTask = await taskApi.create(payload)
     }
 
-    if (signal?.aborted) return
+    if (openSeq !== drawerOpenSeq || signal?.aborted) return
+    savedTask?.warnings?.forEach((warning) => ElMessage.warning(warning))
     if (isBatchSyncNode.value && savedTask?.syncConfig) {
       form.task.syncConfig = savedTask.syncConfig
       applyBatchSyncFormState(toBatchSyncFormState(savedTask.syncConfig))
@@ -2345,7 +2360,7 @@ const handleSave = async () => {
   } catch (error) {
     console.error(error)
   } finally {
-    loading.value = false
+    if (openSeq === drawerOpenSeq) loading.value = false
   }
 }
 
@@ -2360,8 +2375,7 @@ const resetForm = () => {
   isWriteTask.value = false
   openedFromRelatedTask.value = false
   queryTarget.value = null
-  inputSelectionTouched.value = false
-  outputSelectionTouched.value = false
+  cancelPendingAnalyze()
   clearSqlAnalysis()
 }
 
@@ -2393,35 +2407,11 @@ const handleNodeTypeChange = async (newType) => {
 }
 
 watch(
-  () => [...(form.inputTableIds || [])],
+  [() => form.task.taskSql, () => form.task.dolphinNodeType],
   () => {
-    if (!isSyncingSelection.value) {
-      inputSelectionTouched.value = true
-    }
-  }
-)
-
-watch(
-  () => [...(form.outputTableIds || [])],
-  () => {
-    if (!isSyncingSelection.value) {
-      outputSelectionTouched.value = true
-    }
-  }
-)
-
-watch(
-  () => form.task.taskSql,
-  () => {
-    scheduleSqlAnalyze()
-  }
-)
-
-watch(
-  () => form.task.dolphinNodeType,
-  () => {
-    scheduleSqlAnalyze()
-  }
+    if (!drawerOpening.value) scheduleSqlAnalyze()
+  },
+  { flush: 'sync' }
 )
 
 onBeforeUnmount(() => {

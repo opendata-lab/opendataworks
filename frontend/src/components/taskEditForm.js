@@ -35,6 +35,7 @@ export const createDefaultTaskModel = () => ({
   datasourceName: '',
   datasourceType: null,
   taskSql: '',
+  lineageManual: 0,
   scheduleCron: '',
   priority: 5,
   owner: '',
@@ -73,6 +74,7 @@ export const syncTaskDatasourceType = (task, options = []) => {
 export const buildTaskPayload = (task) => {
   const {
     taskGroupName: _taskGroupName,
+    warnings: _warnings,
     targetDatasourceName: _targetDatasourceName,
     sourceTable: _sourceTable,
     targetTable: _targetTable,

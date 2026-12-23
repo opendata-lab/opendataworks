@@ -81,7 +81,7 @@ class SqlSpaceDatasourceTaskAndDeployTest {
                 tableTaskRelationMapper, workflowTaskRelationMapper, dataWorkflowMapper,
                 dolphinSchedulerService, dataQueryService, dorisClusterService, workflowService,
                 taskLineageWriteService, lineageChecker, batchSyncConfigService, mock(DataTableService.class),
-                new ObjectMapper());
+                new WorkflowTableWriterGuard(dataWorkflowMapper, tableTaskRelationMapper), new ObjectMapper());
         dataTaskService.setSpaceDatasourceDependencies(spaceDatasourceMapper, dorisClusterMapper);
 
         deployService = new WorkflowDeployService(

@@ -89,11 +89,19 @@ def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
         re.match(create_schema['if']['properties']['task']['properties']['dolphinNodeType']['pattern'], 'SEATUNNEL')
     )
     assert create_schema['then']['properties']['task']['required'] == ['syncConfig']
-    assert create_schema['else']['required'] == ['inputTableIds', 'outputTableIds']
+    non_seatunnel = create_schema['else']
+    assert non_seatunnel['required'] == ['inputTableIds']
+    sql_pattern = non_seatunnel['if']['properties']['task']['properties']['dolphinNodeType']['pattern']
+    assert re.fullmatch(sql_pattern, ' sql ')
+    assert not any(re.fullmatch(sql_pattern, kind) for kind in ('SHELL', 'PYTHON'))
+    assert non_seatunnel['then']['required'] == ['outputTableIds']
+    assert non_seatunnel['then']['properties']['outputTableIds']['minItems'] == 1
+    assert 'minItems' not in create_schema['properties']['outputTableIds']
 
     update_schema = tools['odw_update_task']['inputSchema']
     assert update_schema['required'] == ['spaceId', 'taskId', 'task']
     assert 'if' not in update_schema
+    assert 'minItems' not in update_schema['properties']['outputTableIds']
 
     for tool_name in ('odw_create_task', 'odw_update_task'):
         ds_desc = tools[tool_name]['inputSchema']['properties']['task']['properties']['datasourceName'].get('description', '')
@@ -103,6 +111,8 @@ def test_task_tool_schemas_support_seatunnel_sync_config_and_drop_datax():
     recipes_md = (ROOT / 'odw-skills/opendataworks-data-dev/reference/30-tool-recipes.md').read_text()
     assert '当前空间的数据源名称' in fields_md
     assert '当前空间的数据源名称' in recipes_md
+    assert 'Shell/Python 可以省略 `outputTableIds` 或传 `[]`' in recipes_md
+    assert 'SQL 输出至少保留一个' in fields_md
 
 
 def test_data_dev_skill_docs_and_examples_cover_batch_sync():

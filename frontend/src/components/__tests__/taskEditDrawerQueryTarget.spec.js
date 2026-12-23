@@ -54,10 +54,19 @@ const mountDrawer = (space = { id: 4, role: 'DEVELOPER' }) =>
 const formItem = (wrapper, label) =>
   wrapper.findAll('.el-form-item').find((item) => item.find('.el-form-item__label').text() === label)
 
+const analysis = (inputs, outputs) => ({
+  inputRefs: inputs.map((id) => ({ rawName: `dw.t${id}`, matchStatus: 'matched', chosenTable: { tableId: id } })),
+  outputRefs: outputs.map((id) => ({ rawName: `dw.t${id}`, matchStatus: 'matched', chosenTable: { tableId: id } })),
+})
+
+const save = (wrapper) => wrapper.findAll('button').find((button) => button.text() === '保存').trigger('click')
+const inputs = (wrapper) => formItem(wrapper, '输入表').findComponent({ name: 'ElSelect' })
+
 describe('TaskEditDrawer space datasource picker', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authState.isAdmin = false
+    taskApi.analyzeSqlTables.mockResolvedValue(analysis([], []))
     taskApi.fetchSpaceDatasources.mockResolvedValue([
       { id: 101, clusterId: 1, name: '演示 Doris 连接', sourceType: 'DORIS', schedulable: true, dolphinSyncStatus: 'SYNCED' },
       { id: 102, clusterId: 2, name: '业务 MySQL', sourceType: 'MYSQL', schedulable: false, dolphinSyncStatus: 'FAILED', dolphinSyncError: '连接超时' },
@@ -191,5 +200,84 @@ describe('TaskEditDrawer space datasource picker', () => {
     await flushPromises()
     expect(legacyWrapper.find('[data-test="legacy-datasource-hint"]').text()).toContain('old_manual_ds')
     legacyWrapper.unmount()
+  })
+
+  it('保留已保存的手工血缘，并显示等量替换差异直到点应用', async () => {
+    const stored = { id: 14, taskName: 'my_task', dolphinNodeType: 'SQL', spaceDatasourceId: 101, taskSql: 'old SQL' }
+    let lineage = { inputTableIds: [1, 2], outputTableIds: [9] }
+    taskApi.getById.mockImplementation(async () => stored)
+    taskApi.getTaskLineage.mockImplementation(async () => lineage)
+    tableApi.getById.mockImplementation(async (id) => ({ id, dbName: 'dw', tableName: `t${id}` }))
+    taskApi.analyzeSqlTables.mockResolvedValue(analysis([1, 2], [9]))
+    taskApi.update.mockImplementation(async (_id, payload) => {
+      Object.assign(stored, payload.task)
+      lineage = { inputTableIds: payload.inputTableIds, outputTableIds: payload.outputTableIds }
+      return stored
+    })
+
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(14)
+    inputs(wrapper).vm.$emit('update:modelValue', [2])
+    inputs(wrapper).vm.$emit('change', [2])
+    await save(wrapper)
+    await flushPromises()
+    expect(stored.lineageManual).toBe(1)
+    expect(lineage.inputTableIds).toEqual([2])
+
+    await wrapper.vm.open(14)
+    expect(inputs(wrapper).props('modelValue')).toEqual([2])
+    wrapper.findComponent({ name: 'SqlEditor' }).vm.$emit('update:modelValue', 'new SQL')
+    taskApi.analyzeSqlTables.mockResolvedValueOnce(analysis([3], [9]))
+    await wrapper.findAll('button').find((button) => button.text() === '重新解析').trigger('click')
+    await flushPromises()
+    const diff = wrapper.get('[data-test="sql-lineage-diff"]').text()
+    expect(diff).toContain('将新增：输入表 dw.t3')
+    expect(diff).toContain('将移除：输入表 dw.t2')
+    expect(inputs(wrapper).props('modelValue')).toEqual([2])
+    await wrapper.get('[data-test="apply-lineage-diff"]').trigger('click')
+    expect(inputs(wrapper).props('modelValue')).toEqual([3])
+    wrapper.unmount()
+  })
+
+  it('立即保存时等待新 SQL 的解析，忽略迟到的旧 SQL 结果', async () => {
+    let finishOld
+    let finishLatest
+    const warning = 'dw.t9 已由其他工作流中的任务产出'
+    taskApi.create.mockResolvedValueOnce({ id: 18, warnings: [warning] })
+    taskApi.analyzeSqlTables
+      .mockReturnValueOnce(new Promise((resolve) => { finishOld = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishLatest = resolve }))
+
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, {
+      taskSql: 'old SQL', taskName: 'new_task', queryTarget: { sourceId: '1' },
+    })
+    await wrapper.findAll('button').find((button) => button.text() === '重新解析').trigger('click')
+    wrapper.findComponent({ name: 'SqlEditor' }).vm.$emit('update:modelValue', 'pasted SQL')
+    await save(wrapper)
+    expect(taskApi.analyzeSqlTables).toHaveBeenLastCalledWith({ sql: 'pasted SQL', nodeType: 'SQL' })
+    expect(taskApi.create).not.toHaveBeenCalled()
+    finishOld(analysis([99], [100]))
+    finishLatest(analysis([5], [9]))
+    await flushPromises()
+    expect(taskApi.create).toHaveBeenCalledWith(expect.objectContaining({ inputTableIds: [5], outputTableIds: [9] }))
+    expect(document.body.textContent).toContain(warning)
+    wrapper.unmount()
+  })
+
+  it('允许保存未登记表的 Shell 任务并提示运行顺序', async () => {
+    taskApi.create.mockResolvedValueOnce({ id: 19 })
+    const wrapper = mountDrawer()
+    await wrapper.vm.open(null, { dolphinNodeType: 'SHELL', taskName: 'shell', taskSql: 'echo ready' })
+    expect(wrapper.text()).toContain('未登记输入输出表的任务，会和入口任务同时开始。')
+    expect(formItem(wrapper, '输出表').classes()).not.toContain('is-required')
+    await save(wrapper)
+    await flushPromises()
+    expect(taskApi.create).toHaveBeenCalledWith(expect.objectContaining({
+      task: expect.objectContaining({ dolphinNodeType: 'SHELL' }),
+      inputTableIds: [],
+      outputTableIds: [],
+    }))
+    wrapper.unmount()
   })
 })

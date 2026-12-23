@@ -68,6 +68,8 @@ public class DataTaskService {
     private static final String DEFAULT_DOLPHIN_FLAG = "YES";
     private static final String DEFAULT_OPERATOR = "system";
 
+    private enum UpdateSource { SAVE, RUNTIME_SYNC, VERSION_ROLLBACK }
+
     private final DataTaskMapper dataTaskMapper;
     private final DataTaskIdentityArchiver dataTaskIdentityArchiver;
     private final DataLineageMapper dataLineageMapper;
@@ -83,6 +85,7 @@ public class DataTaskService {
     private final TaskLineageConsistencyChecker taskLineageConsistencyChecker;
     private final BatchSyncConfigService batchSyncConfigService;
     private final DataTableService dataTableService;
+    private final WorkflowTableWriterGuard tableWriterGuard;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpaceDatasourceMapper spaceDatasourceMapper;
@@ -204,7 +207,7 @@ public class DataTaskService {
         return create(task, inputTableIds, outputTableIds, LineageValidationMode.LENIENT);
     }
 
-    /** 创建任务。创建时血缘没有"原值"可保留，两侧都按传入值处理，输出必须至少一个。 */
+    /** 创建任务时按传入值处理血缘。 */
     @Transactional
     public DataTask create(
             DataTask task,
@@ -242,6 +245,10 @@ public class DataTaskService {
 
         validateLineageVisibility(validationMode, effectiveInputTableIds, effectiveOutputTableIds);
         validateTask(task, effectiveInputTableIds, effectiveOutputTableIds, validationMode);
+        tableWriterGuard.lock(task.getWorkflowId());
+        List<String> warnings =
+                tableWriterGuard.checkSave(task.getWorkflowId(), null, effectiveOutputTableIds);
+        task.setLineageManual(Integer.valueOf(1).equals(task.getLineageManual()) ? 1 : 0);
 
         // 检查任务名称是否已存在
         if (nameExists(task.getTaskName(), null, task.getSpaceId())) {
@@ -295,6 +302,7 @@ public class DataTaskService {
         normalizeTaskMetadataOnPersist(task.getId(), task.getWorkflowId(), null, task.getOwner());
         DataTask persisted = dataTaskMapper.selectById(task.getId());
         DataTask result = persisted != null ? persisted : task;
+        result.setWarnings(warnings);
         attachResolvedSyncConfig(result, resolvedBatchSync);
         return result;
     }
@@ -351,6 +359,25 @@ public class DataTaskService {
             LineageValidationMode validationMode,
             boolean createWorkflowDraftVersion,
             boolean workflowIdProvided) {
+        return update(task, inputTableIds, outputTableIds, validationMode,
+                createWorkflowDraftVersion, workflowIdProvided, UpdateSource.SAVE);
+    }
+
+    DataTask updateFromRuntimeSync(DataTask task, List<Long> inputTableIds, List<Long> outputTableIds) {
+        return update(task, inputTableIds, outputTableIds, LineageValidationMode.LENIENT,
+                true, true, UpdateSource.RUNTIME_SYNC);
+    }
+
+    // The enclosing rollback checks the complete target workflow against its original writer set.
+    DataTask restoreVersionTask(DataTask task, List<Long> inputTableIds, List<Long> outputTableIds) {
+        return update(task, inputTableIds, outputTableIds, LineageValidationMode.LENIENT,
+                false, true, UpdateSource.VERSION_ROLLBACK);
+    }
+
+    private DataTask update(
+            DataTask task, List<Long> inputTableIds, List<Long> outputTableIds,
+            LineageValidationMode validationMode, boolean createWorkflowDraftVersion,
+            boolean workflowIdProvided, UpdateSource source) {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
@@ -369,7 +396,8 @@ public class DataTaskService {
         WorkflowTaskRelation workflowRelation =
                 workflowTaskRelationMapper.selectOne(
                         Wrappers.<WorkflowTaskRelation>lambdaQuery()
-                                .eq(WorkflowTaskRelation::getTaskId, task.getId()));
+                                .eq(WorkflowTaskRelation::getTaskId, task.getId())
+                                .last("FOR UPDATE"));
         Long previousWorkflowId =
                 workflowRelation != null ? workflowRelation.getWorkflowId() : null;
         Long effectiveWorkflowId = workflowIdProvided ? task.getWorkflowId() : previousWorkflowId;
@@ -381,6 +409,15 @@ public class DataTaskService {
             SpaceAccessService.match(spaces.workflow(previousWorkflowId, true), exists.getSpaceId());
         if (effectiveWorkflowId != null && !effectiveWorkflowId.equals(previousWorkflowId))
             SpaceAccessService.match(spaces.workflow(effectiveWorkflowId, true), exists.getSpaceId());
+        tableWriterGuard.lock(previousWorkflowId, effectiveWorkflowId);
+        if (Integer.valueOf(1).equals(exists.getLineageManual()) || task.getLineageManual() != null) {
+            task.setLineageManual(Integer.valueOf(1).equals(exists.getLineageManual())
+                    || Integer.valueOf(1).equals(task.getLineageManual()) ? 1 : 0);
+        }
+        if (source == UpdateSource.RUNTIME_SYNC && Integer.valueOf(1).equals(exists.getLineageManual())) {
+            inputTableIds = null;
+            outputTableIds = null;
+        }
 
         String effectiveNodeType =
                 normalizeText(
@@ -436,7 +473,8 @@ public class DataTaskService {
             finalOutputTableIds =
                     outputTableIds != null ? outputTableIds : currentLineage.getOutputTableIds();
             shouldWriteLineage = lineageProvided;
-            if (currentLineage.isDeletedReference()) {
+            if (currentLineage.isDeletedReference()
+                    && (lineageProvided || !Integer.valueOf(1).equals(task.getLineageManual()))) {
                 var resolved = taskLineageConsistencyChecker.resolveRecreated(
                         buildEffectiveTaskForValidation(task, exists), finalInputTableIds, finalOutputTableIds);
                 if (resolved != null) {
@@ -459,6 +497,9 @@ public class DataTaskService {
                     finalInputTableIds, finalOutputTableIds);
         }
         validateTask(task, finalInputTableIds, finalOutputTableIds, validationMode, exists);
+        List<String> warnings = source == UpdateSource.VERSION_ROLLBACK
+                ? List.of()
+                : tableWriterGuard.checkSave(effectiveWorkflowId, task.getId(), finalOutputTableIds);
 
         // 检查任务名称是否已被其他任务使用
         if (!StringUtils.hasText(task.getTaskName())) {
@@ -506,6 +547,7 @@ public class DataTaskService {
         DataTask persisted = dataTaskMapper.selectById(task.getId());
         DataTask result = persisted != null ? persisted : task;
         result.setWorkflowId(effectiveWorkflowId);
+        result.setWarnings(warnings);
         attachResolvedSyncConfig(result, resolvedBatchSync);
         return result;
     }
@@ -1490,11 +1532,8 @@ public class DataTaskService {
         } else if (task.getSyncConfig() != null) {
             throw new IllegalArgumentException("仅 SEATUNNEL 任务支持 syncConfig");
         }
-        if (isEmptyTableSelection(finalOutputTableIds)) {
-            if ("SQL".equalsIgnoreCase(effectiveNodeType)) {
-                throw new IllegalArgumentException("SQL 任务必须至少配置一个输出表");
-            }
-            throw new IllegalArgumentException("任务必须至少配置一个输出表");
+        if ("SQL".equalsIgnoreCase(effectiveNodeType) && isEmptyTableSelection(finalOutputTableIds)) {
+            throw new IllegalArgumentException("SQL 任务必须至少配置一个输出表");
         }
         if (validationMode == LineageValidationMode.STRICT) {
             validateHighConfidenceLineage(effectiveTask, finalInputTableIds, finalOutputTableIds);

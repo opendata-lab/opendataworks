@@ -6,6 +6,7 @@ import com.onedata.portal.entity.TableTaskRelation;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 
@@ -17,6 +18,42 @@ import org.apache.ibatis.annotations.Select;
 public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
 
     record DeletedReference(Long oldId, Long replacementId) {}
+
+    record Writer(Long taskId, Long tableId, String tableName, String taskName) {}
+
+    String WRITER_COLUMNS = """
+            SELECT r.task_id AS taskId, r.table_id AS tableId,
+                   CONCAT_WS('.', dt.db_name, dt.table_name) AS tableName, t.task_name AS taskName
+            """;
+    String WRITE_RELATIONS = """
+            FROM table_task_relation r
+            JOIN data_task t ON t.id = r.task_id AND t.deleted = 0
+            JOIN data_table dt ON dt.id = r.table_id AND dt.deleted = 0
+            """;
+    String WORKFLOW_BINDINGS = """
+            JOIN workflow_task_relation wtr ON wtr.task_id = r.task_id AND wtr.deleted = 0
+            JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0
+            """;
+    String ACTIVE_WRITES = "WHERE r.relation_type = 'write' AND r.deleted = 0 ";
+
+    @Select(WRITER_COLUMNS + WRITE_RELATIONS + WORKFLOW_BINDINGS + ACTIVE_WRITES
+            + "AND wtr.workflow_id = #{workflowId} ORDER BY r.table_id, r.task_id FOR UPDATE")
+    List<Writer> selectWorkflowWriters(Long workflowId);
+
+    @Select("<script>" + WRITER_COLUMNS + WRITE_RELATIONS + ACTIVE_WRITES
+            + "AND r.task_id IN <foreach collection='taskIds' item='id' open='(' separator=',' close=')'>"
+            + "#{id}</foreach> ORDER BY r.table_id, r.task_id FOR UPDATE</script>")
+    List<Writer> selectProposedWriters(@Param("taskIds") List<Long> taskIds);
+
+    @Select("<script>SELECT DISTINCT CONCAT_WS('.', dt.db_name, dt.table_name) "
+            + WRITE_RELATIONS + WORKFLOW_BINDINGS + ACTIVE_WRITES
+            + "AND wtr.workflow_id != #{workflowId} "
+            + "<if test='taskId != null'>AND r.task_id != #{taskId} </if>"
+            + "AND r.table_id IN <foreach collection='tableIds' item='id' open='(' separator=',' close=')'>"
+            + "#{id}</foreach></script>")
+    List<String> selectOtherWorkflowWrittenTables(
+            @Param("workflowId") Long workflowId, @Param("taskId") Long taskId,
+            @Param("tableIds") List<Long> tableIds);
 
     @Select("""
             SELECT DISTINCT old_table.id AS oldId, current_table.id AS replacementId

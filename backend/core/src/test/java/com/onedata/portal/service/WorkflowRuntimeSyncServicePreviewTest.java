@@ -437,12 +437,13 @@ class WorkflowRuntimeSyncServicePreviewTest {
     }
 
     @Test
-    void previewAndSyncShouldReconcileMatchedSeatunnelAndSkipTaskUpdateAndLineageWrite() {
+    void previewAndSyncShouldReconcileMatchedSeatunnelAndAndPreserveManualSqlLineage() {
         WorkflowRuntimeSyncService realDiffSyncService = buildServiceWithRealDiff();
 
         DataWorkflow localWorkflow = localWorkflow(50L, 2L, 1L, 1001L, 201L, 201L);
         DataTask syncTask = seatunnelDataTask(10L, 5001L, "sync_orders");
         DataTask sqlTaskEntity = sqlDataTask(20L, 5002L, "agg_orders");
+        sqlTaskEntity.setLineageManual(1);
         WorkflowTaskRelation rel1 = taskRelation(50L, 10L);
         WorkflowTaskRelation rel2 = taskRelation(50L, 20L);
 
@@ -468,7 +469,9 @@ class WorkflowRuntimeSyncServicePreviewTest {
         when(workflowTaskRelationMapper.selectList(any())).thenReturn(Arrays.asList(rel1, rel2));
         when(dataWorkflowMapper.selectBatchIds(any())).thenReturn(Collections.singletonList(localWorkflow));
         when(sqlTableMatcherService.analyze(eq(rtSql.getSql()), eq("SQL")))
-                .thenReturn(matchedAnalyze(202L, 303L));
+                .thenReturn(matchedAnalyze(222L, 333L));
+        when(dataTaskService.getTaskLineage(20L)).thenReturn(new com.onedata.portal.dto.task.TaskLineageResponse(
+                List.of(202L), List.of(303L), false));
 
         RuntimeSyncPreviewRequest previewReq = new RuntimeSyncPreviewRequest();
         previewReq.setDolphinConfigId(2L);
@@ -481,6 +484,12 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertEquals(Collections.singletonList(101L), rtSync.getInputTableIds());
         assertEquals(Collections.singletonList(202L), rtSync.getOutputTableIds());
 
+        var warning = preview.getWarnings().stream()
+                .filter(issue -> RuntimeSyncErrorCodes.SQL_LINEAGE_MANUAL_KEPT.equals(issue.getCode()))
+                .findFirst().orElseThrow();
+        assertTrue(warning.getMessage().contains("解析 [222]，保留 [202]"));
+        assertTrue(warning.getMessage().contains("解析 [333]，保留 [303]"));
+
         // 执行同步：跳过 SEATUNNEL 任务的 create/update/血缘写入，仅更新 SQL 任务并保留绑定
         when(transactionTemplate.execute(any())).thenAnswer(inv -> {
             org.springframework.transaction.support.TransactionCallback<?> cb = inv.getArgument(0);
@@ -488,7 +497,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         });
         DataTask updatedSql = new DataTask();
         updatedSql.setId(20L);
-        when(dataTaskService.update(any(), any(), any())).thenReturn(updatedSql);
+        when(dataTaskService.updateFromRuntimeSync(any(), any(), any())).thenReturn(updatedSql);
         when(workflowService.updateWorkflow(eq(50L), any())).thenReturn(localWorkflow);
 
         RuntimeSyncExecuteRequest execReq = new RuntimeSyncExecuteRequest();
@@ -501,7 +510,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertTrue(Boolean.TRUE.equals(execResp.getSuccess()), "同步应成功: " + execResp.getErrors());
         verify(dataTaskService, never()).create(any(), any(), any());
         org.mockito.ArgumentCaptor<DataTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(DataTask.class);
-        verify(dataTaskService, org.mockito.Mockito.times(1)).update(taskCaptor.capture(), any(), any());
+        verify(dataTaskService, org.mockito.Mockito.times(1)).updateFromRuntimeSync(taskCaptor.capture(), eq(List.of(202L)), eq(List.of(303L)));
         assertEquals(20L, taskCaptor.getValue().getId(), "只应更新 SQL 任务，跳过批同步任务");
         org.mockito.ArgumentCaptor<com.onedata.portal.dto.workflow.WorkflowDefinitionRequest> wfCaptor =
                 org.mockito.ArgumentCaptor.forClass(com.onedata.portal.dto.workflow.WorkflowDefinitionRequest.class);
@@ -727,7 +736,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertTrue(Boolean.TRUE.equals(resp.getSuccess()), "平台有未发布草稿但运行态与已发布基线一致时应通过: " + resp.getErrors());
         assertTrue(resp.getWarnings().stream()
                 .anyMatch(w -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(w.getCode())));
-        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(dataTaskService, never()).updateFromRuntimeSync(any(), any(), any());
         verify(dataTaskService, never()).create(any(), any(), any());
         verify(workflowService, never()).updateWorkflow(any(), any());
         assertEquals(202L, localWorkflow.getCurrentVersionId(), "应保留未发布草稿 currentVersionId");
@@ -794,7 +803,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertTrue(Boolean.TRUE.equals(resp.getSuccess()), "混合工作流草稿同步应成功: " + resp.getErrors());
         assertTrue(resp.getWarnings().stream()
                 .anyMatch(w -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(w.getCode())));
-        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(dataTaskService, never()).updateFromRuntimeSync(any(), any(), any());
         verify(dataTaskService, never()).create(any(), any(), any());
         verify(workflowService, never()).updateWorkflow(any(), any());
         assertEquals(202L, localWorkflow.getCurrentVersionId(), "不应覆写未发布草稿 currentVersionId");
@@ -1025,7 +1034,7 @@ class WorkflowRuntimeSyncServicePreviewTest {
         assertFalse(Boolean.TRUE.equals(execResp.getSuccess()), "存在平台草稿且运行态偏离发布基线时同步不得成功");
         assertTrue(execResp.getErrors().stream()
                 .anyMatch(e -> RuntimeSyncErrorCodes.PLATFORM_DRAFT_UNPUBLISHED.equals(e.getCode())));
-        verify(dataTaskService, never()).update(any(), any(), any());
+        verify(dataTaskService, never()).updateFromRuntimeSync(any(), any(), any());
         verify(workflowService, never()).updateWorkflow(any(), any());
         org.mockito.ArgumentCaptor<WorkflowRuntimeSyncRecord> recCaptor =
                 org.mockito.ArgumentCaptor.forClass(WorkflowRuntimeSyncRecord.class);

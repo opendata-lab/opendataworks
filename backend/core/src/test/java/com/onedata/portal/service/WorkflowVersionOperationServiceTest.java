@@ -83,6 +83,7 @@ class WorkflowVersionOperationServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Mock private SpaceAccessService spaces;
+    @Mock private com.onedata.portal.mapper.TableTaskRelationMapper tableTaskRelationMapper;
     private WorkflowVersionOperationService service;
 
     @BeforeEach
@@ -96,7 +97,7 @@ class WorkflowVersionOperationServiceTest {
                 dataTaskService,
                 workflowService,
                 batchSyncConfigService,
-                objectMapper);
+                objectMapper, new WorkflowTableWriterGuard(dataWorkflowMapper, tableTaskRelationMapper));
     }
 
     @Test
@@ -111,6 +112,31 @@ class WorkflowVersionOperationServiceTest {
         assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.rollback(11L, 2L, null));
         org.mockito.Mockito.verifyNoInteractions(dataTaskService, workflowService);
         org.mockito.Mockito.verifyNoMoreInteractions(dataWorkflowMapper);
+    }
+
+    @Test
+    void rollbackRejectsASecondWriterInTheRestoredWorkflow() {
+        var workflow = new DataWorkflow();
+        workflow.setId(11L);
+        when(dataWorkflowMapper.selectById(11L)).thenReturn(workflow);
+        String snapshot = canonicalSnapshot("wf", List.of(
+                taskNode(1L, "A", "SQL A", "default_ds", List.of(), List.of(2L)),
+                taskNode(2L, "B", "SQL B", "default_ds", List.of(), List.of(2L))), List.of());
+        when(workflowVersionMapper.selectById(2L)).thenReturn(version(2L, 11L, 2, snapshot));
+        var taskA = new DataTask();
+        taskA.setId(1L);
+        var taskB = new DataTask();
+        taskB.setId(2L);
+        when(dataTaskMapper.selectBatchIds(List.of(1L, 2L))).thenReturn(List.of(taskA, taskB));
+        var writerA = new com.onedata.portal.mapper.TableTaskRelationMapper.Writer(1L, 2L, "dw.orders", "A");
+        var writerB = new com.onedata.portal.mapper.TableTaskRelationMapper.Writer(2L, 2L, "dw.orders", "B");
+        when(tableTaskRelationMapper.selectWorkflowWriters(11L))
+                .thenReturn(List.of(writerA), List.of(writerA, writerB));
+
+        var error = assertThrows(com.onedata.portal.exception.BusinessException.class,
+                () -> service.rollback(11L, 2L, null));
+        assertEquals("dw.orders 已由任务 A 产出", error.getMessage());
+        org.mockito.Mockito.verifyNoInteractions(workflowService);
     }
 
     @Test
@@ -315,12 +341,10 @@ class WorkflowVersionOperationServiceTest {
 
         assertEquals(99L, response.getNewVersionId());
         ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
-        verify(dataTaskService).update(
+        verify(dataTaskService).restoreVersionTask(
                 taskCaptor.capture(),
                 eq(Collections.singletonList(1L)),
-                eq(Collections.singletonList(2L)),
-                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
-                eq(false));
+                eq(Collections.singletonList(2L)));
         assertEquals("NO", taskCaptor.getValue().getDolphinFlag());
         assertEquals(10L, taskCaptor.getValue().getDolphinTaskCode());
         var draft = ArgumentCaptor.forClass(com.onedata.portal.dto.workflow.WorkflowDefinitionRequest.class);
@@ -1418,12 +1442,10 @@ class WorkflowVersionOperationServiceTest {
         assertEquals(303L, response.getNewVersionId());
         assertEquals(301L, response.getRollbackFromVersionId());
         ArgumentCaptor<DataTask> taskCaptor = ArgumentCaptor.forClass(DataTask.class);
-        verify(dataTaskService).update(
+        verify(dataTaskService).restoreVersionTask(
                 taskCaptor.capture(),
                 eq(null),
-                eq(null),
-                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
-                eq(false));
+                eq(null));
         DataTask restored = taskCaptor.getValue();
         assertEquals("SEATUNNEL", restored.getDolphinNodeType());
         assertNotNull(restored.getSyncConfig());
@@ -1617,11 +1639,9 @@ class WorkflowVersionOperationServiceTest {
         service.rollback(5L, 200L, req);
 
         assertFalse(triggeredTaskSaveVersion.get(), "回滚恢复任务时不得走会生成中间 task_save 版本的默认 update 路径");
-        verify(dataTaskService).update(
+        verify(dataTaskService).restoreVersionTask(
                 any(DataTask.class),
                 eq(Collections.singletonList(1L)),
-                eq(Collections.singletonList(2L)),
-                eq(com.onedata.portal.service.lineage.LineageValidationMode.LENIENT),
-                eq(false));
+                eq(Collections.singletonList(2L)));
     }
 }

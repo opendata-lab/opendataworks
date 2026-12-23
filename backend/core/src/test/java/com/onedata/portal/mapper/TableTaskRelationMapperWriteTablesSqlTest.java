@@ -85,6 +85,44 @@ class TableTaskRelationMapperWriteTablesSqlTest {
         }
     }
 
+    @Test
+    void handbookUpgradeCheckListsOnlyActiveWritersOfConflictedWorkflowTables() throws Exception {
+        try (Statement st = conn.createStatement()) {
+            st.execute("ALTER TABLE data_task ADD COLUMN task_name VARCHAR DEFAULT 'writer'");
+            st.execute("CREATE TABLE data_workflow (id BIGINT, workflow_name VARCHAR, deleted INTEGER)");
+            st.execute("INSERT INTO data_workflow VALUES (100, 'test', 0), (200, 'other', 0)");
+            st.execute("CREATE TABLE data_table (id BIGINT, db_name VARCHAR, table_name VARCHAR, deleted INTEGER)");
+            st.execute("INSERT INTO data_table VALUES (1000, 'dw', 'shared', 0), (1001, 'dw', 'read_only', 0)");
+            st.execute("INSERT INTO data_task VALUES (12, 0, 'unbound'), (13, 0, 'second')");
+            st.execute("INSERT INTO workflow_task_relation VALUES (100, 13, 0), (100, 11, 0)");
+            st.execute("INSERT INTO table_task_relation VALUES (1000, 11, 'write', 0), (1000, 12, 'write', 0), "
+                    + "(1000, 13, 'write', 0), (1000, 20, 'write', 0), (1001, 13, 'write', 0), (1001, 20, 'write', 0)");
+            String handbook = java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "../../docs/handbook/features/workflow-auto-orchestration.md"));
+            int start = handbook.indexOf("WITH writers AS (");
+            String sql = handbook.substring(start, handbook.indexOf("```", start));
+            try (ResultSet rows = st.executeQuery(sql)) {
+                List<String> writers = new ArrayList<>();
+                while (rows.next()) {
+                    writers.add(rows.getLong("workflow_id") + "/" + rows.getString("table_name")
+                            + "/" + rows.getLong("task_id"));
+                }
+                assertEquals(List.of("100/dw.shared/10", "100/dw.shared/13"), writers);
+            }
+            String mapperSql = TableTaskRelationMapper.class.getMethod("selectWorkflowWriters", Long.class)
+                    .getAnnotation(Select.class).value()[0]
+                    .replace("#{workflowId}", "?").replace(" FOR UPDATE", "");
+            try (PreparedStatement ps = conn.prepareStatement(mapperSql)) {
+                ps.setLong(1, 100L);
+                try (ResultSet rows = ps.executeQuery()) {
+                    List<Long> taskIds = new ArrayList<>();
+                    while (rows.next()) taskIds.add(rows.getLong("taskId"));
+                    assertEquals(List.of(10L, 13L, 13L), taskIds);
+                }
+            }
+        }
+    }
+
     @AfterEach
     void tearDown() throws Exception {
         if (conn != null) {

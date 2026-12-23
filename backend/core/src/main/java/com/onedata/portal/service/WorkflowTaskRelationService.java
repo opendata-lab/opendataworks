@@ -37,6 +37,7 @@ public class WorkflowTaskRelationService {
     private final DataTaskMapper dataTaskMapper;
     private final WorkflowTopologyService workflowTopologyService;
     private final ObjectMapper objectMapper;
+    private final WorkflowTableWriterGuard tableWriterGuard;
 
     public List<WorkflowTaskBinding> buildTaskBindingsFromRelations(List<WorkflowTaskRelation> relations) {
         if (CollectionUtils.isEmpty(relations)) {
@@ -81,6 +82,17 @@ public class WorkflowTaskRelationService {
             List<WorkflowTaskBinding> tasks,
             Long previousVersionId,
             WorkflowTopologyResult topology) {
+        List<Long> taskIds = collectTaskIds(tasks);
+        if (!taskIds.isEmpty()) {
+            dataTaskMapper.selectList(Wrappers.<DataTask>lambdaQuery()
+                    .in(DataTask::getId, taskIds).orderByAsc(DataTask::getId).last("FOR UPDATE"));
+        }
+        tableWriterGuard.checkBindings(workflowId, taskIds);
+        replaceTaskRelations(workflowId, tasks, previousVersionId, topology);
+    }
+
+    private void replaceTaskRelations(Long workflowId, List<WorkflowTaskBinding> tasks,
+            Long previousVersionId, WorkflowTopologyResult topology) {
         // Rebuilding workflow topology reuses the same task ids, so logical delete would
         // immediately conflict with workflow_task_relation.uk_task on reinsert.
         workflowTaskRelationMapper.hardDeleteByWorkflowId(workflowId);
@@ -115,9 +127,11 @@ public class WorkflowTaskRelationService {
      * 重新计算工作流中所有任务的上下游关系。
      */
     public void refreshTaskRelations(Long workflowId) {
+        tableWriterGuard.lock(workflowId);
         List<WorkflowTaskRelation> existingRelations = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
-                        .eq(WorkflowTaskRelation::getWorkflowId, workflowId));
+                        .eq(WorkflowTaskRelation::getWorkflowId, workflowId)
+                        .last("FOR UPDATE"));
 
         List<WorkflowTaskBinding> taskBindings = buildTaskBindingsFromRelations(existingRelations);
         Long versionId = null;
@@ -132,7 +146,7 @@ public class WorkflowTaskRelationService {
             topology = workflowTopologyService.buildTopology(collectTaskIds(taskBindings));
         }
 
-        persistTaskRelations(workflowId, taskBindings, versionId, topology);
+        replaceTaskRelations(workflowId, taskBindings, versionId, topology);
     }
 
     private void ensureTaskAssignable(Long taskId, Long workflowId) {
