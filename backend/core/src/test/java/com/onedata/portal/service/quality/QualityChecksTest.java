@@ -53,7 +53,7 @@ class QualityChecksTest {
         flow.setWorkflowCode(7L);
         var registry = mock(WorkflowQualityCheckMapper.class);
         var current = new WorkflowQualityCheckMapper.Node(3L, 1L, 8L, 80L, "current", null);
-        var definitions = new WorkflowQualityChecks(registry, rules, tables, null, null, null, null, json);
+        var definitions = new WorkflowQualityChecks(registry, rules, tables, null, null, null, null, json, null);
         var dolphin = mock(DolphinSchedulerService.class);
         var runs = new QualityNodeRunService(registry, tables, results, definitions, checks, dolphin, json,
                 new TransactionTemplate(transactions));
@@ -103,6 +103,36 @@ class QualityChecksTest {
         assertEquals(4, saved.size());
         assertEquals("150", saved.get(2).getActualValue());
         verify(results).resolveEarlier(saved.get(2));
+
+        // 节点在 Dolphin 里失败、平台复测又连不上：按未通过记录并通知，而不是只留一条 ERROR
+        first.setId(83L);
+        first.setState("FAILURE");
+        when(source.qualityNumber(eq(table), isNull(), eq("dt"), eq("2026-12-22"), anyInt()))
+                .thenThrow(new java.sql.SQLException("connection refused"));
+        runs.record(flow, target, 9L, List.of(first), nodes);
+        var lost = saved.get(4);
+        assertEquals("FAIL", lost.getStatus());
+        assertTrue(lost.getMessage().startsWith("检查节点未通过；平台复测出错："), lost.getMessage());
+        verify(events).publishEvent(new QualityChecks.Failed(4L, lost.getId()));
+    }
+
+    @Test
+    void manualStrongFreshnessUsesTheSameValueAsTheCheckNode() throws Exception {
+        var table = new DataTable();
+        table.setId(1L);
+        table.setClusterId(2L);
+        table.setDbName("sales");
+        table.setTableName("orders");
+        table.setPartitionColumn("dt");
+        var params = json.readTree("""
+                {"mode":"partition","partitionFormat":"yyyy-MM-dd"}
+                """);
+        // 最新有数据的分区是 22 日；23 日分区即使已预建也不算到达
+        when(source.qualityNumber(eq(table), argThat(sql -> sql != null && sql.contains("MAX(") && sql.contains("`dt`")),
+                isNull(), isNull(), anyInt())).thenReturn(20261222);
+        var outcome = measurement.measure(table, "FRESHNESS", "STRONG", params, "2026-12-23");
+        assertEquals("FAIL", outcome.status());
+        assertEquals("2026-12-22", outcome.value());
     }
 
     @Test

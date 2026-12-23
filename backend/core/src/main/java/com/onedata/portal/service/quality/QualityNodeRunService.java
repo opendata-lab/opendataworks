@@ -45,8 +45,10 @@ public class QualityNodeRunService {
         if (instances == null || instances.isEmpty()) return;
         var nodes = nodes(workflow.getId());
         if (nodes.isEmpty()) return;
+        // 按完成时间处理：后完成的结果后写入，才能正确决定哪次通过消掉哪次失败
         for (var instance : instances.stream().filter(i -> i != null && i.getInstanceId() != null)
-                .sorted(Comparator.comparing(WorkflowInstanceSummary::getInstanceId)).toList()) {
+                .sorted(Comparator.comparing((WorkflowInstanceSummary i) -> DolphinExecutionMapper.parseDateTime(i.getEndTime()),
+                        Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(WorkflowInstanceSummary::getInstanceId)).toList()) {
             var end = DolphinExecutionMapper.parseDateTime(instance.getEndTime());
             if (end != null && end.isBefore(now.minusHours(24))) continue;
             try {
@@ -92,7 +94,8 @@ public class QualityNodeRunService {
                 var table = tables.selectById(node.tableId());
                 if (table == null) return;
                 for (var rule : published) {
-                    checks.recordNode(table, rule, bizDate, workflow.getSpaceId(), workflow.getId(), instanceId, task.getId());
+                    checks.recordNode(table, rule, bizDate, workflow.getSpaceId(), workflow.getId(), instanceId, task.getId(),
+                            "failed".equals(state));
                 }
             });
         }

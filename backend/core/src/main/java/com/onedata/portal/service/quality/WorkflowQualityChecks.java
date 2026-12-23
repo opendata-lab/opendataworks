@@ -41,6 +41,7 @@ public class WorkflowQualityChecks {
     private final SpaceDatasourceMapper datasources;
     private final DolphinSchedulerService scheduler;
     private final ObjectMapper json;
+    private final SpaceMapper spaces;
 
     private record Change(Output output, DataTable table, List<Rule> rules, String snapshot, String hash, Node previous) {
         String action() {
@@ -129,6 +130,14 @@ public class WorkflowQualityChecks {
             if (source == null || !DolphinDatasourceSyncService.STATUS_SYNCED.equals(source.getDolphinSyncStatus())
                     || source.getDolphinDatasourceId() == null || source.getDolphinDatasourceId() <= 0 || endpoint == null) {
                 throw new BusinessException("质量检查：" + name(check.table()) + " 的空间数据源未同步到 Dolphin");
+            }
+            if (!"active".equalsIgnoreCase(source.getStatus())) {
+                throw new BusinessException("质量检查：" + name(check.table()) + " 的空间数据源已停用");
+            }
+            // 数据源 id 只在它同步到的那个 Dolphin 里有效（与普通 SQL 任务的环境检查一致）
+            var space = spaces.selectById(source.getSpaceId());
+            if (space != null && space.getDolphinConfigId() != null && !space.getDolphinConfigId().equals(target.getId())) {
+                throw new BusinessException("质量检查：" + name(check.table()) + " 的空间数据源同步在另一个调度环境");
             }
             boolean doris = "DORIS".equalsIgnoreCase(endpoint.getSourceType());
             if (!doris && !"MYSQL".equalsIgnoreCase(endpoint.getSourceType())) {

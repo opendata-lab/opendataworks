@@ -71,6 +71,10 @@ public class QualityMeasurement {
     }
 
     Outcome measure(DataTable table, String type, String strength, JsonNode params, String bizDate) throws Exception {
+        // 强新鲜度手动检查和检查节点用同一个取值（分区列最大值），不按分区名判断，免得预建的空分区被当成已到达
+        if ("FRESHNESS".equals(type) && "STRONG".equals(strength)) {
+            return measureNode(table, new StrongRuleSql.Rule(null, type, params), bizDate);
+        }
         if ("FRESHNESS".equals(type)) {
             var contract = contract(params);
             boolean strong = "STRONG".equals(strength);

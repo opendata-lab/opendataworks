@@ -51,7 +51,7 @@ public final class StrongRuleSql {
                     + (rule.needsDate() ? " WHERE " + quote(params.path("partitionColumn").asText())
                     + " = '${biz_date}'" : "") + ") >= " + params.path("minRows").asText();
             case "CUSTOM_SQL" -> {
-                String sql = DataQueryService.normalizeQualitySelect(params.path("sql").asText());
+                String sql = qualify(DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName());
                 yield "(" + sql + "\n) " + params.path("op").asText() + " " + params.path("expected").asText();
             }
             case "FRESHNESS" -> "(" + freshnessValue(table, params) + ") >= "
@@ -76,6 +76,32 @@ public final class StrongRuleSql {
         return "SELECT MAX(CAST(" + date + " AS DECIMAL(8,0))) FROM " + quote(table.getDbName()) + "."
                 + quote(TableVisibility.name(table.getDbName(), table.getTableName()))
                 + (partition || filter.isEmpty() ? "" : " WHERE (" + filter + ")");
+    }
+
+    /**
+     * Dolphin 在数据源的默认库里执行，平台复测在规则表所在库里执行；给没写库名的表补上规则表的库，两边才查同一张表。
+     */
+    static String qualify(String select, String database) {
+        try {
+            var statement = (net.sf.jsqlparser.statement.select.Select) net.sf.jsqlparser.parser.CCJSqlParserUtil.parse(select);
+            var withNames = new java.util.HashSet<String>();
+            if (statement.getWithItemsList() != null) {
+                statement.getWithItemsList().forEach(w -> withNames.add(w.getName().replace("`", "").toLowerCase()));
+            }
+            String schema = quote(database);
+            new net.sf.jsqlparser.util.TablesNamesFinder() {
+                @Override
+                public void visit(net.sf.jsqlparser.schema.Table table) {
+                    if (table.getSchemaName() == null && !withNames.contains(table.getName().replace("`", "").toLowerCase())) {
+                        table.setSchemaName(schema);
+                    }
+                    super.visit(table);
+                }
+            }.getTableList((net.sf.jsqlparser.statement.Statement) statement);
+            return statement.toString();
+        } catch (net.sf.jsqlparser.JSQLParserException e) {
+            throw new IllegalArgumentException("仅支持单条只读 SELECT", e);
+        }
     }
 
     private static String quote(String identifier) {

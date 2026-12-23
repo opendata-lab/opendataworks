@@ -77,9 +77,13 @@ public class QualityChecks {
     }
 
     void recordNode(DataTable table, StrongRuleSql.Rule rule, String date, Long spaceId,
-                    Long workflowId, Long instanceId, Long taskInstanceId) {
+                    Long workflowId, Long instanceId, Long taskInstanceId, boolean nodeFailed) {
         var outcome = DatasourceSubjectAccessService.inFreshnessSpace(spaceId,
                 () -> measureNode(table, rule, date));
+        // 节点已在 Dolphin 里拦下了工作流，平台复测出错也要按未通过记录并通知，不能只留一条 ERROR。
+        if (nodeFailed && "ERROR".equals(outcome.status())) {
+            outcome = new QualityMeasurement.Outcome("FAIL", null, "检查节点未通过；平台复测出错：" + outcome.message(), null);
+        }
         var result = new TableQualityResult();
         result.setRuleId(rule.id());
         result.setTableId(table.getId());

@@ -29,8 +29,9 @@ class WorkflowQualityChecksTest {
     private final DorisClusterMapper clusters = mock(DorisClusterMapper.class);
     private final SpaceDatasourceMapper sources = mock(SpaceDatasourceMapper.class);
     private final DolphinSchedulerService dolphin = mock(DolphinSchedulerService.class, CALLS_REAL_METHODS);
+    private final SpaceMapper spaces = mock(SpaceMapper.class);
     private final WorkflowQualityChecks checks = new WorkflowQualityChecks(registry, rules, tables,
-            mock(DataTaskMapper.class), clusters, sources, dolphin, json);
+            mock(DataTaskMapper.class), clusters, sources, dolphin, json, spaces);
     private final DataWorkflow workflow = new DataWorkflow();
     private final DataTable orders = new DataTable();
     private final DataTable totals = new DataTable();
@@ -66,7 +67,10 @@ class WorkflowQualityChecksTest {
         var source = new SpaceDatasource();
         source.setDolphinDatasourceId(8L);
         source.setDolphinSyncStatus("SYNCED");
+        source.setStatus("active");
+        source.setSpaceId(11L);
         when(sources.selectOne(any())).thenReturn(source);
+        target.setId(1L);
         doReturn(901L, 902L).when(dolphin).nextTaskCode();
     }
 
@@ -130,6 +134,24 @@ class WorkflowQualityChecksTest {
         assertNotEquals(published.get(0).publishedRuleHash(), next.get(0).publishedRuleHash());
         checks.recordPublished(10L, next);
         verify(registry).retire(10L, 902L);
+    }
+
+    @Test
+    void customSqlTablesUseTheRuleTableDatabaseAndChecksStayInTheDatasourceEnvironment() throws Exception {
+        assertEquals("SELECT COUNT(*) FROM `sales`.orders o JOIN dim.region r ON o.r = r.id WHERE amount < 0",
+                StrongRuleSql.qualify("SELECT COUNT(*) FROM orders o JOIN dim.region r ON o.r = r.id WHERE amount < 0", "sales"));
+        assertEquals("WITH t AS (SELECT * FROM `sales`.orders) SELECT COUNT(*) FROM t",
+                StrongRuleSql.qualify("WITH t AS (SELECT * FROM orders) SELECT COUNT(*) FROM t", "sales"));
+
+        when(rules.selectList(any())).thenReturn(List.of(rule(1L, 20L, "ROW_COUNT", """
+                {"scope":"TABLE","minRows":1}
+                """)));
+        var space = new Space();
+        space.setDolphinConfigId(2L);
+        when(spaces.selectById(11L)).thenReturn(space);
+        var error = assertThrows(BusinessException.class, () -> checks.append(workflow, target, true,
+                Map.of(12L, producer), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+        assertTrue(error.getMessage().contains("另一个调度环境"));
     }
 
     @Test
