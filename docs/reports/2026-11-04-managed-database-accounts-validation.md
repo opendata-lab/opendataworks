@@ -53,7 +53,7 @@ python backend/app/src/test/scripts/managed_accounts_postgres_smoke.py \
   --postgres-credentials /private/pg.json --key-file /private/runtime-env.json
 ```
 
-MySQL 脚本使用 service_accounts_smoke.py --keep 创建的自有测试源，原有人工绑定 fixture 用于旧映射兼容断言；同一轮脚本创建的用户／角色／schema 最终清理。PG 配置字段为 host / port / user / password / dbname；runtime-env 含运行中后端的 ODW_CREDENTIAL_KEY，文件在仓库外、仅本人可读。密码不作为命令行参数或测试输出。
+MySQL 脚本使用旧权限模型的 `legacy_service_accounts_smoke.py --keep`（当时名为 `service_accounts_smoke.py`）创建的自有测试源，原有人工绑定 fixture 用于旧映射兼容断言；同一轮脚本创建的用户／角色／schema 最终清理。PG 配置字段为 host / port / user / password / dbname；runtime-env 含运行中后端的 ODW_CREDENTIAL_KEY，文件在仓库外、仅本人可读。密码不作为命令行参数或测试输出。当前空间验收见[本地验证](../handbook/backend-runtime.md#验证)。
 
 ## 本机试用与部署边界
 

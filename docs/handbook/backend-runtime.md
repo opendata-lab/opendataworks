@@ -55,7 +55,7 @@ python3.12 -m venv .venv-validation
 .venv-validation/bin/python -m pytest tests odw-skills/tests -q
 ```
 
-Python 打包测试需要 `xz`。真实数据库及 Dolphin 检查只在自有可丢弃的环境执行，脚本会创建测试角色、账号、数据库和调度定义：
+Python 打包测试需要 `xz`。工作流集成测试只在自有可丢弃的数据库与 Dolphin 环境执行：
 
 ```bash
 # DS_TOKEN 只放私有环境配置，IT_MYSQL_HOST 从 Dolphin worker 所在网络可达
@@ -63,17 +63,24 @@ export DS_BASE_URL=http://127.0.0.1:12345/dolphinscheduler
 export DS_PROJECT_NAME=it_consolidation
 export IT_MYSQL_HOST=host.docker.internal
 backend/scripts/run-integration-test.sh
-
-.venv-validation/bin/python backend/app/src/test/scripts/service_accounts_smoke.py \
-  --credentials /private/credentials.json --backend-env /private/backend-env.json \
-  --state /private/fixtures.json --keep
-.venv-validation/bin/python backend/app/src/test/scripts/backend_mcp_smoke.py \
-  --credentials /private/credentials.json --backend-env /private/backend-env.json \
-  --state /private/fixtures.json
-# 试用结束后可用 service_accounts_smoke.py 的同组参数加 --cleanup 清理
 ```
 
-`credentials.json` 字段为 `portal_url`（含 `/api`）、`admin_username`、`admin_password`、`mysql_host`、`mysql_port`、`mysql_user`、`mysql_password`、`source_host`、`source_port`；`backend-env.json` 含运行中后端的 `SPRING_DATASOURCE_URL`。文件与 fixture state 含秘密，必须存仓库外并限制为仅本人可读。Dolphin 3.2.2 standalone 镜像默认缺少 MySQL 驱动，本轮真实 SQL 验证将 Connector/J 8.0.33 放到镜像 `libs/standalone-server/` 后重启，再生成 Token。
+MCP 空间 smoke 使用 Python 3.10+ 标准库，直接连接后端的 `/api/mcp/`。准备两个可丢弃的空间及同一 MySQL 端点上的两个数据库，例如 `sales.orders` 与 `finance.payroll`。财务空间初始不设「所有用户」，两空间均不应已有指向该端点的数据源。先在 MySQL 中准备表和每个空间的四个账号。各角色账号应能读取本空间的测试表，仅授权本空间的库，VIEWER 只授予读取权限。
+
+```bash
+# 在私有运行环境中设置 ODW_ADMIN_PASSWORD
+export ODW_DB_DSN='mysql://127.0.0.1:3306'
+export ODW_ACCOUNTS_FILE=/private/mcp-smoke-accounts.json
+# 将 2 和 3 换成两个测试空间的 ID
+python3 backend/app/src/test/scripts/backend_mcp_smoke.py \
+  --base-url http://127.0.0.1:8082/api --space-id 2 --finance-space-id 3
+```
+
+私有账号文件有 `sales` 和 `finance` 两个键。每项包含 `table`（`库名.表名`）和 `accounts`（`ADMIN`、`DEVELOPER`、`VIEWER`、`SCHEDULER` 四个键，每项含 `username` 和 `password`）。完整参数见 `--help`。提供 `--dolphin-config-id` 时，脚本可通过 HTTP 创建缺少的空间，需可用的 Dolphin 环境。清理会撤销临时令牌并删除临时成员、用户、任务和空间数据源。创建的空间、Dolphin 对象和平台的审计记录保留。
+
+脚本通过个人查询历史核对普通用户和服务账号的身份。若要核对自动建号用户的审计行，设置 `ODW_AUDIT_DSN` 为平台库的 MySQL DSN，并备好 `mysql` 客户端和可读 `data_query_history` 的账号。账号文件和含密码的环境配置应存仓库外并限制访问。
+
+Dolphin 3.2.2 standalone 镜像默认缺少 MySQL 驱动，先前的真实工作流验收将 Connector/J 8.0.33 放到镜像 `libs/standalone-server/` 后重启，再生成 Token。
 
 本轮验证结果及已知外部覆盖边界见[实施报告](../reports/2026-11-03-backend-consolidation-validation.md)。
 

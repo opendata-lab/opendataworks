@@ -35,6 +35,8 @@ DataQueryService 统一只读检查、委托 EXPLAIN、主体执行、128 KiB �
 | Flyway | 新建 MySQL 平台库迁移至 V57；重启校验全部 57 份迁移且无需再次迁移 |
 | 浏览器 | 管理员登录、控制台、数据源、账号页和 Data Studio 本地查询通过（orders 返回 2 行） |
 
+上述脚本结果对应当时的权限模型。当前空间模型的验证入口见[本地验证](../handbook/backend-runtime.md#验证)。
+
 Java 命令：`mvn -B -ntp -f backend/pom.xml -Dtest='*Test,!*IntegrationTest' -Dsurefire.failIfNoSpecifiedTests=false package`。真实工作流命令：`backend/scripts/run-integration-test.sh`，设置 DS_BASE_URL / DS_TOKEN / DS_PROJECT_NAME / IT_MYSQL_HOST。前端命令均先成功执行 nvm use（20.19.0），随后 npm --prefix frontend test / run build。Python 命令：专用 venv 的 python -m pytest tests odw-skills/tests -q。
 
 真实 MySQL 检查包括 USER 原生查询、多个 SERVICE 角色跨库 JOIN、可选用户权限交集、伪造旧身份头不改变主体、无映射拒绝、原生写角色分配、Token 摘要存储/到期/撤销/停用/删除失效。MCP 检查包括双路由、GET/DELETE 405、无会话头、旧包装与未知参数拒绝、超大查询行通知、顶层 rows、只读 SERVICE 物理 ALTER 被拒绝、授予 ALTER 后即使委托用户无效仍使用 SERVICE 自身账号，以及任务/工作流草稿、发布、上线、定时调度启停。Doris 建表预览通过；MySQL 数据源调用 Doris 专属建表明确拒绝，未将其算作真实 Doris 建表成功。
