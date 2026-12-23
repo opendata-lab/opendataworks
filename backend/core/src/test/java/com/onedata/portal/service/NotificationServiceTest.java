@@ -29,9 +29,6 @@ class NotificationServiceTest {
     private DataWorkflowMapper workflows;
     private WorkflowRunMapper runs;
     private DataTaskMapper tasks;
-    private InspectionIssueMapper issues;
-    private InspectionRuleMapper rules;
-    private InspectionService inspectionService;
     private SpaceDatasourceMapper sources;
     private DorisClusterMapper clusters;
     private MetadataSyncHistoryMapper syncHistories;
@@ -59,16 +56,13 @@ class NotificationServiceTest {
         workflows = mock(DataWorkflowMapper.class);
         runs = mock(WorkflowRunMapper.class);
         tasks = mock(DataTaskMapper.class);
-        issues = mock(InspectionIssueMapper.class);
-        rules = mock(InspectionRuleMapper.class);
-        inspectionService = mock(InspectionService.class);
         sources = mock(SpaceDatasourceMapper.class);
         clusters = mock(DorisClusterMapper.class);
         syncHistories = mock(MetadataSyncHistoryMapper.class);
         tables = mock(DataTableService.class);
 
         service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
-                runs, tasks, issues, rules, inspectionService, sources, clusters, syncHistories,
+                runs, tasks, sources, clusters, syncHistories,
                 mock(org.springframework.transaction.PlatformTransactionManager.class), tables, backups, backupRuns);
         service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
 
@@ -444,30 +438,16 @@ class NotificationServiceTest {
     }
 
     @Test
-    void qualityMessageIsHiddenWhenDemotedToViewer() {
-        SysUser dev = user(5L, "dev", "USER", "user", true);
-        when(users.selectById(5L)).thenReturn(dev);
-        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
-        SpaceDatasource sd = new SpaceDatasource();
-        sd.setId(301L); sd.setSpaceId(1L); sd.setClusterId(7L); sd.setStatus("active");
-        when(sources.selectList(any())).thenReturn(List.of(sd));
-        InspectionRule rule = new InspectionRule(); rule.setId(12L); rule.setOwnerUserId(5L);
-        when(rules.selectById(12L)).thenReturn(rule);
-        InspectionIssue issue = new InspectionIssue();
-        issue.setId(88L); issue.setRuleId(12L); issue.setClusterId(7L); issue.setDbName("sales");
-        issue.setResourceType("table"); issue.setResourceId(1L); issue.setResourceName("orders"); issue.setStatus("open");
-        when(issues.selectById(88L)).thenReturn(issue);
-        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
-        when(inspectionService.visibleIssues(anyList())).thenReturn(List.of(issue));
-
-        service.onInspectionIssueCreated(new InspectionIssueCreatedEvent(88L));
+    void oldInspectionIssueMessagesAreHiddenAfterInspectionRemoval() {
+        // 巡检下线前投递的 ISSUE 消息：收件箱里不再显示，也不计入未读
+        NotificationEvent ev = new NotificationEvent();
+        ev.setId(nextEventId++); ev.setCategory(CAT_QUALITY); ev.setObjectType(ObjectRef.ISSUE); ev.setObjectId(88L);
+        ev.setSpaceId(1L); ev.setOccurrenceKey("QUALITY:88:1"); ev.setOccurredAt(LocalDateTime.of(2026, 12, 17, 1, 0));
+        eventsById.put(ev.getId(), ev); eventsByKey.put(ev.getOccurrenceKey(), ev);
+        recipients.add(new long[]{ev.getId(), 5L});
         PrincipalContextHolder.setContext(new CurrentPrincipal("5", "dev", "user", "local"));
         when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
         when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "DEVELOPER"));
-        assertEquals(1, service.listNotifications(null, null, CAT_QUALITY, 1, 20).total());
-
-        // Demoted to VIEWER (or ALL read-only fallback) -> QUALITY message hidden and unread = 0
-        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "VIEWER"));
         var page = service.listNotifications(null, null, null, 1, 20);
         assertTrue(page.items().isEmpty());
         assertEquals(0, page.unreadCount());

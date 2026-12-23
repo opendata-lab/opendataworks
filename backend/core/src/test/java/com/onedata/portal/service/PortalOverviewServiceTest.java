@@ -12,7 +12,6 @@ import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
-import com.onedata.portal.entity.InspectionIssue;
 import com.onedata.portal.entity.Space;
 import com.onedata.portal.mapper.DataTableMapper;
 import com.onedata.portal.mapper.DataTaskMapper;
@@ -51,7 +50,6 @@ class PortalOverviewServiceTest {
     @Mock private DataTableMapper dataTableMapper;
     @Mock private DataTaskMapper dataTaskMapper;
     @Mock private DataWorkflowMapper dataWorkflowMapper;
-    @Mock private InspectionService inspectionService;
     @Mock private DorisTableAccessService dorisTableAccessService;
     @Mock private PortalRunMapper portalRunMapper;
     @Mock private WorkflowExecutionMonitorService executionMonitorService;
@@ -62,7 +60,7 @@ class PortalOverviewServiceTest {
     void setUp() {
         Clock fixedClock = Clock.fixed(Instant.parse("2026-12-17T10:30:00Z"), ZoneId.of("UTC"));
         service = new PortalOverviewService(spaces, spaceMapper, tables, dataTableMapper, dataTaskMapper,
-                dataWorkflowMapper, inspectionService, dorisTableAccessService, portalRunMapper,
+                dataWorkflowMapper, dorisTableAccessService, portalRunMapper,
                 executionMonitorService, fixedClock);
     }
 
@@ -195,7 +193,7 @@ class PortalOverviewServiceTest {
     }
 
     @Test
-    void opsOverviewUsesSqlAggregationsDeduplicatesIssuesAndHandlesNoSyncedRunData() {
+    void opsOverviewUsesSqlAggregationsAndHandlesNoSyncedRunData() {
         Set<Long> allowed = new LinkedHashSet<>(List.of(1L, 2L));
         when(spaces.readable(null)).thenReturn(allowed);
         when(spaceMapper.selectList(any())).thenReturn(List.of(space(1L, "空间A"), space(2L, "空间B")));
@@ -204,13 +202,6 @@ class PortalOverviewServiceTest {
         DataTask task2 = new DataTask(); task2.setId(2L); task2.setSpaceId(2L);
         when(dataTaskMapper.selectList(any())).thenReturn(List.of(task1, task2));
 
-        InspectionIssue sharedCritical = new InspectionIssue(); sharedCritical.setId(99L); sharedCritical.setSeverity("critical");
-        InspectionIssue bMedium = new InspectionIssue(); bMedium.setId(100L); bMedium.setSeverity("medium");
-        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        when(spaces.inSpace(eq(2L), any())).thenAnswer(inv -> ((Supplier<?>) inv.getArgument(1)).get());
-        when(inspectionService.getInspectionIssues(null, "open", null))
-                .thenReturn(List.of(sharedCritical))
-                .thenReturn(List.of(sharedCritical, bMedium));
 
         PortalRunMapper.OpsRunSummary s = new PortalRunMapper.OpsRunSummary();
         s.setTotalExecutions(5L); s.setSuccessExecutions(1L); s.setFailedExecutions(4L);
@@ -239,8 +230,6 @@ class PortalOverviewServiceTest {
         assertTrue(ops.hasRunData());
         assertEquals(LocalDateTime.of(2026, 12, 17, 10, 0), ops.lastSyncedAt());
         assertEquals(2L, ops.totalTasks());
-        assertEquals(2L, ops.openIssues());
-        assertEquals(1L, ops.criticalIssues());
         assertEquals(5L, ops.totalExecutions());
         assertEquals(3L, ops.todayFailedExecutions());
         assertEquals(20.0, ops.executionSuccessRate());
@@ -256,12 +245,10 @@ class PortalOverviewServiceTest {
         PortalRunMapper.OpsRunSummary emptySummary = new PortalRunMapper.OpsRunSummary();
         emptySummary.setRunCount(0L);
         when(portalRunMapper.selectOpsRunSummary(eq(allowed), any(), any(), any())).thenReturn(emptySummary);
-        when(inspectionService.getInspectionIssues(null, "open", null)).thenReturn(List.of(sharedCritical));
         PortalOverviewService.OpsOverview noRuns = service.getOpsOverview("all", null);
         assertFalse(noRuns.hasRunData());
         assertNull(noRuns.lastSyncedAt());
         assertEquals(2L, noRuns.totalTasks());
-        assertEquals(1L, noRuns.openIssues());
         assertTrue(noRuns.slowestRuns().isEmpty());
         verify(portalRunMapper, times(1)).selectCompletionWindow(any(), any(), any());
     }

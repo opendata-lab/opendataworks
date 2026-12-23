@@ -108,7 +108,7 @@ const TRIGGER_LABELS = {
   table_create: { label: '建表', type: 'info' },
   manual_edit: { label: '手动编辑', type: 'primary' },
   metadata_sync: { label: '元数据同步', type: 'success' },
-  inspection_fix: { label: '巡检修复', type: 'warning' }
+  inspection_fix: { label: '巡检修复（已下线）', type: 'warning' }
 }
 
 const triggerLabel = (source) => TRIGGER_LABELS[source]?.label || source || '未知'

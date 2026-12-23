@@ -42,9 +42,6 @@ public class NotificationService {
     private final DataWorkflowMapper workflowMapper;
     private final WorkflowRunMapper workflowRunMapper;
     private final DataTaskMapper taskMapper;
-    private final InspectionIssueMapper issueMapper;
-    private final InspectionRuleMapper ruleMapper;
-    private final InspectionService inspectionService;
     private final SpaceDatasourceMapper spaceDatasourceMapper;
     private final DorisClusterMapper dorisClusterMapper;
     private final MetadataSyncHistoryMapper syncHistoryMapper;
@@ -56,16 +53,14 @@ public class NotificationService {
 
     public NotificationService(NotificationMapper notifications, PendingMapper pendingMapper, SpaceAccessService spaces,
             SpaceMemberMapper spaceMemberMapper, SysUserMapper sysUserMapper, DataWorkflowMapper workflowMapper,
-            WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, InspectionIssueMapper issueMapper,
-            InspectionRuleMapper ruleMapper, InspectionService inspectionService, SpaceDatasourceMapper spaceDatasourceMapper,
+            WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, SpaceDatasourceMapper spaceDatasourceMapper,
             DorisClusterMapper dorisClusterMapper, MetadataSyncHistoryMapper syncHistoryMapper,
             PlatformTransactionManager txManager, DataTableService tables, BackupVisibility backups,
             BackupRunMapper backupRuns) {
         this.backups = backups; this.backupRuns = backupRuns;
         this.notifications = notifications; this.pendingMapper = pendingMapper; this.spaces = spaces;
         this.spaceMemberMapper = spaceMemberMapper; this.sysUserMapper = sysUserMapper; this.workflowMapper = workflowMapper;
-        this.workflowRunMapper = workflowRunMapper; this.taskMapper = taskMapper; this.issueMapper = issueMapper;
-        this.ruleMapper = ruleMapper; this.inspectionService = inspectionService; this.spaceDatasourceMapper = spaceDatasourceMapper;
+        this.workflowRunMapper = workflowRunMapper; this.taskMapper = taskMapper; this.spaceDatasourceMapper = spaceDatasourceMapper;
         this.tables = tables;
         this.dorisClusterMapper = dorisClusterMapper; this.syncHistoryMapper = syncHistoryMapper;
         TransactionTemplate tpl = new TransactionTemplate(txManager);
@@ -101,22 +96,6 @@ public class NotificationService {
             if (wf == null || !e.spaceId().equals(wf.getSpaceId())) return;
             deliverEvent(CAT_RUN_FAILED, ObjectRef.RUN, e.runId(), e.spaceId(), CAT_RUN_FAILED + ":" + e.runId() + ":" + keyTime(e.firstFailedAt()),
                     e.firstFailedAt(), null, null, resolveRunOwner(e.spaceId(), wf.getOwnerUserId()));
-        });
-    }
-
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
-    public void onInspectionIssueCreated(InspectionIssueCreatedEvent e) {
-        if (e == null || e.issueId() == null) return;
-        safeDeliver(CAT_QUALITY, e.issueId(), () -> {
-            InspectionIssue issue = issueMapper.selectById(e.issueId());
-            if (issue == null || !("table".equals(issue.getResourceType()) || "task".equals(issue.getResourceType()))) return;
-            InspectionRule rule = issue.getRuleId() == null ? null : ruleMapper.selectById(issue.getRuleId());
-            Long ruleOwnerId = rule == null ? null : rule.getOwnerUserId();
-            LocalDateTime ts = norm(issue.getCreatedTime());
-            for (Long sid : resolveIssueSpaces(issue)) {
-                List<Long> recs = resolveQualityRecipients(sid, issue, ruleOwnerId);
-                if (!recs.isEmpty()) deliverEvent(CAT_QUALITY, ObjectRef.ISSUE, issue.getId(), sid, CAT_QUALITY + ":" + issue.getId() + ":" + sid, ts, null, null, recs);
-            }
         });
     }
 
@@ -374,16 +353,8 @@ public class NotificationService {
                     failure.label() + "未通过：" + failure.getTableName(), failure.getMessage(),
                     r.getReadAt(), recovered, recovered ? "recovered" : "active", !recovered, null);
         }
-        InspectionIssue issue = issueMapper.selectById(r.getObjectId());
-        if (issue == null || !Boolean.TRUE.equals(spaces.inSpace(sid, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))) return null;
-        String st = issue.getStatus();
-        boolean rec = "resolved".equals(st), ign = "ignored".equals(st), act = "open".equals(st) || "acknowledged".equals(st);
-        String target = StringUtils.hasText(issue.getDbName()) && StringUtils.hasText(issue.getResourceName())
-                ? issue.getDbName() + "." + issue.getResourceName() : Objects.requireNonNullElse(issue.getResourceName(), "#" + issue.getId());
-        return new NotificationItem(String.valueOf(r.getEventId()), CAT_QUALITY, r.getOccurredAt(), ObjectRef.of(ObjectRef.ISSUE, issue.getId(), sid),
-                ctx.spaceNames.get(sid), "巡检发现问题：" + target,
-                StringUtils.hasText(issue.getIssueDescription()) ? issue.getIssueDescription() : issue.getIssueType(),
-                r.getReadAt(), rec, rec ? "recovered" : (ign ? "ignored" : "active"), act, null);
+        // 巡检已下线：历史上的巡检问题消息不再显示
+        return null;
     }
 
     private NotificationItem resolveSpaceSourceEvent(InboxRow r, ResolveCtx ctx, boolean roMode) {
@@ -527,12 +498,6 @@ public class NotificationService {
         return admins == null ? List.of() : admins.stream().filter(NotificationService::isEnabledHumanUser).map(SysUser::getId).toList();
     }
 
-    List<Long> resolveQualityRecipients(Long spaceId, InspectionIssue issue, Long ruleOwnerUserId) {
-        SysUser owner = findValidSpaceDeveloperOrAdmin(spaceId, ruleOwnerUserId);
-        if (owner != null && canUserSeeIssueInSpace(owner, spaceId, issue)) return List.of(owner.getId());
-        return findSpaceAdminUsers(spaceId).stream().filter(u -> canUserSeeIssueInSpace(u, spaceId, issue)).map(SysUser::getId).toList();
-    }
-
     List<Long> qualityOwners(Long spaceId, PendingIssueRow failure) {
         Set<Long> ids = new LinkedHashSet<>();
         if (StringUtils.hasText(failure.getOwner())) {
@@ -564,27 +529,6 @@ public class NotificationService {
         } catch (ForbiddenException e) {
             return false;
         }
-    }
-
-    boolean canUserSeeIssueInSpace(SysUser user, Long spaceId, InspectionIssue issue) {
-        if (!isEnabledHumanUser(user) || spaceId == null || issue == null) return false;
-        CurrentPrincipal p = new CurrentPrincipal(String.valueOf(user.getId()), user.getUsername(),
-                StringUtils.hasText(user.getRole()) ? user.getRole() : CurrentPrincipal.ROLE_USER, CurrentPrincipal.AUTH_SOURCE_LOCAL);
-        try { return Boolean.TRUE.equals(PrincipalContextHolder.runIsolated(p, () -> spaces.inSpace(spaceId, () -> !inspectionService.visibleIssues(List.of(issue)).isEmpty()))); }
-        catch (ForbiddenException ex) { return false; }
-    }
-
-    List<Long> resolveIssueSpaces(InspectionIssue issue) {
-        if ("task".equals(issue.getResourceType()) && issue.getResourceId() != null) {
-            DataTask t = taskMapper.selectById(issue.getResourceId());
-            return t != null && t.getSpaceId() != null ? List.of(t.getSpaceId()) : List.of();
-        }
-        if ("table".equals(issue.getResourceType()) && issue.getClusterId() != null) {
-            List<SpaceDatasource> list = spaceDatasourceMapper.selectList(Wrappers.<SpaceDatasource>lambdaQuery()
-                    .eq(SpaceDatasource::getClusterId, issue.getClusterId()).eq(SpaceDatasource::getStatus, "active"));
-            return list == null ? List.of() : list.stream().map(SpaceDatasource::getSpaceId).filter(Objects::nonNull).distinct().sorted().toList();
-        }
-        return List.of();
     }
 
     static MetadataSyncRow findFirstAbnormalAfterLastSuccess(List<MetadataSyncRow> asc, MetadataSyncKey key) {

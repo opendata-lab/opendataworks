@@ -68,7 +68,7 @@ class PortalOverviewControllerTest {
         LocalDateTime to = LocalDateTime.of(2026, 12, 18, 0, 0);
         PortalOverviewService.OpsOverview ops = new PortalOverviewService.OpsOverview(
                 "all", null, from, from, from, 0L, true, from, to, from.minusDays(6), to,
-                5L, List.of(), 2L, 1L, List.of(),
+                5L, List.of(),
                 10L, 1L, 6L, 3L, 0L, 60.0,
                 4L, 1L, 3L, 0L, 0L, 25.0,
                 10L, 6L, 3L, 1L, 0L, 60.0,

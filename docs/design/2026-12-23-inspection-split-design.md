@@ -128,7 +128,7 @@ Flyway：备份 PR #698 已在 `origin/main` 占用 V86。表质量规则使用 
 
 - 后端：`InspectionService`、`service/inspection/*`（19 个处理器和支撑类）、`InspectionController`、`scheduled/InspectionScheduledTask`、实体 `InspectionRecord` / `InspectionIssue` / `InspectionRule` 和 mapper。`TableMetadataVersionService.TRIGGER_INSPECTION_FIX`（`:46`）不再产生，历史版本里的这个值原样保留、界面显示为「巡检修复（已下线）」。
 - 前端：`views/inspection/InspectionView.vue`、`api/inspection.js`、路由、菜单，`OpsOverview.vue`、`objectLocation.js`、`spaceScope.js`、`demo/mockServer.js` 中的引用，新鲜度面板里的「巡检」触发类型文字。
-- PR 4 删除 `inspection_record`、`inspection_issue`、`inspection_rule`、`table_freshness_config`、`table_freshness_result`。旧记录不迁移（用户已确认）。
+- PR 4 删除 `inspection_record`、`inspection_issue`、`inspection_rule`（V89）。旧记录不迁移（用户已确认）。`table_freshness_config`、`table_freshness_result` 仍被新鲜度检查与历史读取使用，2026-12-23 实施时调整为后续再删，见 `docs/TODO.md`。
 
 ## 取舍
 

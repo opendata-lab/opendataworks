@@ -8,8 +8,6 @@ export const SPACE_SCOPED_API_PREFIXES = Object.freeze([
   '/v1/lineage',
   '/v1/doris-clusters',
   '/v1/data-export',
-  '/v1/inspections',
-  '/v1/inspection',
   '/v1/quality'
 ])
 

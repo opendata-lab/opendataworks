@@ -308,8 +308,7 @@ describe('request interceptor and errorNotification contract', () => {
       ['get', '/v1/doris-clusters'],
       ['get', '/v1/doris-clusters/3/databases'],
       ['post', '/v1/data-export'],
-      ['post', '/v1/inspections/run'],
-      ['get', '/v1/inspection/records']
+      ['get', '/v1/quality/rules']
     ])('appends spaceId to %s %s', async (method, url) => {
       const seen = []
       request.defaults.adapter = async (config) => {

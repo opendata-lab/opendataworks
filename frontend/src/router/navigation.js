@@ -84,7 +84,7 @@ export function resolveNavigation(route) {
   else if (path === '/data-overview') { moduleKey = 'governance'; key = 'data-overview' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
   else if (path === '/lineage') { moduleKey = 'governance'; key = 'lineage' }
-  else if (path === '/quality' || path === '/inspection') { moduleKey = 'governance'; key = 'quality' }
+  else if (path === '/quality') { moduleKey = 'governance'; key = 'quality' }
   else if (/^\/(intelligent-query|nl2sql)(\/|$)/.test(path)) { moduleKey = 'query'; key = 'query' }
   else if (path === '/settings') {
     moduleKey = 'management'

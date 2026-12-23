@@ -2,7 +2,7 @@ import { ElMessageBox } from 'element-plus'
 
 export const TYPES = { ROW_COUNT: '行数下限', FRESHNESS: '数据新鲜度', CUSTOM_SQL: '自定义 SQL' }
 export const RESULTS = { PASS: '通过', FAIL: '未通过', ERROR: '执行失败' }
-export const TRIGGERS = { AFTER_RUN: '产出后', MANUAL: '手动', NODE: '调度', SCHEDULE: '定时', INSPECTION: '巡检', DEADLINE: '定时' }
+export const TRIGGERS = { AFTER_RUN: '产出后', MANUAL: '手动', NODE: '调度', SCHEDULE: '定时', INSPECTION: '巡检（已下线）', DEADLINE: '定时' }
 export const BIZ_DATE_PARTITION = '业务日期分区（dt = ${biz_date}）'
 export const PERIODS = { minute: '分钟', hour: '小时', day: '天' }
 export const MODES = { column: '时间字段', partition: '最新分区', custom_sql: '自定义时间查询', metadata: '表元数据' }

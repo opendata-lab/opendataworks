@@ -22,7 +22,6 @@ export function objectLocation(ref, options = {}) {
     case 'TASK': return id && spaceId ? { path: '/tasks', query: { spaceId, taskId: id } } : null
     case 'QUERY_HISTORY': return id && spaceId ? { path: '/datastudio', query: { spaceId, historyId: id } } : null
     case 'RUN': return id && spaceId ? { path: '/runs', query: { scope: 'current', spaceId, runId: id } } : null
-    case 'ISSUE': return id && spaceId ? { path: '/inspection', query: { spaceId, issueId: id } } : null
     case 'SPACE_SOURCE':
       if (!id || !spaceId) return null
       return (options.intent === 'metadata' || options.category === 'METADATA')

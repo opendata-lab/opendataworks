@@ -39,7 +39,6 @@ public final class NotificationModels {
             LocalDateTime openedAt, String actionLabel) {}
     public record PendingPage(List<PendingItem> items, long total, Map<String, Long> bySpace, int page, int size) {}
 
-    public record InspectionIssueCreatedEvent(Long issueId) {}
     public record MetadataSyncRecordedEvent(Long historyId) {}
     public record SpaceDatasourceRoUnisolatedEvent(Long spaceId, Long spaceDatasourceId, LocalDateTime since) {}
     public record SpaceDatasourceSyncFailedEvent(Long spaceId, Long spaceDatasourceId, LocalDateTime since) {}
