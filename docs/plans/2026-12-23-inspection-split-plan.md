@@ -40,10 +40,10 @@ V88 扩展登记主键以支持存量多产出者，按检查编码与规则哈�
 
 ## PR 3　清理候选与集群健康
 
-- [ ] `PortalOverviewService.cleanupCandidates`（孤立表、已废弃仍有下游），`DataOverview.vue` 新区块。
-- [ ] `ClusterHealthService`、`GET /compute-sources/{id}/health`、阈值设置接口；`HealthCheckService` 改读 MaxDiskUsedPct / AvailCapacity / TotalCapacity，内存显示不可用（#691）。前端计算源「更多 → 集群健康」抽屉和阈值对话框。
-- [ ] **UC6** 一张无血缘、无产出任务、90 天无访问的表出现在孤立表里；废弃但仍被读的表出现在第二个页签；空间 A 看不到空间 B 的表。
-- [ ] **UC7** 平台管理员打开 Doris 计算源的集群健康：节点磁盘、慢查询、tablet 异常、未分区大表按阈值显示；改阈值后刷新生效；空间管理员和开发看不到入口，直接调接口返回 403。
+- [x] 清理候选放在新的 `CleanupCandidateService`（接口 `GET /portal/overview/cleanup`，`DataOverview.vue` 新区块 `CleanupCandidates.vue`），不改总览主接口。孤立表 = 无上下游血缘、无产出任务、建表满 30 天、90 天无访问（复用 `DorisTableAccessService` 的冷表判定，访问统计未就绪时不判定并显示原因）；已废弃仍有下游 = 状态废弃且有读任务，别的空间的任务只计数不显示名字。
+- [x] `ClusterHealthService` + `ClusterHealthController`（`GET /compute-sources/{id}/health`、`GET/PUT /compute-sources/health-thresholds`，平台管理员）。节点用新的 `DorisBackends`（JDBC `SHOW BACKENDS`，读 MaxDiskUsedPct / AvailCapacity / TotalCapacity / TabletNum，内存不可用）；`HealthCheckService.checkDorisNodeResources` 改用它（#691）。副本按库读 `SHOW PROC '/cluster_health/tablet_health'`；tablet 过大只对总量超过阈值的表逐表查；分桶过多 = 整表不到小分区阈值却多于 1 个分桶；未分区大表按目录大小；视图和 Doris 系统库不参与表级判定。每块单独取数，失败只在该块显示原因。前端 `ClusterHealthDrawer.vue`，计算源「更多 → 集群健康」。
+- [x] **UC6**（2026-12-23 本地实测，PR 构建 + MySQL 8 空库 + Doris 2.0.15，两个空间）：无血缘、无产出任务、建表 200 天且审计覆盖 120 天内无访问的 `q3_a.tmp_order_fix` 出现在孤立表；有写入任务的 `q3_a.dwd_order` 不出现；废弃且被 `ads_refund_report_load` 读取的表出现在第二个页签；空间 B 只看到自己的 `q3_b.fin_orphan`，空间 A 看不到它。审计同步把检查点标为 DEGRADED 后孤立表暂停判定并显示原因。
+- [x] **UC7**：平台管理员打开集群健康：1/1 BE 在线、最高单盘 27%、内存「不可用」、`__internal_schema` 14 个 tablet 副本不健康、`q3_a.dim_city` 不到 1 MB 却有 8 个分桶；慢查询阈值改为 30 秒后刷新即生效。空间管理员和开发在计算源页看不到入口，调用健康与阈值接口均返回 403。未验证：本地 Doris 2.0.15 没有审计表，慢查询列表为空（未显示「审计未开启」）；未分区大表与 tablet 过大需要大表，本地未造数据，由单元测试覆盖。
 
 ## PR 4　删除巡检
 

@@ -115,6 +115,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="setDefault" :disabled="row.isDefault === 1">设为默认</el-dropdown-item>
+                  <el-dropdown-item v-if="!spaceId && isDorisRow(row)" command="health" data-testid="cluster-health-item">集群健康</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -291,7 +292,7 @@
       </template>
     </el-dialog>
 
-
+    <ClusterHealthDrawer v-if="!spaceId" v-model="healthOpen" :source="healthSource" />
   </div>
 </template>
 <script setup>
@@ -307,6 +308,7 @@ import { ArrowDown, ArrowRight, Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { computeSourceApi, dorisClusterApi, spaceDatasourceApi } from '@/api/doris'
 import { notifyError } from '@/utils/errorNotification'
+import ClusterHealthDrawer from './components/ClusterHealthDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -445,7 +447,13 @@ async function copyAndFill() {
   }
 }
 
+// 集群健康只给 Doris 计算源（平台管理员在计算源页才能看到这个菜单）
+const healthOpen = ref(false)
+const healthSource = ref(null)
+const isDorisRow = row => String(row?.sourceType || 'DORIS').toUpperCase() === 'DORIS'
+
 function handleMoreCommand(command, row) {
+  if (command === 'health') { healthSource.value = row; healthOpen.value = true; return }
   if (command === 'setDefault') handleSetDefault(row.id)
   else if (command === 'delete') handleDelete(row)
 }
