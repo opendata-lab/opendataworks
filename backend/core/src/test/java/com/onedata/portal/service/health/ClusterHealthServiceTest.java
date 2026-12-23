@@ -55,7 +55,7 @@ class ClusterHealthServiceTest {
     }
 
     @Test
-    void reportsTabletAndUnpartitionedIssuesByThresholdAndIsolatesFailingSections() {
+    void reportsTabletAndUnpartitionedIssuesByThresholdAndIsolatesFailingSections() throws Exception {
         var doris = new DorisCluster();
         doris.setId(2L); doris.setSourceType("DORIS"); doris.setClusterName("doris-prod");
         when(clusters.selectById(2L)).thenReturn(doris);
@@ -65,10 +65,12 @@ class ClusterHealthServiceTest {
         var view = table("v_orders", 0L, null, null); view.setTableType("VIEW");
         var system = table("column_statistics", 0L, 7, null); system.setDbName("__internal_schema");
         when(tables.selectList(any())).thenReturn(List.of(raw, dim, partitioned, view, system));
+        // 平均值 10 GB 不超阈值，但最大的 tablet 18.2 GB 超了：按最大值判
         var stats = new DorisConnectionService.TableTabletStats();
-        stats.setAvgTabletSizeBytes((long) (14.2 * GB));
-        when(connections.getTableTabletStats(2L, "dw", "ods_event_raw")).thenReturn(java.util.Optional.of(stats));
-        when(connections.getTableTabletStats(2L, "dw", "dwd_order")).thenReturn(java.util.Optional.empty());
+        stats.setAvgTabletSizeBytes(10 * GB);
+        stats.setMaxTabletSizeBytes((long) (18.2 * GB));
+        when(connections.queryTableTabletStats(any(), eq("dw"), eq("ods_event_raw"))).thenReturn(java.util.Optional.of(stats));
+        when(connections.queryTableTabletStats(any(), eq("dw"), eq("dwd_order"))).thenReturn(java.util.Optional.empty());
         when(backends.list(2L)).thenThrow(new IllegalStateException("连接被拒绝"));
         var slow = new DorisAuditQueryRecord();
         slow.setQueryTimeMs(184_000L); slow.setUserName("bi_reader"); slow.setDatabaseName("ads"); slow.setStatement("SELECT 1");
@@ -79,7 +81,7 @@ class ClusterHealthServiceTest {
         assertEquals(1, health.slowQueries().items().size());
         assertEquals(List.of("dw.ods_event_raw", "dw.dim_city"),
                 health.tabletIssues().items().stream().map(ClusterHealthService.TabletIssue::target).toList());
-        assertEquals("单 tablet 平均 14.2 GB（> 10 GB）", health.tabletIssues().items().get(0).problem());
+        assertEquals("最大 tablet 18.2 GB（> 10 GB）", health.tabletIssues().items().get(0).problem());
         assertEquals("表仅 3 MB 却有 32 个分桶（建议 1 个）", health.tabletIssues().items().get(1).problem());
         assertEquals(List.of("dw.ods_event_raw"),
                 health.unpartitioned().items().stream().map(ClusterHealthService.LargeTable::table).toList());
@@ -89,6 +91,13 @@ class ClusterHealthServiceTest {
         when(settings.selectById(ClusterHealthSetting.SINGLETON_ID)).thenReturn(s);
         assertEquals(List.of("dw.dim_city"), service.health(2L).tabletIssues().items().stream()
                 .map(ClusterHealthService.TabletIssue::target).toList());
+
+        // 连不上：tablet 查询整块报错，按目录判定的分桶问题照样给出，不逐表等超时
+        s.setMaxTabletGb(10);
+        when(access.openSystemConnection(2L, null)).thenThrow(new java.sql.SQLException("Communications link failure"));
+        var down = service.health(2L);
+        assertTrue(down.tabletIssues().error().contains("Communications link failure"), down.tabletIssues().error());
+        verify(connections, never()).getTableTabletStats(anyLong(), any(), any());
 
         var mysql = new DorisCluster(); mysql.setSourceType("MYSQL");
         when(clusters.selectById(3L)).thenReturn(mysql);

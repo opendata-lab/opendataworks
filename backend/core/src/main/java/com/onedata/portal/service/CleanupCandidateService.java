@@ -64,7 +64,9 @@ public class CleanupCandidateService {
     private Orphans orphans(Map<Long, DataTable> visible, Map<Long, Long> firstSpace) {
         LocalDateTime minCreated = LocalDateTime.now(clock).minusDays(MIN_AGE_DAYS);
         List<DataTable> pool = visible.values().stream()
-                .filter(t -> !"deprecated".equalsIgnoreCase(t.getStatus()) && !isView(t))
+                // 审计库和系统库的访问不进访问统计，「没有访问记录」不代表没人用
+                .filter(t -> !"deprecated".equalsIgnoreCase(t.getStatus()) && !isView(t)
+                        && !com.onedata.portal.service.audit.DorisAuditSqlTableParser.isSystemSchema(t.getDbName()))
                 .filter(t -> created(t) != null && created(t).isBefore(minCreated)).toList();
         if (pool.isEmpty()) return new Orphans(List.of(), null);
         Set<Long> related = new HashSet<>(mapper.selectTablesWithRelations(pool.stream().map(DataTable::getId).toList()));

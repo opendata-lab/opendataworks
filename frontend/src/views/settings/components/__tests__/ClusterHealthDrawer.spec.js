@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 
-const api = vi.hoisted(() => ({ health: vi.fn(), saveHealthThresholds: vi.fn() }))
+const api = vi.hoisted(() => ({ health: vi.fn(), saveHealthThresholds: vi.fn(), healthThresholds: vi.fn() }))
 vi.mock('@/api/doris', () => ({ computeSourceApi: api }))
 import ClusterHealthDrawer from '../ClusterHealthDrawer.vue'
 
@@ -22,6 +22,8 @@ describe('ClusterHealthDrawer', () => {
   it('显示节点（内存不可用）、慢查询、异常和分块的失败原因；改阈值后重新查询', async () => {
     api.health.mockResolvedValue(health())
     api.saveHealthThresholds.mockResolvedValue({})
+    // 已保存的 tablet 阈值是 20 GB：打开设置时以服务端为准
+    api.healthThresholds.mockResolvedValue({ maxTabletGb: 20, smallPartitionGb: 1, largeUnpartitionedTableGb: 200, slowQuerySeconds: 60 })
     const wrapper = mount(ClusterHealthDrawer, {
       props: { modelValue: true, source: { id: 2, clusterName: 'doris-prod' } },
       global: { plugins: [ElementPlus] },
@@ -41,12 +43,13 @@ describe('ClusterHealthDrawer', () => {
     expect(text).toContain('2 个 tablet 副本不健康')
     expect(text).toContain('未分区大表读取失败：超时')
 
-    wrapper.vm.openThresholds()
+    await wrapper.vm.openThresholds()
     await flushPromises()
+    expect(api.healthThresholds).toHaveBeenCalled()
     wrapper.vm.form.slowQuerySeconds = 30
     await wrapper.vm.saveThresholds()
     await flushPromises()
-    expect(api.saveHealthThresholds).toHaveBeenCalledWith({ maxTabletGb: 10, smallPartitionGb: 1, largeUnpartitionedTableGb: 200, slowQuerySeconds: 30 })
+    expect(api.saveHealthThresholds).toHaveBeenCalledWith({ maxTabletGb: 20, smallPartitionGb: 1, largeUnpartitionedTableGb: 200, slowQuerySeconds: 30 })
     expect(api.health).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })

@@ -143,31 +143,49 @@ public class ClusterHealthService {
         Section<TabletIssue> byTable = section("Tablet", () -> tabletIssues(clusterId, olap, t));
         List<TabletIssue> items = new ArrayList<>(replicas);
         items.addAll(byTable.items());
+        // 全部判定完再截断，过大的 tablet 排在前面；截断时注明总数
+        if (items.size() > LIMIT) {
+            String note = "共 " + items.size() + " 条，只显示前 " + LIMIT + " 条";
+            items = new ArrayList<>(items.subList(0, LIMIT));
+            error = error == null ? note : error + "；" + note;
+        }
         String combined = error == null ? byTable.error() : byTable.error() == null ? error : error + "；" + byTable.error();
         return new Section<>(items, combined);
     }
 
     private List<TabletIssue> tabletIssues(Long clusterId, List<DataTable> olap, Thresholds t) {
-        List<TabletIssue> out = new ArrayList<>();
-        for (DataTable table : olap) {
-            if (out.size() >= LIMIT) break;
-            long size = table.getStorageSize() == null ? 0L : table.getStorageSize();
-            String name = name(table);
-            // 只有总量超过阈值的表才可能有过大的 tablet，避免逐表查询
-            if (size > t.maxTabletGb() * GB) {
-                var stats = DatasourceSubjectAccessService.platform(clusterId, () -> connections.getTableTabletStats(
-                        clusterId, table.getDbName(), TableVisibility.name(table.getDbName(), table.getTableName())));
-                if (stats.isPresent() && stats.get().getAvgTabletSizeBytes() > t.maxTabletGb() * GB) {
-                    out.add(new TabletIssue(name, String.format("单 tablet 平均 %s（> %d GB）",
-                            gb(stats.get().getAvgTabletSizeBytes()), t.maxTabletGb()), "增加分桶数"));
+        List<TabletIssue> oversized = new ArrayList<>();
+        List<TabletIssue> overBucketed = new ArrayList<>();
+        // 只有总量超过阈值的表才可能有过大的 tablet；共用一个连接，连不上就整块报错，不逐表等超时
+        List<DataTable> large = olap.stream().filter(x -> x.getStorageSize() != null && x.getStorageSize() > t.maxTabletGb() * GB).toList();
+        if (!large.isEmpty()) {
+            DatasourceSubjectAccessService.platform(clusterId, () -> {
+                try (Connection c = access.openSystemConnection(clusterId, null)) {
+                    for (DataTable table : large) {
+                        var stats = connections.queryTableTabletStats(c, table.getDbName(),
+                                TableVisibility.name(table.getDbName(), table.getTableName()));
+                        // 按最大的那个 tablet 判，平均值会把单个过大的 tablet 摊平
+                        if (stats.isPresent() && stats.get().getMaxTabletSizeBytes() > t.maxTabletGb() * GB) {
+                            oversized.add(new TabletIssue(name(table), String.format("最大 tablet %s（> %d GB）",
+                                    gb(stats.get().getMaxTabletSizeBytes()), t.maxTabletGb()), "增加分桶数"));
+                        }
+                    }
+                } catch (SQLException e) {
+                    throw new IllegalStateException(e.getMessage(), e);
                 }
-            }
+                return null;
+            });
+        }
+        for (DataTable table : olap) {
+            long size = table.getStorageSize() == null ? 0L : table.getStorageSize();
             // 整表不到阈值，每个分区必然更小；分桶多于 1 个就算过多
             Integer buckets = table.getBucketNum();
             if (buckets != null && buckets > 1 && table.getStorageSize() != null && size < t.smallPartitionGb() * GB) {
-                out.add(new TabletIssue(name, String.format("表仅 %s 却有 %d 个分桶（建议 1 个）", gb(size), buckets), "减少分桶数"));
+                overBucketed.add(new TabletIssue(name(table), String.format("表仅 %s 却有 %d 个分桶（建议 1 个）", gb(size), buckets), "减少分桶数"));
             }
         }
+        List<TabletIssue> out = new ArrayList<>(oversized);
+        out.addAll(overBucketed);
         return out;
     }
 
@@ -182,9 +200,14 @@ public class ClusterHealthService {
                     String db = rs.getString("DbName");
                     if (db == null || "Total".equalsIgnoreCase(rs.getString("DbId"))) continue;
                     long bad = rs.getLong("TabletNum") - rs.getLong("HealthyNum");
+                    // 副本数据不一致单独计数，不算在「不健康」里
+                    long inconsistent = rs.getLong("InconsistentNum");
+                    db = db.startsWith("default_cluster:") ? db.substring("default_cluster:".length()) : db;
                     if (bad > 0) {
-                        db = db.startsWith("default_cluster:") ? db.substring("default_cluster:".length()) : db;
                         out.add(new TabletIssue("库 " + db, bad + " 个 tablet 副本不健康", "查 ADMIN SHOW REPLICA STATUS"));
+                    }
+                    if (inconsistent > 0) {
+                        out.add(new TabletIssue("库 " + db, inconsistent + " 个 tablet 副本数据不一致", "查 ADMIN SHOW REPLICA STATUS"));
                     }
                 }
                 return out;

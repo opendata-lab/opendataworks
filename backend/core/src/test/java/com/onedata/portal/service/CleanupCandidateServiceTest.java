@@ -39,7 +39,9 @@ class CleanupCandidateServiceTest {
         var fresh = table(3, "tmp_new", "active", LocalDateTime.of(2026, 12, 20, 0, 0));
         var hiddenInA = table(4, "fin_secret", "active", old);
         var deprecated = table(5, "dwd_trade_order_old", "deprecated", old);
-        when(tableMapper.selectList(any())).thenReturn(List.of(orphan, withLineage, fresh, hiddenInA, deprecated));
+        // 审计库的表没有访问统计，不能算孤立表
+        var audit = table(6, "doris_audit_log_tbl__", "active", old); audit.setDbName("doris_audit_db__");
+        when(tableMapper.selectList(any())).thenReturn(List.of(orphan, withLineage, fresh, hiddenInA, deprecated, audit));
         when(spaces.readable(null)).thenReturn(Set.of(11L));
         when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> {
             currentSpace = inv.getArgument(0);

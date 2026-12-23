@@ -81,7 +81,7 @@
       </el-form>
       <template #footer>
         <el-button @click="thresholdDialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" data-testid="threshold-save" @click="saveThresholds">保存并刷新</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!thresholdsReady" data-testid="threshold-save" @click="saveThresholds">保存并刷新</el-button>
       </template>
     </el-dialog>
   </el-drawer>
@@ -133,9 +133,13 @@ async function load() {
   }
 }
 
-function openThresholds() {
-  Object.assign(form, health.value?.thresholds || {})
+// 先从服务端读已保存的阈值再允许保存，健康数据还没回来时也不会用默认值覆盖
+const thresholdsReady = ref(false)
+async function openThresholds() {
+  thresholdsReady.value = false
   thresholdDialog.value = true
+  Object.assign(form, await computeSourceApi.healthThresholds())
+  thresholdsReady.value = true
 }
 
 async function saveThresholds() {

@@ -264,7 +264,8 @@ public class DorisConnectionService {
         }
     }
 
-    private Optional<TableTabletStats> queryTableTabletStats(
+    /** 用调用方已打开的连接查一张表的 tablet 统计（集群健康逐表查询时共用一个连接）。 */
+    public Optional<TableTabletStats> queryTableTabletStats(
             Connection connection, String database, String tableName) {
         String sql = String.format("SHOW TABLETS FROM `%s`.`%s`", database, tableName);
         try (Statement stmt = connection.createStatement();
@@ -277,7 +278,11 @@ public class DorisConnectionService {
                 rowCount++;
                 Map<String, Object> row = extractRow(rs);
                 Long tabletId = getLong(row, "tabletid", "tablet_id");
-                Long dataSize = parseSizeToBytes(row.get("datasize"));
+                // Doris 2.x 的 SHOW TABLETS 是 LocalDataSize + RemoteDataSize（没有 DataSize 列）
+                Long local = parseSizeToBytes(row.get("localdatasize"));
+                Long remote = parseSizeToBytes(row.get("remotedatasize"));
+                Long dataSize = local == null && remote == null ? parseSizeToBytes(row.get("datasize"))
+                        : (local == null ? 0L : local) + (remote == null ? 0L : remote);
                 if (dataSize == null || dataSize <= 0) {
                     continue;
                 }
@@ -297,6 +302,7 @@ public class DorisConnectionService {
             stats.setReplicaRowCount(rowCount);
             stats.setTotalDataSizeBytes(totalSize);
             stats.setAvgTabletSizeBytes(totalSize / Math.max(1L, tabletCount));
+            stats.setMaxTabletSizeBytes(tabletSizeMap.values().stream().mapToLong(Long::longValue).max().orElse(0L));
             return Optional.of(stats);
         } catch (SQLException e) {
             log.warn(
@@ -439,6 +445,15 @@ public class DorisConnectionService {
         private long replicaRowCount;
         private long totalDataSizeBytes;
         private long avgTabletSizeBytes;
+        private long maxTabletSizeBytes;
+
+        public long getMaxTabletSizeBytes() {
+            return maxTabletSizeBytes;
+        }
+
+        public void setMaxTabletSizeBytes(long maxTabletSizeBytes) {
+            this.maxTabletSizeBytes = maxTabletSizeBytes;
+        }
 
         public long getTabletCount() {
             return tabletCount;
