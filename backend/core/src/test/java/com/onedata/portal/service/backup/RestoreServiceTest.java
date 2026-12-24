@@ -86,6 +86,8 @@ class RestoreServiceTest {
         when(scopeMapper.selectById(9L)).thenReturn(scope);
         when(scopeMapper.selectByIdForUpdate(9L)).thenReturn(scope);
         when(access.isVisible(2L, "sales", "orders")).thenReturn(true);
+        // 已删除的表要空间账号还有它的授权
+        when(access.hasGrantOn(eq(2L), eq("sales"), anyString())).thenReturn(true);
 
         // 账表：21 日全量（整表）、22 日增量（只有 p1222）
         var full = history(1, D21, "WHOLE", "full"); var delta = history(2, D22, "PARTITIONS", "d22");
@@ -266,6 +268,21 @@ class RestoreServiceTest {
         service.remindAttention();
         verify(events).publishEvent(new NotificationModels.RestoreAttentionReminderEvent(7L, D23));
         verify(events, never()).publishEvent(new NotificationModels.RestoreAttentionReminderEvent(8L, D23));
+    }
+
+    @Test
+    void aDroppedTableThisSpaceHasNoGrantOnIsNeitherListedNorRestorable() {
+        // orders 已删除，空间账号对它没有授权（同库的表分给了别的空间）：恢复弹窗不列、接口也拒绝，回答和没有备份一样
+        when(access.hasGrantOn(2L, "sales", "orders")).thenReturn(false);
+        when(visibility.visibleScopes()).thenReturn(List.of(scope));
+        when(itemMapper.tablesSince(eq(9L), anyLong())).thenReturn(List.of("orders"));
+        when(doris.listOlapTables(2L, "sales")).thenReturn(List.of());
+        when(access.activeSourceNames()).thenReturn(Map.of());
+        assertTrue(service.tables(11L).stream().noneMatch(t -> t.tableName().equals("orders")));
+        var e = assertThrows(IllegalArgumentException.class, () -> service.preview(11L, req(D22, null)));
+        assertEquals("没有找到这张表的备份", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.submit(11L, req(D22, true)));
+        assertTrue(sql.isEmpty());
     }
 
     @Test

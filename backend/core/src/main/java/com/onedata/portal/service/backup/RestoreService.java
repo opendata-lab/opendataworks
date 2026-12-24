@@ -104,8 +104,9 @@ public class RestoreService {
             Set<String> live = new HashSet<>(doris.listOlapTables(scope.getClusterId(), scope.getDbName()));
             for (String name : names) {
                 boolean exists = live.contains(name);
-                // 现存的表要空间账号看得到；已删的表只能来自空间看得到的库
-                if (exists && !access.isVisible(scope.getClusterId(), scope.getDbName(), name)) continue;
+                // 现存的表要空间账号看得到；已删的表要空间账号还有它的授权（库级或这张表），和 Databricks / Snowflake 一样只列有权限恢复的
+                if (exists ? !access.isVisible(scope.getClusterId(), scope.getDbName(), name)
+                        : !access.hasGrantOn(scope.getClusterId(), scope.getDbName(), name)) continue;
                 out.add(new RestoreTable(scope.getClusterId(), scope.getDbName(), name, exists));
                 listed.add(scope.getClusterId() + "|" + scope.getDbName() + "|" + name);
             }
@@ -117,7 +118,8 @@ public class RestoreService {
                 if (!dbs.contains(entry.getKey())) continue;
                 Set<String> live = new HashSet<>(doris.listOlapTables(clusterId, entry.getKey()));
                 for (String name : entry.getValue()) {
-                    if (live.contains(name) || !listed.add(clusterId + "|" + entry.getKey() + "|" + name)) continue;
+                    if (live.contains(name) || !access.hasGrantOn(clusterId, entry.getKey(), name)
+                            || !listed.add(clusterId + "|" + entry.getKey() + "|" + name)) continue;
                     out.add(new RestoreTable(clusterId, entry.getKey(), name, false));
                 }
             }
@@ -718,7 +720,9 @@ public class RestoreService {
         // 看不到的库和没备份的库给同样的回答
         if (!visibility.visible(clusterId, dbName)) throw new IllegalArgumentException("没有找到这张表的备份");
         Long tableId = doris.tableId(clusterId, dbName, table);
-        if (tableId != null && !access.isVisible(clusterId, dbName, table)) throw new IllegalArgumentException("没有找到这张表的备份");
+        if (tableId != null ? !access.isVisible(clusterId, dbName, table) : !access.hasGrantOn(clusterId, dbName, table)) {
+            throw new IllegalArgumentException("没有找到这张表的备份");
+        }
         BackupScope scope = scopeMapper.selectOne(new LambdaQueryWrapper<BackupScope>()
                 .eq(BackupScope::getClusterId, clusterId).eq(BackupScope::getDbName, dbName).last("LIMIT 1"));
         boolean inRecycle = recycleOnly && tableId == null && !doris.recycleBinTables(clusterId, dbName, table).isEmpty();

@@ -241,6 +241,24 @@ public class DatasourceSubjectAccessService {
         return visibleColumns(sourceId).containsKey(restrictedKey(database, table));
     }
 
+    /**
+     * 已删除的表算不算当前空间的：看当前空间角色的账号在 Doris 上有没有覆盖这张表的授权（表删掉后按名字的授权仍在）。
+     * 只支持 Doris（恢复只对 Doris）；连不上或读不到授权时按没有处理。
+     */
+    public boolean hasGrantOn(Long sourceId, String database, String table) {
+        if (!active().containsKey(sourceId)) return false;
+        DorisCluster cluster = clusterMapper.selectById(sourceId);
+        if (cluster == null || !"DORIS".equalsIgnoreCase(cluster.getSourceType())) return false;
+        List<Map<String, Object>> rows = PrincipalContextHolder.cached(List.of("grants", spaces.current(), sourceId, spaces.currentRole()), () -> {
+            try (Connection agent = openPrincipalConnection(sourceId, null, true)) {
+                return com.onedata.portal.service.datasource.jdbc.DatasourceJdbc.rows(agent, "SHOW GRANTS");
+            } catch (SQLException | RuntimeException e) {
+                return List.<Map<String, Object>>of();
+            }
+        });
+        return SpaceAccountGrants.dorisCovers(rows, database, table);
+    }
+
     public boolean isColumnVisible(Long sourceId, String database, String table, String column) {
         Set<String> columns = visibleColumns(sourceId).get(restrictedKey(database, table));
         return columns != null && columns.contains(column);
