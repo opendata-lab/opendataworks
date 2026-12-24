@@ -84,7 +84,7 @@ class SpaceAuthorizationTest {
     private MockMvc spaceApi() {
         var projects = new SpaceProjectService(mock(RuntimeBindingLock.class), mock(DolphinConfigService.class),
                 catalog, client, access);
-        var proxy = new AspectJProxyFactory(new SpaceController(access, projects));
+        var proxy = new AspectJProxyFactory(new SpaceController(access, projects, mock(com.onedata.portal.service.SpaceLifecycleService.class)));
         proxy.addAspect(new AuthorizationAspect());
         SpaceController controller = proxy.getProxy();
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -167,6 +167,7 @@ class SpaceAuthorizationTest {
         var developer = new SpaceMember();
         developer.setSpaceId(2L);
         developer.setRole("DEVELOPER");
+        when(catalog.selectList(any())).thenReturn(spacesWithIds(1, 2));
         when(members.selectList(any())).thenReturn(List.of(admin, developer), List.of(admin));
         PrincipalContextHolder.setContext(user);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "users"), SysUser.class);
@@ -237,6 +238,7 @@ class SpaceAuthorizationTest {
         table.setTableName("orders");
         when(tables.requireVisible(5L, null)).thenReturn(table);
         when(db.isVisible(2L, "dw", "orders")).thenReturn(true);
+        when(catalog.selectList(any())).thenReturn(spacesWithIds(1, 2));
         when(members.selectList(any())).thenReturn(List.of(), List.of(role), List.of(role));
         for (int i = 0; i < 2; i++) {
             PrincipalContextHolder.setContext(user);
@@ -284,5 +286,11 @@ class SpaceAuthorizationTest {
             mvc.perform(get(path).param("spaceId", "1", "2")).andExpect(status().isBadRequest());
         }
         verifyNoInteractions(monitor);
+    }
+
+    private static List<Space> spacesWithIds(long... ids) {
+        var out = new java.util.ArrayList<Space>();
+        for (long id : ids) { var sp = new Space(); sp.setId(id); sp.setName("S" + id); out.add(sp); }
+        return out;
     }
 }

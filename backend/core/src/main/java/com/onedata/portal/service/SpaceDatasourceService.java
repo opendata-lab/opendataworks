@@ -296,6 +296,16 @@ public class SpaceDatasourceService {
         return sql;
     }
 
+    /** 删除空间时给 DBA 的 DROP USER 语句：这个空间所有 Doris 数据源的访问账号（同名账号只出现一次）。 */
+    public String dropLoginSql(Long spaceId) {
+        var doris = new DorisPermissionAdapter();
+        return sources.selectList(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)).stream()
+                .filter(row -> "DORIS".equals(clusters.endpoint(row.getClusterId()).getSourceType()))
+                .flatMap(row -> stored(row.getId()).values().stream())
+                .map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost() == null ? "%" : a.getHost())) + ";")
+                .distinct().sorted().collect(Collectors.joining("\n"));
+    }
+
     public record GeneratedLogin(String username, String password) {
         @Override public String toString() { return "[generated login]"; }
     }

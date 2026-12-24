@@ -26,6 +26,12 @@
       </el-form-item>
     </el-form>
     <template v-else>
+      <div v-if="inline" class="space-name" data-testid="space-name-edit">
+        <span class="field-label">空间名称</span>
+        <el-input v-model.trim="spaceName" maxlength="100" style="width: 240px" />
+        <el-button :disabled="busy || !spaceName || spaceName === space.name" @click="saveName">保存</el-button>
+        <span v-if="spaceInfo?.projectName" class="field-hint">调度项目 {{ spaceInfo.projectName }}（不随空间名称改变）</span>
+      </div>
       <div class="add">
         <el-select v-model="subject" value-key="id" filterable placeholder="选择成员或所有用户">
           <el-option v-for="user in available" :key="user.id" :value="user" :label="label(user)" />
@@ -73,6 +79,7 @@ import { settingsApi } from '@/api/settings'
 import { useAuthStore } from '@/stores/auth'
 import { spaceRoles as roles, useSpaceStore } from '@/stores/spaces'
 import request from '@/utils/request'
+import { spaceLifecycleApi } from '@/api/spaces'
 
 const props = defineProps({ space: Object, inline: Boolean })
 const emit = defineEmits(['close', 'revoked', 'created'])
@@ -81,6 +88,13 @@ const auth = useAuthStore()
 const name = ref(''), configId = ref(), configs = ref([]), configsLoaded = ref(false)
 const users = ref([]), members = ref([]), subject = ref(), role = ref('VIEWER')
 const busy = ref(false)
+const spaceName = ref(props.space?.name || '')
+const spaceInfo = computed(() => spaces.find(props.space?.id))
+const saveName = () => run(async () => {
+  await spaceLifecycleApi.rename(props.space.id, spaceName.value)
+  await spaces.refresh()
+  ElMessage.success('已改名')
+})
 const allUsersReadOnly = ref(false)
 const close = () => { if (!busy.value) emit('close') }
 const containerProps = computed(() => props.inline && props.space?.id
@@ -179,4 +193,7 @@ const change = (row, value) => run(async () => {
 .form-hint--warning { color: var(--el-color-warning-dark-2, #b88230); }
 .public-access-field { display: flex; flex-direction: column; align-items: flex-start; }
 .dialog-footer { text-align: right; }
+.space-name { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.field-label { color: var(--el-text-color-regular); font-size: 13px; }
+.field-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 </style>

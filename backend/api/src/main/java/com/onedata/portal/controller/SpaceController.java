@@ -15,9 +15,12 @@ public class SpaceController {
     private final SpaceAccessService spaces;
 
     private final com.onedata.portal.service.SpaceProjectService projects;
+    private final com.onedata.portal.service.SpaceLifecycleService lifecycle;
 
     public record Create(String name, Long dolphinConfigId, String adminSubjectType, Long adminSubjectId, boolean allUsersReadOnly) {}
     public record Binding(Long dolphinConfigId, boolean createProject) {}
+    public record Rename(String name) {}
+    public record Delete(String confirmName) {}
 
     @RequireRole("admin")
     @PostMapping
@@ -69,5 +72,36 @@ public class SpaceController {
     public Result<Void> delete(@PathVariable Long id, @PathVariable String type, @PathVariable Long subjectId) {
         spaces.removeMember(id, type, subjectId);
         return Result.success();
+    }
+
+    /** 平台管理员或该空间的空间管理员改空间名称（Dolphin 项目名不变）。 */
+    @PutMapping("/{id}")
+    public Result<com.onedata.portal.entity.Space> rename(@PathVariable Long id, @RequestBody Rename request) {
+        return Result.success(lifecycle.rename(id, request.name()));
+    }
+
+    @RequireRole("admin")
+    @GetMapping("/{id}/deletion-preview")
+    public Result<com.onedata.portal.service.SpaceLifecycleService.DeletionPreview> deletionPreview(@PathVariable Long id) {
+        return Result.success(lifecycle.preview(id));
+    }
+
+    /** 删除进入 14 天回收期：下线定时调度、停用空间数据源，空间对所有人隐藏。 */
+    @RequireRole("admin")
+    @DeleteMapping("/{id}")
+    public Result<com.onedata.portal.service.SpaceLifecycleService.DeletionResult> deleteSpace(@PathVariable Long id, @RequestBody Delete request) {
+        return Result.success(lifecycle.delete(id, request.confirmName()));
+    }
+
+    @RequireRole("admin")
+    @GetMapping("/deleted")
+    public Result<List<com.onedata.portal.service.SpaceLifecycleService.DeletedSpace>> deleted() {
+        return Result.success(lifecycle.deleted());
+    }
+
+    @RequireRole("admin")
+    @PostMapping("/{id}/restore")
+    public Result<com.onedata.portal.entity.Space> restore(@PathVariable Long id) {
+        return Result.success(lifecycle.restore(id));
     }
 }

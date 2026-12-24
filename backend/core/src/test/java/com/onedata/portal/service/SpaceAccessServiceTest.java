@@ -146,6 +146,7 @@ class SpaceAccessServiceTest {
 
     @Test
     void spaceAdminCanWriteWorkflowsAndTablesWithoutPlatformRights() {
+        when(catalog.selectList(any())).thenReturn(List.of(space(1), space(2)));
         when(members.selectList(any())).thenReturn(List.of(role(1, "ADMIN"), role(2, "VIEWER")));
         var workflow = new DataWorkflow();
         workflow.setSpaceId(1L);
@@ -398,5 +399,15 @@ class SpaceAccessServiceTest {
             throw new RuntimeException("bus down");
         });
         assertDoesNotThrow(() -> failingSvc.saveMember(1L, "USER", 5L, "DEVELOPER", true));
+    }
+
+    @Test
+    void membershipsOfADeletedSpaceGrantNothing() {
+        // 空间 2 已删除：catalog 只返回未删除的空间，成员记录还在（回收期内保留），但角色不能生效
+        PrincipalContextHolder.setContext(new CurrentPrincipal("7", "alice", "user", "local"));
+        when(catalog.selectList(any())).thenReturn(List.of(space(1)));
+        when(members.selectList(any())).thenReturn(List.of(role(1, "DEVELOPER"), role(2, "ADMIN")));
+        assertThrows(ForbiddenException.class, () -> access.requireManager(2L));
+        assertEquals(List.of(1L), access.list().stream().map(SpaceAccessService.Summary::id).toList());
     }
 }

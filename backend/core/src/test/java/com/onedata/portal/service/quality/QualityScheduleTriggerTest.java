@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 
 class QualityScheduleTriggerTest {
     private final TableQualityRuleMapper rules = mock(TableQualityRuleMapper.class);
+    private final com.onedata.portal.mapper.SpaceMapper spaces = mock(com.onedata.portal.mapper.SpaceMapper.class);
     private final TableQualityResultMapper results = mock(TableQualityResultMapper.class);
     private final DataTableMapper tables = mock(DataTableMapper.class);
     private final TableQualityService quality = mock(TableQualityService.class);
@@ -48,11 +49,12 @@ class QualityScheduleTriggerTest {
         when(tables.selectById(7L)).thenReturn(table);
         when(quality.params(rule)).thenReturn(json.readTree("{\"scope\":\"BIZ_DATE_PARTITION\",\"partitionColumn\":\"dt\",\"column\":\"c\",\"maxNullPercent\":1}"));
         when(results.selectCount(any())).thenReturn(0L);
+        when(spaces.selectById(anyLong())).thenAnswer(inv -> { var sp = new com.onedata.portal.entity.Space(); sp.setId(inv.getArgument(0)); return sp; });
     }
 
     private QualityScheduleTrigger at(String time) {
         var clock = Clock.fixed(LocalDateTime.parse("2026-12-24T" + time).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
-        return new QualityScheduleTrigger(rules, results, tables, quality, checks, new FreshnessCheckProperties(), clock);
+        return new QualityScheduleTrigger(rules, spaces, results, tables, quality, checks, new FreshnessCheckProperties(), clock);
     }
 
     @Test
@@ -98,5 +100,14 @@ class QualityScheduleTriggerTest {
         wrapper.getValue().getSqlSegment();
         assertTrue(wrapper.getValue().getParamNameValuePairs().containsValue(LocalDateTime.parse("2026-12-24T00:00:00")),
                 wrapper.getValue().getParamNameValuePairs().toString());
+    }
+
+    @Test
+    void aDeletedSpaceIsNeitherQueriedNorNotified() {
+        var deleted = new com.onedata.portal.entity.Space(); deleted.setId(11L); deleted.setDeletedAt(LocalDateTime.parse("2026-12-24T08:00:00"));
+        when(spaces.selectById(11L)).thenReturn(deleted);
+        when(rules.producerSpace(7L)).thenReturn(null);
+        at("10:00:00").tick();
+        verifyNoInteractions(checks);
     }
 }

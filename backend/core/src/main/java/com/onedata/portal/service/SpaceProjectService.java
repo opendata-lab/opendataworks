@@ -34,7 +34,7 @@ public class SpaceProjectService {
         lock.acquire();
         if (!StringUtils.hasText(name) || name.trim().length() > 100 || configId == null)
             throw new IllegalArgumentException("请提供空间名称和启用的环境");
-        if (spaces.exists(Wrappers.<Space>lambdaQuery().eq(Space::getName, name.trim())))
+        if (spaces.exists(Wrappers.<Space>lambdaQuery().eq(Space::getName, name.trim()).isNull(Space::getDeletedAt)))
             throw new IllegalArgumentException("空间名称已存在");
         DolphinConfig config = configs.getEnabledConfig(configId);
         boolean assignAdmin = adminSubjectType != null || adminSubjectId != null;

@@ -38,7 +38,8 @@ public class SpaceAccessService {
         var principal = PrincipalContextHolder.getContext();
         if (principal == null) throw new ForbiddenException("缺少空间访问主体");
         return PrincipalContextHolder.cached(SpaceAccessService.class, () -> {
-            List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().orderByAsc(Space::getId));
+            // 已删除（回收期内或已清理）的空间对所有人隐藏，成员关系不再生效
+            List<Space> all = spaces.selectList(Wrappers.<Space>lambdaQuery().isNull(Space::getDeletedAt).orderByAsc(Space::getId));
             Long caller = principal.getAccountType() == CurrentPrincipal.AccountType.USER
                     && principal.getAuthenticationMethod() == CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN
                     ? principal.getCallerServiceAccountId() : null;
@@ -58,6 +59,11 @@ public class SpaceAccessService {
                     roles.put(id, m.getRole());
                 }
             }
+            // 成员记录在回收期内保留（恢复要用），但已删除空间的角色一律不生效
+            Set<Long> activeIds = all.stream().map(Space::getId).collect(java.util.stream.Collectors.toSet());
+            roles.keySet().retainAll(activeIds);
+            explicit.retainAll(activeIds);
+            publicSpaces.retainAll(activeIds);
             if (caller != null) {
                 roles.keySet().retainAll(callerRoles.keySet());
                 roles.replaceAll((id, role) ->
