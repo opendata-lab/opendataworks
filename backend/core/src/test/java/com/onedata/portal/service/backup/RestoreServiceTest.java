@@ -18,6 +18,7 @@ import com.onedata.portal.service.MetadataRefresh;
 import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.service.health.DorisBackends;
 import java.lang.reflect.Field;
+import com.onedata.portal.dto.portal.NotificationModels;
 import java.time.*;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -32,7 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 用一个按表名/物理 ID 记账的假 Doris 走完恢复的各条路径。 */
 class RestoreServiceTest {
     private static final long GB = 1024L * 1024 * 1024;
-    private static final LocalDate D21 = LocalDate.of(2026, 12, 21), D22 = LocalDate.of(2026, 12, 22);
+    private static final LocalDate D21 = LocalDate.of(2026, 12, 21), D22 = LocalDate.of(2026, 12, 22), D23 = LocalDate.of(2026, 12, 23);
 
     private final SpaceAccessService spaces = mock(SpaceAccessService.class);
     private final BackupVisibility visibility = mock(BackupVisibility.class);
@@ -253,6 +254,18 @@ class RestoreServiceTest {
         assertEquals(BackupRun.STATUS_NEEDS_ATTENTION, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
         assertFalse(sql.stream().anyMatch(x -> x.startsWith("DROP") || x.endsWith("RENAME `orders`")), sql.toString());
         verify(protection, never()).resume(anyLong());
+    }
+
+    @Test
+    void needsAttentionRestoresAreRemindedDailyFromTheNextDay() {
+        var yesterday = new BackupRun(); yesterday.setId(7L); yesterday.setStatus(BackupRun.STATUS_NEEDS_ATTENTION);
+        yesterday.setFinishedAt(LocalDateTime.of(2026, 12, 22, 23, 0));
+        var today = new BackupRun(); today.setId(8L); today.setStatus(BackupRun.STATUS_NEEDS_ATTENTION);
+        today.setFinishedAt(LocalDateTime.of(2026, 12, 23, 1, 0));
+        when(runMapper.selectList(any())).thenReturn(List.of(yesterday, today));
+        service.remindAttention();
+        verify(events).publishEvent(new NotificationModels.RestoreAttentionReminderEvent(7L, D23));
+        verify(events, never()).publishEvent(new NotificationModels.RestoreAttentionReminderEvent(8L, D23));
     }
 
     @Test

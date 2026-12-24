@@ -46,6 +46,8 @@ public final class NotificationModels {
     public record BackupRunFailedEvent(Long runId) {}
     public record BackupCapacityWarningEvent(LocalDateTime since) {}
     public record RestoreFinishedEvent(Long runId) {}
+    /** 仍处于「需要人工处理」的恢复，每天提醒一次发起人和平台管理员。 */
+    public record RestoreAttentionReminderEvent(Long runId, java.time.LocalDate day) {}
 
     public record MetadataSyncKey(String sourceKind, Long sourceId, String syncKind, String scopeType, String scopeTarget) {
         public static MetadataSyncKey from(MetadataSyncHistory h) {

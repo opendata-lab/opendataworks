@@ -183,8 +183,23 @@ public class NotificationService {
         safeDeliver(CAT_BACKUP, e.runId(), () -> {
             BackupRun run = backupRuns.selectById(e.runId());
             if (run == null) return;
-            LocalDateTime ts = norm(run.getFinishedAt());
-            String key = CAT_BACKUP + ":restore:" + run.getId() + ":" + run.getStatus();
+            deliverRestore(run, CAT_BACKUP + ":restore:" + run.getId() + ":" + run.getStatus(), norm(run.getFinishedAt()));
+        });
+    }
+
+    /** 每天一次：同一天重复触发由 occurrence key 去重；已解除的不再提醒。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRestoreAttentionReminder(RestoreAttentionReminderEvent e) {
+        if (e == null || e.runId() == null || e.day() == null) return;
+        safeDeliver(CAT_BACKUP, e.runId(), () -> {
+            BackupRun run = backupRuns.selectById(e.runId());
+            if (run == null || !BackupRun.STATUS_NEEDS_ATTENTION.equals(run.getStatus())) return;
+            deliverRestore(run, CAT_BACKUP + ":restore:" + run.getId() + ":remind:" + e.day(), norm(LocalDateTime.now()));
+        });
+    }
+
+    private void deliverRestore(BackupRun run, String key, LocalDateTime ts) {
+        {
             List<Long> initiator = parseUserId(run.getInitiatedBy());
             if (run.getSpaceId() != null && !initiator.isEmpty()) {
                 deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), run.getSpaceId(), key, ts, null, null, initiator);
@@ -195,7 +210,7 @@ public class NotificationService {
                 deliverEvent(CAT_BACKUP, ObjectRef.BACKUP_RUN, run.getId(), null, key + ":platform", ts, null, null,
                         resolvePlatformAdminUsers().stream().filter(id -> !initiator.contains(id)).toList());
             }
-        });
+        }
     }
 
     private static List<Long> parseUserId(String raw) {
