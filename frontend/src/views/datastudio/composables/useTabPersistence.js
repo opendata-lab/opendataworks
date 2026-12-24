@@ -10,15 +10,22 @@ export const resolvePlatformUserId = (user) => {
   return String(raw).trim()
 }
 
-export const buildWorkspaceTabsStorageKey = ({ user, isDemoMode = false } = {}) => {
+/**
+ * 工作区 Tab 按「用户 + 空间」各存一份：切换空间时保存当前空间的 Tab、打开目标空间自己的 Tab，
+ * 切回来时恢复，不会把上一个空间的表带到新空间里（那些表在新空间多半没有权限）。
+ */
+export const buildWorkspaceTabsStorageKey = ({ user, spaceId = '', isDemoMode = false } = {}) => {
   if (isDemoMode) {
     return DEMO_WORKSPACE_TABS_STORAGE_KEY
   }
   const userId = resolvePlatformUserId(user)
+  const space = spaceId === null || spaceId === undefined ? '' : String(spaceId).trim()
   if (!userId) {
     return null
   }
-  return `${WORKSPACE_TABS_STORAGE_KEY_PREFIX}${encodeURIComponent(userId)}`
+  const userKey = `${WORKSPACE_TABS_STORAGE_KEY_PREFIX}${encodeURIComponent(userId)}`
+  // 还没有选中空间时沿用按用户的键（和旧版一致）
+  return space ? `${userKey}:space:${encodeURIComponent(space)}` : userKey
 }
 
 // Data Studio 工作区 Tab 状态的本地持久化（P2-2 F4）。

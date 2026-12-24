@@ -40,7 +40,7 @@ describe('HistoryDeepLink (restore workspace + append query without clobbering d
   })
 
   it('flushes unsaved draft immediately on leave, restores it, and appends recovered query in a new tab without executing (A2/A4)', () => {
-    const key = buildWorkspaceTabsStorageKey({ user: { userId: '42' } })
+    const key = buildWorkspaceTabsStorageKey({ user: { userId: '42' }, spaceId: '1' })
     const createTabState = (table) => ({
       table: { ...table },
       query: { sql: '', sourceId: table.sourceId || '', dbName: table.dbName || '', limit: 200, selectionText: '', hasSelection: false },

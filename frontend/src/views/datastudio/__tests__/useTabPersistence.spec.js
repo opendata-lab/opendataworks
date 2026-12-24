@@ -3,6 +3,7 @@ import { ref, reactive, nextTick } from 'vue'
 import {
   DEMO_WORKSPACE_TABS_STORAGE_KEY,
   LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+  WORKSPACE_TABS_STORAGE_KEY_PREFIX,
   buildWorkspaceTabsStorageKey,
   resolvePlatformUserId,
   useTabPersistence,
@@ -146,6 +147,7 @@ describe('useTabPersistence', () => {
     const keyB = buildWorkspaceTabsStorageKey({ user: { userId: '2' } })
     localStorage.setItem(
       LEGACY_WORKSPACE_TABS_STORAGE_KEY,
+  WORKSPACE_TABS_STORAGE_KEY_PREFIX,
       JSON.stringify({
         version: 1,
         activeTab: '1::admin_db.secret',
@@ -200,4 +202,12 @@ it('persists independent query target and explicitly empty schema without changi
   expect(restored.api.restoreTabsFromStorage()).toBe(true)
   expect(restored.tabStates.t1.table).toMatchObject({ id: 9, dbName: 'db', sourceId: '1' })
   expect(restored.tabStates.t1.query).toMatchObject({ sql: 'SELECT 1', sourceId: '2', dbName: '' })
+})
+
+describe('workspace key per space', () => {
+  it('keys the workspace by user and space so spaces keep separate tabs', () => {
+    expect(buildWorkspaceTabsStorageKey({ user: { userId: '7' }, spaceId: '3' })).toBe(`${WORKSPACE_TABS_STORAGE_KEY_PREFIX}7:space:3`)
+    expect(buildWorkspaceTabsStorageKey({ user: { userId: '7' }, spaceId: '4' })).not.toBe(buildWorkspaceTabsStorageKey({ user: { userId: '7' }, spaceId: '3' }))
+    expect(buildWorkspaceTabsStorageKey({ user: { userId: '7' } })).toBe(`${WORKSPACE_TABS_STORAGE_KEY_PREFIX}7`)
+  })
 })
