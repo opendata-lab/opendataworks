@@ -119,6 +119,23 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 
 更多约定见仓库根 `AGENTS.md` 与 `docs/handbook/architecture.md`。
 
+## 路线图
+
+**数据开发**
+- [x] SeaTunnel 批同步：MySQL / PostgreSQL ↔ Doris（v1.8.0）
+- [x] 门户内查看任务日志，重跑、从失败处重跑与停止（v2.0.0）
+- [x] 表级数据质量规则：强规则在产出任务后拦截下游，弱规则告警（v2.2.0）
+- [x] Doris 表的定期备份、按备份点恢复与回收站找回（v2.2.0）
+- [ ] 更多质量规则模板：行数波动、空值率、唯一性、取值范围（[#647](https://github.com/opendata-lab/opendataworks/issues/647)）
+- [ ] 变更影响分析（[#590](https://github.com/opendata-lab/opendataworks/issues/590)）
+
+**数据分析**
+- [x] 项目空间与空间数据源访问账号，按空间角色查数与智能问数（v2.0.0）
+- [x] 跨空间全局搜索、数据目录、只读表详情与收藏（v2.0.0–v2.1.0）
+- [ ] 按人授权的智能问数
+
+完整路线图与不在计划内的事项见 [docs/handbook/roadmap.md](docs/handbook/roadmap.md)，欢迎在 [路线图讨论帖](https://github.com/opendata-lab/opendataworks/discussions/600) 反馈优先级。
+
 ## 文档
 
 详细文档请查看官方文档网站：**https://opendataworks.vercel.app/**
