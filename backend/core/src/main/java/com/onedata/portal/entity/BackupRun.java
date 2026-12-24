@@ -21,6 +21,9 @@ public class BackupRun {
     public static final String STATUS_FAILED = "FAILED";
     public static final String STATUS_SKIPPED = "SKIPPED";
     public static final String STATUS_NEEDS_ATTENTION = "NEEDS_ATTENTION";
+    /** 整轮过期后正在删 MinIO 对象；删完复列为空才记 EXPIRED。 */
+    public static final String STATUS_DELETING = "DELETING";
+    public static final String STATUS_EXPIRED = "EXPIRED";
 
     public static final String STEP_INIT = "INIT";
     public static final String STEP_SUBMITTING = "SUBMITTING";
@@ -63,6 +66,8 @@ public class BackupRun {
     private String backupTableName;
     private String chainJson;
     private Integer chainIndex;
+    /** 本步提交 RESTORE 的应用时钟时间，用来判断作业迟迟不出现。 */
+    private LocalDateTime stepSubmittedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

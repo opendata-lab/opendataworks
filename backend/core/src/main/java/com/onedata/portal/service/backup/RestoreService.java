@@ -322,20 +322,25 @@ public class RestoreService {
             long baseline = maxRestoreJobId(run);
             long marker = -(baseline + 1);
             if (runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
-                    .isNull(BackupRun::getDorisJobId).set(BackupRun::getDorisJobId, marker)) == 0) return;
+                    .isNull(BackupRun::getDorisJobId).set(BackupRun::getDorisJobId, marker)
+                    .set(BackupRun::getStepSubmittedAt, LocalDateTime.now(clock))) == 0) return;
             run.setDorisJobId(marker);
+            run.setStepSubmittedAt(LocalDateTime.now(clock));
             try {
                 doris.executeDdl(run.getClusterId(), restoreSql(run.getDbName(), run.getTargetTable(), step));
             } catch (RuntimeException e) {
-                // Doris 拒绝了这条 RESTORE（快照缺件、库表状态不对等）：按失败回滚；回滚前会再确认没有作业在跑
+                // Doris 拒绝了这条 RESTORE（快照缺件、库表状态不对等）：本步没有作业，清掉已提交标记再按失败回滚；
+                // 万一是连接断开而 Doris 其实收下了，回滚前还会看库上有没有在跑的回放
+                runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
+                        .eq(BackupRun::getDorisJobId, marker).set(BackupRun::getDorisJobId, null));
+                run.setDorisJobId(null);
                 throw new BusinessException("第 " + (index + 1) + " 步回放提交失败：" + BackupExecutionService.sanitizeError(e));
             }
         }
         Map<String, Object> job = currentRestoreJob(run, step.snapshot());
         if (job == null) {
             // 标了已提交却一直看不到新作业（提交前进程中断，或 Doris 状态不明）：不无限等，交给平台管理员核实
-            if (run.getDorisJobId() < 0 && run.getUpdatedAt() != null
-                    && run.getUpdatedAt().plus(MISSING_JOB_LIMIT).isBefore(LocalDateTime.now(clock))) {
+            if (run.getDorisJobId() < 0 && missingTooLong(run)) {
                 throw new BusinessException("第 " + (index + 1) + " 步提交后 " + MISSING_JOB_LIMIT.toMinutes()
                         + " 分钟仍看不到 Doris 回放作业，提交状态不明");
             }
@@ -356,6 +361,12 @@ public class RestoreService {
             throw new BusinessException("第 " + (index + 1) + " 步回放被 Doris 取消："
                     + BackupExecutionService.sanitizeError(String.valueOf(job.getOrDefault("Status", ""))));
         }
+    }
+
+    /** 已提交的一步超过时限仍看不到作业。用应用时钟记下的提交时间，旧记录没有时退回到开始时间。 */
+    private boolean missingTooLong(BackupRun run) {
+        LocalDateTime since = run.getStepSubmittedAt() != null ? run.getStepSubmittedAt() : run.getStartedAt();
+        return since == null || since.plus(MISSING_JOB_LIMIT).isBefore(LocalDateTime.now(clock));
     }
 
     private long maxRestoreJobId(BackupRun run) {
@@ -477,16 +488,20 @@ public class RestoreService {
 
     /** 回滚：先确认回放作业已终止，删掉本次回放的半成品，再把保留表改回原名并核实物理 ID。 */
     private void rollback(BackupRun run) {
+        // 先确认 Doris 上没有还在跑的回放，看不到作业不等于已取消
         Long jobId = run.getDorisJobId();
-        if (jobId != null) {
-            List<ChainStep> steps = read(run.getChainJson());
-            int index = run.getChainIndex() == null ? 0 : run.getChainIndex();
-            Map<String, Object> job = index < steps.size() ? currentRestoreJob(run, steps.get(index).snapshot()) : null;
-            String state = job == null ? "CANCELLED" : String.valueOf(job.get("State"));
+        List<ChainStep> steps = read(run.getChainJson());
+        int index = run.getChainIndex() == null ? 0 : run.getChainIndex();
+        Map<String, Object> job = jobId == null || index >= steps.size() ? null : currentRestoreJob(run, steps.get(index).snapshot());
+        if (job != null) {
+            String state = String.valueOf(job.get("State"));
             if (!"FINISHED".equalsIgnoreCase(state) && !"CANCELLED".equalsIgnoreCase(state)) {
                 doris.executeDdl(run.getClusterId(), "CANCEL RESTORE FROM " + q(run.getDbName()));
                 return; // 下一分钟确认已取消再继续
             }
+        } else {
+            if (jobId != null && jobId < 0 && !missingTooLong(run)) return; // 刚提交，作业可能还没出现在 SHOW RESTORE 里
+            if (BackupExecutionService.hasActiveDorisJob(doris.showRestore(run.getClusterId(), run.getDbName()))) return;
         }
         if (run.getOriginalTableId() == null) {
             attention(run, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败")

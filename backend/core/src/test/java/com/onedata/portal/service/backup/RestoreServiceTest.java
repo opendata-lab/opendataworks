@@ -53,6 +53,9 @@ class RestoreServiceTest {
     private final List<Map<String, Object>> jobs = new ArrayList<>();
     private final List<String> sql = new ArrayList<>();
     private final Deque<String> jobOutcomes = new ArrayDeque<>();
+    /** 刚提交的作业要过几次 SHOW RESTORE 才出现。 */
+    private int hiddenPolls;
+    private final List<Map<String, Object>> hiddenJobs = new ArrayList<>();
     private long nextTableId = 500;
     private final Map<Long, BackupRun> runs = new HashMap<>();
     private final BackupScope scope = new BackupScope();
@@ -101,7 +104,11 @@ class RestoreServiceTest {
 
         // 假 Doris 的行为
         when(doris.tableId(eq(2L), eq("sales"), any())).thenAnswer(inv -> tables.get((String) inv.getArgument(2)));
-        when(doris.showRestore(2L, "sales")).thenAnswer(inv -> List.copyOf(jobs));
+        when(doris.showRestore(2L, "sales")).thenAnswer(inv -> {
+            var visible = List.copyOf(jobs);
+            if (!hiddenJobs.isEmpty() && hiddenPolls-- <= 0) { jobs.addAll(hiddenJobs); hiddenJobs.clear(); }
+            return visible;
+        });
         when(doris.showBackup(2L, "sales")).thenReturn(List.of());
         doAnswer(inv -> { apply(inv.getArgument(1)); return null; }).when(doris).executeDdl(eq(2L), anyString());
 
@@ -177,6 +184,44 @@ class RestoreServiceTest {
         assertTrue(run.getErrorMessage().contains("第 2 步回放提交失败"), run.getErrorMessage());
         assertTrue(run.getErrorMessage().contains(RestoreService.ROLLED_BACK));
         assertEquals(42L, tables.get("orders"), "回滚到原表");
+    }
+
+    private void tick() {
+        when(runMapper.selectList(any())).thenAnswer(inv -> runs.values().stream()
+                .filter(r -> BackupRun.STATUS_RUNNING.equals(r.getStatus())).map(RestoreServiceTest::copy).toList());
+        service.tick();
+    }
+
+    @Test
+    void aJobThatShowsUpLateIsWaitedForNotRolledBack() {
+        // 本地实测：提交后第一次 SHOW RESTORE 还看不到作业；updated_at 由 MySQL 按另一个时区生成，曾被当成「10 分钟没出现」直接回滚
+        tables.put("orders", 42L);
+        jobOutcomes.add("LATE_FINISHED");
+        hiddenPolls = 1;
+        Long runId = service.submit(11L, req(D22, true));
+        assertEquals(BackupRun.STATUS_RUNNING, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
+        runs.get(runId).setUpdatedAt(LocalDateTime.of(2026, 12, 22, 18, 0)); // 数据库时区差 8 小时
+        tick(); // 仍看不到：继续等
+        assertEquals(BackupRun.STATUS_RUNNING, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
+        tick(); // 作业出现并完成，继续第二步
+        assertEquals(BackupRun.STATUS_SUCCESS, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
+        assertFalse(sql.stream().anyMatch(x -> x.startsWith("DROP")));
+    }
+
+    @Test
+    void rollbackWaitsWhileAnUnidentifiedRestoreIsStillRunning() {
+        // 提交时连接断开，但 Doris 其实收下了：回滚前看到库上有回放在跑，不删表、不改名，等它结束
+        tables.put("orders", 42L);
+        jobOutcomes.add("DOWNLOADING_THEN_DROP");
+        Long runId = service.submit(11L, req(D22, true));
+        assertEquals(BackupRun.STATUS_RUNNING, runs.get(runId).getStatus());
+        assertFalse(sql.stream().anyMatch(x -> x.startsWith("DROP") || x.endsWith("RENAME `orders`")), sql.toString());
+        jobs.replaceAll(j -> Map.of("Label", j.get("Label"), "JobId", j.get("JobId"), "State", "CANCELLED", "Status", "[OK]"));
+        tick();
+        BackupRun run = runs.get(runId);
+        assertEquals(BackupRun.STATUS_FAILED, run.getStatus(), run.getErrorMessage());
+        assertTrue(run.getErrorMessage().contains(RestoreService.ROLLED_BACK), run.getErrorMessage());
+        assertEquals(42L, tables.get("orders"));
     }
 
     @Test
@@ -316,7 +361,11 @@ class RestoreServiceTest {
         } else if ((m = Pattern.compile("RESTORE SNAPSHOT `sales`\\.`(\\w+)` FROM .* ON \\(`(\\w+)`.*").matcher(statement)).matches()) {
             String state = jobOutcomes.isEmpty() ? "FINISHED" : jobOutcomes.poll();
             if ("REJECT".equals(state)) throw new IllegalStateException("系统数据库操作失败");
-            jobs.add(Map.of("Label", m.group(1), "JobId", String.valueOf(1000 + jobs.size()), "State", state, "Status", "[OK]"));
+            var job = Map.<String, Object>of("Label", m.group(1), "JobId", String.valueOf(1000 + jobs.size()),
+                    "State", state.replace("LATE_", "").replace("_THEN_DROP", ""), "Status", "[OK]");
+            if (state.startsWith("LATE_")) hiddenJobs.add(job); else jobs.add(job);
+            tables.putIfAbsent(m.group(2), nextTableId++);
+            if (state.endsWith("_THEN_DROP")) throw new IllegalStateException("Communications link failure");
             // 回放创建原名下的新表（失败的作业也可能留下半成品）
             tables.putIfAbsent(m.group(2), nextTableId++);
         }

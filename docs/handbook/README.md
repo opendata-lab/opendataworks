@@ -16,6 +16,7 @@
 | 版本发布 | 发版流程、版本号规范、Release 与离线包 | [release-process.md](release-process.md) |
 | 测试与质量 | 手工验证脚本、工作流生命周期回归、SQL 支持矩阵、浏览器测试、缺陷追踪 | [testing-guide.md](testing-guide.md) |
 | 表级数据质量 | 强规则配置、发布、失败处理和重跑 | [表级数据质量规则](features/table-quality-rules.md) |
+| 数据备份与恢复 | 备份设置、过期清理、恢复与找回、失败处置和手动命令 | [数据备份与恢复](features/data-backup.md) |
 | 特性专题 | Doris 统计增强、任务执行状态、表单优化、图表实现等专题说明 | [features/](features) |
 | 历史记录 | 修复报告、浏览器测试结果、工单复盘 | [../reports](../reports) |
 

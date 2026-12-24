@@ -59,6 +59,8 @@
           </template>
           <el-tag v-else-if="row.status === 'SKIPPED'" type="info" size="small">{{ row.errorMessage || '已跳过' }}</el-tag>
           <el-tag v-else-if="row.status === 'RUNNING' || row.status === 'PENDING'" type="primary" size="small">{{ isRestore(row) ? '恢复中' : '进行中' }}</el-tag>
+          <el-tag v-else-if="row.status === 'DELETING'" type="info" size="small">已过保留期，清理中</el-tag>
+          <el-tag v-else-if="row.status === 'EXPIRED'" type="info" size="small">已过保留期，已清理</el-tag>
         </template>
       </el-table-column>
     </el-table>

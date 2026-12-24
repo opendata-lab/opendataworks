@@ -31,7 +31,7 @@ GitHub main 与工作树一致，`backend/app/src/main/resources/db/migration/` 
 | `backup_policy` | 单行 id=1，minio_config_id、bucket、full_weekday/time、window_start/end、retention_weeks、cap_bytes、used_bytes、measured_at、warning_since。未配置不调度。 |
 | `backup_repository` | cluster_id、repo_name、minio_config_id、bucket、base_path、状态 ACTIVE/RETIRED、实测字节。唯一 (cluster_id, repo_name)，按计算源串行建仓，每源固定一仓 `odw_backup_c<id>`。 |
 | `backup_scope` | 唯一 (cluster_id, db_name)，mode=ALL/EXCLUDE/ONLY、tables_json、enabled、active_run_id。移出置停用并保留行，历史恢复仍用此行互斥。库不挂 space_id。 |
-| `backup_run` | scope_id、repo_id、业务日、类型 FULL/DELTA/RESTORE/RECOVER、尝试号、round_id、snapshot、backup_timestamp、Doris job_id、状态/步骤、起止/预计结束、实际字节、脱敏原因。索引 (scope_id,业务日,类型,尝试号)，新快照名按 run_id 唯一生成。恢复另存发起人、空间、表、目标日、原表 ID、保留名、链和当前位置。 |
+| `backup_run` | scope_id、repo_id、业务日、类型 FULL/DELTA/RESTORE/RECOVER、尝试号、round_id、snapshot、backup_timestamp、Doris job_id、状态/步骤、起止/预计结束、实际字节、脱敏原因。索引 (scope_id,业务日,类型,尝试号)，新快照名按 run_id 唯一生成。恢复另存发起人、空间、表、目标日、原表 ID、保留名、链和当前位置，以及本步提交时间（V90 `step_submitted_at`，按应用时钟写，判断作业迟迟不出现）。状态另有 DELETING / EXPIRED 表示整轮过期后的清理中和已清理。 |
 | `backup_item` | 主键 (run_id,table_name)，表 ID、WHOLE/PARTITIONS/ABSENT、结构哈希、当日整表单副本字节、分区 JSON（名、范围、PartitionId、VisibleVersion、字节、副本数、是否入快照）。按表名索引。ABSENT 只记移出或消失的边界。 |
 | `backup_pause` | (run_id,workflow_id)，Dolphin 环境、项目、工作流编码、schedule_id、原状态和暂停、恢复进度。仅保留尚在保护的行，以 workflow_id 唯一约束防止并发恢复提前启用调度。 |
 
