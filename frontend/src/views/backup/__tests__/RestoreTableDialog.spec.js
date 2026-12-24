@@ -95,7 +95,8 @@ describe('RestoreTableDialog', () => {
   it('从某条备份记录进入：只列该库现存的表，固定恢复到这次备份', async () => {
     api.restorePreview.mockResolvedValue(preview({ targetBackupAt: '2026-12-21T22:05:00' }))
     const wrapper = await open({ clusterId: 2, dbName: 'sales', runId: 1, backupAt: '2026-12-21T22:05:00' })
-    expect(wrapper.vm.shownTables.map(t => t.tableName)).toEqual(['orders'])
+    // 已删除的表也列出来：误删是最常见的恢复原因
+    expect(wrapper.vm.shownTables.map(t => t.tableName)).toEqual(['orders', 'channel_kpi'])
     wrapper.vm.tableKey = '2|sales|orders'
     await wrapper.vm.onTableChange()
     await flushPromises()
@@ -113,6 +114,19 @@ describe('RestoreTableDialog', () => {
     expect(wrapper.vm.pointId).toBe(null)
     expect(wrapper.vm.canSubmit).toBeFalsy()
     expect(document.body.textContent).toContain('这张表不能恢复到这次备份')
+    wrapper.unmount()
+  })
+
+  it('从备份记录恢复已删除的表：按这次备份回放，回收站里还有时提示可用「恢复表」直接找回', async () => {
+    api.restorePreview.mockResolvedValue(preview({ tableExists: false, recycle: { available: true, remainingSeconds: 7200 } }))
+    const wrapper = await open({ clusterId: 2, dbName: 'sales', runId: 1, backupAt: '2026-12-21T22:05:00' })
+    wrapper.vm.tableKey = '2|sales|channel_kpi'
+    await wrapper.vm.onTableChange()
+    await flushPromises()
+    expect(wrapper.vm.mode).toBe('RESTORE')
+    expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ tableName: 'channel_kpi', targetRunId: 1, mode: 'RESTORE' }))
+    expect(document.body.querySelector('[data-testid="restore-mode"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="restore-from-recycle"]').textContent).toContain('右上角「恢复表」')
     wrapper.unmount()
   })
 })

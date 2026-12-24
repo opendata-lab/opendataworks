@@ -28,6 +28,7 @@
 
       <el-form-item v-if="selected && mode === 'RESTORE' && from" label="恢复到">
         <div data-testid="restore-from-point"><b>{{ when(from.backupAt) }}</b> 这次备份<span v-if="pointId" class="muted">　{{ size(points.find(p => p.runId === pointId)?.restoreBytes) }}</span></div>
+        <div v-if="!selected.exists && recycle?.available" class="muted" data-testid="restore-from-recycle">这张表还在 Doris 回收站{{ recycleLeft }}。想要删除前的全部数据（含这次备份之后写入的），请关闭后用右上角「恢复表」直接找回。</div>
         <div v-if="!pointId" class="muted" data-testid="restore-from-missing">这张表不能恢复到这次备份：已过保留期，或这张表到这次备份为止没有完整的备份链</div>
       </el-form-item>
 
@@ -112,7 +113,7 @@ let previewSeq = 0
 
 const keyOf = t => `${t.clusterId}|${t.dbName}|${t.tableName}`
 const shownTables = computed(() => props.from
-  ? tables.value.filter(t => t.clusterId === props.from.clusterId && t.dbName === props.from.dbName && t.exists)
+  ? tables.value.filter(t => t.clusterId === props.from.clusterId && t.dbName === props.from.dbName)
   : tables.value)
 const selected = computed(() => tables.value.find(t => keyOf(t) === tableKey.value) || null)
 const size = b => fmtSize(b)
@@ -155,7 +156,8 @@ async function onTableChange() {
       if (mine !== tableSeq) return
       recycle.value = p.recycle
     }
-    mode.value = recycle.value?.available ? 'RECOVER' : 'RESTORE'
+    // 从备份记录进来就是恢复到那次备份；回收站找回只在右上角「恢复表」里提供
+    mode.value = recycle.value?.available && !props.from ? 'RECOVER' : 'RESTORE'
     if (mode.value === 'RESTORE' && points.value.length) {
       pointId.value = props.from ? (points.value.find(p => p.runId === props.from.runId)?.runId || null) : points.value[0].runId
     }
