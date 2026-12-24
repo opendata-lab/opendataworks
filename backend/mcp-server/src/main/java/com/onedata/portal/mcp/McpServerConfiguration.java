@@ -36,7 +36,7 @@ public class McpServerConfiguration {
                                                 Map.of("principal", principal));
                                     })
                             .build();
-            var server = McpServer.sync(transport).serverInfo("opendataworks", "2.3.0");
+            var server = McpServer.sync(transport).serverInfo("opendataworks", "2.3.1");
             for (var definition : schemas.tools()) {
                 String name = definition.path("name").asText();
                 boolean read = definition.path("readOnly").asBoolean();
