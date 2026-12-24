@@ -84,6 +84,18 @@ class RestoreChainTest {
     }
 
     @Test
+    void anEmptyFullHasNoRoundAndNeverFallsBackToAnOlderRound() {
+        // 复审发现：范围改成不备任何表后，下一次全量成功但为空（没有轮号），不能借用上一轮把表恢复回来
+        var scopeRuns = List.of(run(1, 17, "FULL", 1L), run(2, 18, "DELTA", 1L), run(3, 19, "FULL", null));
+        var rows = List.of(row(1, 17, "WHOLE", 1, "full"));
+        assertTrue(RestoreChain.chainFor(scopeRuns, rows, 3L, PARTS::get).isEmpty());
+        assertEquals(List.of(1L), RestoreChain.chainFor(scopeRuns, rows, 2L, PARTS::get).orElseThrow()
+                .steps().stream().map(RestoreChain.Step::runId).toList());
+        assertEquals(1L, RestoreChain.earliestRetainedRound(scopeRuns, D17.plusDays(1)));
+        assertNull(RestoreChain.earliestRetainedRound(scopeRuns, D17.plusDays(2)));
+    }
+
+    @Test
     void tableMovedOutOfScopeOrMissingWholeHasNoChain() {
         var scopeRuns = List.of(run(1, 17, "FULL", 1L), run(2, 18, "DELTA", 1L));
         var absent = List.of(row(1, 17, "WHOLE", 1, "full"), row(2, 18, "ABSENT", 1, null));

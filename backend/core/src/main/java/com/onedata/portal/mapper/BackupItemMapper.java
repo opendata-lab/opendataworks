@@ -41,15 +41,15 @@ public interface BackupItemMapper extends BaseMapper<BackupItem> {
             """)
     List<TableHistoryRow> tableHistory(@Param("scopeId") Long scopeId, @Param("tableName") String tableName);
 
-    /** 某库在保留期内出现过的表名（含已删除），恢复弹窗的表选项。 */
+    /** 某库从给定的轮（全量运行 ID）起出现过的表名（含已删除），恢复弹窗的表选项。 */
     @Select("""
             SELECT DISTINCT i.table_name FROM backup_item i
             INNER JOIN backup_run r ON r.id = i.run_id
             WHERE r.scope_id = #{scopeId} AND r.status = 'SUCCESS' AND r.run_type IN ('FULL', 'DELTA')
-              AND r.biz_date >= #{since} AND i.item_kind <> 'ABSENT'
+              AND r.id >= #{fromRunId} AND i.item_kind <> 'ABSENT'
             ORDER BY i.table_name
             """)
-    List<String> tablesSince(@Param("scopeId") Long scopeId, @Param("since") java.time.LocalDate since);
+    List<String> tablesSince(@Param("scopeId") Long scopeId, @Param("fromRunId") Long fromRunId);
 
     @lombok.Data
     class TableHistoryRow {

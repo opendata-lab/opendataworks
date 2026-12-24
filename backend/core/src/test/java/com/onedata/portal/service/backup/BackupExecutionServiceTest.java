@@ -186,4 +186,33 @@ class BackupExecutionServiceTest {
         scope.setActiveRunId(99L);
         assertThrows(com.onedata.portal.exception.BusinessException.class, () -> exec.runNow(10L));
     }
+
+    @Test
+    void aManualRunPickedUpInsideTheNightlyWindowIsSkippedNotSubmitted() {
+        BackupPolicyMapper policyMapper = mock(BackupPolicyMapper.class);
+        BackupRunMapper runMapper = mock(BackupRunMapper.class);
+        BackupScopeMapper scopeMapper = mock(BackupScopeMapper.class);
+        BackupRepositoryService repos = mock(BackupRepositoryService.class);
+        BackupDorisClient doris = mock(BackupDorisClient.class);
+        // 02:00 在 01:00–06:00 窗口里：重启后才处理到点下的手动备份
+        BackupExecutionService exec = new BackupExecutionService(
+                policyMapper, scopeMapper, mock(BackupRepositoryMapper.class), runMapper, mock(BackupItemMapper.class),
+                repos, mock(BackupManifestService.class), doris, mock(BackupCapacityService.class),
+                noopTx(), Runnable::run, Clock.fixed(Instant.parse("2026-12-23T02:00:00Z"), ZoneOffset.UTC),
+                mock(org.springframework.context.ApplicationEventPublisher.class));
+        when(policyMapper.selectById(BackupPolicy.SINGLETON_ID)).thenReturn(policy("01:00", "06:00", 7, "02:00"));
+        BackupScope scope = new BackupScope(); scope.setId(10L); scope.setClusterId(1L); scope.setDbName("sales"); scope.setEnabled(true);
+        when(scopeMapper.selectById(10L)).thenReturn(scope);
+        BackupRun run = new BackupRun();
+        run.setId(80L); run.setScopeId(10L); run.setClusterId(1L); run.setDbName("sales"); run.setBizDate(LocalDate.of(2026, 12, 23));
+        run.setRunType(BackupRun.TYPE_DELTA); run.setTriggerType(BackupRun.TRIGGER_MANUAL);
+        run.setStatus(BackupRun.STATUS_PENDING); run.setStep(BackupRun.STEP_INIT);
+        when(runMapper.selectById(80L)).thenReturn(run);
+        when(runMapper.update(any(), any())).thenReturn(1);
+
+        exec.advanceRun(80L, true);
+        verify(repos, never()).ensureActiveRepository(anyLong(), any());
+        verify(doris, never()).executeDdl(anyLong(), anyString());
+        verify(scopeMapper).releaseActiveRun(10L, 80L);
+    }
 }

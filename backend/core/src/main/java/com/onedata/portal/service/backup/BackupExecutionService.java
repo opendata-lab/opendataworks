@@ -250,8 +250,13 @@ public class BackupExecutionService {
             return;
         }
         var window = BackupSchedulePlanner.resolveWindow(policy, LocalDateTime.now(clock));
-        if (!BackupRun.TRIGGER_MANUAL.equals(run.getTriggerType())
-                && (window.isEmpty() || !Objects.equals(window.get().bizDate(), run.getBizDate()))) {
+        if (BackupRun.TRIGGER_MANUAL.equals(run.getTriggerType())) {
+            // 手动备份点下后、提交前进程重启，再处理时可能已进入夜间窗口或过了当天：不再提交，交给定时任务
+            if (window.isPresent() || !Objects.equals(LocalDate.now(clock), run.getBizDate())) {
+                finishWithStatus(run, BackupRun.STATUS_SKIPPED, "手动备份未及时提交，已进入夜间窗口或过了当天，由定时备份接手");
+                return;
+            }
+        } else if (window.isEmpty() || !Objects.equals(window.get().bizDate(), run.getBizDate())) {
             finishWithStatus(run, BackupRun.STATUS_SKIPPED, "已过本次备份窗口，未提交，下次窗口补差");
             return;
         }

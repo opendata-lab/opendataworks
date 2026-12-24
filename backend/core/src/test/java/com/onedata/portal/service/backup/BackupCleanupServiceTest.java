@@ -90,34 +90,49 @@ class BackupCleanupServiceTest {
         return r;
     }
 
-    /** 两轮：12-01 全量 + 增量，12-08 全量 + 增量；12-15 是本轮全量。 */
+
+    private static BackupRun round(BackupRun r, long round) { r.setRoundId(round); return r; }
+
+    /** 两轮：12-01 全量 + 增量，12-08 全量 + 增量（12-10、12-12 在保留期内）；12-15 是本轮全量。 */
     private List<BackupRun> twoOldRounds() {
         return List.of(
-                run(10, "FULL", "2026-12-01", "SUCCESS", true),
-                run(11, "DELTA", "2026-12-02", "SUCCESS", true),
-                run(12, "DELTA", "2026-12-03", "SUCCESS", false),
+                round(run(10, "FULL", "2026-12-01", "SUCCESS", true), 10),
+                round(run(11, "DELTA", "2026-12-02", "SUCCESS", true), 10),
+                round(run(12, "DELTA", "2026-12-03", "SUCCESS", false), 10),
                 run(13, "DELTA", "2026-12-04", "FAILED", true),
-                run(20, "FULL", "2026-12-08", "SUCCESS", true),
-                run(21, "DELTA", "2026-12-09", "SUCCESS", true),
-                run(30, "FULL", "2026-12-15", "SUCCESS", true),
-                run(31, "DELTA", "2026-12-16", "RUNNING", true));
+                round(run(20, "FULL", "2026-12-08", "SUCCESS", true), 20),
+                round(run(21, "DELTA", "2026-12-10", "SUCCESS", true), 20),
+                round(run(22, "DELTA", "2026-12-12", "SUCCESS", false), 20),
+                round(run(30, "FULL", "2026-12-15", "SUCCESS", true), 30),
+                round(run(31, "DELTA", "2026-12-16", "RUNNING", true), 30));
     }
 
     @Test
-    void onlyRoundsBeforeTheLastFullOnOrBeforeTheEarliestDayExpire() {
-        // 12-08 那轮覆盖到 12-14，包含最早保留日 12-10，必须留着；只有 12-01 那轮整轮过期
+    void roundsBeforeTheEarliestRetainedBackupPointExpire() {
+        // 保留期内最早的备份点是 12-10 的增量，属于 12-08 那一轮：这一轮要留着，只有 12-01 那轮过期
         assertEquals(20L, BackupCleanupService.expiryBound(scope, EARLIEST, twoOldRounds()));
-        // 新全量失败：没有不晚于最早日的成功全量就一份都不删
-        var failedNewFull = List.of(run(10, "FULL", "2026-12-01", "SUCCESS", true),
-                run(20, "FULL", "2026-12-08", "FAILED", true), run(21, "DELTA", "2026-12-12", "SUCCESS", true));
+        // 新全量失败：保留期内的增量仍属于旧轮，旧轮一份也不删
+        var failedNewFull = List.of(round(run(10, "FULL", "2026-12-01", "SUCCESS", true), 10),
+                run(20, "FULL", "2026-12-08", "FAILED", true), round(run(21, "DELTA", "2026-12-12", "SUCCESS", true), 10));
         assertEquals(10L, BackupCleanupService.expiryBound(scope, EARLIEST, failedNewFull));
-        assertNull(BackupCleanupService.expiryBound(scope, EARLIEST,
-                List.of(run(30, "FULL", "2026-12-15", "SUCCESS", true))));
+        // 保留期内没有任何成功备份：至少留最近一轮全量作增量基准
+        var stalled = List.of(round(run(10, "FULL", "2026-12-01", "SUCCESS", true), 10),
+                round(run(20, "FULL", "2026-12-05", "SUCCESS", true), 20));
+        assertEquals(20L, BackupCleanupService.expiryBound(scope, EARLIEST, stalled));
         // 移出库：移出日早于最早日时整体过期，否则照常按轮
         scope.setEnabled(false); scope.setDisabledAt(LocalDateTime.of(2026, 12, 9, 18, 0));
         assertEquals(Long.MAX_VALUE, BackupCleanupService.expiryBound(scope, EARLIEST, List.of()));
         scope.setDisabledAt(LocalDateTime.of(2026, 12, 10, 18, 0));
         assertNull(BackupCleanupService.expiryBound(scope, EARLIEST, List.of()));
+    }
+
+    @Test
+    void aManualBackupOnTheEarliestDayKeepsItsRoundEvenIfTheNightlyFullRanLater() {
+        // 复审发现：最早保留日 12-10 白天手动增量（属于 12-03 那轮），当晚定时全量。手动那次仍在保留期，它的轮不能删
+        var runs = List.of(round(run(5, "FULL", "2026-12-03", "SUCCESS", true), 5),
+                round(run(6, "DELTA", "2026-12-10", "SUCCESS", true), 5),
+                round(run(7, "FULL", "2026-12-10", "SUCCESS", true), 7));
+        assertEquals(5L, BackupCleanupService.expiryBound(scope, EARLIEST, runs));
     }
 
     @Test

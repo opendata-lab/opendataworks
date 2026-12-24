@@ -173,9 +173,17 @@ async function refreshPreview() {
   if (mine === previewSeq) preview.value = res
 }
 
+// 换了表、方式或备份点，之前生成的手动命令就不对了：清掉，正在生成的结果也丢弃
+let manualSeq = 0
+watch([tableKey, pointId, mode], () => { manual.sql = ''; manualSeq++ })
+
 async function generateManual() {
+  const mine = ++manualSeq
   manual.loading = true
-  try { manual.sql = (await spaceBackupApi.manualSql(props.spaceId, request(), manual.targetDb.trim()))?.sql || '' } finally { manual.loading = false }
+  try {
+    const sql = (await spaceBackupApi.manualSql(props.spaceId, request(), manual.targetDb.trim()))?.sql || ''
+    if (mine === manualSeq) manual.sql = sql
+  } finally { manual.loading = false }
 }
 
 async function submit() {

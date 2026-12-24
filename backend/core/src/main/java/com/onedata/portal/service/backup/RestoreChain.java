@@ -26,12 +26,10 @@ public final class RestoreChain {
     /** 运行 ID 按提交先后递增，同一天多次备份也按它排先后。 */
     public static Optional<Chain> chainFor(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows, Long targetRunId,
                                            Function<String, List<PartitionEntry>> partitions) {
-        if (targetRunId == null || scopeRuns.stream().noneMatch(r -> targetRunId.equals(r.runId()))) return Optional.empty();
-        Long round = scopeRuns.stream()
-                .filter(r -> "FULL".equals(r.runType()) && r.roundId() != null && r.runId() <= targetRunId)
-                .max(Comparator.comparing(ScopeRun::runId))
+        // 以所选备份自己的轮为准：全量的轮号是它自己，增量是它的基准全量；空的全量没有轮号，不能恢复，也不往前找旧轮
+        Long round = scopeRuns.stream().filter(r -> r.runId().equals(targetRunId)).findFirst()
                 .map(ScopeRun::roundId).orElse(null);
-        if (round == null) return Optional.empty();
+        if (targetRunId == null || round == null) return Optional.empty();
         List<TableHistoryRow> inRound = tableRows.stream()
                 .filter(r -> round.equals(r.getRoundId()) && r.getRunId() <= targetRunId)
                 .sorted(Comparator.comparing(TableHistoryRow::getRunId)).toList();
@@ -67,6 +65,15 @@ public final class RestoreChain {
         }
         long bytes = bytesByPartition.values().stream().mapToLong(Long::longValue).sum();
         return Optional.of(new Chain(targetRunId, round, steps, bytes));
+    }
+
+    /**
+     * 保留期内最早那次成功备份所在的轮：这一轮及以后都要留着（恢复要用），更早的轮才能清理。
+     * 保留期内一次成功备份都没有时返回 null，由调用方决定（清理时至少留最近一轮作增量基准）。
+     */
+    public static Long earliestRetainedRound(List<ScopeRun> scopeRuns, LocalDate earliest) {
+        return scopeRuns.stream().filter(r -> r.roundId() != null && !r.bizDate().isBefore(earliest))
+                .map(ScopeRun::roundId).min(Comparator.naturalOrder()).orElse(null);
     }
 
     /** 保留期内能选的备份点（新到旧）：库的一次成功备份（含空运行），且这张表到这次为止有完整的链。 */

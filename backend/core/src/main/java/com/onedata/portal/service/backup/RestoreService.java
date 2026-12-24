@@ -96,7 +96,10 @@ public class RestoreService {
         List<RestoreTable> out = new ArrayList<>();
         Set<String> listed = new HashSet<>();
         for (BackupScope scope : visibility.visibleScopes()) {
-            List<String> names = itemMapper.tablesSince(scope.getId(), earliest);
+            // 从保留期内最早那次备份所在的轮起列表名：一直没变化的表只出现在那一轮的全量里
+            Long round = RestoreChain.earliestRetainedRound(scopeRuns(scope), earliest);
+            if (round == null) continue;
+            List<String> names = itemMapper.tablesSince(scope.getId(), round);
             if (names.isEmpty()) continue;
             Set<String> live = new HashSet<>(doris.listOlapTables(scope.getClusterId(), scope.getDbName()));
             for (String name : names) {
