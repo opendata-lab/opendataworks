@@ -105,13 +105,30 @@ describe('shared quality rule drawer', () => {
       params: { mode: 'column', loadedAtField: 'loaded_at', errorAfterCount: 1, errorAfterPeriod: 'day' } })
     await flushPromises()
     expect(wrapper.findAllComponents({ name: 'ElFormItem' }).map(c => c.props('label'))).toContain('失败阈值')
+    // 规则类型改成下拉后，强弱是第一个单选组
     const radios = wrapper.findAllComponents({ name: 'ElRadioGroup' })
-    radios[1].vm.$emit('update:modelValue', 'STRONG')
-    radios[1].vm.$emit('change', 'STRONG')
+    radios[0].vm.$emit('update:modelValue', 'STRONG')
+    radios[0].vm.$emit('change', 'STRONG')
     await nextTick()
     expect(wrapper.text()).toContain('最新数据必须到达业务日期 ${biz_date}')
     expect(wrapper.text()).toContain('wf_orders')
     expect(wrapper.findAllComponents({ name: 'ElFormItem' }).map(c => c.props('label'))).not.toContain('失败阈值')
+    wrapper.unmount()
+  })
+
+  it('template rules trial-run with a business date and send only the fields their mode uses', async () => {
+    api.check.mockResolvedValue({ status: 'FAIL', ruleType: 'VALUE_RANGE', actualValue: '3', message: '有 3 行超出取值范围，允许 0 行' })
+    const params = { scope: 'BIZ_DATE_PARTITION', column: 'status', mode: 'ENUM', values: ['paid'], min: 1, max: null, maxViolations: 0 }
+    const wrapper = mountDrawer({ id: 9, ruleType: 'VALUE_RANGE', strength: 'STRONG', params, enabled: true })
+    await flushPromises()
+    prompt.mockResolvedValue({ value: '2026-12-22' })
+    await press(wrapper, '试运行')
+    await flushPromises()
+    expect(prompt).toHaveBeenCalled()
+    const sent = api.check.mock.calls.at(-1)[2]
+    expect(sent.bizDate).toBe('2026-12-22')
+    expect(sent.draft.params).toEqual({ scope: 'BIZ_DATE_PARTITION', partitionColumn: 'dt', column: 'status', mode: 'ENUM', values: ['paid'], maxViolations: 0 })
+    expect(wrapper.text()).toContain('未通过 3 行超出范围')
     wrapper.unmount()
   })
 

@@ -6,7 +6,11 @@ import com.onedata.portal.config.FreshnessCheckProperties;
 import com.onedata.portal.dto.TableFreshnessRequest;
 import com.onedata.portal.entity.DataTable;
 import com.onedata.portal.entity.TableFreshnessConfig;
+import com.onedata.portal.entity.DataField;
+import com.onedata.portal.mapper.DataFieldMapper;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.util.stream.Collectors;
 import com.onedata.portal.service.DataQueryService;
 import com.onedata.portal.service.DorisConnectionService;
 import com.onedata.portal.service.freshness.*;
@@ -23,6 +27,7 @@ public class QualityMeasurement {
     static final String BIZ_DATE = "${biz_date}";
     private static final Set<String> OPS = Set.of("=", ">=", "<=", ">", "<");
     private final DorisClusterMapper clusters;
+    private final DataFieldMapper fields;
     private final DorisConnectionService connection;
     private final FreshnessCheckService freshness;
     private final TableFreshnessService legacyFreshness;
@@ -40,6 +45,14 @@ public class QualityMeasurement {
             require(source != null && ("DORIS".equalsIgnoreCase(source.getSourceType())
                     || "MYSQL".equalsIgnoreCase(source.getSourceType())), "仅 Doris / MySQL 表可配置强规则");
         }
+        if (QualityTemplates.isTemplate(type)) {
+            var source = clusters.selectById(table.getClusterId());
+            Set<String> columns = fields.selectList(new LambdaQueryWrapper<DataField>().eq(DataField::getTableId, table.getId()))
+                    .stream().filter(f -> f.getDeleted() == null || f.getDeleted() == 0)
+                    .map(DataField::getFieldName).collect(Collectors.toSet());
+            QualityTemplates.validate(table, type, params, columns, source == null ? null : source.getSourceType());
+            return;
+        }
         switch (type == null ? "" : type) {
             case "ROW_COUNT" -> {
                 String scope = params.path("scope").asText();
@@ -54,6 +67,10 @@ public class QualityMeasurement {
             }
             case "CUSTOM_SQL" -> {
                 validateSql(params.path("sql").asText());
+                if ("STRONG".equals(strength)) {
+                    StrongRuleSql.aliasValue(StrongRuleSql.qualify(
+                            DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName()));
+                }
                 require(OPS.contains(params.path("op").asText()) && params.path("expected").isNumber(), "请填写数值比较条件");
             }
             case "FRESHNESS" -> {
@@ -96,6 +113,14 @@ public class QualityMeasurement {
             return new Outcome(status, value == null ? null : value.toString(), message, result);
         }
 
+        if (QualityTemplates.isTemplate(type)) {
+            String sql = QualityTemplates.valueSql(table, type, params).replace(BIZ_DATE, bizDate == null ? "" : bizDate);
+            BigDecimal actual = new BigDecimal(connection.qualityNumber(table, sql, null, null, properties.getQueryTimeoutSeconds()).toString());
+            BigDecimal expected = QualityTemplates.expected(type, params);
+            boolean passed = actual.compareTo(expected) <= 0;
+            return new Outcome(passed ? "PASS" : "FAIL", actual.stripTrailingZeros().toPlainString(),
+                    passed ? null : QualityTemplates.failure(type, actual, expected), null);
+        }
         boolean rows = "ROW_COUNT".equals(type);
         String partition = rows && "BIZ_DATE_PARTITION".equals(params.path("scope").asText())
                 ? params.path("partitionColumn").asText() : null;
@@ -126,8 +151,8 @@ public class QualityMeasurement {
             return measure(table, rule.type(), "STRONG", rule.params(), date);
         }
         var expected = parseDate(date);
-        String sql = "SELECT " + StrongRuleSql.MARKER + " COALESCE(("
-                + StrongRuleSql.freshnessValue(table, rule.params()) + "), 0)";
+        String sql = "SELECT " + StrongRuleSql.MARKER + " COALESCE(f.v, 0) FROM ("
+                + StrongRuleSql.freshnessValue(table, rule.params()) + ") f";
         int value = connection.qualityNumber(table, sql, null, null, properties.getQueryTimeoutSeconds()).intValue();
         if (value == 0) return new Outcome("FAIL", null, "未发现已加载的数据", null);
         var actual = parseDate(Integer.toString(value));
@@ -137,6 +162,7 @@ public class QualityMeasurement {
     }
 
     static boolean needsDate(String type, String strength, JsonNode params) {
+        if (QualityTemplates.isTemplate(type)) return QualityTemplates.needsDate(type, params);
         return switch (type) {
             case "ROW_COUNT" -> "BIZ_DATE_PARTITION".equals(params.path("scope").asText());
             case "CUSTOM_SQL" -> params.path("sql").asText().contains(BIZ_DATE);

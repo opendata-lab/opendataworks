@@ -20,6 +20,7 @@ public final class StrongRuleSql {
 
     public record Rule(Long id, String type, JsonNode params) {
         public String label() {
+            if (QualityTemplates.isTemplate(type)) return QualityTemplates.label(type, params);
             return switch (type) {
                 case "ROW_COUNT" -> "行数下限（" + ("TABLE".equals(params.path("scope").asText())
                         ? "整表" : "业务日期分区") + "） ≥ " + params.path("minRows").asText();
@@ -33,31 +34,66 @@ public final class StrongRuleSql {
         }
     }
 
+    /**
+     * 检查节点的 SQL：每条规则一列，不通过时让语句报错，Dolphin 把节点判失败。
+     * Doris 把每条规则的取值放进 FROM 的子查询再比较：Doris 2.0 默认的优化器不支持 SELECT 列表里的子查询
+     * （2026-12-24 在 2.0.15 实测「Subquery is not supported in the select list」），2.1 两种写法都行。
+     * 取值子查询外面再包一层 MAX，保证恰好一行：没有结果时取到 NULL，照样判不通过。
+     */
     static String guard(DataTable table, List<Rule> rules, boolean doris) {
-        return rules.stream().map(rule -> {
-            String condition = condition(table, rule);
-            String expression = doris ? "non_nullable(IF(" + condition + ", 1, NULL))"
-                    : "(SELECT 1 FROM (SELECT 1 UNION ALL SELECT 1) q WHERE NOT COALESCE((" + condition + "), FALSE))";
-            return expression + " AS r" + rule.id();
-        }).collect(Collectors.joining(", ", "SELECT " + NODE_MARKER + ", ", ""));
+        if (doris) {
+            String columns = rules.stream().map(rule -> "non_nullable(IF(" + condition(rule, "q" + rule.id() + ".v")
+                    + ", 1, NULL)) AS r" + rule.id()).collect(Collectors.joining(", "));
+            String sources = rules.stream().map(rule -> "(SELECT MAX(x.v) AS v FROM (" + value(table, rule) + ") x) q" + rule.id())
+                    .collect(Collectors.joining(", "));
+            return "SELECT " + NODE_MARKER + ", " + columns + " FROM " + sources;
+        }
+        return rules.stream().map(rule -> "(SELECT 1 FROM (SELECT 1 UNION ALL SELECT 1) q WHERE NOT COALESCE(("
+                        + condition(rule, "(" + value(table, rule) + "\n)") + "), FALSE)) AS r" + rule.id())
+                .collect(Collectors.joining(", ", "SELECT " + NODE_MARKER + ", ", ""));
     }
 
-    private static String condition(DataTable table, Rule rule) {
+    /** 规则的取值 SELECT，唯一一列命名为 v。 */
+    static String value(DataTable table, Rule rule) {
         var params = rule.params();
-        String from = " FROM " + quote(table.getDbName()) + "."
-                + quote(TableVisibility.name(table.getDbName(), table.getTableName()));
+        if (QualityTemplates.isTemplate(rule.type())) return QualityTemplates.valueSql(table, rule.type(), params);
         return switch (rule.type()) {
-            case "ROW_COUNT" -> "(SELECT COUNT(*)" + from
-                    + (rule.needsDate() ? " WHERE " + quote(params.path("partitionColumn").asText())
-                    + " = '${biz_date}'" : "") + ") >= " + params.path("minRows").asText();
-            case "CUSTOM_SQL" -> {
-                String sql = qualify(DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName());
-                yield "(" + sql + "\n) " + params.path("op").asText() + " " + params.path("expected").asText();
-            }
-            case "FRESHNESS" -> "(" + freshnessValue(table, params) + ") >= "
-                    + "CAST(REPLACE('${biz_date}', '-', '') AS DECIMAL(8,0))";
+            case "ROW_COUNT" -> "SELECT COUNT(*) AS v FROM " + quote(table.getDbName()) + "."
+                    + quote(TableVisibility.name(table.getDbName(), table.getTableName()))
+                    + (rule.needsDate() ? " WHERE " + quote(params.path("partitionColumn").asText()) + " = '${biz_date}'" : "");
+            case "CUSTOM_SQL" -> aliasValue(qualify(DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName()));
+            case "FRESHNESS" -> freshnessValue(table, params);
             default -> throw new IllegalArgumentException("未知规则类型 " + rule.type());
         };
+    }
+
+    private static String condition(Rule rule, String value) {
+        var params = rule.params();
+        if (QualityTemplates.isTemplate(rule.type())) {
+            return value + " " + QualityTemplates.op(rule.type()) + " " + QualityTemplates.expected(rule.type(), params).toPlainString();
+        }
+        return switch (rule.type()) {
+            case "ROW_COUNT" -> value + " >= " + params.path("minRows").asText();
+            case "CUSTOM_SQL" -> value + " " + params.path("op").asText() + " " + params.path("expected").asText();
+            case "FRESHNESS" -> value + " >= CAST(REPLACE('${biz_date}', '-', '') AS DECIMAL(8,0))";
+            default -> throw new IllegalArgumentException("未知规则类型 " + rule.type());
+        };
+    }
+
+    /** 强规则的自定义 SQL 要放进 FROM 子查询，唯一一列改名为 v；只接受返回一列的单个 SELECT。 */
+    static String aliasValue(String select) {
+        try {
+            var statement = (net.sf.jsqlparser.statement.select.Select) net.sf.jsqlparser.parser.CCJSqlParserUtil.parse(select);
+            if (statement.getSelectBody() instanceof net.sf.jsqlparser.statement.select.PlainSelect plain
+                    && plain.getSelectItems().size() == 1
+                    && plain.getSelectItems().get(0) instanceof net.sf.jsqlparser.statement.select.SelectExpressionItem item) {
+                item.setAlias(new net.sf.jsqlparser.expression.Alias("v", true));
+                return statement.toString();
+            }
+        } catch (net.sf.jsqlparser.JSQLParserException | ClassCastException e) {
+            throw new IllegalArgumentException("仅支持单条只读 SELECT", e);
+        }
+        throw new IllegalArgumentException("强规则的自定义 SQL 只能是返回一列的单个 SELECT（不支持 UNION、SELECT *）");
     }
 
     static String freshnessValue(DataTable table, JsonNode params) {
@@ -73,7 +109,7 @@ public final class StrongRuleSql {
                     + "'), '%Y%m%d')";
         }
         String filter = params.path("filterExpr").asText("").strip();
-        return "SELECT MAX(CAST(" + date + " AS DECIMAL(8,0))) FROM " + quote(table.getDbName()) + "."
+        return "SELECT MAX(CAST(" + date + " AS DECIMAL(8,0))) AS v FROM " + quote(table.getDbName()) + "."
                 + quote(TableVisibility.name(table.getDbName(), table.getTableName()))
                 + (partition || filter.isEmpty() ? "" : " WHERE (" + filter + ")");
     }

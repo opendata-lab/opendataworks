@@ -108,7 +108,9 @@ class WorkflowQualityChecksTest {
         assertTrue(doris.getSql().startsWith("SELECT 'odw_quality_check' AS odw_check, non_nullable"));
         assertFalse(doris.getSql().contains("/*"), "Dolphin 3.2.2 的 Doris 数据源会截坏块注释");
         assertTrue(doris.getSql().contains("FROM `sales`.`orders` WHERE `dt` = '${biz_date}'"));
-        assertTrue(doris.getSql().contains("AS r1, non_nullable(IF((SELECT 0\n) = 0"));
+        // 自定义 SQL 放进 FROM 子查询，唯一一列改名为 v（Doris 2.0 不支持 SELECT 列表里的子查询）
+        assertTrue(doris.getSql().contains("AS r1, non_nullable(IF(q2.v = 0, 1, NULL)) AS r2"), doris.getSql());
+        assertTrue(doris.getSql().contains("(SELECT MAX(x.v) AS v FROM (SELECT 0 AS v) x) q2"), doris.getSql());
         assertTrue(doris.getSql().contains("AS r2"));
         assertTrue(doris.getPostStatements().isEmpty());
         var mysql = (DolphinSchedulerService.TaskParams) definitions.get(1).get("taskParams");
