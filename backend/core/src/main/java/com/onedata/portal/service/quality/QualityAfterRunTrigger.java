@@ -63,7 +63,8 @@ public class QualityAfterRunTrigger {
         if (activeTables.isEmpty()) return;
         var enabled = rules.selectList(Wrappers.<TableQualityRule>lambdaQuery()
                 .in(TableQualityRule::getTableId, activeTables.keySet())
-                .eq(TableQualityRule::getStrength, "WEAK").eq(TableQualityRule::getEnabled, true));
+                .eq(TableQualityRule::getStrength, "WEAK").eq(TableQualityRule::getEnabled, true)
+                .eq(TableQualityRule::getCheckAfterRun, true));
         String date = null;
         boolean lookedUpDate = false;
         for (var rule : enabled) {

@@ -152,7 +152,21 @@
             在产出任务{{ taskNames ? ' ' + taskNames + ' ' : '' }}之后检查，不通过则下游不运行。
             <template v-if="workflowNames">保存后需重新发布：{{ workflowNames }}。</template>
           </p>
-          <p v-else class="hint">工作流成功后检查，不通过会发消息并进入待处理，不影响下游。</p>
+          <p v-else class="hint">不通过会发消息并进入待处理，不影响下游。</p>
+        </el-form-item>
+        <el-form-item v-if="form.strength === 'WEAK'" label="检查时机" data-testid="check-timing">
+          <div class="timing">
+            <el-checkbox v-model="form.checkAfterRun">产出任务成功后{{ taskNames ? `（${taskNames}）` : '' }}</el-checkbox>
+            <div class="inline-fields">
+              <el-checkbox v-model="dailyEnabled" @change="toggleDaily">每天定时</el-checkbox>
+              <el-time-select v-if="dailyEnabled" v-model="form.checkDailyAt" start="00:00" end="23:30" step="00:30" style="width: 110px" data-testid="check-daily-at" />
+            </div>
+          </div>
+          <p class="hint">
+            <template v-if="!form.checkAfterRun && !dailyEnabled">请至少选择一种。</template>
+            <template v-else-if="dailyEnabled">定时检查不依赖工作流，没有产出任务的表也能检查；需要业务日期的规则按前一天检查。</template>
+            <template v-else-if="!producers.length">这张表还没有产出任务，只选「产出任务成功后」不会触发检查。</template>
+          </p>
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
         <h4 v-if="rule">最近结果</h4>
@@ -210,7 +224,9 @@ const thresholds = [{ key: 'errorAfter', label: '失败阈值' }, { key: 'warnAf
 const taskNames = computed(() => [...new Set(producers.value.map(row => row.taskName))].filter(Boolean).join('、'))
 const workflowNames = computed(() => [...new Set(producers.value.map(row => row.workflowName))].filter(Boolean).join('、'))
 const title = computed(() => `${props.readonly ? '查看规则' : props.rule ? '编辑规则' : '添加规则'}${target.value ? ' · ' + (target.value.tableName || target.value.name) : ''}`)
-const form = reactive({ ruleType: 'ROW_COUNT', strength: 'STRONG', params: {}, enabled: true })
+const form = reactive({ ruleType: 'ROW_COUNT', strength: 'STRONG', params: {}, enabled: true, checkAfterRun: true, checkDailyAt: null })
+const dailyEnabled = ref(false)
+function toggleDaily(on) { form.checkDailyAt = on ? (form.checkDailyAt || '09:00') : null }
 
 function resetParams() {
   trial.value = null
@@ -245,12 +261,13 @@ watch(open, visible => {
   selected.value = null
   options.value = []
   metadata.value = props.table || null
-  Object.assign(form, { ruleType: 'ROW_COUNT', strength: 'STRONG', enabled: true })
+  Object.assign(form, { ruleType: 'ROW_COUNT', strength: 'STRONG', enabled: true, checkAfterRun: true, checkDailyAt: null })
   resetParams()
   if (props.rule) {
-    const { ruleType, strength, enabled, params } = props.rule
-    Object.assign(form, { ruleType, strength, enabled, params: { ...params } })
+    const { ruleType, strength, enabled, params, checkAfterRun, checkDailyAt } = props.rule
+    Object.assign(form, { ruleType, strength, enabled, params: { ...params }, checkAfterRun: checkAfterRun !== false, checkDailyAt: checkDailyAt || null })
   }
+  dailyEnabled.value = Boolean(form.checkDailyAt)
 }, { immediate: true })
 
 watch(() => [open.value, target.value?.id], async ([visible, id], _, onCleanup) => {
@@ -342,5 +359,6 @@ async function remove() {
 .inline-fields, .drawer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .hint { margin: 5px 0 0; width: 100%; color: var(--el-text-color-secondary); line-height: 1.5; }
+.timing { display: flex; flex-direction: column; gap: 6px; }
 .option-hint { float: right; margin-left: 16px; color: var(--el-text-color-secondary); font-size: 12px; }
 </style>
