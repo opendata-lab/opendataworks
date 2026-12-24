@@ -1,6 +1,6 @@
 # OpenDataWorks 路线图
 
-最后更新：2026-12-24 · 当前版本：v2.2.0（[历次发布](https://github.com/opendata-lab/opendataworks/releases)）
+最后更新：2026-12-24 · 当前版本：v2.3.0（[历次发布](https://github.com/opendata-lab/opendataworks/releases)）
 
 OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求：
 
@@ -47,8 +47,8 @@ OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求
 - [x] 表级质量规则：行数下限、新鲜度、自定义 SQL 断言（v2.2.0）
 - [x] 质量关卡：发布工作流时在产出任务后插入检查节点，强规则失败阻断下游，弱规则触发告警（v2.2.0）
 - [x] 数据总览清理候选（无人使用、已弃用仍被读取的表）与 Doris 集群健康（v2.2.0；取代原「巡检」）
-- [ ] 更多规则模板：行数波动、空值率、唯一性、取值范围（[#647](https://github.com/opendata-lab/opendataworks/issues/647)）
-- [ ] 新鲜度到点检查：到截止时间仍未产出即告警
+- [x] 更多规则模板：行数波动、空值率、唯一性、取值范围（v2.2.0，[#647](https://github.com/opendata-lab/opendataworks/issues/647)）
+- [x] 弱规则检查时机：产出任务成功后 / 每天定时，没跑起来的工作流也能通过定时新鲜度检查发现（v2.3.0）
 
 ### 数据血缘
 

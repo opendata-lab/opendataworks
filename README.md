@@ -126,7 +126,7 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 - [x] 门户内查看任务日志，重跑、从失败处重跑与停止（v2.0.0）
 - [x] 表级数据质量规则：强规则在产出任务后拦截下游，弱规则告警（v2.2.0）
 - [x] Doris 表的定期备份、按备份点恢复与回收站找回（v2.2.0）
-- [ ] 更多质量规则模板：行数波动、空值率、唯一性、取值范围（[#647](https://github.com/opendata-lab/opendataworks/issues/647)）
+- [x] 更多质量规则模板：行数波动、空值率、唯一性、取值范围（v2.2.0）
 - [ ] 变更影响分析（[#590](https://github.com/opendata-lab/opendataworks/issues/590)）
 
 **数据分析**

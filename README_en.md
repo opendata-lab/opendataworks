@@ -115,7 +115,7 @@ Follow the [quick start guide](https://opendataworks.vercel.app/guide/quick-star
 - [x] Task logs in the portal; rerun, rerun from failure and stop (v2.0.0)
 - [x] Table-level data quality rules: strong rules block downstream tasks, weak rules alert (v2.2.0)
 - [x] Scheduled Doris table backups, restore to a backup point, recover from the recycle bin (v2.2.0)
-- [ ] More quality rule templates: row-count change, null rate, uniqueness, value range ([#647](https://github.com/opendata-lab/opendataworks/issues/647))
+- [x] More quality rule templates: row-count change, null rate, uniqueness, value range (v2.2.0)
 - [ ] Change impact analysis ([#590](https://github.com/opendata-lab/opendataworks/issues/590))
 
 **Data analysis**
@@ -151,4 +151,4 @@ OpenDataWorks is licensed under the [GNU General Public License v3.0 only](LICEN
 
 [![Star History Chart](https://api.star-history.com/svg?repos=opendata-lab/opendataworks&type=Date)](https://star-history.com/#opendata-lab/opendataworks&Date)
 
-The backend uses Java 17 and Spring Boot 3.5. Build its four modules with the Maven Wrapper, `backend/mvnw -f backend/pom.xml package` (it pins Maven 3.9.11; only JDK 17 via `JAVA_HOME` is needed); run `backend/app/target/opendataworks-app-2.2.0.jar`. MCP is built into `/api/mcp/`. See [local runtime instructions](docs/handbook/backend-runtime.md).
+The backend uses Java 17 and Spring Boot 3.5. Build its four modules with the Maven Wrapper, `backend/mvnw -f backend/pom.xml package` (it pins Maven 3.9.11; only JDK 17 via `JAVA_HOME` is needed); run `backend/app/target/opendataworks-app-2.3.0.jar`. MCP is built into `/api/mcp/`. See [local runtime instructions](docs/handbook/backend-runtime.md).
