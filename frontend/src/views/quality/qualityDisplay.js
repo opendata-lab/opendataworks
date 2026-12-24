@@ -1,6 +1,11 @@
 import { ElMessageBox } from 'element-plus'
 
-export const TYPES = { ROW_COUNT: '行数下限', FRESHNESS: '数据新鲜度', CUSTOM_SQL: '自定义 SQL' }
+export const TYPES = {
+  ROW_COUNT: '行数下限', ROW_COUNT_CHANGE: '行数波动', NULL_RATE: '空值率', UNIQUE: '唯一性',
+  VALUE_RANGE: '取值范围', FRESHNESS: '数据新鲜度', CUSTOM_SQL: '自定义 SQL'
+}
+/** 模板规则：生成 SQL 检查，只支持 Doris / MySQL 表 */
+export const TEMPLATE_TYPES = ['ROW_COUNT_CHANGE', 'NULL_RATE', 'UNIQUE', 'VALUE_RANGE']
 export const RESULTS = { PASS: '通过', FAIL: '未通过', ERROR: '执行失败' }
 export const TRIGGERS = { AFTER_RUN: '产出后', MANUAL: '手动', NODE: '调度', SCHEDULE: '定时', INSPECTION: '巡检（已下线）', DEADLINE: '定时' }
 export const BIZ_DATE_PARTITION = '业务日期分区（dt = ${biz_date}）'
@@ -16,6 +21,10 @@ export function valueLabel(result) {
   if (result?.actualValue == null) return ''
   if (result.ruleType === 'FRESHNESS' && result.strength === 'WEAK') return `数据年龄 ${result.actualValue} 秒`
   if (result.ruleType === 'ROW_COUNT') return `${result.actualValue} 行`
+  if (result.ruleType === 'ROW_COUNT_CHANGE') return `波动 ${result.actualValue}%`
+  if (result.ruleType === 'NULL_RATE') return `空值率 ${result.actualValue}%`
+  if (result.ruleType === 'UNIQUE') return `${result.actualValue} 行重复`
+  if (result.ruleType === 'VALUE_RANGE') return `${result.actualValue} 行超出范围`
   return result.actualValue
 }
 
@@ -26,6 +35,15 @@ export function ruleDetails(rule) {
     return `${p.scope === 'TABLE' ? '整表' : BIZ_DATE_PARTITION} · 行数 ≥ ${p.minRows}`
   }
   if (rule.ruleType === 'CUSTOM_SQL') return `期望值 ${p.op} ${p.expected}`
+  const scope = p.scope === 'BIZ_DATE_PARTITION' ? BIZ_DATE_PARTITION : '整表'
+  if (rule.ruleType === 'ROW_COUNT_CHANGE') return `与 ${p.compareDays} 天前的分区比 · 波动 ≤ ${p.maxChangePercent}%`
+  if (rule.ruleType === 'NULL_RATE') return `${scope} · ${p.column} 空值率 ≤ ${p.maxNullPercent}%`
+  if (rule.ruleType === 'UNIQUE') return `${scope} · ${(p.columns || []).join(' + ')} 不重复`
+  if (rule.ruleType === 'VALUE_RANGE') {
+    const range = p.mode === 'ENUM' ? `取值属于 ${(p.values || []).join('、')}`
+      : [p.min != null ? `≥ ${p.min}` : '', p.max != null ? `≤ ${p.max}` : ''].filter(Boolean).join(' 且 ')
+    return `${scope} · ${p.column} ${range}${p.maxViolations ? ` · 允许 ${p.maxViolations} 行超出` : ''}`
+  }
   return [MODES[p.mode], p.loadedAtField, rule.strength === 'STRONG' ? '≥ 业务日期 ${biz_date}' :
     [p.warnAfterCount, p.errorAfterCount].some(value => value != null)
       ? `时效阈值 ${p.errorAfterCount ?? p.warnAfterCount} ${PERIODS[p.errorAfterPeriod ?? p.warnAfterPeriod]}` : ''].filter(Boolean).join(' · ')
@@ -34,6 +52,8 @@ export function ruleDetails(rule) {
 export async function askBizDate(rules) {
   const needsDate = rules.some(({ ruleType, strength, params }) =>
     (ruleType === 'ROW_COUNT' && params?.scope === 'BIZ_DATE_PARTITION') ||
+    ruleType === 'ROW_COUNT_CHANGE' ||
+    (TEMPLATE_TYPES.includes(ruleType) && params?.scope === 'BIZ_DATE_PARTITION') ||
     (ruleType === 'FRESHNESS' && strength === 'STRONG') ||
     (ruleType === 'CUSTOM_SQL' && params?.sql?.includes('${biz_date}'))
   )

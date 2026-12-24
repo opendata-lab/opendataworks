@@ -147,8 +147,9 @@ public class WorkflowQualityChecks {
             String baseName = "质量检查：" + name(check.table());
             String taskName = baseName;
             for (int suffix = 2; !usedNames.add(taskName); suffix++) taskName = baseName + " (" + suffix + ")";
-            String sql = StrongRuleSql.guard(check.table(), check.rules(), doris)
-                    + ", 'odw_quality_rule_set:" + check.hash() + "' AS odw_rule_set";
+            // 规则集标记作为 SELECT 列表的最后一列：Doris 的检查 SQL 以 FROM 结尾，不能再往末尾追加列
+            String sql = StrongRuleSql.guard(check.table(), check.rules(), doris,
+                    "'odw_quality_rule_set:" + check.hash() + "' AS odw_rule_set");
             String datasourceType = DolphinDatasourceSyncService.dolphinDatasourceType(endpoint.getSourceType());
             var producerDefinition = producerDefinitions.get(producer.getDolphinTaskCode());
             if (producerDefinition != null && "SQL".equals(producerDefinition.get("taskType"))

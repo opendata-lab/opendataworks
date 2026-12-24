@@ -9,11 +9,79 @@
       </el-form-item>
       <template v-if="target">
         <el-form-item label="规则类型">
-          <el-radio-group v-model="form.ruleType" @change="resetParams">
-            <el-radio-button v-for="type in ['ROW_COUNT', 'FRESHNESS', 'CUSTOM_SQL']" :key="type" :value="type">{{ TYPES[type] }}</el-radio-button>
-          </el-radio-group>
+          <el-select v-model="form.ruleType" data-testid="rule-type" @change="resetParams">
+            <el-option v-for="type in RULE_ORDER" :key="type" :value="type" :label="TYPES[type]" :disabled="typeDisabled(type)">
+              <span>{{ TYPES[type] }}</span><span class="option-hint">{{ typeHint(type) }}</span>
+            </el-option>
+          </el-select>
         </el-form-item>
-        <template v-if="form.ruleType === 'ROW_COUNT'">
+        <template v-if="TEMPLATE_TYPES.includes(form.ruleType) && form.ruleType !== 'ROW_COUNT_CHANGE'">
+          <el-form-item label="检查范围">
+            <el-select v-model="form.params.scope">
+              <el-option :label="BIZ_DATE_PARTITION" value="BIZ_DATE_PARTITION" :disabled="!partitionColumn" />
+              <el-option label="整表" value="TABLE" />
+            </el-select>
+            <p v-if="form.params.scope === 'BIZ_DATE_PARTITION'" class="hint">取工作流全局参数 biz_date 的值。分区列 {{ partitionColumn }}</p>
+          </el-form-item>
+        </template>
+        <template v-if="form.ruleType === 'ROW_COUNT_CHANGE'">
+          <el-form-item label="和哪天的分区比">
+            <el-radio-group v-model="form.params.compareDays">
+              <el-radio-button :value="1">1 天前</el-radio-button>
+              <el-radio-button :value="7">7 天前（同一星期几）</el-radio-button>
+            </el-radio-group>
+            <p class="hint">比较业务日期分区（{{ partitionColumn }} = ${biz_date}）和往前推的那个分区的行数。</p>
+          </el-form-item>
+          <el-form-item label="波动不超过">
+            <div class="inline-fields"><el-input-number v-model="form.params.maxChangePercent" :min="0" :max="100" :precision="1" /> %</div>
+          </el-form-item>
+        </template>
+        <template v-else-if="form.ruleType === 'NULL_RATE'">
+          <el-form-item label="字段">
+            <el-select v-model="form.params.column" filterable data-testid="rule-column">
+              <el-option v-for="field in fields" :key="field.fieldName" :label="field.fieldName" :value="field.fieldName" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="空值率不超过">
+            <div class="inline-fields"><el-input-number v-model="form.params.maxNullPercent" :min="0" :max="100" :precision="2" /> %</div>
+          </el-form-item>
+        </template>
+        <template v-else-if="form.ruleType === 'UNIQUE'">
+          <el-form-item label="字段（多个字段按组合判断）">
+            <el-select v-model="form.params.columns" multiple filterable data-testid="rule-columns">
+              <el-option v-for="field in fields" :key="field.fieldName" :label="field.fieldName" :value="field.fieldName" />
+            </el-select>
+            <p class="hint">字段组合出现多次即为重复，重复行数必须为 0。空值也算一个取值。</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="form.ruleType === 'VALUE_RANGE'">
+          <el-form-item label="字段">
+            <el-select v-model="form.params.column" filterable>
+              <el-option v-for="field in fields" :key="field.fieldName" :label="field.fieldName" :value="field.fieldName" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="允许的取值">
+            <el-radio-group v-model="form.params.mode">
+              <el-radio-button value="RANGE">数值范围</el-radio-button>
+              <el-radio-button value="ENUM">固定取值</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="form.params.mode === 'RANGE'" label="最小值 / 最大值（可只填一个）">
+            <div class="inline-fields">
+              <el-input-number v-model="form.params.min" :controls="false" placeholder="最小值" />
+              <span>—</span>
+              <el-input-number v-model="form.params.max" :controls="false" placeholder="最大值" />
+            </div>
+          </el-form-item>
+          <el-form-item v-else label="取值（输入后回车）">
+            <el-select v-model="form.params.values" multiple filterable allow-create default-first-option :reserve-keyword="false" placeholder="例如 paid、refunded" />
+          </el-form-item>
+          <el-form-item label="允许超出的行数">
+            <el-input-number v-model="form.params.maxViolations" :min="0" :precision="0" />
+            <p class="hint">空值不计入超出，需要时另加空值率规则。</p>
+          </el-form-item>
+        </template>
+        <template v-else-if="form.ruleType === 'ROW_COUNT'">
           <el-form-item label="检查范围">
             <el-select v-model="form.params.scope">
               <el-option :label="BIZ_DATE_PARTITION" value="BIZ_DATE_PARTITION" :disabled="!partitionColumn" />
@@ -68,11 +136,13 @@
                 <el-option v-for="op in ['=', '>=', '<=', '>', '<']" :key="op" :value="op" />
               </el-select>
               <el-input-number v-model="form.params.expected" />
-              <el-button v-if="!readonly" :loading="busy" @click="preview">试运行</el-button>
             </div>
-            <p v-if="trial" class="hint" role="status">{{ RESULTS[trial.status] }} {{ valueLabel(trial) }} {{ trial.message }}</p>
           </el-form-item>
         </template>
+        <el-form-item v-if="form.ruleType === 'CUSTOM_SQL' || TEMPLATE_TYPES.includes(form.ruleType)">
+          <el-button v-if="!readonly" :loading="busy" data-testid="rule-trial" @click="preview">试运行</el-button>
+          <p v-if="trial" class="hint" role="status" data-testid="rule-trial-result">{{ RESULTS[trial.status] }} {{ valueLabel(trial) }} {{ trial.message }}</p>
+        </el-form-item>
         <el-form-item label="强弱">
           <el-radio-group v-model="form.strength" @change="changeStrength">
             <el-radio-button value="STRONG" :disabled="!strongSupported">强：不通过就阻断下游</el-radio-button>
@@ -106,7 +176,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tableApi } from '@/api/table'
 import { qualityApi } from '@/api/quality'
 import QualityHistory from './QualityHistory.vue'
-import { askBizDate, BIZ_DATE_PARTITION, MODES, PERIODS, RESULTS, TYPES, valueLabel } from './qualityDisplay'
+import { askBizDate, BIZ_DATE_PARTITION, MODES, PERIODS, RESULTS, TEMPLATE_TYPES, TYPES, valueLabel } from './qualityDisplay'
 
 const props = defineProps({ table: Object, rule: Object, readonly: Boolean, pickTable: Boolean })
 const open = defineModel({ type: Boolean, default: false })
@@ -115,9 +185,18 @@ const selected = ref(null), options = ref([]), searching = ref(false), tableLoad
 const metadata = ref(null), fields = ref([]), producers = ref([]), trial = ref(null), busy = ref(false)
 const target = computed(() => selected.value || props.table || props.rule?.table)
 const partitionColumn = computed(() => metadata.value?.partitionColumn || '')
-const strongSupported = computed(() => ['DORIS', 'MYSQL'].includes(
-  (props.table?.sourceType || selected.value?.sourceType || props.rule?.sourceType || metadata.value?.sourceType || '').toUpperCase()
-) || props.rule?.strength === 'STRONG')
+const engineSupported = computed(() => ['DORIS', 'MYSQL'].includes(
+  (props.table?.sourceType || selected.value?.sourceType || props.rule?.sourceType || metadata.value?.sourceType || '').toUpperCase()))
+const strongSupported = computed(() => engineSupported.value || props.rule?.strength === 'STRONG')
+const RULE_ORDER = ['ROW_COUNT', 'ROW_COUNT_CHANGE', 'NULL_RATE', 'UNIQUE', 'VALUE_RANGE', 'FRESHNESS', 'CUSTOM_SQL']
+// 模板规则只支持 Doris / MySQL；行数波动还要表按业务日期分区。编辑已有规则时不禁用它自己的类型
+const typeDisabled = type => type !== props.rule?.ruleType && (
+  (TEMPLATE_TYPES.includes(type) && !engineSupported.value) || (type === 'ROW_COUNT_CHANGE' && !partitionColumn.value))
+const typeHint = type => {
+  if (TEMPLATE_TYPES.includes(type) && !engineSupported.value) return '仅 Doris / MySQL 表'
+  if (type === 'ROW_COUNT_CHANGE' && !partitionColumn.value) return '需按业务日期分区'
+  return { ROW_COUNT_CHANGE: '和前几天比', NULL_RATE: '字段空值占比', UNIQUE: '字段不重复', VALUE_RANGE: '数值范围或固定取值' }[type] || ''
+}
 const freshnessModes = computed(() => {
   const modes = ['column']
   if (partitionColumn.value || props.rule?.params?.mode === 'partition') modes.push('partition')
@@ -140,6 +219,14 @@ function resetParams() {
   } else if (form.ruleType === 'FRESHNESS') {
     form.strength = 'WEAK'
     form.params = { mode: 'column', partitionFormat: 'yyyyMMdd', errorAfterCount: 1, errorAfterPeriod: 'day', warnAfterPeriod: 'day' }
+  } else if (form.ruleType === 'ROW_COUNT_CHANGE') {
+    form.params = { compareDays: 1, maxChangePercent: 30 }
+  } else if (form.ruleType === 'NULL_RATE') {
+    form.params = { scope: partitionColumn.value ? 'BIZ_DATE_PARTITION' : 'TABLE', column: null, maxNullPercent: 0 }
+  } else if (form.ruleType === 'UNIQUE') {
+    form.params = { scope: partitionColumn.value ? 'BIZ_DATE_PARTITION' : 'TABLE', columns: [] }
+  } else if (form.ruleType === 'VALUE_RANGE') {
+    form.params = { scope: partitionColumn.value ? 'BIZ_DATE_PARTITION' : 'TABLE', column: null, mode: 'RANGE', min: null, max: null, values: [], maxViolations: 0 }
   } else form.params = { sql: '', op: '=', expected: 0 }
 }
 function clearFreshnessInput() {
@@ -204,7 +291,11 @@ async function search(keyword) {
 
 function payload() {
   const params = { ...form.params }
-  if (params.scope === 'BIZ_DATE_PARTITION') params.partitionColumn = partitionColumn.value
+  if (params.scope === 'BIZ_DATE_PARTITION' || form.ruleType === 'ROW_COUNT_CHANGE') params.partitionColumn = partitionColumn.value
+  if (form.ruleType === 'VALUE_RANGE') {
+    if (params.mode === 'ENUM') { delete params.min; delete params.max } else delete params.values
+    for (const key of ['min', 'max']) if (params[key] == null) delete params[key]
+  }
   for (const { key } of thresholds) if (params[key + 'Count'] == null) delete params[key + 'Period']
   return { ...form, params }
 }
@@ -251,4 +342,5 @@ async function remove() {
 .inline-fields, .drawer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .hint { margin: 5px 0 0; width: 100%; color: var(--el-text-color-secondary); line-height: 1.5; }
+.option-hint { float: right; margin-left: 16px; color: var(--el-text-color-secondary); font-size: 12px; }
 </style>

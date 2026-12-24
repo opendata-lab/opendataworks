@@ -33,7 +33,7 @@ class QualityChecksTest {
     private final FreshnessCheckService freshness = new FreshnessCheckService(source,
             mock(TableFreshnessConfigMapper.class), legacyResults, tables, resolver, properties, mock(DataWorkflowMapper.class));
     private final QualityMeasurement measurement = new QualityMeasurement(
-            mock(DorisClusterMapper.class), source, freshness, legacy, resolver, properties, json);
+            mock(DorisClusterMapper.class), mock(com.onedata.portal.mapper.DataFieldMapper.class), source, freshness, legacy, resolver, properties, json);
     private final TableQualityRuleMapper rules = mock(TableQualityRuleMapper.class);
     private final TableQualityResultMapper results = mock(TableQualityResultMapper.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);

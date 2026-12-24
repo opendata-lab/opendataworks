@@ -20,6 +20,7 @@ public final class StrongRuleSql {
 
     public record Rule(Long id, String type, JsonNode params) {
         public String label() {
+            if (QualityTemplates.isTemplate(type)) return QualityTemplates.label(type, params);
             return switch (type) {
                 case "ROW_COUNT" -> "行数下限（" + ("TABLE".equals(params.path("scope").asText())
                         ? "整表" : "业务日期分区") + "） ≥ " + params.path("minRows").asText();
@@ -33,31 +34,93 @@ public final class StrongRuleSql {
         }
     }
 
-    static String guard(DataTable table, List<Rule> rules, boolean doris) {
-        return rules.stream().map(rule -> {
-            String condition = condition(table, rule);
-            String expression = doris ? "non_nullable(IF(" + condition + ", 1, NULL))"
-                    : "(SELECT 1 FROM (SELECT 1 UNION ALL SELECT 1) q WHERE NOT COALESCE((" + condition + "), FALSE))";
-            return expression + " AS r" + rule.id();
-        }).collect(Collectors.joining(", ", "SELECT " + NODE_MARKER + ", ", ""));
+    /**
+     * 检查节点的 SQL：每条规则一列，不通过时让语句报错，Dolphin 把节点判失败。extraColumn 是发布时附加的规则集标记列。
+     * Doris 把每条规则的取值放进 FROM 的子查询再比较：Doris 2.0 默认的优化器不支持 SELECT 列表里的子查询
+     * （2026-12-24 在 2.0.15 实测「Subquery is not supported in the select list」），2.1 两种写法都行。
+     * 取值子查询恰好一行才取它的值，没有结果或多行都变成 NULL，照样判不通过（和平台复测「必须一行一列」一致）。
+     * MySQL 保持原来的标量子查询写法。
+     */
+    static String guard(DataTable table, List<Rule> rules, boolean doris, String extraColumn) {
+        String extra = extraColumn == null ? "" : ", " + extraColumn;
+        if (doris) {
+            String columns = rules.stream().map(rule -> "non_nullable(IF(" + condition(rule, "q" + rule.id() + ".v")
+                    + ", 1, NULL)) AS r" + rule.id()).collect(Collectors.joining(", "));
+            String sources = rules.stream().map(rule -> {
+                var value = dorisValue(table, rule);
+                return "(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(x." + quote(value.column()) + ") END AS v FROM ("
+                        + value.sql() + "\n) x) q" + rule.id();
+            }).collect(Collectors.joining(", "));
+            return "SELECT " + NODE_MARKER + ", " + columns + extra + " FROM " + sources;
+        }
+        return rules.stream().map(rule -> "(SELECT 1 FROM (SELECT 1 UNION ALL SELECT 1) q WHERE NOT COALESCE(("
+                        + condition(rule, "(" + scalarValue(table, rule) + "\n)") + "), FALSE)) AS r" + rule.id())
+                .collect(Collectors.joining(", ", "SELECT " + NODE_MARKER + ", ", extra));
     }
 
-    private static String condition(DataTable table, Rule rule) {
+    static String guard(DataTable table, List<Rule> rules, boolean doris) {
+        return guard(table, rules, doris, null);
+    }
+
+    record Value(String sql, String column) {}
+
+    /** 原样的取值 SELECT（MySQL 标量子查询用）。 */
+    private static String scalarValue(DataTable table, Rule rule) {
+        if ("CUSTOM_SQL".equals(rule.type())) {
+            return qualify(DataQueryService.normalizeQualitySelect(rule.params().path("sql").asText()), table.getDbName());
+        }
+        return dorisValue(table, rule).sql();
+    }
+
+    /** Doris 放进 FROM 的取值 SELECT 及其列名：平台生成的 SQL 列名是 v；自定义 SQL 保留原来的列别名，没有别名才补 v。 */
+    private static Value dorisValue(DataTable table, Rule rule) {
         var params = rule.params();
-        String from = " FROM " + quote(table.getDbName()) + "."
-                + quote(TableVisibility.name(table.getDbName(), table.getTableName()));
+        if (QualityTemplates.isTemplate(rule.type())) return new Value(QualityTemplates.valueSql(table, rule.type(), params), "v");
         return switch (rule.type()) {
-            case "ROW_COUNT" -> "(SELECT COUNT(*)" + from
-                    + (rule.needsDate() ? " WHERE " + quote(params.path("partitionColumn").asText())
-                    + " = '${biz_date}'" : "") + ") >= " + params.path("minRows").asText();
-            case "CUSTOM_SQL" -> {
-                String sql = qualify(DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName());
-                yield "(" + sql + "\n) " + params.path("op").asText() + " " + params.path("expected").asText();
-            }
-            case "FRESHNESS" -> "(" + freshnessValue(table, params) + ") >= "
-                    + "CAST(REPLACE('${biz_date}', '-', '') AS DECIMAL(8,0))";
+            case "ROW_COUNT" -> new Value("SELECT COUNT(*) AS v FROM " + quote(table.getDbName()) + "."
+                    + quote(TableVisibility.name(table.getDbName(), table.getTableName()))
+                    + (rule.needsDate() ? " WHERE " + quote(params.path("partitionColumn").asText()) + " = '${biz_date}'" : ""), "v");
+            case "CUSTOM_SQL" -> customValue(qualify(DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName()));
+            case "FRESHNESS" -> new Value(freshnessValue(table, params), "v");
             default -> throw new IllegalArgumentException("未知规则类型 " + rule.type());
         };
+    }
+
+    private static String condition(Rule rule, String value) {
+        var params = rule.params();
+        if (QualityTemplates.isTemplate(rule.type())) {
+            return value + " " + QualityTemplates.op(rule.type()) + " " + QualityTemplates.expected(rule.type(), params).toPlainString();
+        }
+        return switch (rule.type()) {
+            case "ROW_COUNT" -> value + " >= " + params.path("minRows").asText();
+            case "CUSTOM_SQL" -> value + " " + params.path("op").asText() + " " + params.path("expected").asText();
+            case "FRESHNESS" -> value + " >= CAST(REPLACE('${biz_date}', '-', '') AS DECIMAL(8,0))";
+            default -> throw new IllegalArgumentException("未知规则类型 " + rule.type());
+        };
+    }
+
+    /**
+     * 自定义 SQL 放进 FROM 子查询时要知道它那一列叫什么：取第一个 SELECT（UNION 取第一段）的唯一一列，
+     * 有别名就用别名（ORDER BY 等可能引用它），没有才补别名 v。
+     */
+    static Value customValue(String select) {
+        try {
+            var statement = (net.sf.jsqlparser.statement.select.Select) net.sf.jsqlparser.parser.CCJSqlParserUtil.parse(select);
+            var body = statement.getSelectBody();
+            if (body instanceof net.sf.jsqlparser.statement.select.SetOperationList union && !union.getSelects().isEmpty()) {
+                body = union.getSelects().get(0);
+            }
+            if (body instanceof net.sf.jsqlparser.statement.select.PlainSelect plain
+                    && plain.getSelectItems().size() == 1
+                    && plain.getSelectItems().get(0) instanceof net.sf.jsqlparser.statement.select.SelectExpressionItem item) {
+                if (item.getAlias() != null) return new Value(statement.toString(), item.getAlias().getName().replaceAll("^[`\"]|[`\"]$", ""));
+                item.setAlias(new net.sf.jsqlparser.expression.Alias("v", true));
+                return new Value(statement.toString(), "v");
+            }
+        } catch (net.sf.jsqlparser.JSQLParserException | ClassCastException e) {
+            throw new IllegalArgumentException("仅支持单条只读 SELECT", e);
+        }
+        throw new IllegalArgumentException("强规则的自定义 SQL 只能返回一列（不支持 SELECT *）");
     }
 
     static String freshnessValue(DataTable table, JsonNode params) {
@@ -73,7 +136,7 @@ public final class StrongRuleSql {
                     + "'), '%Y%m%d')";
         }
         String filter = params.path("filterExpr").asText("").strip();
-        return "SELECT MAX(CAST(" + date + " AS DECIMAL(8,0))) FROM " + quote(table.getDbName()) + "."
+        return "SELECT MAX(CAST(" + date + " AS DECIMAL(8,0))) AS v FROM " + quote(table.getDbName()) + "."
                 + quote(TableVisibility.name(table.getDbName(), table.getTableName()))
                 + (partition || filter.isEmpty() ? "" : " WHERE (" + filter + ")");
     }
