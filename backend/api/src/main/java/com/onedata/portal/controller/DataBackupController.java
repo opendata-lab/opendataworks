@@ -75,6 +75,12 @@ public class DataBackupController {
     }
 
     @RequireRole("admin")
+    @PostMapping("/scopes/{id}/run")
+    public Result<RunResponse> runNow(@PathVariable Long id) {
+        return Result.success(dataBackupService.runNow(id));
+    }
+
+    @RequireRole("admin")
     @PostMapping("/runs/{id}/retry")
     public Result<RunResponse> retryRun(@PathVariable Long id) {
         return Result.success(dataBackupService.retryRun(id));

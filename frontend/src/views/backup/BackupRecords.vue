@@ -9,7 +9,7 @@
           <span class="divider" />
           <span>全量周期 <strong>{{ weekday }} {{ summary.fullTime }}</strong></span>
           <span class="divider" />
-          <span>保留期 <strong>{{ summary.retentionWeeks }} 周</strong><span class="text-muted">（保留期内任意一天都可恢复）</span></span>
+          <span>保留期 <strong>{{ summary.retentionWeeks }} 周</strong><span class="text-muted">（保留期内任意一次备份都可恢复）</span></span>
           <span class="divider" />
           <span class="text-muted">备份范围由平台管理员设置</span>
         </template>
@@ -22,12 +22,13 @@
         :load="params => spaceBackupApi.listRuns(spaceId, params)"
         :detail="id => spaceBackupApi.getRunDetail(spaceId, id)"
         :initial-status="String(route.query.status || '')"
+        :restore-from="row => { restoreFrom = { clusterId: row.clusterId, dbName: row.dbName, runId: row.id, backupAt: row.startedAt || row.finishedAt }; restoreOpen = true }"
       >
         <template #actions>
-          <el-button type="primary" size="small" data-testid="open-restore" @click="restoreOpen = true">恢复表</el-button>
+          <el-button type="primary" size="small" data-testid="open-restore" @click="restoreFrom = null; restoreOpen = true">恢复表</el-button>
         </template>
       </BackupRunsTable>
-      <RestoreTableDialog v-if="spaceId" v-model="restoreOpen" :space-id="spaceId" @submitted="runsTable?.reload(1)" />
+      <RestoreTableDialog v-if="spaceId" v-model="restoreOpen" :space-id="spaceId" :from="restoreFrom" @submitted="runsTable?.reload(1)" />
     </template>
   </div>
 </template>
@@ -48,6 +49,8 @@ const spaceId = computed(() => String(route.query.spaceId || ''))
 const isAdmin = computed(() => spaces.find(spaceId.value)?.role === 'ADMIN')
 const summary = ref(null)
 const restoreOpen = ref(false)
+// 从某条备份记录点「恢复」时带上库和这次备份，弹窗只列这个库的表，固定恢复到这次备份
+const restoreFrom = ref(null)
 const runsTable = ref(null)
 const weekday = computed(() => WEEKDAY_LABELS[(summary.value?.fullWeekday || 7) - 1])
 

@@ -120,6 +120,6 @@ public class SpaceBackupService {
         return new RunResponse(r.id(), r.scopeId(), r.clusterId(), r.dbName(), r.bizDate(), r.runType(), r.attempt(),
                 r.status(), r.step(), r.triggerType(), r.emptyRun(), r.startedAt(), r.finishedAt(), r.actualBytes(),
                 r.tableCount(), r.partitionCount(), r.errorMessage() == null ? null : visibility.spaceSafeError(run), false,
-                r.targetTable(), r.targetDate(), r.backupTableName());
+                r.targetTable(), r.targetBackupAt(), r.backupTableName());
     }
 }

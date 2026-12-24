@@ -44,7 +44,7 @@ class RestoreChainTest {
                 row(4, 20, "PARTITIONS", 1, "d20"), row(5, 21, "WHOLE", 1, "whole21"), row(6, 22, "PARTITIONS", 1, "d22"));
 
         // 20 日：全量 + 19 + 20 两步增量，只回放各自变化的分区
-        var c20 = RestoreChain.chainFor(scopeRuns, rows, D17.plusDays(3), PARTS::get).orElseThrow();
+        var c20 = RestoreChain.chainFor(scopeRuns, rows, 4L, PARTS::get).orElseThrow();
         assertEquals(List.of(1L, 3L, 4L), c20.steps().stream().map(RestoreChain.Step::runId).toList());
         assertTrue(c20.steps().get(0).whole());
         assertEquals(List.of("p1219"), c20.steps().get(1).partitions());
@@ -53,33 +53,43 @@ class RestoreChainTest {
         assertEquals(4 * 1024L * 3, c20.restoreBytes());
 
         // 18 日空运行：状态沿用 17 日，只有全量一步
-        assertEquals(List.of(1L), RestoreChain.chainFor(scopeRuns, rows, D17.plusDays(1), PARTS::get).orElseThrow()
+        assertEquals(List.of(1L), RestoreChain.chainFor(scopeRuns, rows, 2L, PARTS::get).orElseThrow()
                 .steps().stream().map(RestoreChain.Step::runId).toList());
 
         // 22 日：加列后从 21 日的整表起，不再用 17 日全量
-        assertEquals(List.of(5L, 6L), RestoreChain.chainFor(scopeRuns, rows, D17.plusDays(5), PARTS::get).orElseThrow()
+        assertEquals(List.of(5L, 6L), RestoreChain.chainFor(scopeRuns, rows, 6L, PARTS::get).orElseThrow()
                 .steps().stream().map(RestoreChain.Step::runId).toList());
 
         // 24 日新一轮全量里没有这张表：不能恢复到 24 日
-        assertTrue(RestoreChain.chainFor(scopeRuns, rows, D17.plusDays(7), PARTS::get).isEmpty());
+        assertTrue(RestoreChain.chainFor(scopeRuns, rows, 8L, PARTS::get).isEmpty());
 
-        // 可选日期：有成功备份且链完整的日子；23 日失败、24 日表已不在，都不能选
-        assertEquals(List.of(17, 18, 19, 20, 21, 22),
-                RestoreChain.selectableDates(scopeRuns, rows, D17, D17.plusDays(7), PARTS::get).stream()
-                        .map(LocalDate::getDayOfMonth).toList());
+        // 可选备份点（新到旧）：成功且链完整的那几次；23 日失败、24 日表已不在，都不能选
+        assertEquals(List.of(6L, 5L, 4L, 3L, 2L, 1L), RestoreChain.selectablePoints(scopeRuns, rows, D17, PARTS::get));
         // 保留期之外的不列
-        assertEquals(List.of(20, 21, 22),
-                RestoreChain.selectableDates(scopeRuns, rows, D17.plusDays(3), D17.plusDays(7), PARTS::get).stream()
-                        .map(LocalDate::getDayOfMonth).toList());
+        assertEquals(List.of(6L, 5L, 4L), RestoreChain.selectablePoints(scopeRuns, rows, D17.plusDays(3), PARTS::get));
+        // 不是这个库的成功备份：没有链
+        assertTrue(RestoreChain.chainFor(scopeRuns, rows, 7L, PARTS::get).isEmpty());
+    }
+
+    @Test
+    void twoBackupsOnTheSameDayRestoreToExactlyTheChosenOne() {
+        // 17 日夜里全量，同一天白天手动又备了一次（p1218 有变化），18 日夜里增量
+        var scopeRuns = List.of(run(1, 17, "FULL", 1L), run(2, 17, "DELTA", 1L), run(3, 18, "DELTA", 1L));
+        var rows = List.of(row(1, 17, "WHOLE", 1, "full"), row(2, 17, "PARTITIONS", 1, "d19"), row(3, 18, "PARTITIONS", 1, "d20"));
+        assertEquals(List.of(1L), RestoreChain.chainFor(scopeRuns, rows, 1L, PARTS::get).orElseThrow()
+                .steps().stream().map(RestoreChain.Step::runId).toList());
+        assertEquals(List.of(1L, 2L), RestoreChain.chainFor(scopeRuns, rows, 2L, PARTS::get).orElseThrow()
+                .steps().stream().map(RestoreChain.Step::runId).toList());
+        assertEquals(List.of(3L, 2L, 1L), RestoreChain.selectablePoints(scopeRuns, rows, D17, PARTS::get));
     }
 
     @Test
     void tableMovedOutOfScopeOrMissingWholeHasNoChain() {
         var scopeRuns = List.of(run(1, 17, "FULL", 1L), run(2, 18, "DELTA", 1L));
         var absent = List.of(row(1, 17, "WHOLE", 1, "full"), row(2, 18, "ABSENT", 1, null));
-        assertTrue(RestoreChain.chainFor(scopeRuns, absent, D17.plusDays(1), PARTS::get).isEmpty());
-        assertTrue(RestoreChain.chainFor(scopeRuns, absent, D17, PARTS::get).isPresent());
+        assertTrue(RestoreChain.chainFor(scopeRuns, absent, 2L, PARTS::get).isEmpty());
+        assertTrue(RestoreChain.chainFor(scopeRuns, absent, 1L, PARTS::get).isPresent());
         var noWhole = List.of(row(2, 18, "PARTITIONS", 1, "d19"));
-        assertTrue(RestoreChain.chainFor(scopeRuns, noWhole, D17.plusDays(1), PARTS::get).isEmpty());
+        assertTrue(RestoreChain.chainFor(scopeRuns, noWhole, 2L, PARTS::get).isEmpty());
     }
 }

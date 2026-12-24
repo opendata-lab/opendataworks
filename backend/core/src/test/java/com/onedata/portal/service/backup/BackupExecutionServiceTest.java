@@ -149,4 +149,41 @@ class BackupExecutionServiceTest {
         when(scopeMapper.selectByIdForUpdate(10L)).thenReturn(busy);
         assertThrows(BusinessException.class, () -> exec.retryRun(70L));
     }
+
+    @Test
+    void runNowIsRefusedInsideTheNightlyWindowAndStartsAManualRunOutsideIt() {
+        BackupPolicyMapper policyMapper = mock(BackupPolicyMapper.class);
+        BackupRunMapper runMapper = mock(BackupRunMapper.class);
+        BackupScopeMapper scopeMapper = mock(BackupScopeMapper.class);
+        BackupRepositoryService repos = mock(BackupRepositoryService.class);
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-23T02:00:00Z"));
+        Clock clock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(ZoneId z) { return this; }
+            @Override public Instant instant() { return now.get(); }
+        };
+        BackupExecutionService exec = new BackupExecutionService(
+                policyMapper, scopeMapper, mock(BackupRepositoryMapper.class), runMapper, mock(BackupItemMapper.class),
+                repos, mock(BackupManifestService.class), mock(BackupDorisClient.class), mock(BackupCapacityService.class),
+                noopTx(), r -> {}, clock, mock(org.springframework.context.ApplicationEventPublisher.class));
+        when(policyMapper.selectById(BackupPolicy.SINGLETON_ID)).thenReturn(policy("01:00", "06:00", 7, "02:00"));
+        BackupScope scope = new BackupScope(); scope.setId(10L); scope.setClusterId(1L); scope.setDbName("sales"); scope.setEnabled(true);
+        when(scopeMapper.selectByIdForUpdate(10L)).thenReturn(scope);
+        when(runMapper.insert(any(BackupRun.class))).thenAnswer(inv -> { ((BackupRun) inv.getArgument(0)).setId(70L); return 1; });
+
+        // 02:00 在 01:00–06:00 的夜间窗口里：交给定时任务
+        assertThrows(com.onedata.portal.exception.BusinessException.class, () -> exec.runNow(10L));
+        verify(runMapper, never()).insert(any(BackupRun.class));
+
+        // 14:00 窗口外：还没有全量，做一次手动全量，业务日为今天
+        now.set(Instant.parse("2026-12-23T14:00:00Z"));
+        BackupRun run = exec.runNow(10L);
+        assertEquals(BackupRun.TRIGGER_MANUAL, run.getTriggerType());
+        assertEquals(BackupRun.TYPE_FULL, run.getRunType());
+        assertEquals(LocalDate.of(2026, 12, 23), run.getBizDate());
+
+        // 库上已有进行中的任务时不能再点
+        scope.setActiveRunId(99L);
+        assertThrows(com.onedata.portal.exception.BusinessException.class, () -> exec.runNow(10L));
+    }
 }

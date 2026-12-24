@@ -21,3 +21,21 @@ export const fmtTime = (ts, short = false) => {
 }
 
 export const WEEKDAY_LABELS = ['每周一', '每周二', '每周三', '每周四', '每周五', '每周六', '每周日']
+
+const span = seconds => {
+  const s = Math.max(0, Math.round(seconds))
+  if (s < 60) return `${s} 秒`
+  if (s < 3600) return `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ''}`
+  const m = Math.floor((s % 3600) / 60)
+  return `${Math.floor(s / 3600)} 小时${m ? ` ${m} 分` : ''}`
+}
+const parse = ts => (ts ? new Date(String(ts).replace(' ', 'T')).getTime() : NaN)
+
+/** 运行耗时：结束 − 开始；还在跑的显示已进行多久；没有开始时间（跳过、未提交）显示 —。 */
+export const fmtDuration = (row, now = Date.now()) => {
+  const start = parse(row?.startedAt)
+  if (Number.isNaN(start)) return '—'
+  const end = parse(row?.finishedAt)
+  if (!Number.isNaN(end)) return span((end - start) / 1000)
+  return row?.status === 'RUNNING' || row?.status === 'PENDING' ? `已进行 ${span((now - start) / 1000)}` : '—'
+}

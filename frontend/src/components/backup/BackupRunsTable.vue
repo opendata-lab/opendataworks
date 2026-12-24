@@ -11,7 +11,9 @@
     </div>
 
     <el-table :data="runs" border style="width: 100%" v-loading="loading" empty-text="暂无符合条件的运行记录" data-testid="runs-table">
-      <el-table-column label="执行时间" width="155"><template #default="{ row }"><span class="tnum text-muted">{{ fmtTime(row.startedAt || row.finishedAt) }}</span></template></el-table-column>
+      <el-table-column label="开始时间" width="150"><template #default="{ row }"><span class="tnum text-muted">{{ fmtTime(row.startedAt || row.finishedAt) }}</span></template></el-table-column>
+      <el-table-column label="结束时间" width="150"><template #default="{ row }"><span class="tnum text-muted">{{ row.finishedAt ? fmtTime(row.finishedAt) : '—' }}</span></template></el-table-column>
+      <el-table-column label="耗时" width="100"><template #default="{ row }"><span class="tnum text-muted" :data-testid="`duration-${row.id}`">{{ fmtDuration(row) }}</span></template></el-table-column>
       <el-table-column label="库 / 表" min-width="170">
         <template #default="{ row }">
           <template v-if="isRestore(row)">
@@ -29,7 +31,7 @@
       <el-table-column label="覆盖对象" min-width="220">
         <template #default="{ row }">
           <span v-if="row.runType === 'RECOVER'" class="text-muted">从 Doris 回收站找回</span>
-          <span v-else-if="row.runType === 'RESTORE'" class="text-muted">{{ row.targetDate }} 的数据（整表）</span>
+          <span v-else-if="row.runType === 'RESTORE'" class="text-muted">恢复到 {{ fmtTime(row.targetBackupAt) }} 的备份（整表）</span>
           <span v-else-if="row.emptyRun" class="text-muted">无变化（空运行）</span>
           <template v-else>
             <button type="button" class="scope-expand-btn tnum" :data-testid="`expand-${row.id}`" @click="toggle(row)">{{ expanded[row.id] ? '▾' : '▸' }} {{ row.tableCount }} 张表 · {{ row.partitionCount }} 个分区</button>
@@ -63,6 +65,11 @@
           <el-tag v-else-if="row.status === 'EXPIRED'" type="info" size="small">已过保留期，已清理</el-tag>
         </template>
       </el-table-column>
+      <el-table-column v-if="restoreFrom" label="操作" width="80" fixed="right">
+        <template #default="{ row }">
+          <el-button v-if="row.status === 'SUCCESS' && !isRestore(row)" link type="primary" size="small" :data-testid="`restore-from-${row.id}`" @click="restoreFrom(row)">恢复</el-button>
+        </template>
+      </el-table-column>
     </el-table>
     <div class="pagination-row"><el-pagination v-model:current-page="filter.page" :page-size="filter.size" :total="total" layout="total, prev, pager, next" @current-change="reload" /></div>
   </div>
@@ -71,13 +78,15 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fmtSize, fmtTime } from './format'
+import { fmtDuration, fmtSize, fmtTime } from './format'
 
 // 平台「运行记录」和空间「备份记录」共用：load / detail 决定查哪边的接口；没有 retry 就不显示重试
 const props = defineProps({
   load: { type: Function, required: true },
   detail: { type: Function, required: true },
   retry: { type: Function, default: null },
+  // 空间「备份记录」：成功的备份行可以直接恢复到那一天
+  restoreFrom: { type: Function, default: null },
   // 平台管理员：解除需要人工处理的恢复
   resolve: { type: Function, default: null },
   initialStatus: { type: String, default: 'ALL' }

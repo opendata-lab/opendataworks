@@ -272,6 +272,8 @@ public class DataBackupService {
 
     public RunResponse retryRun(Long runId) { return toRunResponse(executionService.retryRun(runId)); }
 
+    public RunResponse runNow(Long scopeId) { return toRunResponse(executionService.runNow(scopeId)); }
+
     private BackupRun findLatestRun(Long scopeId, String type, String status) {
         return runMapper.selectOne(new LambdaQueryWrapper<BackupRun>()
                 .eq(BackupRun::getScopeId, scopeId).eq(BackupRun::getRunType, type)
@@ -287,7 +289,7 @@ public class DataBackupService {
                 r.getPartitionCount() == null ? 0 : r.getPartitionCount(),
                 r.getErrorMessage(), BackupRun.STATUS_FAILED.equals(r.getStatus())
                         && (BackupRun.TYPE_FULL.equals(r.getRunType()) || BackupRun.TYPE_DELTA.equals(r.getRunType())),
-                r.getTargetTable(), r.getTargetDate(), r.getBackupTableName());
+                r.getTargetTable(), r.getTargetBackupAt(), r.getBackupTableName());
     }
 
     private static String normalizeMode(String mode) {

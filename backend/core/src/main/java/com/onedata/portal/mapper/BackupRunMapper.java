@@ -175,9 +175,9 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
 
     /** 恢复链用：库的所有成功备份（含空运行），按日期排序。 */
     @Select("""
-            SELECT id AS runId, biz_date AS bizDate, run_type AS runType, round_id AS roundId FROM backup_run
+            SELECT id AS runId, biz_date AS bizDate, run_type AS runType, round_id AS roundId, COALESCE(started_at, finished_at) AS finishedAt FROM backup_run
             WHERE scope_id = #{scopeId} AND status = 'SUCCESS' AND run_type IN ('FULL', 'DELTA')
-            ORDER BY biz_date ASC, id ASC
+            ORDER BY id ASC
             """)
     List<ScopeRunRow> scopeSuccessRuns(@Param("scopeId") Long scopeId);
 
@@ -187,5 +187,7 @@ public interface BackupRunMapper extends BaseMapper<BackupRun> {
         private LocalDate bizDate;
         private String runType;
         private Long roundId;
+        /** 这次备份的执行时间（开始时间，与记录页「执行时间」一致）。 */
+        private java.time.LocalDateTime finishedAt;
     }
 }

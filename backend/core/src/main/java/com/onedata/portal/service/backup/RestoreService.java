@@ -122,16 +122,19 @@ public class RestoreService {
         return out;
     }
 
-    public RestoreDates dates(Long spaceId, Long clusterId, String dbName, String table) {
+    public RestorePoints points(Long spaceId, Long clusterId, String dbName, String table) {
         Target t = resolve(spaceId, clusterId, dbName, table);
-        LocalDate earliest = earliestDate(), latest = LocalDate.now(clock);
-        var runs = scopeRuns(t.scope());
-        var rows = history(t);
-        List<RestoreDate> dates = new ArrayList<>(RestoreChain.selectableDates(runs, rows, earliest, latest, manifest::parsePartitions)
-                .stream().map(d -> new RestoreDate(d, RestoreChain.chainFor(runs, rows, d, manifest::parsePartitions)
-                        .map(RestoreChain.Chain::restoreBytes).orElse(0L))).toList());
-        Collections.reverse(dates);
-        return new RestoreDates(dates, earliest, latest);
+        LocalDate earliest = earliestDate();
+        var rows = runMapper.scopeSuccessRuns(t.scope().getId());
+        var runs = toScopeRuns(rows);
+        var history = history(t);
+        Map<Long, BackupRunMapper.ScopeRunRow> byId = new HashMap<>();
+        rows.forEach(r -> byId.put(r.getRunId(), r));
+        List<RestorePoint> points = RestoreChain.selectablePoints(runs, history, earliest, manifest::parsePartitions).stream()
+                .map(id -> new RestorePoint(id, byId.get(id).getBizDate(), byId.get(id).getFinishedAt(), byId.get(id).getRunType(),
+                        RestoreChain.chainFor(runs, history, id, manifest::parsePartitions).map(RestoreChain.Chain::restoreBytes).orElse(0L)))
+                .toList();
+        return new RestorePoints(points, earliest);
     }
 
     public RestorePreview preview(Long spaceId, RestoreRequest req) {
@@ -144,7 +147,7 @@ public class RestoreService {
         if (targetDb == null || !IDENTIFIER.matcher(targetDb.trim()).matches()) {
             throw new IllegalArgumentException("目标库名只能包含字母、数字和下划线");
         }
-        List<ChainStep> steps = chainSteps(t, requireDate(t, req.targetDate()));
+        List<ChainStep> steps = chainSteps(t, requirePoint(t, req.targetRunId()).getRunId());
         String db = targetDb.trim();
         StringBuilder sql = new StringBuilder("-- 用 Doris ADMIN 账号逐条执行；每条执行后等 SHOW RESTORE FROM `")
                 .append(db).append("` 里该 Label 的 State 为 FINISHED 再执行下一条。平台不执行这些语句。\n");
@@ -166,7 +169,8 @@ public class RestoreService {
         }
         RestorePreview preview = buildPreview(spaceId, t, req);
         if (!preview.blockers().isEmpty()) throw new BusinessException(String.join("；", preview.blockers()));
-        List<ChainStep> steps = recover ? List.of() : chainSteps(t, req.targetDate());
+        BackupRunMapper.ScopeRunRow point = recover ? null : requirePoint(t, req.targetRunId());
+        List<ChainStep> steps = recover ? List.of() : chainSteps(t, point.getRunId());
         // 找回记下回收站里那张表的物理 ID，执行时只找回它、核对时也按它
         Long recycleId = recover ? recycleTableId(t) : null;
         LocalDateTime now = LocalDateTime.now(clock);
@@ -175,7 +179,7 @@ public class RestoreService {
         BackupRun run = tx.execute(s -> {
             BackupScope scope = scopeMapper.selectByIdForUpdate(t.scope().getId());
             if (scope.getActiveRunId() != null) throw new BusinessException("该库正在备份或恢复，请稍后再试");
-            if (!recover) requireChainStillValid(steps, req.targetDate());
+            if (!recover) requireChainStillValid(steps, point.getBizDate());
             BackupRun r = new BackupRun();
             r.setScopeId(scope.getId());
             r.setClusterId(scope.getClusterId());
@@ -195,7 +199,9 @@ public class RestoreService {
             r.setInitiatedBy(initiator);
             r.setSpaceId(spaceId);
             r.setTargetTable(t.table());
-            r.setTargetDate(recover ? null : req.targetDate());
+            r.setTargetDate(recover ? null : point.getBizDate());
+            r.setTargetRunId(recover ? null : point.getRunId());
+            r.setTargetBackupAt(recover ? null : point.getFinishedAt());
             r.setOriginalTableId(recover ? recycleId : t.tableId());
             r.setBackupTableName(t.exists() && !recover ? preview.backupTableName() : null);
             r.setChainJson(write(steps));
@@ -604,14 +610,15 @@ public class RestoreService {
         RecycleOption recycle = recycleOption(t);
         List<ChainStep> steps = List.of();
         long bytes = 0;
-        LocalDate date = null;
+        LocalDateTime backupAt = null;
         if (recover) {
             if (t.exists()) blockers.add("原名下已有表，不能从回收站找回");
             if (!recycle.available()) blockers.add("回收站里没有这张表或已过期，请改选日期从备份恢复");
         } else {
-            date = requireDate(t, req.targetDate());
-            steps = chainSteps(t, date);
-            bytes = RestoreChain.chainFor(scopeRuns(t.scope()), history(t), date, manifest::parsePartitions)
+            BackupRunMapper.ScopeRunRow point = requirePoint(t, req.targetRunId());
+            backupAt = point.getFinishedAt();
+            steps = chainSteps(t, point.getRunId());
+            bytes = RestoreChain.chainFor(scopeRuns(t.scope()), history(t), point.getRunId(), manifest::parsePartitions)
                     .map(RestoreChain.Chain::restoreBytes).orElse(0L);
         }
         // 同库互斥：账表占用或 Doris 里有进行中的备份/恢复（含平台外的作业）
@@ -646,7 +653,7 @@ public class RestoreService {
                     other ? List.of() : a.writers(), other ? List.of() : a.readers(), a.scheduleOnline());
         }).toList();
         int minutes = recover ? 1 : (int) Math.max(1, Math.ceil(bytes / (double) BYTES_PER_SECOND / 60.0) + steps.size());
-        return new RestorePreview(t.exists(), date, steps.size(), steps.stream().map(ChainStep::bizDate).toList(), bytes,
+        return new RestorePreview(t.exists(), backupAt, steps.size(), steps.stream().map(ChainStep::bizDate).toList(), bytes,
                 minutes, bak, workflows, blockers, recycle, availAfter, maxDisk, occupiedUntil);
     }
 
@@ -738,17 +745,19 @@ public class RestoreService {
         }
     }
 
-    private LocalDate requireDate(Target t, LocalDate date) {
-        if (date == null) throw new IllegalArgumentException("请选择恢复到哪一天");
-        if (date.isBefore(earliestDate()) || date.isAfter(LocalDate.now(clock))) {
-            throw new IllegalArgumentException("只能选择保留期内的日期");
-        }
-        return date;
+    /** 要恢复到的那次备份：必须是这个库的一次成功备份，且在保留期内。 */
+    private BackupRunMapper.ScopeRunRow requirePoint(Target t, Long runId) {
+        if (runId == null) throw new IllegalArgumentException("请选择恢复到哪一次备份");
+        var point = runMapper.scopeSuccessRuns(t.scope().getId()).stream()
+                .filter(r -> runId.equals(r.getRunId())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("这次备份不存在或已不可用，请刷新后另选"));
+        if (point.getBizDate().isBefore(earliestDate())) throw new IllegalArgumentException("只能选择保留期内的备份");
+        return point;
     }
 
-    private List<ChainStep> chainSteps(Target t, LocalDate date) {
-        var chain = RestoreChain.chainFor(scopeRuns(t.scope()), history(t), date, manifest::parsePartitions)
-                .orElseThrow(() -> new BusinessException("这一天没有完整的备份链，不能恢复，请另选日期"));
+    private List<ChainStep> chainSteps(Target t, Long targetRunId) {
+        var chain = RestoreChain.chainFor(scopeRuns(t.scope()), history(t), targetRunId, manifest::parsePartitions)
+                .orElseThrow(() -> new BusinessException("这张表到这次备份为止没有完整的备份链，不能恢复，请另选一次备份"));
         Map<Long, String> repoNames = new HashMap<>();
         return chain.steps().stream().map(s -> new ChainStep(s.runId(), s.bizDate(), s.snapshotName(), s.backupTimestamp(),
                 repoNames.computeIfAbsent(s.repoId(), id -> Optional.ofNullable(repoMapper.selectById(id))
@@ -757,8 +766,11 @@ public class RestoreService {
     }
 
     private List<RestoreChain.ScopeRun> scopeRuns(BackupScope scope) {
-        return runMapper.scopeSuccessRuns(scope.getId()).stream()
-                .map(r -> new RestoreChain.ScopeRun(r.getRunId(), r.getBizDate(), r.getRunType(), r.getRoundId())).toList();
+        return toScopeRuns(runMapper.scopeSuccessRuns(scope.getId()));
+    }
+
+    private static List<RestoreChain.ScopeRun> toScopeRuns(List<BackupRunMapper.ScopeRunRow> rows) {
+        return rows.stream().map(r -> new RestoreChain.ScopeRun(r.getRunId(), r.getBizDate(), r.getRunType(), r.getRoundId())).toList();
     }
 
     private List<BackupItemMapper.TableHistoryRow> history(Target t) {

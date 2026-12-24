@@ -33,6 +33,8 @@ public class BackupRun {
 
     public static final String TRIGGER_AUTO = "AUTO";
     public static final String TRIGGER_RETRY = "RETRY";
+    /** 平台管理员点「立即备份」，不受夜间窗口限制。 */
+    public static final String TRIGGER_MANUAL = "MANUAL";
 
     @TableId(type = IdType.AUTO)
     private Long id;
@@ -62,6 +64,9 @@ public class BackupRun {
     private Long spaceId;
     private String targetTable;
     private LocalDate targetDate;
+    /** 恢复到的那次备份（运行 ID）及其完成时间。 */
+    private Long targetRunId;
+    private LocalDateTime targetBackupAt;
     private Long originalTableId;
     private String backupTableName;
     private String chainJson;

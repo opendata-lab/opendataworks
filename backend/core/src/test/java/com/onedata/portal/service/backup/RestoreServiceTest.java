@@ -376,7 +376,7 @@ class RestoreServiceTest {
         assertEquals(BackupRun.STATUS_SUCCESS, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
         assertEquals(List.of("RECOVER TABLE `sales`.`tmp_new`"), sql);
         // 从备份恢复仍然要有备份记录
-        assertThrows(IllegalArgumentException.class, () -> service.preview(11L, new RestoreRequest(2L, "sales", "tmp_new", D22, "RESTORE", null)));
+        assertThrows(IllegalArgumentException.class, () -> service.preview(11L, new RestoreRequest(2L, "sales", "tmp_new", 2L, "RESTORE", null)));
     }
 
     @Test
@@ -428,7 +428,9 @@ class RestoreServiceTest {
     }
 
     private static RestoreRequest req(LocalDate date, Boolean confirmed) {
-        return new RestoreRequest(2L, "sales", "orders", date, "RESTORE", confirmed);
+        // 账表里 21 日全量是运行 1，22 日增量是运行 2：按备份点恢复
+        Long point = date == null ? null : date.equals(D21) ? 1L : 2L;
+        return new RestoreRequest(2L, "sales", "orders", point, "RESTORE", confirmed);
     }
 
     private static final Pattern EQ = Pattern.compile("(\\w+) = #\\{ew\\.paramNameValuePairs\\.(\\w+)}");

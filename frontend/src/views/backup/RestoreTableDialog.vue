@@ -2,17 +2,18 @@
   <el-dialog :model-value="modelValue" width="620px" data-testid="restore-dialog" @update:model-value="v => emit('update:modelValue', v)">
     <template #header>
       <div class="title">恢复表</div>
-      <div class="sub">按原表名原地恢复（原表存在时先重命名为 _bak 保留，再回放全量与增量备份）</div>
+      <div v-if="from" class="sub" data-testid="restore-from">把 {{ from.dbName }} 库中的一张表恢复到 {{ when(from.backupAt) }} 这次备份时的状态（原表存在时先重命名为 _bak 保留）</div>
+      <div v-else class="sub">按原表名原地恢复（原表存在时先重命名为 _bak 保留，再回放全量与增量备份）</div>
     </template>
 
     <el-form label-position="top" v-loading="loading">
       <el-form-item label="选择要恢复的表" required>
         <el-select v-model="tableKey" filterable placeholder="选择表" style="width: 100%" data-testid="restore-table" @change="onTableChange">
-          <el-option v-for="t in tables" :key="keyOf(t)" :value="keyOf(t)" :label="`${t.dbName}.${t.tableName}${t.exists ? '' : '（表已删除）'}`" />
+          <el-option v-for="t in shownTables" :key="keyOf(t)" :value="keyOf(t)" :label="`${t.dbName}.${t.tableName}${t.exists ? '' : '（表已删除）'}`" />
         </el-select>
       </el-form-item>
 
-      <el-form-item v-if="recycle?.available" label="恢复方式">
+      <el-form-item v-if="recycle?.available && !from" label="恢复方式">
         <el-radio-group v-model="mode" class="modes" data-testid="restore-mode" @change="refreshPreview">
           <el-radio value="RECOVER" border class="mode">
             <b>直接找回原表（数据完整，无需备份）</b> <el-tag size="small" type="success">推荐</el-tag>
@@ -20,19 +21,24 @@
           </el-radio>
           <el-radio value="RESTORE" border class="mode">
             <b>从历史备份恢复原表</b>
-            <div class="hint">选择保留期内的某一历史日期，直接按原表名回放全量与增量备份。</div>
+            <div class="hint">选择保留期内的某一次备份，按原表名回放到那次备份时的状态。</div>
           </el-radio>
         </el-radio-group>
       </el-form-item>
 
-      <el-form-item v-if="selected && mode === 'RESTORE'" required>
-        <template #label>选择保留期内的日期 <span class="muted">（共 {{ dates.length }} 天可恢复）</span></template>
-        <el-radio-group v-model="date" class="dates" data-testid="restore-dates" @change="refreshPreview">
-          <el-radio v-for="d in dates" :key="d.date" :value="d.date" border class="date">
-            {{ d.date }} 的数据 <span class="muted size">{{ size(d.restoreBytes) }}</span>
+      <el-form-item v-if="selected && mode === 'RESTORE' && from" label="恢复到">
+        <div data-testid="restore-from-point"><b>{{ when(from.backupAt) }}</b> 这次备份<span v-if="pointId" class="muted">　{{ size(points.find(p => p.runId === pointId)?.restoreBytes) }}</span></div>
+        <div v-if="!pointId" class="muted" data-testid="restore-from-missing">这张表不能恢复到这次备份：已过保留期，或这张表到这次备份为止没有完整的备份链</div>
+      </el-form-item>
+
+      <el-form-item v-if="selected && mode === 'RESTORE' && !from" required>
+        <template #label>选择要恢复到的那次备份 <span class="muted">（保留期内共 {{ points.length }} 次）</span></template>
+        <el-radio-group v-model="pointId" class="dates" data-testid="restore-points" @change="refreshPreview">
+          <el-radio v-for="p in points" :key="p.runId" :value="p.runId" border class="date">
+            {{ when(p.backupAt) }} 的备份 <span class="muted">{{ p.runType === 'FULL' ? '全量' : '增量' }}</span> <span class="muted size">{{ size(p.restoreBytes) }}</span>
           </el-radio>
         </el-radio-group>
-        <div v-if="!dates.length" class="muted">这张表在保留期内没有可恢复的日期</div>
+        <div v-if="!points.length" class="muted">这张表在保留期内没有可恢复的备份</div>
       </el-form-item>
 
       <template v-if="preview">
@@ -79,9 +85,14 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { spaceBackupApi } from '@/api/dataBackup'
-import { fmtSize } from '@/components/backup/format'
+import { fmtSize, fmtTime } from '@/components/backup/format'
 
-const props = defineProps({ modelValue: Boolean, spaceId: { type: String, required: true } })
+const props = defineProps({
+  modelValue: Boolean,
+  spaceId: { type: String, required: true },
+  // 从备份记录进入：{ clusterId, dbName, runId, backupAt }，只列这个库的表，固定恢复到这次备份
+  from: { type: Object, default: null }
+})
 const emit = defineEmits(['update:modelValue', 'submitted'])
 
 const loading = ref(false)
@@ -89,8 +100,8 @@ const submitting = ref(false)
 const tables = ref([])
 const tableKey = ref('')
 const mode = ref('RESTORE')
-const dates = ref([])
-const date = ref('')
+const points = ref([])
+const pointId = ref(null)
 const preview = ref(null)
 const recycle = ref(null)
 const confirmed = ref(false)
@@ -100,8 +111,12 @@ let tableSeq = 0
 let previewSeq = 0
 
 const keyOf = t => `${t.clusterId}|${t.dbName}|${t.tableName}`
+const shownTables = computed(() => props.from
+  ? tables.value.filter(t => t.clusterId === props.from.clusterId && t.dbName === props.from.dbName && t.exists)
+  : tables.value)
 const selected = computed(() => tables.value.find(t => keyOf(t) === tableKey.value) || null)
 const size = b => fmtSize(b)
+const when = t => (t ? fmtTime(t) : '')
 const capacityBlocked = computed(() => (preview.value?.blockers || []).some(b => b.includes('剩余空间') || b.includes('磁盘')))
 const recycleLeft = computed(() => {
   const s = recycle.value?.remainingSeconds
@@ -109,39 +124,41 @@ const recycleLeft = computed(() => {
 })
 const request = () => selected.value && ({
   clusterId: selected.value.clusterId, dbName: selected.value.dbName, tableName: selected.value.tableName,
-  targetDate: mode.value === 'RESTORE' ? date.value || null : null, mode: mode.value, confirmed: confirmed.value
+  targetRunId: mode.value === 'RESTORE' ? pointId.value || null : null, mode: mode.value, confirmed: confirmed.value
 })
 const canSubmit = computed(() => preview.value && !preview.value.blockers.length
-  && (mode.value === 'RECOVER' || (date.value && confirmed.value)))
+  && (mode.value === 'RECOVER' || (pointId.value && confirmed.value)))
 
 watch(() => props.modelValue, async open => {
   if (!open) return
   Object.assign(manual, { visible: false, targetDb: '', sql: '' })
-  tableKey.value = ''; preview.value = null; recycle.value = null; dates.value = []; date.value = ''; confirmed.value = false
+  tableKey.value = ''; preview.value = null; recycle.value = null; points.value = []; pointId.value = null; confirmed.value = false
   loading.value = true
   try { tables.value = await spaceBackupApi.restoreTables(props.spaceId) || [] } finally { loading.value = false }
 }, { immediate: true })
 
 async function onTableChange() {
   const t = selected.value
-  preview.value = null; date.value = ''; confirmed.value = false; recycle.value = null
+  preview.value = null; pointId.value = null; confirmed.value = false; recycle.value = null
   if (!t) return
   const mine = ++tableSeq
   loading.value = true
   try {
-    // 刚删、从没备份过的表没有可选日期，只能直接找回
-    const res = await spaceBackupApi.restoreDates(props.spaceId, { clusterId: t.clusterId, dbName: t.dbName, tableName: t.tableName },
+    // 刚删、从没备份过的表没有可选的备份，只能直接找回
+    const res = await spaceBackupApi.restorePoints(props.spaceId, { clusterId: t.clusterId, dbName: t.dbName, tableName: t.tableName },
       { errorNotification: 'silent' }).catch(() => null)
     if (mine !== tableSeq) return
-    dates.value = res?.dates || []
+    points.value = res?.points || []
     // 已删的表先看回收站：能找回就默认直接找回
     if (!t.exists) {
-      const p = await spaceBackupApi.restorePreview(props.spaceId, { ...request(), mode: 'RECOVER', targetDate: null })
+      const p = await spaceBackupApi.restorePreview(props.spaceId, { ...request(), mode: 'RECOVER', targetRunId: null })
       if (mine !== tableSeq) return
       recycle.value = p.recycle
     }
     mode.value = recycle.value?.available ? 'RECOVER' : 'RESTORE'
-    if (mode.value === 'RESTORE' && dates.value.length) date.value = dates.value[0].date
+    if (mode.value === 'RESTORE' && points.value.length) {
+      pointId.value = props.from ? (points.value.find(p => p.runId === props.from.runId)?.runId || null) : points.value[0].runId
+    }
     await refreshPreview()
   } finally {
     if (mine === tableSeq) loading.value = false
@@ -150,7 +167,7 @@ async function onTableChange() {
 
 async function refreshPreview() {
   confirmed.value = false
-  if (!selected.value || (mode.value === 'RESTORE' && !date.value)) { preview.value = null; return }
+  if (!selected.value || (mode.value === 'RESTORE' && !pointId.value)) { preview.value = null; return }
   const mine = ++previewSeq
   const res = await spaceBackupApi.restorePreview(props.spaceId, request())
   if (mine === previewSeq) preview.value = res
