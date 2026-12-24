@@ -71,6 +71,18 @@ final class SpaceAccountGrants {
         return true;
     }
 
+    /**
+     * Doris 的 SHOW GRANTS 里这个账号有没有覆盖 db.table 的授权：全局、internal 目录、整库或这张表本身。
+     * Doris 按名字记授权，表删掉后表级授权还在（2026-12-24 在 2.0.15 实测），角色授予的权限也合并在这几列里。
+     * 用来判断已删除的表算不算这个空间的——和 Databricks 的 SHOW TABLES DROPPED 一样，只列有权限恢复的。
+     */
+    static boolean dorisCovers(List<Map<String, Object>> rows, String database, String table) {
+        var grants = new LinkedHashSet<Grant>();
+        for (var row : rows) parseDoris(row, grants);
+        Set<String> scopes = Set.of("*", "internal", "internal." + database, "internal." + database + "." + table);
+        return grants.stream().anyMatch(grant -> scopes.contains(grant.scope()));
+    }
+
     private static boolean parseDoris(Map<String, Object> row, Set<Grant> grants) {
         boolean recognized = false;
         for (String column : List.of("globalprivs", "catalogprivs", "databaseprivs", "tableprivs", "colprivs")) {
