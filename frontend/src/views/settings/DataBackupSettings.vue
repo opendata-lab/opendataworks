@@ -117,6 +117,7 @@
             <span class="text-muted">至</span>
             <el-select v-model="settingsDrawer.form.windowEnd" style="flex: 1" class="mono"><el-option v-for="h in HOURS" :key="h" :label="h" :value="h" /></el-select>
           </div>
+          <div class="field-help">每晚允许自动备份的时间段，选业务低峰；全量时刻要落在窗口内。窗口外可在备份库上「立即备份」</div>
         </el-form-item>
         <el-form-item label="平台总容量上限" required>
           <div class="inline-pair">
@@ -399,11 +400,12 @@ onMounted(loadInitial)
 </script>
 
 <style scoped>
-.backup-page { max-width: 1160px; }
 .plain-settings-line, .plain-usage-band { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 13px; }
 .plain-settings-line { padding-bottom: 12px; }
 .plain-usage-band { padding: 14px 0; }
 .usage-left, .usage-status, .filter-left, .inline-pair { display: flex; align-items: center; gap: 10px; }
+/* 表单项里的一行多个控件要占满整行，否则 flex: 1 的下拉框会被压成只剩箭头 */
+.inline-pair { width: 100%; }
 .usage-left { flex: 1; gap: 16px; min-width: 0; }
 .usage-numbers { white-space: nowrap; display: flex; gap: 6px; }
 .usage-pct { font-weight: 600; }

@@ -501,7 +501,7 @@ describe('DataStudioNew runtime mount smoke', () => {
     wrapper.unmount()
   })
 
-  it('switching space clears results, selected datasource, confirmations and catalog caches, drops stale responses, and keeps user drafts intact', async () => {
+  it('switching space opens that space\'s own tabs, clears results and caches, drops stale responses, and restores the drafts when switching back', async () => {
     const authStore = useAuthStore()
     authStore.currentUser = { userId: '1', username: 'alice', role: 'user' }
     const spaces = useSpaceStore()
@@ -546,9 +546,8 @@ describe('DataStudioNew runtime mount smoke', () => {
     await flushPromises()
 
     expect(msgBoxClose).toHaveBeenCalled()
-    expect(state.tabStates['query:draft1'].queryResult.rows).toEqual([])
-    expect(state.tabStates['query:draft1'].query.sourceId).toBe('')
-    expect(state.tabStates['query:draft1'].query.dbName).toBe('')
+    // 空间 2 有自己的一套 Tab：空间 1 的草稿不跟过来（用户 2026-12-24 反馈：带过来的表在新空间没有权限）
+    expect(state.openTabs.map(t => t.id)).not.toContain('query:draft1')
     expect(state.schemaStore['10']).toBeUndefined()
     expect(state.tableStore['10']).toBeUndefined()
     expect(state.columnStore['10::sales::orders']).toBeUndefined()
@@ -559,24 +558,22 @@ describe('DataStudioNew runtime mount smoke', () => {
     resolveStaleExec({ columns: ['secret'], rows: [{ secret: 'leaked' }], resultSets: [{ columns: ['secret'], rows: [{ secret: 'leaked' }] }] })
     await runPromise
     await flushPromises()
-    expect(state.tabStates['query:draft1'].queryResult.rows).toEqual([])
+    expect(Object.values(state.tabStates).some(t => (t?.queryResult?.rows || []).some(r => r.secret))).toBe(false)
 
-    // User draft SQL and user-only storage key remain unaffected by space switch.
-    expect(state.openTabs.map(t => t.id)).toEqual(['query:draft1'])
-    expect(state.tabStates['query:draft1'].query.sql).toBe('SELECT * FROM sales.orders')
-    const key = buildWorkspaceTabsStorageKey({ user: authStore.currentUser })
-    expect(key).toBe('odw:datastudio:workspace-tabs:v1:user:1')
-    wrapper.unmount()
-    const persisted = JSON.parse(localStorage.getItem(key))
+    // 空间 1 的草稿按「用户 + 空间」存着
+    const key1 = buildWorkspaceTabsStorageKey({ user: authStore.currentUser, spaceId: '1' })
+    expect(key1).toBe('odw:datastudio:workspace-tabs:v1:user:1:space:1')
+    const persisted = JSON.parse(localStorage.getItem(key1))
     expect(persisted.tabs[0].sql).toBe('SELECT * FROM sales.orders')
 
-    // Remounting Studio in space 2 restores the same user draft without space-keyed isolation.
-    listClusters.mockResolvedValueOnce([{ id: 20, clusterName: 'fin_doris', sourceType: 'DORIS', isDefault: 1 }])
-    const wrapper2 = mountStudio()
+    // 切回空间 1：草稿回来
+    listClusters.mockResolvedValueOnce([{ id: 10, clusterName: 'sales_doris', sourceType: 'DORIS', isDefault: 1 }])
+    spaces.remember(1)
+    reactiveRouteState.query = { spaceId: '1' }
     await flushPromises()
-    expect(wrapper2.vm.$.setupState.openTabs.map(t => t.id)).toEqual(['query:draft1'])
-    expect(wrapper2.vm.$.setupState.tabStates['query:draft1'].query.sql).toBe('SELECT * FROM sales.orders')
-    wrapper2.unmount()
+    expect(state.openTabs.map(t => t.id)).toContain('query:draft1')
+    expect(state.tabStates['query:draft1'].query.sql).toBe('SELECT * FROM sales.orders')
+    wrapper.unmount()
   })
 
   it('shows empty datasource hint in Studio when current space has no datasources', async () => {

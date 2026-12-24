@@ -906,9 +906,11 @@ provide('dataStudioCatalogCtx', {
   getDownstreamCount,
 })
 
+const activeSpaceId = computed(() => String(route.query?.spaceId || spaces.currentSpaceId || ''))
 const workspaceStorageKey = computed(() =>
   buildWorkspaceTabsStorageKey({
     user: authStore.currentUser,
+    spaceId: activeSpaceId.value,
     isDemoMode,
   })
 )
@@ -971,7 +973,6 @@ const resetStudioState = () => {
   }
 }
 
-const activeSpaceId = computed(() => String(route.query?.spaceId || spaces.currentSpaceId || ''))
 const catalogEmptyText = computed(() => {
   if (searchKeyword.value.trim()) return '未找到匹配的表'
   if (!isDemoMode && !dbLoading.value && !dataSources.value.length) return '请空间管理员添加数据源'
@@ -1113,10 +1114,11 @@ const initializeWorkspaceForCurrentUser = async () => {
   normalizePaneRatios()
 }
 
+// 演示模式只有一个工作区键，切换空间时仍按原来的方式清掉数据源；正式环境由下面的工作区键切换整体换一套 Tab
 watch(
   activeSpaceId,
   (nextSpaceId, prevSpaceId) => {
-    if (!isMounted || nextSpaceId === prevSpaceId || !prevSpaceId) return
+    if (!isDemoMode || !isMounted || nextSpaceId === prevSpaceId || !prevSpaceId) return
     void resetForSpaceSwitch()
   },
   { flush: 'sync' }
