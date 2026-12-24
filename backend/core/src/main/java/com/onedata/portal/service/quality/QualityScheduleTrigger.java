@@ -30,6 +30,7 @@ public class QualityScheduleTrigger {
     static final String TRIGGER = "SCHEDULE";
 
     private final TableQualityRuleMapper rules;
+    private final com.onedata.portal.mapper.SpaceMapper spaces;
     private final TableQualityResultMapper results;
     private final DataTableMapper tables;
     private final TableQualityService quality;
@@ -77,7 +78,8 @@ public class QualityScheduleTrigger {
         if ("FRESHNESS".equals(rule.getRuleType())
                 && (!freshness.isEnabled() || !QualityMeasurement.hasFreshnessThreshold(params))) return;
         // 旧规则没有记录保存时的空间：用产出这张表的工作流所在的空间
-        Long spaceId = rule.getSpaceId() != null ? rule.getSpaceId() : rules.producerSpace(table.getId());
+        Long spaceId = rule.getSpaceId() != null && active(rule.getSpaceId()) ? rule.getSpaceId() : rules.producerSpace(table.getId());
+        if (spaceId != null && !active(spaceId)) spaceId = null; // 空间已删除：不用它的账号查、也不往那里发通知
         if (spaceId == null) {
             log.warn("Scheduled quality check of rule {} skipped: no space recorded and no producing workflow; save the rule again", rule.getId());
             return;
@@ -85,5 +87,10 @@ public class QualityScheduleTrigger {
         String date = QualityMeasurement.needsDate(rule.getRuleType(), rule.getStrength(), params)
                 ? now.toLocalDate().minusDays(1).toString() : null;
         checks.check(table, rule, params, date, spaceId, null, null, "system", TRIGGER);
+    }
+
+    private boolean active(Long spaceId) {
+        var space = spaces.selectById(spaceId);
+        return space != null && space.getDeletedAt() == null;
     }
 }

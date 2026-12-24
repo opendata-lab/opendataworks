@@ -60,7 +60,10 @@ public class SpaceSourceCollectionService {
     private List<Status> statuses(List<SpaceDatasource> rows) {
         Map<Long, String> names = new HashMap<>();
         List<Status> out = new ArrayList<>();
+        Map<Long, Boolean> deleted = new HashMap<>();
         for (SpaceDatasource row : rows) {
+            // 已删除空间的数据源不出现在采集列表里
+            if (deleted.computeIfAbsent(row.getSpaceId(), sid -> { Space s = spaces.selectById(sid); return s != null && s.getDeletedAt() != null; })) continue;
             DorisCluster endpoint = endpoints.selectById(row.getClusterId());
             if (endpoint == null || ComputeSourceService.isDoris(endpoint.getSourceType())) continue;
             String spaceName = names.computeIfAbsent(row.getSpaceId(), sid -> {

@@ -18,7 +18,7 @@ public interface SpaceMemberMapper extends BaseMapper<SpaceMember> {
             FROM space s
             LEFT JOIN space_member_rel m ON m.space_id=s.id AND m.subject_type=#{type} AND m.subject_id=#{id}
             LEFT JOIN space_member_rel a ON a.space_id=s.id AND a.subject_type='ALL' AND #{type}='USER'
-            WHERE m.subject_id IS NOT NULL OR a.subject_id IS NOT NULL ORDER BY s.id
+            WHERE (m.subject_id IS NOT NULL OR a.subject_id IS NOT NULL) AND s.deleted_at IS NULL ORDER BY s.id
             """)
     java.util.List<com.onedata.portal.service.permission.SubjectAccessService.Access> memberships(
             @Param("id") Long id, @Param("type") String type);

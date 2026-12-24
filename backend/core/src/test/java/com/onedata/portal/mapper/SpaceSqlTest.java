@@ -74,7 +74,8 @@ class SpaceSqlTest {
                     + " (3,2,'5',7,'dw',NULL), (4,2,'6',7,'dw',NULL)");
             config.addMapper(TaskExecutionLogMapper.class);
             st.execute("CREATE TABLE space(id BIGINT, name VARCHAR, is_default INTEGER, dolphin_config_id BIGINT,"
-                    + " project_name VARCHAR, project_code BIGINT)");
+                    + " project_name VARCHAR, project_code BIGINT, deleted_at TIMESTAMP, deleted_by VARCHAR,"
+                    + " purged_at TIMESTAMP, deleted_snapshot VARCHAR)");
             st.execute("INSERT INTO space(id,name,is_default) VALUES (1,'A',1),(2,'B',0)");
             st.execute("CREATE TABLE space_member_rel(id BIGINT, space_id BIGINT, subject_type VARCHAR,"
                     + " subject_id BIGINT, role VARCHAR)");
