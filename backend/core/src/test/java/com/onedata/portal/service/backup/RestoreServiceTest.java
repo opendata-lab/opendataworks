@@ -55,6 +55,7 @@ class RestoreServiceTest {
     private final Deque<String> jobOutcomes = new ArrayDeque<>();
     /** 刚提交的作业要过几次 SHOW RESTORE 才出现。 */
     private int hiddenPolls;
+    private final Set<Long> deletingRuns = new HashSet<>();
     private final List<Map<String, Object>> hiddenJobs = new ArrayList<>();
     private long nextTableId = 500;
     private final Map<Long, BackupRun> runs = new HashMap<>();
@@ -118,6 +119,11 @@ class RestoreServiceTest {
         });
         when(runMapper.selectById(anyLong())).thenAnswer(inv -> copy(runs.get((Long) inv.getArgument(0))));
         when(runMapper.update(isNull(), any())).thenAnswer(inv -> applyUpdate(inv.getArgument(1)));
+        // 链上的备份运行：默认都还是成功状态，个别用例改成清理中
+        when(runMapper.selectBatchIds(anyCollection())).thenAnswer(inv -> ((Collection<?>) inv.getArgument(0)).stream().map(id -> {
+            var r = new BackupRun(); r.setId((Long) id);
+            r.setStatus(deletingRuns.contains(id) ? BackupRun.STATUS_DELETING : BackupRun.STATUS_SUCCESS); return r;
+        }).toList());
     }
 
     @AfterEach
@@ -222,6 +228,31 @@ class RestoreServiceTest {
         assertEquals(BackupRun.STATUS_FAILED, run.getStatus(), run.getErrorMessage());
         assertTrue(run.getErrorMessage().contains(RestoreService.ROLLED_BACK), run.getErrorMessage());
         assertEquals(42L, tables.get("orders"));
+    }
+
+    @Test
+    void aChainThatCleanupJustExpiredIsRejectedUnderTheLock() {
+        // 预检之后、加锁之前，清理把 21 日那一轮标成了清理中：不能再用这条链，也不能动表
+        tables.put("orders", 42L);
+        deletingRuns.add(1L);
+        assertThrows(BusinessException.class, () -> service.submit(11L, req(D22, true)));
+        assertTrue(sql.isEmpty());
+        assertTrue(runs.isEmpty());
+    }
+
+    @Test
+    void aSubmittedJobThatNeverShowsUpNeedsAttentionInsteadOfRollingBack() {
+        tables.put("orders", 42L);
+        jobOutcomes.add("LATE_FINISHED");
+        hiddenPolls = 1000;
+        Long runId = service.submit(11L, req(D22, true));
+        assertEquals(BackupRun.STATUS_RUNNING, runs.get(runId).getStatus());
+        runs.get(runId).setStepSubmittedAt(LocalDateTime.of(2026, 12, 23, 1, 49)); // 11 分钟前
+        tick(); // 回放判定看不到作业
+        tick(); // 回滚：看不到的作业不能当成已取消
+        assertEquals(BackupRun.STATUS_NEEDS_ATTENTION, runs.get(runId).getStatus(), runs.get(runId).getErrorMessage());
+        assertFalse(sql.stream().anyMatch(x -> x.startsWith("DROP") || x.endsWith("RENAME `orders`")), sql.toString());
+        verify(protection, never()).resume(anyLong());
     }
 
     @Test
@@ -365,7 +396,9 @@ class RestoreServiceTest {
                     "State", state.replace("LATE_", "").replace("_THEN_DROP", ""), "Status", "[OK]");
             if (state.startsWith("LATE_")) hiddenJobs.add(job); else jobs.add(job);
             tables.putIfAbsent(m.group(2), nextTableId++);
-            if (state.endsWith("_THEN_DROP")) throw new IllegalStateException("Communications link failure");
+            if (state.endsWith("_THEN_DROP")) {
+                throw new IllegalStateException(new java.sql.SQLException("Communications link failure", "08S01"));
+            }
             // 回放创建原名下的新表（失败的作业也可能留下半成品）
             tables.putIfAbsent(m.group(2), nextTableId++);
         }

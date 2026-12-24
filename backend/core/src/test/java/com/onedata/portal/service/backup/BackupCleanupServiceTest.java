@@ -154,6 +154,18 @@ class BackupCleanupServiceTest {
     }
 
     @Test
+    void retentionChangedDuringTheScanDefersMarking() {
+        var policy = new BackupPolicy();
+        policy.setId(BackupPolicy.SINGLETON_ID); policy.setMinioConfigId(1L); policy.setRetentionWeeks(2);
+        var extended = new BackupPolicy();
+        extended.setId(BackupPolicy.SINGLETON_ID); extended.setMinioConfigId(1L); extended.setRetentionWeeks(4);
+        when(policies.selectById(BackupPolicy.SINGLETON_ID)).thenReturn(policy, extended);
+        when(runs.selectList(any())).thenReturn(twoOldRounds(), List.of());
+        service.tick();
+        verify(runs, never()).update(any(), any());
+    }
+
+    @Test
     void snapshotNotOwnedByThePlatformIsNeverDeleted() {
         var foreign = run(10, "FULL", "2026-12-01", "DELETING", true);
         foreign.setSnapshotName("manual_snapshot");

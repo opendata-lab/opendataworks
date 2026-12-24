@@ -34,6 +34,12 @@ public class BackupS3Client {
         boolean uploaded = false;
         try (S3Client client = openClient(config)) {
             client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+            // 开过版本控制的 bucket 删对象只会留下删除标记，过期清理腾不出空间
+            BucketVersioningStatus versioning = client.getBucketVersioning(
+                    GetBucketVersioningRequest.builder().bucket(bucket).build()).status();
+            if (versioning != null && versioning != BucketVersioningStatus.UNKNOWN_TO_SDK_VERSION) {
+                throw new BusinessException("bucket「" + bucket + "」开启过版本控制，过期备份删不掉，请换一个未开启版本控制的 bucket");
+            }
             client.listObjectsV2(ListObjectsV2Request.builder()
                     .bucket(bucket).prefix(".odw-backup-probe-").maxKeys(1).build());
             client.putObject(PutObjectRequest.builder().bucket(bucket).key(probeKey).build(),

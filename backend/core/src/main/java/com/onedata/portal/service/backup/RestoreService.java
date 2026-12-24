@@ -175,6 +175,7 @@ public class RestoreService {
         BackupRun run = tx.execute(s -> {
             BackupScope scope = scopeMapper.selectByIdForUpdate(t.scope().getId());
             if (scope.getActiveRunId() != null) throw new BusinessException("该库正在备份或恢复，请稍后再试");
+            if (!recover) requireChainStillValid(steps, req.targetDate());
             BackupRun r = new BackupRun();
             r.setScopeId(scope.getId());
             r.setClusterId(scope.getClusterId());
@@ -329,18 +330,20 @@ public class RestoreService {
             try {
                 doris.executeDdl(run.getClusterId(), restoreSql(run.getDbName(), run.getTargetTable(), step));
             } catch (RuntimeException e) {
-                // Doris 拒绝了这条 RESTORE（快照缺件、库表状态不对等）：本步没有作业，清掉已提交标记再按失败回滚；
-                // 万一是连接断开而 Doris 其实收下了，回滚前还会看库上有没有在跑的回放
-                runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
-                        .eq(BackupRun::getDorisJobId, marker).set(BackupRun::getDorisJobId, null));
-                run.setDorisJobId(null);
+                // Doris 明确拒绝了这条 RESTORE（快照缺件、库表状态不对等）：本步没有作业，清掉已提交标记再按失败回滚。
+                // 连接断开时 Doris 可能已经收下：保留标记，回滚会等作业出现或结束，超时仍看不到就转人工处理
+                if (!connectionLost(e)) {
+                    runMapper.update(null, new LambdaUpdateWrapper<BackupRun>().eq(BackupRun::getId, run.getId())
+                            .eq(BackupRun::getDorisJobId, marker).set(BackupRun::getDorisJobId, null));
+                    run.setDorisJobId(null);
+                }
                 throw new BusinessException("第 " + (index + 1) + " 步回放提交失败：" + BackupExecutionService.sanitizeError(e));
             }
         }
         Map<String, Object> job = currentRestoreJob(run, step.snapshot());
         if (job == null) {
             // 标了已提交却一直看不到新作业（提交前进程中断，或 Doris 状态不明）：不无限等，交给平台管理员核实
-            if (run.getDorisJobId() < 0 && missingTooLong(run)) {
+            if (missingTooLong(run) && !BackupExecutionService.hasActiveDorisJob(doris.showRestore(run.getClusterId(), run.getDbName()))) {
                 throw new BusinessException("第 " + (index + 1) + " 步提交后 " + MISSING_JOB_LIMIT.toMinutes()
                         + " 分钟仍看不到 Doris 回放作业，提交状态不明");
             }
@@ -363,10 +366,30 @@ public class RestoreService {
         }
     }
 
+    /** 锁库后再核对一次：预检到加锁之间过了零点或清理把这一轮标成了过期，就不能再用这条链。 */
+    private void requireChainStillValid(List<ChainStep> steps, LocalDate targetDate) {
+        List<Long> ids = steps.stream().map(ChainStep::runId).distinct().toList();
+        long ok = runMapper.selectBatchIds(ids).stream().filter(r -> BackupRun.STATUS_SUCCESS.equals(r.getStatus())).count();
+        if (targetDate.isBefore(earliestDate()) || ok != ids.size()) {
+            throw new BusinessException("这一天的备份刚过保留期或正在清理，请刷新后另选日期");
+        }
+    }
+
     /** 已提交的一步超过时限仍看不到作业。用应用时钟记下的提交时间，旧记录没有时退回到开始时间。 */
     private boolean missingTooLong(BackupRun run) {
         LocalDateTime since = run.getStepSubmittedAt() != null ? run.getStepSubmittedAt() : run.getStartedAt();
         return since == null || since.plus(MISSING_JOB_LIMIT).isBefore(LocalDateTime.now(clock));
+    }
+
+    /** 连接断开、超时这类错误：语句可能已经被 Doris 收下。 */
+    static boolean connectionLost(Throwable e) {
+        for (Throwable c = e; c != null; c = c.getCause()) {
+            if (c instanceof java.sql.SQLException sql && sql.getSQLState() != null && sql.getSQLState().startsWith("08")) return true;
+            if (c instanceof java.sql.SQLRecoverableException || c instanceof java.sql.SQLTransientConnectionException
+                    || c instanceof java.io.IOException) return true;
+            if (c.getClass().getName().contains("CommunicationsException")) return true;
+        }
+        return false;
     }
 
     private long maxRestoreJobId(BackupRun run) {
@@ -387,9 +410,10 @@ public class RestoreService {
         for (var row : doris.showRestore(run.getClusterId(), run.getDbName())) {
             Long id = BackupDorisClient.toLong(row.get("JobId"));
             if (id == null) continue;
-            if (marker > 0) {
-                if (id.equals(marker)) return row;
-            } else if (label.equals(String.valueOf(row.get("Label"))) && id > -marker - 1 && id > foundId) {
+            if (marker > 0 && id.equals(marker)) return row;
+            // 已知 ID 找不到时（FE 重启后作业可能换了 ID），认同一 Label 下更新的作业
+            long floor = marker > 0 ? marker : -marker - 1;
+            if (label.equals(String.valueOf(row.get("Label"))) && id > floor && id > foundId) {
                 found = row;
                 foundId = id;
             }
@@ -500,8 +524,13 @@ public class RestoreService {
                 return; // 下一分钟确认已取消再继续
             }
         } else {
-            if (jobId != null && jobId < 0 && !missingTooLong(run)) return; // 刚提交，作业可能还没出现在 SHOW RESTORE 里
             if (BackupExecutionService.hasActiveDorisJob(doris.showRestore(run.getClusterId(), run.getDbName()))) return;
+            if (jobId != null && jobId < 0) {
+                if (!missingTooLong(run)) return; // 刚提交，作业可能还没出现在 SHOW RESTORE 里
+                attention(run, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败")
+                        + "；提交的回放作业一直看不到，无法确认 Doris 是否收下，已保持暂停，请平台管理员处理");
+                return;
+            }
         }
         if (run.getOriginalTableId() == null) {
             attention(run, Objects.requireNonNullElse(run.getErrorMessage(), "恢复失败")

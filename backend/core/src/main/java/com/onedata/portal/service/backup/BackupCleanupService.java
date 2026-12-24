@@ -54,7 +54,7 @@ public class BackupCleanupService {
         LocalDate earliest = LocalDate.now(clock).minusDays(7L * policy.getRetentionWeeks() - 1);
         for (BackupScope scope : scopeMapper.selectList(null)) {
             try {
-                expireRounds(scope, earliest);
+                expireRounds(scope, policy.getRetentionWeeks(), earliest);
             } catch (RuntimeException e) {
                 log.warn("Backup cleanup skipped scope {}.{}: {}", scope.getClusterId(), scope.getDbName(), e.getMessage());
             }
@@ -79,7 +79,7 @@ public class BackupCleanupService {
                 .map(BackupRun::getId).max(Comparator.naturalOrder()).orElse(null);
     }
 
-    private void expireRounds(BackupScope scope, LocalDate earliest) {
+    private void expireRounds(BackupScope scope, int retentionWeeks, LocalDate earliest) {
         if (scope.getActiveRunId() != null) return;
         List<BackupRun> runs = runMapper.selectList(new LambdaQueryWrapper<BackupRun>()
                 .eq(BackupRun::getScopeId, scope.getId())
@@ -100,6 +100,11 @@ public class BackupCleanupService {
         tx.executeWithoutResult(s -> {
             BackupScope locked = scopeMapper.selectByIdForUpdate(scope.getId());
             if (locked == null || locked.getActiveRunId() != null) return;
+            // 扫描期间管理员改了保留周数，或把库重新加回、移出：这一轮先不动，下一分钟按新设置重算
+            BackupPolicy current = policyMapper.selectById(BackupPolicy.SINGLETON_ID);
+            if (current == null || !Objects.equals(current.getRetentionWeeks(), retentionWeeks)
+                    || !Objects.equals(locked.getEnabled(), scope.getEnabled())
+                    || !Objects.equals(locked.getDisabledAt(), scope.getDisabledAt())) return;
             if (!withSnapshot.isEmpty()) mark(withSnapshot, BackupRun.STATUS_DELETING);
             if (!withoutSnapshot.isEmpty()) mark(withoutSnapshot, BackupRun.STATUS_EXPIRED);
         });
