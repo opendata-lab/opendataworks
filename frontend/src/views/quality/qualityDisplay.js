@@ -28,7 +28,19 @@ export function valueLabel(result) {
   return result.actualValue
 }
 
+/** 弱规则的检查时机：产出后 / 每天 HH:mm */
+export function timingLabel(rule) {
+  if (rule.strength !== 'WEAK') return ''
+  return [rule.checkAfterRun !== false ? '产出后检查' : '', rule.checkDailyAt ? `每天 ${rule.checkDailyAt} 检查` : ''].filter(Boolean).join('、')
+}
+
 export function ruleDetails(rule) {
+  const timing = timingLabel(rule)
+  const details = ruleParamsDetails(rule)
+  return timing ? `${details} · ${timing}` : details
+}
+
+function ruleParamsDetails(rule) {
   const p = rule.params
   if (!p) return '规则详情需要该表全部字段的查看权限'
   if (rule.ruleType === 'ROW_COUNT') {

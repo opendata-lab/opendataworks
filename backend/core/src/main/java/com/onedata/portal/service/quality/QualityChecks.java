@@ -38,13 +38,19 @@ public class QualityChecks {
 
     TableQualityResult check(DataTable table, TableQualityRule rule, JsonNode params, String date, Long spaceId,
                              Long workflowId, Long instanceId, String operator) {
+        return check(table, rule, params, date, spaceId, workflowId, instanceId, operator, instanceId == null ? "MANUAL" : "AFTER_RUN");
+    }
+
+    /** trigger：MANUAL 手动、AFTER_RUN 产出后、SCHEDULE 每天定时。 */
+    TableQualityResult check(DataTable table, TableQualityRule rule, JsonNode params, String date, Long spaceId,
+                             Long workflowId, Long instanceId, String operator, String trigger) {
         boolean preview = rule.getId() == null;
         TableQualityResult result = new TableQualityResult();
         result.setRuleId(rule.getId());
         result.setTableId(table.getId());
         result.setRuleType(rule.getRuleType());
         result.setStrength(rule.getStrength());
-        result.setTrigger(instanceId == null ? "MANUAL" : "AFTER_RUN");
+        result.setTrigger(trigger);
         result.setWorkflowId(workflowId);
         result.setWorkflowInstanceId(instanceId);
         var outcome = DatasourceSubjectAccessService.inFreshnessSpace(spaceId, () -> measure(table, rule, params, date));
@@ -68,7 +74,7 @@ public class QualityChecks {
             results.insert(result);
             if ("PASS".equals(result.getStatus())) results.resolveEarlier(result);
             if (outcome.freshness() != null) {
-                freshness.record(table, outcome.freshness(), instanceId == null ? "manual" : "workflow",
+                freshness.record(table, outcome.freshness(), "SCHEDULE".equals(trigger) ? "schedule" : instanceId == null ? "manual" : "workflow",
                         operator, workflowId, instanceId);
             }
             if ("FAIL".equals(result.getStatus())) events.publishEvent(new Failed(spaceId, result.getId()));

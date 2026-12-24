@@ -33,7 +33,13 @@ import org.springframework.util.StringUtils;
 @Service
 @RequiredArgsConstructor
 public class TableQualityService {
-    public record Form(String ruleType, String strength, JsonNode params, Boolean enabled) {}
+    /** checkAfterRun / checkDailyAt 只对弱规则有效；不传时保持原来的行为（产出后检查、不定时）。 */
+    public record Form(String ruleType, String strength, JsonNode params, Boolean enabled,
+                       Boolean checkAfterRun, String checkDailyAt) {
+        public Form(String ruleType, String strength, JsonNode params, Boolean enabled) {
+            this(ruleType, strength, params, enabled, null, null);
+        }
+    }
     public record Check(String bizDate, Form draft) {}
     public record TableRef(Long id, String name, String database, String owner) {
         static TableRef of(DataTable table) {
@@ -41,6 +47,7 @@ public class TableQualityService {
         }
     }
     public record Rule(Long id, String ruleType, String strength, JsonNode params, boolean enabled,
+                       boolean checkAfterRun, String checkDailyAt,
                        TableRef table, String sourceType, List<Producer> producers, List<TableQualityResult> recent) {}
     public record Run(TableRef table, TableQualityResult result, Long runId) {}
     public record TableSummary(long ruleCount, TableQualityResult latest) {}
@@ -177,7 +184,8 @@ public class TableQualityService {
         Map<Long, Boolean> fullSchema = new HashMap<>();
         return rows.stream().map(r -> new Rule(r.getId(), r.getRuleType(), r.getStrength(),
                 fullSchema.computeIfAbsent(r.getTableId(), id -> schemaVisible(visible.get(id))) ? params(r) : null,
-                Boolean.TRUE.equals(r.getEnabled()), TableRef.of(visible.get(r.getTableId())),
+                Boolean.TRUE.equals(r.getEnabled()), !Boolean.FALSE.equals(r.getCheckAfterRun()), r.getCheckDailyAt(),
+                TableRef.of(visible.get(r.getTableId())),
                 sourceTypes.computeIfAbsent(visible.get(r.getTableId()).getClusterId(), id -> {
                     var source = clusters.selectById(id);
                     return source == null ? "" : source.getSourceType();
@@ -232,6 +240,15 @@ public class TableQualityService {
         rule.setStrength(form.strength());
         rule.setParams(form.params().toString());
         rule.setEnabled(!Boolean.FALSE.equals(form.enabled()));
+        // 检查时机只对弱规则有意义：强规则是调度里的检查节点，随产出任务运行
+        boolean weak = "WEAK".equals(form.strength());
+        String dailyAt = weak && StringUtils.hasText(form.checkDailyAt()) ? form.checkDailyAt().trim() : null;
+        if (dailyAt != null && !dailyAt.matches("([01][0-9]|2[0-3]):[0-5][0-9]")) throw new IllegalArgumentException("定时检查的时间格式为 HH:mm");
+        boolean afterRun = !weak || !Boolean.FALSE.equals(form.checkAfterRun());
+        if (!afterRun && dailyAt == null) throw new IllegalArgumentException("请至少选择一种检查时机");
+        rule.setCheckAfterRun(afterRun);
+        rule.setCheckDailyAt(dailyAt);
+        rule.setSpaceId(spaces.current());
         rule.setUpdatedBy(TableFreshnessService.currentOperator());
     }
 

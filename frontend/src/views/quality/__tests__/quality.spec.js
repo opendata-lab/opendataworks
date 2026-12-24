@@ -132,6 +132,21 @@ describe('shared quality rule drawer', () => {
     wrapper.unmount()
   })
 
+  it('weak rules choose when to check: after the producing task and/or daily at a time', async () => {
+    api.save.mockResolvedValue({ strength: 'WEAK', producers: [] })
+    const params = { scope: 'TABLE', minRows: 10 }
+    const wrapper = mountDrawer({ id: 12, ruleType: 'ROW_COUNT', strength: 'WEAK', params, enabled: true, checkAfterRun: false, checkDailyAt: '08:30' })
+    await flushPromises()
+    expect(wrapper.vm.dailyEnabled).toBe(true)
+    expect(wrapper.find('[data-testid="check-timing"]').exists()).toBe(true)
+    await press(wrapper, '保存')
+    await flushPromises()
+    expect(api.save).toHaveBeenCalledWith(1, 12, expect.objectContaining({ checkAfterRun: false, checkDailyAt: '08:30' }))
+    wrapper.vm.toggleDaily(false)
+    expect(wrapper.vm.form.checkDailyAt).toBe(null)
+    wrapper.unmount()
+  })
+
   it('trial runs the draft SQL and shows its actual value without saving', async () => {
     const params = { sql: 'SELECT COUNT(*) FROM orders WHERE amount < 0', op: '=', expected: 0 }
     api.check.mockResolvedValue({ status: 'FAIL', ruleType: 'CUSTOM_SQL', actualValue: '2' })
@@ -140,7 +155,7 @@ describe('shared quality rule drawer', () => {
     await press(wrapper, '试运行')
     await flushPromises()
     expect(api.check).toHaveBeenCalledWith(1, 8, { bizDate: undefined,
-      draft: { ruleType: 'CUSTOM_SQL', strength: 'WEAK', enabled: true, params } })
+      draft: { ruleType: 'CUSTOM_SQL', strength: 'WEAK', enabled: true, checkAfterRun: true, checkDailyAt: null, params } })
     expect(wrapper.text()).toContain('未通过 2')
     expect(api.save).not.toHaveBeenCalled()
     wrapper.unmount()
