@@ -230,6 +230,20 @@ public class RestoreService {
         if (active != null) active.forEach(r -> dispatch(r.getId()));
     }
 
+    /** 「需要人工处理」的恢复调度一直停着：进入该状态的次日起每天提醒一次，直到平台管理员解除。 */
+    public void remindAttention() {
+        LocalDate today = LocalDate.now(clock);
+        List<BackupRun> stuck = runMapper.selectList(new LambdaQueryWrapper<BackupRun>()
+                .in(BackupRun::getRunType, BackupRun.TYPE_RESTORE, BackupRun.TYPE_RECOVER)
+                .eq(BackupRun::getStatus, BackupRun.STATUS_NEEDS_ATTENTION));
+        if (stuck == null) return;
+        for (BackupRun run : stuck) {
+            if (run.getFinishedAt() != null && run.getFinishedAt().toLocalDate().isBefore(today)) {
+                events.publishEvent(new NotificationModels.RestoreAttentionReminderEvent(run.getId(), today));
+            }
+        }
+    }
+
     private void dispatch(Long runId) {
         if (!inFlight.add(runId)) return;
         executor.execute(() -> {

@@ -30,6 +30,8 @@ public class DataBackupScheduler {
         catch (Exception e) { log.error("Data backup minute scan failed", e); }
         try { restoreService.tick(); }
         catch (Exception e) { log.error("Table restore minute scan failed", e); }
+        try { restoreService.remindAttention(); }
+        catch (Exception e) { log.warn("Restore attention reminder failed: {}", e.getMessage()); }
         try { cleanupService.tick(); }
         catch (Exception e) { log.error("Backup cleanup minute scan failed", e); }
     }

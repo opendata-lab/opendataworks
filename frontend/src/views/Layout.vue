@@ -152,7 +152,7 @@ import GlobalSearch from '@/components/GlobalSearch.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import { FLOATING_WIDGET_KEY } from '@/utils/floatingWidget'
 import { PORTAL_SEARCH_FOCUS_KEY } from '@/utils/portalSearchFocus'
-import { spaceRoles, useSpaceStore } from '@/stores/spaces'
+import { useSpaceStore } from '@/stores/spaces'
 import { registerSpaceIdGetter } from '@/utils/spaceScope'
 import { isSpaceAdminRoute, selectedSummaryValue, summaryScopeFor } from '@/router/spaceScope'
 import DevelopmentScope from './spaces/DevelopmentScope.vue'
@@ -191,7 +191,7 @@ const switcherOptions = computed(() => {
   if (switcherMode.value === 'admin') {
     return spaces.adminSpaces.map(item => ({ value: String(item.id), label: item.name }))
   }
-  const own = spaces.items.map(item => ({ value: String(item.id), label: formatSpaceOption(item) }))
+  const own = spaces.items.map(item => ({ value: String(item.id), label: item.name }))
   if (switcherMode.value !== 'summary') return own
   return [{ value: 'all', label: '全部空间' }, ...own, ...(summaryScope.value.extra?.(authStore) || [])]
 })
@@ -223,7 +223,6 @@ registerSpaceIdGetter(() => currentSpaceId.value)
 onBeforeUnmount(() => registerSpaceIdGetter(null))
 const scopeKey = computed(() => [authStore.currentUser?.userId, route.path, space.value.id, space.value.role,
   space.value.dolphinConfigId, space.value.projectCode].join('/'))
-const formatSpaceOption = item => `${item.name} · ${spaceRoles[item.role] || item.role}`
 const handleSpaceSwitch = (nextId) => {
   if (!nextId) return
   const id = String(nextId)
