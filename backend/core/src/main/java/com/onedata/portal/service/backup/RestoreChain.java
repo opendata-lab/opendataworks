@@ -8,9 +8,9 @@ import java.util.*;
 import java.util.function.Function;
 
 /**
- * 按账表算一张表恢复到某天要回放的快照链（不扫 MinIO）：
- * 取当天及以前最近一次成功全量所在的轮，在轮内找该表最近一份整表，再按日期顺序接上它之后的增量分区。
- * 当天表已移出/消失（ABSENT）、轮内没有整表，都算这天不能恢复。
+ * 按账表算一张表恢复到某个备份点（一次成功的备份运行）要回放的快照链（不扫 MinIO）：
+ * 取这次备份及以前最近一次成功全量所在的轮，在轮内找该表最近一份整表，再按备份先后接上它之后、到这次为止的增量分区。
+ * 同一天有多次备份时，晚于所选备份的那几次不回放。这次备份时表已移出/消失（ABSENT）、轮内没有整表，都算不能恢复。
  */
 public final class RestoreChain {
     private RestoreChain() {}
@@ -21,17 +21,18 @@ public final class RestoreChain {
     public record Step(Long runId, LocalDate bizDate, String snapshotName, String backupTimestamp, Long repoId,
                        boolean whole, List<String> partitions) {}
 
-    public record Chain(LocalDate targetDate, Long roundId, List<Step> steps, long restoreBytes) {}
+    public record Chain(Long targetRunId, Long roundId, List<Step> steps, long restoreBytes) {}
 
-    public static Optional<Chain> chainFor(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows, LocalDate date,
+    /** 运行 ID 按提交先后递增，同一天多次备份也按它排先后。 */
+    public static Optional<Chain> chainFor(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows, Long targetRunId,
                                            Function<String, List<PartitionEntry>> partitions) {
-        Long round = scopeRuns.stream()
-                .filter(r -> "FULL".equals(r.runType()) && r.roundId() != null && !r.bizDate().isAfter(date))
-                .max(Comparator.comparing(ScopeRun::bizDate).thenComparing(ScopeRun::runId))
+        // 以所选备份自己的轮为准：全量的轮号是它自己，增量是它的基准全量；空的全量没有轮号，不能恢复，也不往前找旧轮
+        Long round = scopeRuns.stream().filter(r -> r.runId().equals(targetRunId)).findFirst()
                 .map(ScopeRun::roundId).orElse(null);
-        if (round == null) return Optional.empty();
+        if (targetRunId == null || round == null) return Optional.empty();
         List<TableHistoryRow> inRound = tableRows.stream()
-                .filter(r -> round.equals(r.getRoundId()) && !r.getBizDate().isAfter(date)).toList();
+                .filter(r -> round.equals(r.getRoundId()) && r.getRunId() <= targetRunId)
+                .sorted(Comparator.comparing(TableHistoryRow::getRunId)).toList();
         if (inRound.isEmpty() || BackupItem.KIND_ABSENT.equals(inRound.get(inRound.size() - 1).getItemKind())) {
             return Optional.empty();
         }
@@ -63,15 +64,23 @@ public final class RestoreChain {
                     row.getRepoId(), isWhole, included));
         }
         long bytes = bytesByPartition.values().stream().mapToLong(Long::longValue).sum();
-        return Optional.of(new Chain(date, round, steps, bytes));
+        return Optional.of(new Chain(targetRunId, round, steps, bytes));
     }
 
-    /** 保留期内能选的日期：库当天有成功备份（含空运行），且这张表在那天有完整的链。 */
-    public static List<LocalDate> selectableDates(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows,
-                                                  LocalDate earliest, LocalDate latest,
-                                                  Function<String, List<PartitionEntry>> partitions) {
-        return scopeRuns.stream().map(ScopeRun::bizDate)
-                .filter(d -> !d.isBefore(earliest) && !d.isAfter(latest)).distinct().sorted()
-                .filter(d -> chainFor(scopeRuns, tableRows, d, partitions).isPresent()).toList();
+    /**
+     * 保留期内最早那次成功备份所在的轮：这一轮及以后都要留着（恢复要用），更早的轮才能清理。
+     * 保留期内一次成功备份都没有时返回 null，由调用方决定（清理时至少留最近一轮作增量基准）。
+     */
+    public static Long earliestRetainedRound(List<ScopeRun> scopeRuns, LocalDate earliest) {
+        return scopeRuns.stream().filter(r -> r.roundId() != null && !r.bizDate().isBefore(earliest))
+                .map(ScopeRun::roundId).min(Comparator.naturalOrder()).orElse(null);
+    }
+
+    /** 保留期内能选的备份点（新到旧）：库的一次成功备份（含空运行），且这张表到这次为止有完整的链。 */
+    public static List<Long> selectablePoints(List<ScopeRun> scopeRuns, List<TableHistoryRow> tableRows, LocalDate earliest,
+                                              Function<String, List<PartitionEntry>> partitions) {
+        return scopeRuns.stream().filter(r -> !r.bizDate().isBefore(earliest))
+                .sorted(Comparator.comparing(ScopeRun::runId).reversed()).map(ScopeRun::runId)
+                .filter(id -> chainFor(scopeRuns, tableRows, id, partitions).isPresent()).toList();
     }
 }

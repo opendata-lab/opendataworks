@@ -67,8 +67,9 @@
             <span v-else class="text-muted">尚未执行</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="108">
+        <el-table-column label="操作" width="170">
           <template #default="{ row }">
+            <el-button link type="primary" size="small" :disabled="row.lastRunStatus === 'RUNNING' || row.lastRunStatus === 'PENDING'" :data-testid="`run-now-${row.id}`" @click="runNow(row)">立即备份</el-button>
             <el-button link type="primary" size="small" @click="openDbDrawer(row)">编辑</el-button>
             <el-button link type="danger" size="small" @click="openRemoveModal(row)">移出</el-button>
           </template>
@@ -108,7 +109,7 @@
         </el-form-item>
         <el-form-item label="保留期">
           <el-select v-model="settingsDrawer.form.retentionWeeks" style="width: 100%"><el-option v-for="w in [1, 2, 3, 4]" :key="w" :label="`${w} 周`" :value="w" /></el-select>
-          <div class="field-help">保留期内任意一天都可恢复</div>
+          <div class="field-help">保留期内的任意一次备份都可恢复</div>
         </el-form-item>
         <el-form-item label="备份窗口">
           <div class="inline-pair">
@@ -197,7 +198,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { dataBackupApi } from '@/api/dataBackup'
 import { computeSourceApi } from '@/api/doris'
 import { settingsApi } from '@/api/settings'
@@ -382,6 +383,16 @@ async function confirmRemoveScope() {
     removeModal.visible = false
     await Promise.all([loadScopes(), dataBackupApi.getSettings().then(s => { if (s) settings.value = s })])
   } finally { removeModal.submitting = false }
+}
+
+async function runNow(row) {
+  try {
+    await ElMessageBox.confirm(`立即备份 ${row.dbName}：还没有全量时做一次全量，否则只备有变化的部分。夜间窗口内会自动备份，不能手动触发。`, '立即备份', { confirmButtonText: '开始备份', cancelButtonText: '取消' })
+  } catch { return }
+  await dataBackupApi.runNow(row.id)
+  ElMessage.success('已开始备份，可在下方运行记录里查看进度')
+  await loadInitial()
+  runsTable.value?.reload(1)
 }
 
 onMounted(loadInitial)

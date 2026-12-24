@@ -42,10 +42,10 @@ public class SpaceBackupController {
         return Result.success(restores.tables(spaceId));
     }
 
-    @GetMapping("/spaces/{spaceId}/data-backup/restore-dates")
-    public Result<RestoreDates> restoreDates(@PathVariable Long spaceId, @RequestParam Long clusterId,
-                                             @RequestParam String dbName, @RequestParam String tableName) {
-        return Result.success(restores.dates(spaceId, clusterId, dbName, tableName));
+    @GetMapping("/spaces/{spaceId}/data-backup/restore-points")
+    public Result<RestorePoints> restorePoints(@PathVariable Long spaceId, @RequestParam Long clusterId,
+                                               @RequestParam String dbName, @RequestParam String tableName) {
+        return Result.success(restores.points(spaceId, clusterId, dbName, tableName));
     }
 
     @PostMapping("/spaces/{spaceId}/data-backup/restore-preview")

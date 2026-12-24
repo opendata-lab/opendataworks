@@ -9,6 +9,7 @@ export const dataBackupApi = {
   listRuns: (params = {}) => request.get('/v1/data-backup/runs', { params }),
   getRunDetail: id => request.get(`/v1/data-backup/runs/${id}`),
   retryRun: id => request.post(`/v1/data-backup/runs/${id}/retry`),
+  runNow: scopeId => request.post(`/v1/data-backup/scopes/${scopeId}/run`),
   // 需要人工处理的恢复：平台管理员核实后解除保护
   resolveRestore: id => request.post(`/v1/data-backup/runs/${id}/resolve`)
 }
@@ -21,7 +22,7 @@ export const spaceBackupApi = {
   tableStatus: tableId => request.get(`/v1/tables/${tableId}/backup-status`),
   // 恢复（空间管理员）
   restoreTables: spaceId => request.get(`/v1/spaces/${spaceId}/data-backup/restore-tables`),
-  restoreDates: (spaceId, params, config = {}) => request.get(`/v1/spaces/${spaceId}/data-backup/restore-dates`, { params, ...config }),
+  restorePoints: (spaceId, params, config = {}) => request.get(`/v1/spaces/${spaceId}/data-backup/restore-points`, { params, ...config }),
   restorePreview: (spaceId, body) => request.post(`/v1/spaces/${spaceId}/data-backup/restore-preview`, body),
   manualSql: (spaceId, body, targetDb) => request.post(`/v1/spaces/${spaceId}/data-backup/manual-sql`, body, { params: { targetDb } }),
   restore: (spaceId, body) => request.post(`/v1/spaces/${spaceId}/data-backup/restores`, body)

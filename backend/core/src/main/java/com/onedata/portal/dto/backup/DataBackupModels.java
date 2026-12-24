@@ -37,7 +37,7 @@ public final class DataBackupModels {
             String runType, int attempt, String status, String step, String triggerType,
             boolean emptyRun, LocalDateTime startedAt, LocalDateTime finishedAt, long actualBytes,
             int tableCount, int partitionCount, String errorMessage, boolean canRetry,
-            String targetTable, LocalDate targetDate, String backupTableName) {}
+            String targetTable, LocalDateTime targetBackupAt, String backupTableName) {}
 
     public record ItemResponse(
             String tableName, String itemKind, long tableBytes, long includedBytes,
@@ -60,13 +60,13 @@ public final class DataBackupModels {
     /** 恢复弹窗的候选表：空间能看到的备份库里，保留期内出现过的表（含已删除）。 */
     public record RestoreTable(Long clusterId, String dbName, String tableName, boolean exists) {}
 
-    /** 可选日期（新到旧），每天带恢复后预计占用（单副本 × 副本数）。 */
-    public record RestoreDate(LocalDate date, long restoreBytes) {}
+    /** 可选的备份点（新到旧）：一次成功的备份，带完成时间和恢复后预计占用（单副本 × 副本数）。 */
+    public record RestorePoint(Long runId, LocalDate bizDate, LocalDateTime backupAt, String runType, long restoreBytes) {}
 
-    public record RestoreDates(List<RestoreDate> dates, LocalDate earliest, LocalDate latest) {}
+    public record RestorePoints(List<RestorePoint> points, LocalDate earliest) {}
 
-    /** mode = RESTORE（恢复到某天）或 RECOVER（回收站直接找回）；历史恢复必须 confirmed=true。 */
-    public record RestoreRequest(Long clusterId, String dbName, String tableName, LocalDate targetDate,
+    /** mode = RESTORE（恢复到某次备份）或 RECOVER（回收站直接找回）；历史恢复必须 confirmed=true。 */
+    public record RestoreRequest(Long clusterId, String dbName, String tableName, Long targetRunId,
                                  String mode, Boolean confirmed) {}
 
     public record AffectedWorkflow(String workflowName, boolean otherSpace, List<String> writers, List<String> readers,
@@ -74,7 +74,7 @@ public final class DataBackupModels {
 
     public record RecycleOption(boolean available, LocalDateTime droppedAt, Long remainingSeconds) {}
 
-    public record RestorePreview(boolean tableExists, LocalDate targetDate, int stepCount, List<LocalDate> stepDates,
+    public record RestorePreview(boolean tableExists, LocalDateTime targetBackupAt, int stepCount, List<LocalDate> stepDates,
                                  long restoreBytes, int estimatedMinutes, String backupTableName,
                                  List<AffectedWorkflow> workflows, List<String> blockers, RecycleOption recycle,
                                  Double availableAfterPct, Double maxDiskUsedPct, LocalDateTime occupiedUntil) {}

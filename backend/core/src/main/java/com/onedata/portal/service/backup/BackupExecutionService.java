@@ -131,6 +131,32 @@ public class BackupExecutionService {
         return created;
     }
 
+    /**
+     * 「立即备份」：没有全量时做全量，否则只备变化的部分；业务日记为今天。
+     * 夜间窗口内由定时任务负责，不接受手动触发，避免同一窗口里两次运行的业务日交错。
+     */
+    public BackupRun runNow(Long scopeId) {
+        BackupPolicy policy = policyMapper.selectById(BackupPolicy.SINGLETON_ID);
+        if (policy == null || policy.getMinioConfigId() == null || !StringUtils.hasText(policy.getBucket())) {
+            throw new BusinessException("请先完成全局备份设置");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (BackupSchedulePlanner.resolveWindow(policy, now).isPresent()) {
+            throw new BusinessException("现在是夜间备份窗口，会自动备份，请在窗口外再手动备份");
+        }
+        BackupRun created = tx.execute(s -> {
+            BackupScope scope = scopeMapper.selectByIdForUpdate(scopeId);
+            if (scope == null || !Boolean.TRUE.equals(scope.getEnabled())) throw new BusinessException("该库不在备份范围内");
+            if (scope.getActiveRunId() != null) throw new BusinessException("该库已有进行中的备份或恢复任务，请稍后再试");
+            BackupRepository repo = repositoryService.findActiveRepository(scope.getClusterId());
+            BackupRun latestFull = repo == null ? null : runMapper.findLatestSuccessFull(scope.getId(), repo.getId());
+            String runType = latestFull == null ? BackupRun.TYPE_FULL : BackupRun.TYPE_DELTA;
+            return insertClaimedRun(scope, now.toLocalDate(), runType, BackupRun.TRIGGER_MANUAL);
+        });
+        dispatchAsync(created.getId(), false);
+        return created;
+    }
+
     public void reconcileActiveRuns() {
         List<BackupRun> active = runMapper.selectList(new LambdaQueryWrapper<BackupRun>()
                 .in(BackupRun::getRunType, BackupRun.TYPE_FULL, BackupRun.TYPE_DELTA)
@@ -224,7 +250,13 @@ public class BackupExecutionService {
             return;
         }
         var window = BackupSchedulePlanner.resolveWindow(policy, LocalDateTime.now(clock));
-        if (window.isEmpty() || !Objects.equals(window.get().bizDate(), run.getBizDate())) {
+        if (BackupRun.TRIGGER_MANUAL.equals(run.getTriggerType())) {
+            // 手动备份点下后、提交前进程重启，再处理时可能已进入夜间窗口或过了当天：不再提交，交给定时任务
+            if (window.isPresent() || !Objects.equals(LocalDate.now(clock), run.getBizDate())) {
+                finishWithStatus(run, BackupRun.STATUS_SKIPPED, "手动备份未及时提交，已进入夜间窗口或过了当天，由定时备份接手");
+                return;
+            }
+        } else if (window.isEmpty() || !Objects.equals(window.get().bizDate(), run.getBizDate())) {
             finishWithStatus(run, BackupRun.STATUS_SKIPPED, "已过本次备份窗口，未提交，下次窗口补差");
             return;
         }

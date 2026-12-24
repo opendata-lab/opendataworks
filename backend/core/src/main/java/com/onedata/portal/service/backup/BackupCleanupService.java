@@ -67,16 +67,22 @@ public class BackupCleanupService {
         if (removed) capacityService.refreshUsage();
     }
 
-    /** 返回本库可以过期的运行 ID 上界（不含）；null 表示没有可清理的整轮。 */
-    static Long expiryBound(BackupScope scope, LocalDate earliest, List<BackupRun> fulls) {
+    /**
+     * 返回本库可以过期的运行 ID 上界（不含）；null 表示没有可清理的整轮。
+     * 保留期内最早那次成功备份所在的轮及以后都留着；保留期内没有成功备份时，至少留最近一轮成功全量作增量基准。
+     */
+    static Long expiryBound(BackupScope scope, LocalDate earliest, List<BackupRun> runs) {
         if (!Boolean.TRUE.equals(scope.getEnabled()) && scope.getDisabledAt() != null
                 && scope.getDisabledAt().toLocalDate().isBefore(earliest)) {
             return Long.MAX_VALUE;
         }
-        return fulls.stream()
-                .filter(r -> BackupRun.TYPE_FULL.equals(r.getRunType()) && BackupRun.STATUS_SUCCESS.equals(r.getStatus())
-                        && !Boolean.TRUE.equals(r.getEmptyRun()) && r.getBizDate() != null && !r.getBizDate().isAfter(earliest))
-                .map(BackupRun::getId).max(Comparator.naturalOrder()).orElse(null);
+        List<RestoreChain.ScopeRun> success = runs.stream()
+                .filter(r -> BackupRun.STATUS_SUCCESS.equals(r.getStatus()) && r.getBizDate() != null)
+                .map(r -> new RestoreChain.ScopeRun(r.getId(), r.getBizDate(), r.getRunType(), r.getRoundId())).toList();
+        Long retained = RestoreChain.earliestRetainedRound(success, earliest);
+        if (retained != null) return retained;
+        return success.stream().filter(r -> BackupRun.TYPE_FULL.equals(r.runType()) && r.roundId() != null)
+                .map(RestoreChain.ScopeRun::runId).max(Comparator.naturalOrder()).orElse(null);
     }
 
     private void expireRounds(BackupScope scope, int retentionWeeks, LocalDate earliest) {

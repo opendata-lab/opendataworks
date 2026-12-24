@@ -62,3 +62,10 @@ export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" &
 **上线**：确认当前提交 CI 通过，检查门户、FE/BE 到存储的连通性、平台账号权限和 Dolphin 测试结果。备份门户库，统一部署后端、前端并执行 Flyway。管理员保存统一设置后检查首窗全量、可恢复日期与用量。
 
 **回退**：停止新提交和清理，先处理在途作业。核对原表、保留表和调度清单，未确认恢复或回滚成功时保持暂停。保留新账表及仓库，回退应用版本。已清理的过期对象不能靠回退应用找回。
+
+## 发布前补充（2026-12-24，#674）
+
+- 用户确认：平台设置的每个备份库加「立即备份」（夜间窗口外可点，有全量时只备变化部分，业务日为当天）；空间备份记录加「操作」列，成功的备份可点「恢复」；恢复从「按日期」改为「按备份点」（某一次成功备份），同一天多次备份只回放到所选那次；记录列表显示开始时间、结束时间和耗时。
+- 接口：`POST /v1/data-backup/scopes/{id}/run`；`GET /spaces/{id}/data-backup/restore-points` 取代 `restore-dates`；恢复请求用 `targetRunId` 取代 `targetDate`；V91 给 `backup_run` 加 `target_run_id`、`target_backup_at`。
+- 同类产品对照：AWS RDS、ClickHouse Cloud、PolarDB 都在备份列表每行提供「恢复」，阿里云 RDS 库表恢复另有单独表单，与本设计「记录行恢复 + 顶部恢复表」一致。
+

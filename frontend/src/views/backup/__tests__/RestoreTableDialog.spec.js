@@ -2,13 +2,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 
-const api = vi.hoisted(() => ({ restoreTables: vi.fn(), restoreDates: vi.fn(), restorePreview: vi.fn(), manualSql: vi.fn(), restore: vi.fn() }))
+const api = vi.hoisted(() => ({ restoreTables: vi.fn(), restorePoints: vi.fn(), restorePreview: vi.fn(), manualSql: vi.fn(), restore: vi.fn() }))
 vi.mock('@/api/dataBackup', () => ({ spaceBackupApi: api }))
 import RestoreTableDialog from '../RestoreTableDialog.vue'
 
 const GB = 1024 ** 3
 const preview = (extra = {}) => ({
-  tableExists: true, targetDate: '2026-12-22', stepCount: 2, stepDates: ['2026-12-21', '2026-12-22'], restoreBytes: 168 * GB,
+  tableExists: true, targetBackupAt: '2026-12-22T22:10:00', stepCount: 2, stepDates: ['2026-12-21', '2026-12-22'], restoreBytes: 168 * GB,
   estimatedMinutes: 40, backupTableName: 'orders_bak_20261223', blockers: [], availableAfterPct: 20.6, maxDiskUsedPct: 40,
   recycle: { available: false }, occupiedUntil: null,
   workflows: [{ workflowName: 'wf_sales_daily', otherSpace: false, writers: ['load_sales_orders'], readers: [], scheduleOnline: true },
@@ -16,8 +16,8 @@ const preview = (extra = {}) => ({
   ...extra
 })
 
-async function open() {
-  const wrapper = mount(RestoreTableDialog, { props: { modelValue: true, spaceId: '11' }, global: { plugins: [ElementPlus] }, attachTo: document.body })
+async function open(from = null) {
+  const wrapper = mount(RestoreTableDialog, { props: { modelValue: true, spaceId: '11', from }, global: { plugins: [ElementPlus] }, attachTo: document.body })
   await flushPromises()
   return wrapper
 }
@@ -29,7 +29,9 @@ describe('RestoreTableDialog', () => {
       { clusterId: 2, dbName: 'sales', tableName: 'orders', exists: true },
       { clusterId: 2, dbName: 'sales', tableName: 'channel_kpi', exists: false }
     ])
-    api.restoreDates.mockResolvedValue({ dates: [{ date: '2026-12-22', restoreBytes: 56 * GB }, { date: '2026-12-21', restoreBytes: 55 * GB }] })
+    api.restorePoints.mockResolvedValue({ points: [
+      { runId: 2, bizDate: '2026-12-22', backupAt: '2026-12-22T22:10:00', runType: 'DELTA', restoreBytes: 56 * GB },
+      { runId: 1, bizDate: '2026-12-21', backupAt: '2026-12-21T22:05:00', runType: 'FULL', restoreBytes: 55 * GB }] })
   })
 
   it('选表后默认选最近一天，显示容量、受影响工作流和停用提示；必须勾选确认才能开始', async () => {
@@ -39,7 +41,7 @@ describe('RestoreTableDialog', () => {
     wrapper.vm.tableKey = '2|sales|orders'
     await wrapper.vm.onTableChange()
     await flushPromises()
-    expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ tableName: 'orders', targetDate: '2026-12-22', mode: 'RESTORE' }))
+    expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ tableName: 'orders', targetRunId: 2, mode: 'RESTORE' }))
     // 选表结束后 loading 要关掉，否则遮住日期和确认框（审查发现）
     expect(wrapper.vm.loading).toBe(false)
     const text = document.body.textContent
@@ -53,7 +55,7 @@ describe('RestoreTableDialog', () => {
     await flushPromises()
     expect(wrapper.vm.canSubmit).toBeTruthy()
     await wrapper.vm.submit()
-    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ targetDate: '2026-12-22', confirmed: true }))
+    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ targetRunId: 2, confirmed: true }))
     expect(wrapper.emitted('submitted')).toBeTruthy()
     wrapper.unmount()
   })
@@ -86,7 +88,31 @@ describe('RestoreTableDialog', () => {
     expect(document.body.textContent).toContain('剩余约 18 小时')
     expect(wrapper.vm.canSubmit).toBeTruthy()
     await wrapper.vm.submit()
-    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ mode: 'RECOVER', targetDate: null }))
+    expect(api.restore).toHaveBeenCalledWith('11', expect.objectContaining({ mode: 'RECOVER', targetRunId: null }))
+    wrapper.unmount()
+  })
+
+  it('从某条备份记录进入：只列该库现存的表，固定恢复到这次备份', async () => {
+    api.restorePreview.mockResolvedValue(preview({ targetBackupAt: '2026-12-21T22:05:00' }))
+    const wrapper = await open({ clusterId: 2, dbName: 'sales', runId: 1, backupAt: '2026-12-21T22:05:00' })
+    expect(wrapper.vm.shownTables.map(t => t.tableName)).toEqual(['orders'])
+    wrapper.vm.tableKey = '2|sales|orders'
+    await wrapper.vm.onTableChange()
+    await flushPromises()
+    expect(api.restorePreview).toHaveBeenLastCalledWith('11', expect.objectContaining({ targetRunId: 1, mode: 'RESTORE' }))
+    expect(document.body.querySelector('[data-testid="restore-points"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="restore-from-point"]').textContent).toContain('2026-12-21 22:05')
+    wrapper.unmount()
+  })
+
+  it('从备份记录进入但这张表不能恢复到这次备份：不改选别的备份，不能提交', async () => {
+    const wrapper = await open({ clusterId: 2, dbName: 'sales', runId: 9, backupAt: '2026-12-20T22:00:00' })
+    wrapper.vm.tableKey = '2|sales|orders'
+    await wrapper.vm.onTableChange()
+    await flushPromises()
+    expect(wrapper.vm.pointId).toBe(null)
+    expect(wrapper.vm.canSubmit).toBeFalsy()
+    expect(document.body.textContent).toContain('这张表不能恢复到这次备份')
     wrapper.unmount()
   })
 })
