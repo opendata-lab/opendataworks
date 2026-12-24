@@ -95,7 +95,8 @@ public class BackupRepositoryService {
             // 把 Doris 返回的原因带出来（密钥已打码），否则只能看到一句笼统的提示，没法判断是连不上、地址不对还是没权限
             String reason = modern.equals(legacy) ? modern : "s3.* 写法：" + modern + "；AWS_* 写法：" + legacy;
             throw new IllegalStateException("在 Doris 中创建备份仓库 " + repo.getRepoName() + "（" + expectedLocation
-                    + "）失败：" + reason + "。常见原因：Doris FE/BE 访问不到 MinIO 地址、地址写法或 https 证书、路径风格、账号对 bucket 没有读写权限");
+                    + "）失败：" + reason + "。常见原因：计算源的平台账号没有 ADMIN 权限（建仓库需要）、Doris FE/BE 访问不到 MinIO 地址、"
+                    + "地址写法或 https 证书、路径风格、MinIO 账号对 bucket 没有读写权限");
         }
     }
 
