@@ -27,7 +27,7 @@ jobs:
   backend-tests:
     name: Backend Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     # @SpringBootTest 集成测试连接 application-test.yml 中的本地 MySQL。
     services:
       mysql:
@@ -65,3 +65,25 @@ jobs:
       # 排除 @Tag("integration")：这些测试需要真实运行的 DolphinScheduler，只在本地手动执行。
       - name: Run backend tests
         run: backend/mvnw -B -ntp -f backend/pom.xml test -DexcludedGroups=integration
+
+      # 单元测试和 CI 全过、后端却启动不了的情况出现过（质量规则 PR 2 的构造器循环依赖，端到端验收才发现）。
+      # 这里用空库真实启动一次 jar：Flyway 全量迁移、Spring 容器装配都要成功，健康检查返回 200 才算过。
+      - name: Boot the backend on an empty database
+        env:
+          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/odw_boot_check?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+          SPRING_DATASOURCE_USERNAME: root
+          SPRING_DATASOURCE_PASSWORD: root
+          ODW_HTTP_REQUIRE_PRIVATE_NETWORK: 'false'
+          SERVER_PORT: '18080'
+        run: |
+          backend/mvnw -B -ntp -q -f backend/pom.xml package -DskipTests
+          export ODW_CREDENTIAL_KEY="$(openssl rand -base64 32)" AUTH_JWT_SECRET="$(openssl rand -hex 32)"
+          java -Xmx768m -jar backend/app/target/opendataworks-app-*.jar > boot.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18080/api/v1/health > /dev/null; then echo "backend is up"; kill $pid; exit 0; fi
+            if ! kill -0 $pid 2>/dev/null; then echo "backend exited during startup"; tail -n 80 boot.log; exit 1; fi
+            sleep 3
+          done
+          echo "backend did not become healthy within 180s"; tail -n 80 boot.log; kill $pid; exit 1
+
