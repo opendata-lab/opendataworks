@@ -2,6 +2,7 @@ package com.onedata.portal.service.quality;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -86,5 +87,16 @@ class QualityScheduleTriggerTest {
         table.setStatus("deprecated");
         at("10:00:00").tick();
         verifyNoInteractions(checks);
+    }
+
+    @Test
+    void dedupIsPerCalendarDaySoMovingTheTimeLaterDoesNotRunTwice() {
+        at("14:30:00").tick();
+        var wrapper = org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.AbstractWrapper.class);
+        verify(results).selectCount(wrapper.capture());
+        // 计数条件从当天 0 点算起（不是从设定时刻算起）；参数在生成 SQL 片段时才填入
+        wrapper.getValue().getSqlSegment();
+        assertTrue(wrapper.getValue().getParamNameValuePairs().containsValue(LocalDateTime.parse("2026-12-24T00:00:00")),
+                wrapper.getValue().getParamNameValuePairs().toString());
     }
 }

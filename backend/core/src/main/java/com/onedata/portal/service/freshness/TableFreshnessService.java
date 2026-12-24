@@ -96,6 +96,8 @@ public class TableFreshnessService {
         rule.setParams(json.valueToTree(request).toString());
         rule.setEnabled(!Boolean.FALSE.equals(request.getEnabled()));
         rule.setUpdatedBy(operator);
+        // 定时检查用保存时所在空间的账号查数并通知：从这个入口改规则也要换成当前空间
+        rule.setSpaceId(spaces.current());
         if (isNew) qualityRules.insert(rule);
         else qualityRules.updateById(rule);
     }

@@ -56,9 +56,10 @@ public class QualityScheduleTrigger {
             LocalDateTime at = now.toLocalDate().atTime(LocalTime.parse(rule.getCheckDailyAt()));
             if (now.isBefore(at) || !running.add(rule.getId())) continue;
             try {
+                // 按自然日去重：当天把时刻往后改，也不会再跑一次
                 Long done = results.selectCount(Wrappers.<TableQualityResult>lambdaQuery()
                         .eq(TableQualityResult::getRuleId, rule.getId()).eq(TableQualityResult::getTrigger, TRIGGER)
-                        .ge(TableQualityResult::getCreatedAt, at));
+                        .ge(TableQualityResult::getCreatedAt, now.toLocalDate().atStartOfDay()));
                 if (done != null && done > 0) continue;
                 run(rule, now);
             } catch (Exception e) {
