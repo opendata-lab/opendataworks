@@ -48,7 +48,7 @@ usage() {
     echo ""
     echo "示例:"
     echo "  $0 -u myuser -p mytoken --push"
-    echo "  $0 -u myuser -p mytoken -v v2.3.0 --push"
+    echo "  $0 -u myuser -p mytoken -v v2.3.1 --push"
     echo ""
     exit 1
 }

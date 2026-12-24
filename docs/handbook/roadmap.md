@@ -1,6 +1,6 @@
 # OpenDataWorks 路线图
 
-最后更新：2026-12-24 · 当前版本：v2.3.0（[历次发布](https://github.com/opendata-lab/opendataworks/releases)）
+最后更新：2026-12-24 · 当前版本：v2.3.1（[历次发布](https://github.com/opendata-lab/opendataworks/releases)）
 
 OpenDataWorks 是面向离线数仓的一站式数据门户，服务两类需求：
 
