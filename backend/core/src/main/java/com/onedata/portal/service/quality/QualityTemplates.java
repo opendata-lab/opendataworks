@@ -70,6 +70,8 @@ final class QualityTemplates {
                     require("ENUM".equals(mode), "请选择取值范围的方式");
                     List<String> values = texts(p.path("values"));
                     require(!values.isEmpty() && values.size() <= 200, "请填写 1–200 个允许的取值");
+                    // ${...}、$[...] 会被平台和 Dolphin 当成参数替换掉，不能出现在取值里
+                    require(values.stream().noneMatch(v -> v.contains("${") || v.contains("$[")), "取值里不能包含 ${ 或 $[");
                 }
                 var max = p.path("maxViolations");
                 require(max.isMissingNode() || max.isNull() || (max.isIntegralNumber() && max.longValue() >= 0),
@@ -88,21 +90,21 @@ final class QualityTemplates {
         String from = " FROM " + q(table.getDbName()) + "." + q(TableVisibility.name(table.getDbName(), table.getTableName()));
         if (ROW_COUNT_CHANGE.equals(type)) {
             String column = q(table.getPartitionColumn());
-            // 往前推 N 天，并保持和 biz_date 一样的格式（yyyy-MM-dd 或 yyyyMMdd），分区列是日期或字符串都能比
-            // 往前推 N 天；分区值可能是 yyyy-MM-dd 也可能是 yyyyMMdd，两种格式都比（日期列两种都能隐式转换，只会命中一次）。
-            // 格式串必须是字面量：Doris 2.0 的旧优化器不接受计算出来的格式串
-            String day = "DATE_SUB(STR_TO_DATE(REPLACE(" + DATE + ", '-', ''), '%Y%m%d'), INTERVAL " + p.path("compareDays").asInt() + " DAY)";
-            String previous = "(" + column + " = DATE_FORMAT(" + day + ", '%Y-%m-%d') OR " + column + " = DATE_FORMAT(" + day + ", '%Y%m%d'))";
-            return "SELECT ROUND(CASE WHEN p.n = 0 THEN (CASE WHEN c.n = 0 THEN 0 ELSE 100 END)"
-                    + " ELSE ABS(c.n - p.n) * 100.0 / p.n END, 2) AS v"
-                    + " FROM (SELECT COUNT(*) AS n" + from + " WHERE " + column + " = " + DATE + ") c,"
-                    + " (SELECT COUNT(*) AS n" + from + " WHERE " + previous + ") p";
+            // 当天和 N 天前都按「两种格式之一」匹配：分区值可能是 yyyy-MM-dd 也可能是 yyyyMMdd，biz_date 两种写法都接受；
+            // 日期列两种字符串都能隐式转换，只会命中一次。格式串必须是字面量：Doris 2.0 的旧优化器不接受计算出来的格式串。
+            // 用 DOUBLE 算百分比，不先四舍五入：0.001% 也要和 0% 的上限比出不通过
+            String today = "STR_TO_DATE(REPLACE(" + DATE + ", '-', ''), '%Y%m%d')";
+            String before = "DATE_SUB(" + today + ", INTERVAL " + p.path("compareDays").asInt() + " DAY)";
+            return "SELECT CASE WHEN p.n = 0 THEN (CASE WHEN c.n = 0 THEN 0 ELSE 100 END)"
+                    + " ELSE ABS(c.n - p.n) * 100.0E0 / p.n END AS v"
+                    + " FROM (SELECT COUNT(*) AS n" + from + " WHERE " + onDay(column, today) + ") c,"
+                    + " (SELECT COUNT(*) AS n" + from + " WHERE " + onDay(column, before) + ") p";
         }
         List<String> where = new ArrayList<>();
         if ("BIZ_DATE_PARTITION".equals(p.path("scope").asText())) where.add(q(p.path("partitionColumn").asText()) + " = " + DATE);
         return switch (type) {
-            case NULL_RATE -> "SELECT ROUND(COALESCE(SUM(CASE WHEN " + q(p.path("column").asText())
-                    + " IS NULL THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(*), 0), 0), 2) AS v" + from + filter(where);
+            case NULL_RATE -> "SELECT COALESCE(SUM(CASE WHEN " + q(p.path("column").asText())
+                    + " IS NULL THEN 1 ELSE 0 END) * 100.0E0 / NULLIF(COUNT(*), 0), 0) AS v" + from + filter(where);
             case UNIQUE -> {
                 String keys = texts(p.path("columns")).stream().map(QualityTemplates::q).collect(Collectors.joining(", "));
                 // 按字段分组数多出来的行：空值也算一组，和 COUNT(DISTINCT) 不同，不会把含空值的行误算成重复
@@ -153,13 +155,24 @@ final class QualityTemplates {
     /** 不通过时的说明。 */
     static String failure(String type, BigDecimal actual, BigDecimal expected) {
         return switch (type) {
-            case ROW_COUNT_CHANGE -> "行数波动 " + actual.stripTrailingZeros().toPlainString() + "%，超过上限 "
+            case ROW_COUNT_CHANGE -> "行数波动 " + display(type, actual) + "%，超过上限 "
                     + expected.stripTrailingZeros().toPlainString() + "%";
-            case NULL_RATE -> "空值率 " + actual.stripTrailingZeros().toPlainString() + "%，超过上限 "
+            case NULL_RATE -> "空值率 " + display(type, actual) + "%，超过上限 "
                     + expected.stripTrailingZeros().toPlainString() + "%";
             case UNIQUE -> "有 " + actual.toPlainString() + " 行重复";
             default -> "有 " + actual.toPlainString() + " 行超出取值范围，允许 " + expected.toPlainString() + " 行";
         };
+    }
+
+    private static String onDay(String column, String day) {
+        return "(" + column + " = DATE_FORMAT(" + day + ", '%Y-%m-%d') OR " + column + " = DATE_FORMAT(" + day + ", '%Y%m%d'))";
+    }
+
+    /** 展示用：百分比保留两位，大于 0 但不到 0.01 的显示 <0.01，免得「未通过」却显示 0。 */
+    static String display(String type, java.math.BigDecimal actual) {
+        if (!ROW_COUNT_CHANGE.equals(type) && !NULL_RATE.equals(type)) return actual.stripTrailingZeros().toPlainString();
+        if (actual.signum() > 0 && actual.compareTo(new java.math.BigDecimal("0.01")) < 0) return "<0.01";
+        return actual.setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private static boolean hasPartition(DataTable table) {

@@ -110,7 +110,9 @@ class WorkflowQualityChecksTest {
         assertTrue(doris.getSql().contains("FROM `sales`.`orders` WHERE `dt` = '${biz_date}'"));
         // 自定义 SQL 放进 FROM 子查询，唯一一列改名为 v（Doris 2.0 不支持 SELECT 列表里的子查询）
         assertTrue(doris.getSql().contains("AS r1, non_nullable(IF(q2.v = 0, 1, NULL)) AS r2"), doris.getSql());
-        assertTrue(doris.getSql().contains("(SELECT MAX(x.v) AS v FROM (SELECT 0 AS v) x) q2"), doris.getSql());
+        assertTrue(doris.getSql().contains("(SELECT CASE WHEN COUNT(*) = 1 THEN MAX(x.`v`) END AS v FROM (SELECT 0 AS v\n) x) q2"), doris.getSql());
+        // 规则集标记在 FROM 之前，SQL 仍以取值子查询结尾
+        assertTrue(doris.getSql().matches("(?s).*AS r2, 'odw_quality_rule_set:[a-f0-9]{64}' AS odw_rule_set FROM .*"), doris.getSql());
         assertTrue(doris.getSql().contains("AS r2"));
         assertTrue(doris.getPostStatements().isEmpty());
         var mysql = (DolphinSchedulerService.TaskParams) definitions.get(1).get("taskParams");

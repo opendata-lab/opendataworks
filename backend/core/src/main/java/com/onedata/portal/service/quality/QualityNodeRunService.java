@@ -30,7 +30,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @RequiredArgsConstructor
 public class QualityNodeRunService {
-    private static final Pattern RULE_SET = Pattern.compile("'odw_quality_rule_set:([a-f0-9]{64})' AS odw_rule_set$");
+    /** 旧版本发布的检查 SQL 把标记放在末尾，新版 Doris 放在 FROM 之前：两种都认。 */
+    private static final Pattern RULE_SET = Pattern.compile("'odw_quality_rule_set:([a-f0-9]{64})' AS odw_rule_set");
 
     private final WorkflowQualityCheckMapper registry;
     private final DataTableMapper tables;

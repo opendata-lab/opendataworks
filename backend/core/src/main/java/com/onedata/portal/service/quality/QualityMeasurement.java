@@ -68,7 +68,7 @@ public class QualityMeasurement {
             case "CUSTOM_SQL" -> {
                 validateSql(params.path("sql").asText());
                 if ("STRONG".equals(strength)) {
-                    StrongRuleSql.aliasValue(StrongRuleSql.qualify(
+                    StrongRuleSql.customValue(StrongRuleSql.qualify(
                             DataQueryService.normalizeQualitySelect(params.path("sql").asText()), table.getDbName()));
                 }
                 require(OPS.contains(params.path("op").asText()) && params.path("expected").isNumber(), "请填写数值比较条件");
@@ -118,7 +118,7 @@ public class QualityMeasurement {
             BigDecimal actual = new BigDecimal(connection.qualityNumber(table, sql, null, null, properties.getQueryTimeoutSeconds()).toString());
             BigDecimal expected = QualityTemplates.expected(type, params);
             boolean passed = actual.compareTo(expected) <= 0;
-            return new Outcome(passed ? "PASS" : "FAIL", actual.stripTrailingZeros().toPlainString(),
+            return new Outcome(passed ? "PASS" : "FAIL", QualityTemplates.display(type, actual),
                     passed ? null : QualityTemplates.failure(type, actual, expected), null);
         }
         boolean rows = "ROW_COUNT".equals(type);
