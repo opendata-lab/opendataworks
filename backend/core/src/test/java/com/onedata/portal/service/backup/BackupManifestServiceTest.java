@@ -18,7 +18,8 @@ class BackupManifestServiceTest {
     private final BackupDorisClient doris = mock(BackupDorisClient.class);
     private final BackupItemMapper itemMapper = mock(BackupItemMapper.class);
     private final ObjectMapper mapper = new ObjectMapper();
-    private final BackupManifestService service = new BackupManifestService(doris, itemMapper, mapper);
+    private final com.onedata.portal.mapper.DataTableMapper tables = mock(com.onedata.portal.mapper.DataTableMapper.class);
+    private final BackupManifestService service = new BackupManifestService(doris, itemMapper, mapper, tables);
 
     private static final String PART_DDL = "CREATE TABLE `orders` (`dt` date, `id` bigint) ENGINE=OLAP DUPLICATE KEY(`dt`, `id`) "
             + "PARTITION BY RANGE(`dt`) (PARTITION p1220 VALUES [('2026-12-20'), ('2026-12-21')), "
@@ -100,5 +101,24 @@ class BackupManifestServiceTest {
         var manifest = service.computeManifest(scope, BackupRun.TYPE_DELTA, 100L, "odw_backup_c1", "odw_r102_20261223");
         assertTrue(manifest.isEmpty());
         assertNull(manifest.backupSql());
+    }
+
+    @Test
+    void tablesThePlatformRecordsAsDeletedAreNotBackedUp() {
+        BackupScope scope = new BackupScope();
+        scope.setId(11L); scope.setClusterId(1L); scope.setDbName("sales");
+        scope.setMode(BackupScope.MODE_EXCLUDE); scope.setTablesJson("[]");
+        var recycled = new com.onedata.portal.entity.DataTable();
+        recycled.setTableName("odw_del_7_20261224153000");
+        when(tables.selectList(any())).thenReturn(List.of(recycled));
+        // 名字像回收站但平台没有删除记录的表照常备份：按记录判断，不按名字
+        when(doris.listOlapTables(1L, "sales")).thenReturn(List.of("orders", "odw_del_7_20261224153000", "odw_del_lookalike"));
+        when(doris.showCreateTable(eq(1L), eq("sales"), anyString())).thenReturn(NON_PART_DDL);
+        when(doris.listPartitions(eq(1L), eq("sales"), anyString())).thenReturn(List.of());
+
+        var manifest = service.computeManifest(scope, BackupRun.TYPE_FULL, null, "repo", "snap");
+        assertEquals(2, manifest.backupTableCount());
+        assertFalse(manifest.backupSql().contains("odw_del_7_"), manifest.backupSql());
+        assertTrue(manifest.backupSql().contains("odw_del_lookalike"), manifest.backupSql());
     }
 }

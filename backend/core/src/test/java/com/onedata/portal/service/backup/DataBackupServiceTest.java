@@ -44,7 +44,7 @@ class DataBackupServiceTest {
     private final BackupS3Client s3Client = mock(BackupS3Client.class);
     private final BackupDorisClient doris = mock(BackupDorisClient.class);
     private final BackupRepositoryService repoService = mock(BackupRepositoryService.class);
-    private final BackupManifestService manifestService = new BackupManifestService(doris, itemMapper, new ObjectMapper());
+    private final BackupManifestService manifestService = new BackupManifestService(doris, itemMapper, new ObjectMapper(), org.mockito.Mockito.mock(com.onedata.portal.mapper.DataTableMapper.class));
     private final BackupExecutionService execService = mock(BackupExecutionService.class);
     private final BackupCapacityService capacityService = mock(BackupCapacityService.class);
 

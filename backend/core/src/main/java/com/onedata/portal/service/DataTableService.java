@@ -521,7 +521,7 @@ public class DataTableService {
                 || table.getDeprecatedAt() == null || table.getPurgeAt() == null
                 || deadline(table, recycleBin.retentionDays()).isAfter(now)
                 || !StringUtils.hasText(table.getOriginTableName())
-                || !deprecatedName(table.getOriginTableName(), table.getDeprecatedAt()).equals(table.getTableName())) {
+                || !RecycleBinNames.matches(table.getTableName(), table.getId(), table.getOriginTableName(), table.getDeprecatedAt())) {
             return false;
         }
         dropPhysicalTableAsPlatform(table);
@@ -536,9 +536,7 @@ public class DataTableService {
         return minimum.isAfter(table.getPurgeAt()) ? minimum : table.getPurgeAt();
     }
 
-    private static String deprecatedName(String original, LocalDateTime when) {
-        return original + "_deprecated_" + when.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-    }
+
 
     /** 平台到期清理任务使用计算源平台账号删除 Doris 物理表；非 Doris 数据源无平台账号，仅跳过物理清理。 */
     private void dropPhysicalTableAsPlatform(DataTable table) {
@@ -724,7 +722,7 @@ public class DataTableService {
         }
     }
 
-    /** 软删除表（重命名为 tableName_deprecated_时间戳）。 */
+    /** 软删除表（重命名为 odw_del_表ID_时间，原表名记在 origin_table_name）。 */
     @Transactional
     public void softDeleteTable(Long id, Long clusterId, String confirmTableName) {
         DataTable table = getById(id);
@@ -746,7 +744,7 @@ public class DataTableService {
         try {
             // 生成新表名
             LocalDateTime now = LocalDateTime.now().withNano(0);
-            String newTableName = deprecatedName(actualTableName, now);
+            String newTableName = RecycleBinNames.name(table.getId(), now);
             LocalDateTime purgeAt = now.plusDays(recycleBin.retentionDays());
 
             if (engine != null) {
@@ -888,7 +886,7 @@ public class DataTableService {
         if (!StringUtils.hasText(currentActualTableName)) {
             return null;
         }
-        return currentActualTableName.replaceFirst("_deprecated_\\d{14}$", "");
+        return currentActualTableName.replaceFirst("_deprecated_\\d{14}$", ""); // 旧规则；新规则的名字里没有原名，靠 origin_table_name
     }
 
     private Long calculateRemainingDays(LocalDateTime now, LocalDateTime purgeAt) {
