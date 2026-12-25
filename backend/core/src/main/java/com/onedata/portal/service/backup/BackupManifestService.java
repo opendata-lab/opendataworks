@@ -30,6 +30,7 @@ public class BackupManifestService {
     private final BackupDorisClient dorisClient;
     private final BackupItemMapper itemMapper;
     private final ObjectMapper objectMapper;
+    private final com.onedata.portal.mapper.DataTableMapper dataTableMapper;
 
     public record Manifest(List<BackupItem> items, int backupTableCount, int backupPartitionCount, String backupSql) {
         public boolean isEmpty() { return backupTableCount == 0; }
@@ -40,10 +41,22 @@ public class BackupManifestService {
         final Map<String, PartitionEntry> partitions = new LinkedHashMap<>();
     }
 
+    private Set<String> recycledTables(Long clusterId, String dbName) {
+        return dataTableMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.onedata.portal.entity.DataTable>()
+                        .select(com.onedata.portal.entity.DataTable::getTableName)
+                        .eq(com.onedata.portal.entity.DataTable::getClusterId, clusterId)
+                        .eq(com.onedata.portal.entity.DataTable::getDbName, dbName)
+                        .eq(com.onedata.portal.entity.DataTable::getStatus, "deprecated"))
+                .stream().map(com.onedata.portal.entity.DataTable::getTableName).collect(java.util.stream.Collectors.toSet());
+    }
+
     public Manifest computeManifest(
             BackupScope scope, String runType, Long roundId, String repoName, String snapshotName) {
+        // 平台记录为已删除（在回收站里）的表不备份：按门户的表记录判断，不按名字猜
+        Set<String> recycled = recycledTables(scope.getClusterId(), scope.getDbName());
         List<String> selectedNames = filterScopeTables(
-                dorisClient.listOlapTables(scope.getClusterId(), scope.getDbName()),
+                dorisClient.listOlapTables(scope.getClusterId(), scope.getDbName()).stream()
+                        .filter(name -> !recycled.contains(name)).toList(),
                 scope.getMode(), parseTableList(scope.getTablesJson()));
 
         Map<String, TableBaseline> baseline = BackupRun.TYPE_DELTA.equals(runType) && roundId != null
