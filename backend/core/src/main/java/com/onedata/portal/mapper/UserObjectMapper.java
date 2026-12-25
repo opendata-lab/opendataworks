@@ -73,4 +73,7 @@ public interface UserObjectMapper {
                 space_id IN <foreach collection="spaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
               </when><otherwise>1 = 0</otherwise></choose></script>""")
     List<Row> listFavoritesInSpaces(@Param("userId") Long userId, @Param("spaceIds") List<Long> spaceIds);
+
+    @Delete("DELETE FROM user_object_rel WHERE space_id = #{spaceId}")
+    int deleteBySpaceId(@Param("spaceId") Long spaceId);
 }

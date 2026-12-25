@@ -148,7 +148,7 @@ public class DataBackupService {
                     .getOrDefault(s.getDbName(), Set.of()).stream()
                     .map(sid -> spaceNames.computeIfAbsent(sid, id -> {
                         Space sp = spaceMapper.selectById(id);
-                        return sp != null ? sp.getName() : null;
+                        return sp != null && sp.getDeletedAt() == null ? sp.getName() : null;
                     })).filter(StringUtils::hasText).toList();
             BackupRun lastFull = findLatestRun(s.getId(), BackupRun.TYPE_FULL, BackupRun.STATUS_SUCCESS);
             BackupRun lastDelta = findLatestRun(s.getId(), BackupRun.TYPE_DELTA, BackupRun.STATUS_SUCCESS);

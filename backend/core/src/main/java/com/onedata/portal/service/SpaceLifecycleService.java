@@ -15,6 +15,7 @@ import com.onedata.portal.mapper.DataWorkflowMapper;
 import com.onedata.portal.mapper.SpaceDatasourceMapper;
 import com.onedata.portal.mapper.SpaceMapper;
 import com.onedata.portal.mapper.SpaceMemberMapper;
+import com.onedata.portal.mapper.TableTaskRelationMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -35,6 +36,7 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class SpaceLifecycleService {
     public static final Duration RETENTION = Duration.ofDays(14);
+    public static final String DELETED_SPACE_LABEL = "已删除的空间";
 
     private final SpaceMapper spaces;
     private final SpaceAccessService access;
@@ -43,17 +45,26 @@ public class SpaceLifecycleService {
     private final SpaceDatasourceService datasources;
     private final DataWorkflowMapper workflows;
     private final DataTaskMapper tasks;
+    private final TableTaskRelationMapper tableRelations;
     private final DolphinSchedulerService scheduler;
     private final RuntimeBindingLock lock;
     private final ObjectMapper json;
     private final Clock clock;
 
+    public record DownstreamWorkflow(String spaceName, String workflowName) {}
     public record DeletionPreview(String name, long workflows, long onlineSchedules, long tasks, long members,
-                                  long datasources, String dropLoginSql) {}
+                                  long datasources, String dropLoginSql, List<DownstreamWorkflow> downstreamWorkflows) {}
     public record DeletionResult(int offlinedSchedules, List<String> failedSchedules) {}
     public record DeletedSpace(Long id, String name, LocalDateTime deletedAt, String deletedBy, LocalDateTime purgeAfter,
                                long workflows, long tasks) {}
     record Snapshot(List<Long> datasourceIds, List<Long> offlinedWorkflowIds) {}
+
+    public static String displayName(Space space) {
+        if (space == null || space.getDeletedAt() != null || !StringUtils.hasText(space.getName())) {
+            return DELETED_SPACE_LABEL;
+        }
+        return space.getName();
+    }
 
     /** 平台管理员或该空间的空间管理员改门户里的空间名称；Dolphin 项目名不变。 */
     @Transactional
@@ -77,12 +88,15 @@ public class SpaceLifecycleService {
         Space space = activeForDelete(spaceId);
         long online = workflows.selectCount(Wrappers.<DataWorkflow>lambdaQuery().eq(DataWorkflow::getSpaceId, spaceId)
                 .eq(DataWorkflow::getScheduleState, "ONLINE"));
+        List<TableTaskRelationMapper.DownstreamWorkflow> refs = tableRelations.selectCrossSpaceDownstreamWorkflows(spaceId);
+        List<DownstreamWorkflow> downstream = refs == null ? List.of()
+                : refs.stream().map(r -> new DownstreamWorkflow(r.spaceName(), r.workflowName())).toList();
         return new DeletionPreview(space.getName(),
                 workflows.selectCount(Wrappers.<DataWorkflow>lambdaQuery().eq(DataWorkflow::getSpaceId, spaceId)), online,
                 tasks.selectCount(Wrappers.<DataTask>lambdaQuery().eq(DataTask::getSpaceId, spaceId)),
                 members.selectCount(Wrappers.<SpaceMember>lambdaQuery().eq(SpaceMember::getSpaceId, spaceId)),
                 sources.selectCount(Wrappers.<SpaceDatasource>lambdaQuery().eq(SpaceDatasource::getSpaceId, spaceId)),
-                datasources.dropLoginSql(spaceId));
+                datasources.dropLoginSql(spaceId), downstream);
     }
 
     /** 平台管理员删除空间：进入回收期，下线上线中的定时调度（正在跑的实例不处理），停用空间数据源。 */

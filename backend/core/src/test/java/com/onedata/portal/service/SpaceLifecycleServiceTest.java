@@ -27,10 +27,11 @@ class SpaceLifecycleServiceTest {
     private final SpaceDatasourceService datasources = mock(SpaceDatasourceService.class);
     private final DataWorkflowMapper workflows = mock(DataWorkflowMapper.class);
     private final DataTaskMapper tasks = mock(DataTaskMapper.class);
+    private final TableTaskRelationMapper tableRelations = mock(TableTaskRelationMapper.class);
     private final DolphinSchedulerService scheduler = mock(DolphinSchedulerService.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-24T02:00:00Z"), ZoneOffset.UTC);
     private final SpaceLifecycleService service = new SpaceLifecycleService(spaces, access, members, sources, datasources,
-            workflows, tasks, scheduler, mock(RuntimeBindingLock.class), new ObjectMapper(), clock);
+            workflows, tasks, tableRelations, scheduler, mock(RuntimeBindingLock.class), new ObjectMapper(), clock);
     private Space space;
 
     @BeforeAll
@@ -132,5 +133,21 @@ class SpaceLifecycleServiceTest {
         PrincipalContextHolder.setContext(new CurrentPrincipal("2", "alice", "user", "local"));
         assertThrows(ForbiddenException.class, () -> service.rename(5L, "新名字"));
         verify(access, never()).requireManager(anyLong());
+    }
+
+    @Test
+    void previewIncludesCrossSpaceDownstreamWorkflowsAndDisplayNameMasksDeletedSpaces() {
+        when(tableRelations.selectCrossSpaceDownstreamWorkflows(5L)).thenReturn(List.of(
+                new TableTaskRelationMapper.DownstreamWorkflow("财务空间", "wf_finance_report")));
+        when(datasources.dropLoginSql(5L)).thenReturn("");
+
+        var preview = service.preview(5L);
+        assertEquals(List.of(new SpaceLifecycleService.DownstreamWorkflow("财务空间", "wf_finance_report")),
+                preview.downstreamWorkflows());
+
+        assertEquals("试点空间", SpaceLifecycleService.displayName(space));
+        space.setDeletedAt(LocalDateTime.parse("2026-12-20T10:00:00"));
+        assertEquals("已删除的空间", SpaceLifecycleService.displayName(space));
+        assertEquals("已删除的空间", SpaceLifecycleService.displayName(null));
     }
 }

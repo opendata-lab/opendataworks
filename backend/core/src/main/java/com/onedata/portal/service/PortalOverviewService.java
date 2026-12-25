@@ -379,7 +379,7 @@ public class PortalOverviewService {
 
     private record ScopeContext(String scope, Long singleSpaceId, Set<Long> allowed,
                                 Map<Long, String> spaceNames, Map<Long, String> spaceRoles) {
-        String spaceName(Long id) { return id == null ? "" : spaceNames.getOrDefault(id, "空间 #" + id); }
+        String spaceName(Long id) { return id == null ? "" : spaceNames.getOrDefault(id, SpaceLifecycleService.DELETED_SPACE_LABEL); }
         boolean canWrite(Long id) {
             String role = spaceRoles.get(id);
             return "DEVELOPER".equals(role) || "ADMIN".equals(role);
@@ -403,8 +403,8 @@ public class PortalOverviewService {
         Map<Long, String> roles = new LinkedHashMap<>();
         if (!allowed.isEmpty()) {
             for (Space s : safeList(spaceMapper.selectList(
-                    Wrappers.<Space>lambdaQuery().select(Space::getId, Space::getName).in(Space::getId, allowed)))) {
-                if (s != null && s.getId() != null) names.put(s.getId(), s.getName());
+                    Wrappers.<Space>lambdaQuery().select(Space::getId, Space::getName, Space::getDeletedAt).in(Space::getId, allowed)))) {
+                if (s != null && s.getId() != null) names.put(s.getId(), SpaceLifecycleService.displayName(s));
             }
             if (needRoles) {
                 for (Long sid : allowed) {

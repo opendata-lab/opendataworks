@@ -60,7 +60,7 @@ public class PersonalObjectService {
                 if (resolved == null) continue;
                 boolean fav = ObjectRef.FAVORITABLE_TYPES.contains(row.objectType()) && row.favoritedAt() != null;
                 items.add(new PersonalObjectItem(ObjectRef.of(row.objectType(), row.objectId(), row.spaceId()),
-                        resolved.name(), spaceNames.getOrDefault(row.spaceId(), "空间#" + row.spaceId()),
+                        resolved.name(), spaceNames.getOrDefault(row.spaceId(), SpaceLifecycleService.DELETED_SPACE_LABEL),
                         "recent".equals(kind) ? row.lastVisitedAt() : row.favoritedAt(), fav, resolved.sub()));
             }
             if (rows.size() < batchSize) break;

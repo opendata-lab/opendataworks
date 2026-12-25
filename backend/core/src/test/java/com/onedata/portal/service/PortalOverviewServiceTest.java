@@ -285,6 +285,25 @@ class PortalOverviewServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.listRuns("all", 2L, null, null, null, null, null, null, 1, 20));
     }
 
+    @Test
+    void runsViewShowsDeletedSpaceLabelWhenSpaceIsDeletedOrMissing() {
+        Space deleted = space(9L, "旧空间");
+        deleted.setDeletedAt(LocalDateTime.of(2026, 12, 1, 0, 0));
+        when(spaces.readable(null)).thenReturn(Set.of(9L));
+        when(spaceMapper.selectList(any())).thenReturn(List.of(deleted));
+        when(spaces.inSpace(eq(9L), any())).thenReturn("VIEWER");
+        when(dataWorkflowMapper.selectList(any())).thenReturn(List.of(workflow(10L, 9L, "wf_old", 3001L, null, "offline")));
+        when(portalRunMapper.selectRunStatusCounts(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(statusCount("success", 1L)));
+        when(portalRunMapper.selectRunPage(any(), any(), any(), any(), any(), any(), any(), anyInt(), anyInt()))
+                .thenReturn(List.of(syncedRow(77L, 9L, 10L, 500L, "success", LocalDateTime.of(2026, 12, 10, 0, 0))));
+        when(portalRunMapper.selectMatchedLocalLogs(any(), any())).thenReturn(List.of());
+
+        PortalOverviewService.PortalRunPage page = service.listRuns("all", null, null, null,
+                null, null, null, 77L, 1, 20);
+        assertEquals("已删除的空间", page.records().get(0).spaceName());
+    }
+
     private static Space space(Long id, String name) { Space s = new Space(); s.setId(id); s.setName(name); return s; }
     private static DataTable table(Long id, Long clusterId, String db, String name, String layer,
                                    String biz, String domain, String owner, String comment, Long size, Long rows) {
