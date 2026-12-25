@@ -17,7 +17,9 @@ import java.util.*;
 public class McpServerConfiguration {
     @Bean
     public RouterFunction<ServerResponse> mcpRoutes(
-            McpToolSchemaRegistry schemas, McpToolHandlers handlers) {
+            McpToolSchemaRegistry schemas, McpToolHandlers handlers,
+            com.onedata.portal.service.McpToolAccessService toolAccess) {
+        Map<String, McpSchema.Tool> published = new LinkedHashMap<>();
         // Both concrete paths reach the same handlers without POST redirects.
         RouterFunction<ServerResponse> routes = null;
         for (String path : List.of("/mcp", "/mcp/")) {
@@ -57,12 +59,19 @@ public class McpServerConfiguration {
                                                 true,
                                                 false))
                                 .build();
+                published.put(name, tool);
                 server.toolCall(
                         tool,
                         (context, request) ->
                                 PrincipalContextHolder.runWith(
                                         (CurrentPrincipal) context.get("principal"),
-                                        () -> handlers.call(name, request.arguments())));
+                                        () -> {
+                                            // HTTP 过滤器已经挡过一次，这里再兜底，防止绕过过滤器的调用
+                                            if (!toolAccess.allows((CurrentPrincipal) context.get("principal"), name)) {
+                                                throw new com.onedata.auth.exception.ForbiddenException(notGranted(name));
+                                            }
+                                            return handlers.call(name, request.arguments());
+                                        }));
             }
             server.build();
             var transportRoutes =
@@ -76,6 +85,25 @@ public class McpServerConfiguration {
         return routes.filter((request, next) -> {
             if (request.method() != org.springframework.http.HttpMethod.POST) return next.handle(request);
             byte[] body = request.body(byte[].class);
+            var principal = (CurrentPrincipal) request.servletRequest().getAttribute(CurrentPrincipal.class.getName());
+            var rpc = readQuietly(body);
+            if (rpc != null && "tools/list".equals(rpc.path("method").asText())) {
+                // 工具列表只返回这个服务账号开通的工具（null = 全部，交给 SDK 原样返回）
+                Set<String> allowed = toolAccess.allowedTools(principal);
+                if (allowed != null) {
+                    var tools = published.values().stream().filter(t -> allowed.contains(t.name())).toList();
+                    var response = new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION,
+                            JSON.convertValue(rpc.get("id"), Object.class), new McpSchema.ListToolsResult(tools, null), null);
+                    return ServerResponse.ok().contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                            .body(McpJsonDefaults.getMapper().writeValueAsString(response));
+                }
+            }
+            if (rpc != null && "tools/call".equals(rpc.path("method").asText())) {
+                String name = rpc.path("params").path("name").asText();
+                if (!toolAccess.allows(principal, name)) {
+                    return ServerResponse.status(403).body(Map.of("message", notGranted(name)));
+                }
+            }
             try {
                 handlers.checkSpace(body);
             } catch (com.onedata.auth.exception.ForbiddenException denied) {
@@ -83,5 +111,19 @@ public class McpServerConfiguration {
             }
             return next.handle(ServerRequest.from(request).body(body).build());
         });
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    static String notGranted(String tool) {
+        return "该服务账号未开通工具 " + tool + "，请联系平台管理员在「账号管理 → 服务账号 → 工具权限」开通";
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode readQuietly(byte[] body) {
+        try {
+            return body == null || body.length == 0 ? null : JSON.readTree(body);
+        } catch (java.io.IOException e) {
+            return null; // 格式错误交给 SDK 返回标准报错
+        }
     }
 }

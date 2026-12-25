@@ -25,6 +25,11 @@ public class SysUser {
 
     private String description;
 
+    /** 服务账号可用的 MCP 工具（JSON 数组），null 表示全部。由 McpToolAccessService 读写，列表接口原样输出给账号页显示。 */
+    @com.fasterxml.jackson.annotation.JsonRawValue
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String mcpTools;
+
     @JsonIgnore
     public boolean isServiceAccount() {
         return "SERVICE".equals(accountType);

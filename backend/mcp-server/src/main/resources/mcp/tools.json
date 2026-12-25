@@ -14,7 +14,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_search_tables",
@@ -58,7 +59,8 @@
         "spaceId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_get_lineage",
@@ -113,7 +115,8 @@
           ]
         }
       ]
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_resolve_datasource",
@@ -152,7 +155,8 @@
         "database"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_export_metadata",
@@ -191,7 +195,8 @@
         "kind"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_get_table_ddl",
@@ -241,7 +246,8 @@
           ]
         }
       ]
-    }
+    },
+    "group": "空间与元数据"
   },
   {
     "name": "odw_query_readonly",
@@ -300,7 +306,8 @@
         "sql"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "数据查询"
   },
   {
     "name": "odw_preview_create_table",
@@ -454,7 +461,8 @@
         "columns"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "数据表"
   },
   {
     "name": "odw_create_table",
@@ -609,7 +617,8 @@
         "dorisClusterId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "数据表"
   },
   {
     "name": "odw_update_table_metadata",
@@ -769,7 +778,8 @@
           ]
         }
       ]
-    }
+    },
+    "group": "数据表"
   },
   {
     "name": "odw_create_task",
@@ -1001,24 +1011,37 @@
         }
       },
       "else": {
-        "required": ["inputTableIds"],
+        "required": [
+          "inputTableIds"
+        ],
         "if": {
           "properties": {
             "task": {
               "properties": {
-                "dolphinNodeType": { "pattern": "^\\s*[Ss][Qq][Ll]\\s*$" }
+                "dolphinNodeType": {
+                  "pattern": "^\\s*[Ss][Qq][Ll]\\s*$"
+                }
               },
-              "required": ["dolphinNodeType"]
+              "required": [
+                "dolphinNodeType"
+              ]
             }
           }
         },
         "then": {
-          "required": ["outputTableIds"],
-          "properties": { "outputTableIds": { "minItems": 1 } }
+          "required": [
+            "outputTableIds"
+          ],
+          "properties": {
+            "outputTableIds": {
+              "minItems": 1
+            }
+          }
         }
       },
       "additionalProperties": false
-    }
+    },
+    "group": "任务"
   },
   {
     "name": "odw_update_task",
@@ -1227,7 +1250,8 @@
         "task"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "任务"
   },
   {
     "name": "odw_get_task",
@@ -1257,7 +1281,8 @@
         "taskId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "任务"
   },
   {
     "name": "odw_list_tasks",
@@ -1297,7 +1322,8 @@
         "spaceId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "任务"
   },
   {
     "name": "odw_create_workflow",
@@ -1374,7 +1400,8 @@
         "workflow"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "工作流"
   },
   {
     "name": "odw_update_workflow",
@@ -1456,7 +1483,8 @@
         "workflow"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "工作流"
   },
   {
     "name": "odw_get_workflow",
@@ -1486,7 +1514,8 @@
         "workflowId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "工作流"
   },
   {
     "name": "odw_list_workflows",
@@ -1526,7 +1555,8 @@
         "spaceId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "工作流"
   },
   {
     "name": "odw_preview_publish",
@@ -1556,7 +1586,8 @@
         "workflowId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "发布与调度"
   },
   {
     "name": "odw_publish_workflow",
@@ -1601,7 +1632,8 @@
         "operation"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "发布与调度"
   },
   {
     "name": "odw_upsert_schedule",
@@ -1674,7 +1706,8 @@
         "schedule"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "发布与调度"
   },
   {
     "name": "odw_workflow_schedule_online",
@@ -1704,7 +1737,8 @@
         "workflowId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "发布与调度"
   },
   {
     "name": "odw_workflow_schedule_offline",
@@ -1734,7 +1768,8 @@
         "workflowId"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "发布与调度"
   },
   {
     "name": "odw_analyze_sql",
@@ -1773,6 +1808,7 @@
         "sql"
       ],
       "additionalProperties": false
-    }
+    },
+    "group": "数据查询"
   }
 ]

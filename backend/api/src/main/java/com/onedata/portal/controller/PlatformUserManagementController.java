@@ -24,6 +24,7 @@ public class PlatformUserManagementController {
     private final PlatformUserManagementService service;
     private final ServiceAccountTokenService tokens;
     private final SubjectAccessService access;
+    private final com.onedata.portal.service.McpToolAccessService mcpTools;
 
     @RequireRole("admin")
     @GetMapping
@@ -90,5 +91,25 @@ public class PlatformUserManagementController {
     public Result<Void> revokeToken(@PathVariable Long id, @PathVariable Long tokenId) {
         tokens.revoke(id, tokenId);
         return Result.success();
+    }
+
+    /** 服务账号可选的 MCP 工具清单（分组、只读/写），账号页「工具权限」抽屉用。 */
+    @RequireRole("admin")
+    @GetMapping("/mcp-tools")
+    public Result<List<com.onedata.portal.service.McpToolAccessService.ToolInfo>> mcpToolCatalog() {
+        return Result.success(mcpTools.catalog());
+    }
+
+    @RequireRole("admin")
+    @GetMapping("/{id}/mcp-tools")
+    public Result<com.onedata.portal.service.McpToolAccessService.Selection> getMcpTools(@PathVariable Long id) {
+        return Result.success(mcpTools.get(id));
+    }
+
+    @RequireRole("admin")
+    @PutMapping("/{id}/mcp-tools")
+    public Result<com.onedata.portal.service.McpToolAccessService.Selection> saveMcpTools(
+            @PathVariable Long id, @RequestBody com.onedata.portal.service.McpToolAccessService.Selection body) {
+        return Result.success(mcpTools.save(id, body));
     }
 }
