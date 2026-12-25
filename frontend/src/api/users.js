@@ -40,6 +40,9 @@ export const usersApi = {
   listTokens(id) { return request.get(`/v1/users/${id}/tokens`) },
   createToken(id, data) { return request.post(`/v1/users/${id}/tokens`, data) },
   revokeToken(id, tokenId) { return request.delete(`/v1/users/${id}/tokens/${tokenId}`) },
+  mcpToolCatalog() { return request.get('/v1/users/mcp-tools') },
+  getMcpTools(id) { return request.get(`/v1/users/${id}/mcp-tools`) },
+  saveMcpTools(id, data) { return request.put(`/v1/users/${id}/mcp-tools`, data) },
 
   remove(id, config = {}) {
     return request.delete(`/v1/users/${id}`, config)

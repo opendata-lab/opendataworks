@@ -21,6 +21,7 @@ import com.onedata.portal.dto.TableInspectionResponse;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
 import com.onedata.portal.mcp.*;
+import com.onedata.portal.service.McpToolAccessService;
 import com.onedata.portal.service.*;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
 import com.onedata.portal.service.datasource.core.DatasourceConnectionFactory;
@@ -101,6 +102,52 @@ class McpSpaceHttpTest {
         fixture.denied("sales", "zhangsan", "get_workflow", "{\"spaceId\":1,\"workflowId\":22}");
         fixture.denied("sales", "zhangsan", "get_task", "{\"spaceId\":1,\"taskId\":22}");
         verifyNoInteractions(fixture.workflows, fixture.publish, fixture.tasks);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/mcp", "/mcp/"})
+    void serviceAccountToolSelectionFiltersListAndCallsEvenWhenDelegating(String path) throws Exception {
+        var fixture = new Fixture(path);
+        // 默认全部：升级后的账号看到全部工具
+        var full = new ObjectMapper().readTree(fixture.list("sales").andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.tools.length()").value(24)).andReturn().getResponse().getContentAsByteArray());
+
+        // 平台管理员把 sales 助手设成「全部只读」
+        var registry = new McpToolSchemaRegistry(new ObjectMapper());
+        List<String> readOnly = new ArrayList<>();
+        Set<String> known = new HashSet<>();
+        registry.tools().forEach(t -> {
+            known.add(t.path("name").asText());
+            if (t.path("readOnly").asBoolean()) readOnly.add(t.path("name").asText());
+        });
+        var saved = fixture.toolAccess.save(7L, new McpToolAccessService.Selection(false, readOnly), known);
+        fixture.users.get("svc_sales").setMcpTools(new ObjectMapper().writeValueAsString(saved.tools()));
+
+        fixture.list("sales").andExpect(status().isOk()).andExpect(jsonPath("$.result.tools.length()").value(14))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'odw_create_table')]").isEmpty())
+                .andExpect(jsonPath("$.id").value(5));
+        // 过滤后的每个工具和 SDK 自己输出的完全一样（字段、注解、入参结构）
+        var filtered = new ObjectMapper().readTree(fixture.list("sales").andReturn().getResponse().getContentAsByteArray());
+        for (var tool : filtered.at("/result/tools")) {
+            var original = java.util.stream.StreamSupport.stream(full.at("/result/tools").spliterator(), false)
+                    .filter(t -> t.path("name").equals(tool.path("name"))).findFirst().orElseThrow();
+            assertEquals(original, tool, tool.path("name").asText());
+        }
+        assertEquals(full.path("jsonrpc"), filtered.path("jsonrpc"));
+        // 代用户调用时按 Token 所属的服务账号判断，zhangsan 在空间 1 的角色不影响
+        fixture.denied("sales", "zhangsan", "create_task", "{\"spaceId\":1}")
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("未开通工具 odw_create_task")));
+        fixture.ok("sales", "zhangsan", "search_tables", "{\"spaceId\":1}");
+        // 其他服务账号不受影响
+        fixture.list("finance").andExpect(jsonPath("$.result.tools.length()").value(24));
+
+        // 只留必需工具也能保存，且必需工具不会被去掉
+        var minimal = fixture.toolAccess.save(7L, new McpToolAccessService.Selection(false, List.of()), known);
+        assertEquals(List.of(McpToolAccessService.ALWAYS), minimal.tools());
+        assertThrows(IllegalArgumentException.class, () -> fixture.toolAccess.save(7L,
+                new McpToolAccessService.Selection(false, List.of("odw_not_a_tool")), known));
+        assertThrows(IllegalArgumentException.class, () -> fixture.toolAccess.save(42L,
+                new McpToolAccessService.Selection(true, List.of()), known), "普通用户不能设工具权限");
     }
 
     @ParameterizedTest
@@ -340,6 +387,7 @@ class McpSpaceHttpTest {
         private final DataTable payroll = table(PAYROLL_ID, "finance", "payroll");
         private DataTableService tableService;
         private SqlTableMatcherService matcher;
+        private McpToolAccessService toolAccess;
         private TaskLineageConsistencyChecker checker;
 
         private Fixture(String path) throws Exception {
@@ -364,6 +412,9 @@ class McpSpaceHttpTest {
             users.put("svc_sales", user(7L, "svc_sales", "SERVICE", true, 0));
             AtomicLong userSeq = new AtomicLong(100);
             var sysUsers = mock(SysUserMapper.class);
+            when(sysUsers.selectById(anyLong())).thenAnswer(call -> users.values().stream()
+                    .filter(u -> u.getId().equals(call.getArgument(0))).findFirst().orElse(null));
+            toolAccess = new McpToolAccessService(sysUsers, new ObjectMapper());
             when(sysUsers.findAllByUsername(anyString())).thenAnswer(call -> users.get(call.getArgument(0)));
             when(sysUsers.insert(any(SysUser.class))).thenAnswer(call -> {
                 SysUser u = call.getArgument(0);
@@ -373,6 +424,7 @@ class McpSpaceHttpTest {
             });
 
             TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SpaceMember.class);
+            TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysUser.class);
             var catalog = mock(SpaceMapper.class);
             when(catalog.selectList(any())).thenReturn(List.of(space(1L, "sales"), space(2L, "finance")));
             var members = mock(SpaceMemberMapper.class);
@@ -407,7 +459,7 @@ class McpSpaceHttpTest {
                             null, tasks, workflows, publish, null, spaces);
             var auth = new HttpAuthenticationFilter(null, new HttpSecurityProperties(), null, null,
                     tokens, new McpUserProvisioner(sysUsers));
-            mvc = MockMvcBuilders.routerFunctions(new McpServerConfiguration().mcpRoutes(registry, handlers))
+            mvc = MockMvcBuilders.routerFunctions(new McpServerConfiguration().mcpRoutes(registry, handlers, toolAccess))
                     .addFilters(auth).build();
         }
 
@@ -572,6 +624,17 @@ class McpSpaceHttpTest {
                     .content(CALL.formatted(tool, args));
             if (user != null) request.header("X-Agent-User-Name", user);
             return request;
+        }
+
+        private ResultActions list(String token) throws Exception {
+            return mvc.perform(post("/api" + path).contextPath("/api")
+                    .with(req -> {
+                        req.setServletPath(path);
+                        return req;
+                    })
+                    .header("Authorization", "Bearer " + token)
+                    .contentType("application/json").accept("application/json", "text/event-stream")
+                    .content("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\",\"params\":{}}"));
         }
 
         private ResultActions ok(String token, String user, String tool, String args) throws Exception {

@@ -91,6 +91,13 @@
         <el-table-column label="用途" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">{{ row.description || '-' }}</template>
         </el-table-column>
+        <el-table-column label="工具权限" min-width="120">
+          <template #default="{ row }">
+            <el-button text size="small" class="tools-cell" :data-testid="`mcp-tools-${row.id}`" @click="openTools(row)">
+              <el-tag :type="toolsLabel(row.mcpTools, mcpCatalog).type" size="small">{{ toolsLabel(row.mcpTools, mcpCatalog).text }}</el-tag>
+            </el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="有效 Token" min-width="160">
           <template #default="{ row }">
             <div>{{ row.activeTokenCount || 0 }} 个</div>
@@ -166,6 +173,7 @@
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item v-if="isService(row)" command="tokens">管理 Token</el-dropdown-item>
+                <el-dropdown-item v-if="isService(row)" command="tools">工具权限</el-dropdown-item>
                 <el-dropdown-item
                   v-else
                   command="resetPassword"
@@ -277,6 +285,7 @@
       show-access-link
       @configure-access="configureSpacesFromTokens"
     />
+    <ServiceAccountTools v-model="toolsVisible" :account="toolsTarget" @saved="loadUsers" />
     <UserSpacesDrawer
       v-model="spacesVisible"
       :account="spacesTarget"
@@ -317,13 +326,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { getActivePinia } from 'pinia'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { usersApi } from '@/api/users'
 import ServiceAccountTokens from './components/ServiceAccountTokens.vue'
+import ServiceAccountTools from './components/ServiceAccountTools.vue'
+import { toolsLabel } from './mcpTools'
 import UserSpacesDrawer from './components/UserSpacesDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { spaceShortRoles, useSpaceStore } from '@/stores/spaces'
@@ -374,6 +385,15 @@ const tokensVisible = ref(false)
 const tokenTarget = ref(null)
 const isService = user => user?.accountType === 'SERVICE'
 function openTokens(row) { tokenTarget.value = row; tokensVisible.value = true }
+const toolsVisible = ref(false)
+const toolsTarget = ref(null)
+const mcpCatalog = ref([])
+function openTools(row) { toolsTarget.value = row; toolsVisible.value = true }
+async function loadMcpCatalog() {
+  if (mcpCatalog.value.length) return
+  try { mcpCatalog.value = (await usersApi.mcpToolCatalog()) || [] } catch { /* 列表照常显示，标签只显示数量 */ }
+}
+watch(() => filters.accountType, type => { if (type === 'SERVICE') loadMcpCatalog() }, { immediate: true })
 
 const spacesVisible = ref(false)
 const spacesTarget = ref(null)
@@ -468,6 +488,7 @@ const formatDateTimeFull = (value) => {
 
 function handleMoreCommand(command, row) {
   if (command === 'tokens') openTokens(row)
+  else if (command === 'tools') openTools(row)
   else if (command === 'resetPassword') openResetPassword(row)
   else if (command === 'toggleEnabled') handleToggleEnabled(row)
   else if (command === 'delete') handleDelete(row)
