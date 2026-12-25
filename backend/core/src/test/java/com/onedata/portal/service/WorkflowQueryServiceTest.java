@@ -37,6 +37,8 @@ import java.util.Date;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
@@ -133,6 +135,29 @@ class WorkflowQueryServiceTest {
         assertEquals(4, row.getCurrentVersionNo());
         verify(workflowInstanceCacheService).findLatest(workflow);
         verify(dolphinSchedulerService, never()).listWorkflowInstances(any(), any(), anyInt());
+    }
+
+    @Test
+    void listFiltersByScheduleStateSoOpsCanSeeOnlyScheduledWorkflows() {
+        when(spaces.readable(null)).thenReturn(java.util.Set.of(1L));
+        when(dataWorkflowMapper.selectPage(any(Page.class), any())).thenReturn(new Page<>(1, 20));
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<DataWorkflow>> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+
+        WorkflowQueryRequest on = new WorkflowQueryRequest();
+        on.setScheduleState("ONLINE");
+        service.list(on);
+        WorkflowQueryRequest off = new WorkflowQueryRequest();
+        off.setScheduleState("OFFLINE");
+        service.list(off);
+        service.list(new WorkflowQueryRequest());
+
+        verify(dataWorkflowMapper, org.mockito.Mockito.times(3)).selectPage(any(Page.class), captor.capture());
+        String onSql = captor.getAllValues().get(0).getSqlSegment();
+        String offSql = captor.getAllValues().get(1).getSqlSegment();
+        assertTrue(onSql.contains("schedule_state ="), onSql);
+        assertTrue(offSql.contains("schedule_state IS NULL") && offSql.contains("schedule_state <>"), offSql);
+        assertFalse(captor.getAllValues().get(2).getSqlSegment().contains("schedule_state"));
     }
 
     @Test

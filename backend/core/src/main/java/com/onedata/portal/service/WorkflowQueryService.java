@@ -94,6 +94,11 @@ public class WorkflowQueryService {
         if (StringUtils.hasText(request.getStatus())) {
             wrapper.eq(DataWorkflow::getStatus, request.getStatus());
         }
+        if ("ONLINE".equalsIgnoreCase(request.getScheduleState())) {
+            wrapper.eq(DataWorkflow::getScheduleState, "ONLINE");
+        } else if ("OFFLINE".equalsIgnoreCase(request.getScheduleState())) {
+            wrapper.and(w -> w.isNull(DataWorkflow::getScheduleState).or().ne(DataWorkflow::getScheduleState, "ONLINE"));
+        }
         wrapper.orderByDesc(DataWorkflow::getUpdatedAt);
         Page<DataWorkflow> page = new Page<>(request.getPageNum(), request.getPageSize());
         Page<DataWorkflow> result = dataWorkflowMapper.selectPage(page, wrapper);

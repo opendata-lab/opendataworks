@@ -6,7 +6,7 @@
             v-model="query.keyword"
             placeholder="按名称搜索"
             clearable
-            class="filter-item"
+            class="filter-item filter-keyword"
           >
             <template #prefix>
               <el-icon><Search /></el-icon>
@@ -24,6 +24,16 @@
               :label="item.label"
               :value="item.value"
             />
+          </el-select>
+          <el-select
+            v-model="query.scheduleState"
+            placeholder="定时调度"
+            clearable
+            class="filter-item"
+            aria-label="定时调度"
+          >
+            <el-option label="定时调度：开" value="ONLINE" />
+            <el-option label="定时调度：关" value="OFFLINE" />
           </el-select>
           <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
@@ -275,7 +285,8 @@ const pagination = reactive({
 })
 const query = reactive({
   keyword: '',
-  status: ''
+  status: '',
+  scheduleState: ''
 })
 const statusOptions = [
   { label: '草稿', value: 'draft' },
@@ -300,7 +311,8 @@ const loadWorkflows = async () => {
       pageNum: pagination.pageNum,
       pageSize: pagination.pageSize,
       keyword: query.keyword || undefined,
-      status: query.status || undefined
+      status: query.status || undefined,
+      scheduleState: query.scheduleState || undefined
     })
     workflows.value = res.records || []
     pagination.total = res.total || 0
@@ -320,6 +332,7 @@ const handleSearch = () => {
 const handleReset = () => {
   query.keyword = ''
   query.status = ''
+  query.scheduleState = ''
   handleSearch()
 }
 
@@ -997,6 +1010,10 @@ onMounted(() => {
 }
 
 .filter-item {
+  width: 160px;
+}
+
+.filter-keyword {
   width: 220px;
 }
 

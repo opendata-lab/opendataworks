@@ -2,7 +2,8 @@
 export const navigationModules = [
   { key: 'home', label: '首页', icon: 'HomeFilled', target: '/home' },
   { key: 'development', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
-  { key: 'governance', label: '数据治理', icon: 'Connection', target: '/catalog' },
+  { key: 'operations', label: '运维中心', icon: 'Monitor', target: '/ops-overview' },
+  { key: 'governance', label: '数据治理', icon: 'Connection', target: '/data-overview' },
   { key: 'query', label: '智能问数', icon: 'ChatDotRound', target: '/intelligent-query' },
   { key: 'management', label: '管理中心', icon: 'Setting', target: '/settings?tab=members' }
 ]
@@ -11,25 +12,25 @@ export const moduleMenus = {
   development: [
     { key: 'studio', label: '数据开发', icon: 'DataLine', target: '/datastudio' },
     { key: 'integration', label: '数据集成', icon: 'Link', target: '/integration', demo: false },
-    { key: 'modeling', label: '数据建模', icon: 'Collection', target: '/domains' },
-    { key: 'scheduling', label: '任务调度', icon: 'Share', children: [
-      { key: 'ops-overview', label: '运维概览', icon: 'DataBoard', target: '/ops-overview' },
-      { key: 'workflows', label: '工作流', icon: 'Share', target: '/workflows' },
-      { key: 'tasks', label: '任务', icon: 'List', target: '/tasks' },
-      { key: 'runs', label: '运行记录', icon: 'Monitor', target: '/runs' }
-    ] },
+    { key: 'workflows', label: '工作流', icon: 'Share', target: '/workflows' },
+    { key: 'tasks', label: '任务', icon: 'List', target: '/tasks' },
     // 只给当前空间的管理员（库的可见性按当前空间算）
     { key: 'backup-records', label: '备份', icon: 'FolderChecked', target: '/backup', currentSpaceAdmin: true, demo: false },
     { key: 'recycle', label: '回收站', icon: 'Delete', target: '/recycle-bin', demo: false }
   ],
+  operations: [
+    { key: 'ops-overview', label: '运维概览', icon: 'DataBoard', target: '/ops-overview' },
+    { key: 'runs', label: '运行记录', icon: 'Monitor', target: '/runs' }
+  ],
   governance: [
+    { key: 'data-overview', label: '数据总览', icon: 'DataBoard', target: '/data-overview' },
     { key: 'map', label: '数据地图', icon: 'Connection', children: [
       { key: 'catalog', label: '数据目录', icon: 'Collection', target: '/catalog' },
-      { key: 'data-overview', label: '数据总览', icon: 'DataBoard', target: '/data-overview' },
-      { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false },
-      { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' }
+      { key: 'lineage', label: '数据血缘', icon: 'Connection', target: '/lineage' },
+      { key: 'metadata', label: '元数据采集', icon: 'Download', target: '/metadata-sync', spaceAdmin: true, demo: false }
     ] },
-    { key: 'quality', label: '数据质量', icon: 'Warning', target: '/quality', demo: false }
+    { key: 'quality', label: '数据质量', icon: 'Warning', target: '/quality', demo: false },
+    { key: 'modeling', label: '数仓规划', icon: 'Collection', target: '/domains' }
   ],
   management: [
     { key: 'space-settings', label: '空间设置', group: true, spaceAdmin: true, children: [
@@ -75,11 +76,11 @@ export function resolveNavigation(route) {
   else if (path === '/integration') { moduleKey = 'development'; key = 'integration' }
   else if (path === '/recycle-bin') { moduleKey = 'development'; key = 'recycle' }
   else if (path === '/backup') { moduleKey = 'development'; key = 'backup-records' }
-  else if (path === '/domains') { moduleKey = 'development'; key = 'modeling' }
-  else if (path === '/ops-overview') { moduleKey = 'development'; key = 'ops-overview' }
+  else if (path === '/domains') { moduleKey = 'governance'; key = 'modeling' }
+  else if (path === '/ops-overview') { moduleKey = 'operations'; key = 'ops-overview' }
   else if (/^\/workflows(\/|$)/.test(path)) { moduleKey = 'development'; key = 'workflows' }
   else if (/^\/tasks(\/|$)/.test(path)) { moduleKey = 'development'; key = 'tasks' }
-  else if (/^\/(runs|monitor)(\/|$)/.test(path)) { moduleKey = 'development'; key = 'runs' }
+  else if (/^\/(runs|monitor)(\/|$)/.test(path)) { moduleKey = 'operations'; key = 'runs' }
   else if (path === '/catalog' || /^\/tables(\/|$)/.test(path)) { moduleKey = 'governance'; key = 'catalog' }
   else if (path === '/data-overview') { moduleKey = 'governance'; key = 'data-overview' }
   else if (path === '/metadata-sync') { moduleKey = 'governance'; key = 'metadata' }
