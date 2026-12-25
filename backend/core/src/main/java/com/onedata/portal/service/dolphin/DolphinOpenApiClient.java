@@ -155,6 +155,44 @@ public class DolphinOpenApiClient {
         return value;
     }
 
+    /** Delete a project (DELETE /projects/{code}). Treats project-not-found as success. */
+    public void deleteProject(DolphinConfig targetConfig, long projectCode) {
+        String path = "/projects/" + projectCode;
+        try {
+            var response = getRestClient(targetConfig).delete().uri(path).retrieve().toEntity(String.class);
+            String raw = response.getBody();
+            if (!StringUtils.hasText(raw)) return;
+            JsonNode root = objectMapper.readTree(raw);
+            int code = root.path("code").asInt(-1);
+            if (code == 0 || isProjectNotFound(code, root.path("msg").asText(""))) return;
+            throw new RuntimeException("API Error " + code + ": " + root.path("msg").asText("Unknown error"));
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 404 || isProjectNotFoundResponse(e.getResponseBodyAsString())) return;
+            throw new RuntimeException("Failed to delete project " + projectCode + ": " + e.getMessage(), e);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to delete project " + projectCode + ": " + e.getMessage(), e);
+        }
+    }
+
+    private boolean isProjectNotFoundResponse(String raw) {
+        if (!StringUtils.hasText(raw)) return false;
+        try {
+            JsonNode root = objectMapper.readTree(raw);
+            return isProjectNotFound(root.path("code").asInt(-1), root.path("msg").asText(""));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isProjectNotFound(int code, String msg) {
+        if (code == 10018 || code == 10110) return true;
+        if (!StringUtils.hasText(msg)) return false;
+        String lower = msg.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("not found") || lower.contains("not exist") || lower.contains("不存在");
+    }
+
     /** List datasources. */
     public List<DolphinDatasource> listDatasources(
             DolphinConfig targetConfig, Integer pageNo, Integer pageSize) {

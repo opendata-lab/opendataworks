@@ -211,4 +211,105 @@ class SpaceSqlTest {
             }
         }
     }
+
+    @Test
+    void queryHistoryMasksDeletedSpacesAndCrossSpaceLineageFindsActiveDownstreamWorkflowsOnly() throws Exception {
+        try (Connection db = DriverManager.getConnection("jdbc:duckdb:"); Statement st = db.createStatement()) {
+            var config = new MybatisConfiguration(new Environment("test", new JdbcTransactionFactory(),
+                    new SingleConnectionDataSource(db, true)));
+            config.getTypeHandlerRegistry().register(LocalDateTime.class,
+                    new org.apache.ibatis.type.LocalDateTimeTypeHandler() {
+                        public LocalDateTime getNullableResult(ResultSet rs, String column) throws SQLException {
+                            var ts = rs.getTimestamp(column);
+                            return ts == null ? null : ts.toLocalDateTime();
+                        }
+                        public void setNonNullParameter(PreparedStatement ps, int i, LocalDateTime value,
+                                org.apache.ibatis.type.JdbcType type) throws SQLException {
+                            ps.setTimestamp(i, Timestamp.valueOf(value));
+                        }
+                    });
+            var interceptor = new MybatisPlusInterceptor();
+            interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
+            config.addInterceptor(interceptor);
+            config.addMapper(DataQueryHistoryMapper.class);
+            config.addMapper(SpaceMapper.class);
+
+            st.execute("CREATE TABLE space(id BIGINT, name VARCHAR, is_default INTEGER, dolphin_config_id BIGINT,"
+                    + " project_name VARCHAR, project_code BIGINT, deleted_at TIMESTAMP, deleted_by VARCHAR,"
+                    + " purged_at TIMESTAMP, deleted_snapshot VARCHAR)");
+            st.execute("INSERT INTO space(id,name,is_default,deleted_at,purged_at) VALUES "
+                    + "(1,'源空间',0,NULL,NULL),"
+                    + "(2,'财务空间',0,NULL,NULL),"
+                    + "(3,'已删空间',0,'2026-12-01 00:00:00','2026-12-16 00:00:00'),"
+                    + "(4,'回收期空间',0,'2026-12-11 00:00:00',NULL),"
+                    + "(5,'到期空间',0,'2026-12-09 00:00:00',NULL)");
+            st.execute("CREATE TABLE data_query_history(id BIGINT, space_id BIGINT, executed_by VARCHAR,"
+                    + " cluster_id BIGINT, database_name VARCHAR, executed_at TIMESTAMP)");
+            st.execute("INSERT INTO data_query_history VALUES "
+                    + "(1,NULL,'5',7,'dw','2026-12-20 01:00:00'),"
+                    + "(2,1,'5',7,'dw','2026-12-20 02:00:00'),"
+                    + "(3,3,'5',7,'dw','2026-12-20 03:00:00'),"
+                    + "(4,4,'5',7,'dw','2026-12-20 04:00:00')");
+
+            try (var session = new MybatisSqlSessionFactoryBuilder().build(config).openSession(db)) {
+                var history = session.getMapper(DataQueryHistoryMapper.class);
+                var rows = history.personal(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10),
+                        "5", null, null).getRecords();
+                assertEquals(4, rows.size());
+                assertEquals("已删除的空间", rows.get(0).getSpaceName()); // id=4 deleted (in retention)
+                assertEquals("已删除的空间", rows.get(1).getSpaceName()); // id=3 purged
+                assertEquals("源空间", rows.get(2).getSpaceName());        // id=1 active
+                assertNull(rows.get(3).getSpaceName());                   // id=null legacy
+
+                // SpacePurgeService exact SQL query: only space 5 (deleted 15d ago, purged_at NULL) is selected
+                var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(config, "");
+                for (Class<?> entity : List.of(com.onedata.portal.entity.DataWorkflow.class,
+                        com.onedata.portal.entity.DataTask.class,
+                        com.onedata.portal.entity.SpaceDatasource.class,
+                        com.onedata.portal.entity.SpaceMember.class)) {
+                    TableInfoHelper.initTableInfo(assistant, entity);
+                }
+                var spaceMapper = session.getMapper(SpaceMapper.class);
+                var wfCommands = mock(WorkflowCommandService.class);
+                var wfMapper = mock(DataWorkflowMapper.class);
+                var taskMapper = mock(DataTaskMapper.class);
+                var purge = new SpacePurgeService(spaceMapper, wfMapper, wfCommands, taskMapper,
+                        mock(DataLineageMapper.class), mock(TableTaskRelationMapper.class),
+                        mock(WorkflowTaskRelationMapper.class), mock(DataTaskIdentityArchiver.class),
+                        mock(DolphinConfigService.class), mock(com.onedata.portal.service.dolphin.DolphinOpenApiClient.class),
+                        mock(SpaceDatasourceMapper.class), mock(SpaceMemberMapper.class),
+                        mock(UserObjectMapper.class),
+                        java.time.Clock.fixed(java.time.Instant.parse("2026-12-24T12:00:00Z"), java.time.ZoneOffset.UTC));
+                assertEquals(1, purge.purgeDueSpaces());
+                assertNotNull(spaceMapper.selectById(5L).getPurgedAt());
+                assertNull(spaceMapper.selectById(4L).getPurgedAt()); // 13 days ago -> untouched
+                assertNull(spaceMapper.selectById(1L).getPurgedAt()); // active -> untouched
+
+                st.execute("CREATE TABLE data_table(id BIGINT, deleted INTEGER)");
+                st.execute("INSERT INTO data_table VALUES (100,0),(101,1)");
+                st.execute("CREATE TABLE data_task(id BIGINT, space_id BIGINT, deleted INTEGER)");
+                st.execute("INSERT INTO data_task VALUES (10,1,0),(11,1,0),(20,2,0),(21,2,1),(30,3,0)");
+                st.execute("CREATE TABLE data_workflow(id BIGINT, space_id BIGINT, workflow_name VARCHAR, deleted INTEGER)");
+                st.execute("INSERT INTO data_workflow VALUES (100,1,'wf_same',0),(200,2,'wf_finance',0),(201,2,'wf_deleted',1),(300,3,'wf_old_space',0)");
+                st.execute("CREATE TABLE workflow_task_relation(workflow_id BIGINT, task_id BIGINT, deleted INTEGER)");
+                st.execute("INSERT INTO workflow_task_relation VALUES (100,11,0),(200,20,0),(201,20,0),(200,21,0),(300,30,0)");
+                st.execute("CREATE TABLE table_task_relation(table_id BIGINT, task_id BIGINT, relation_type VARCHAR, deleted INTEGER)");
+                st.execute("INSERT INTO table_task_relation VALUES "
+                        + "(100,10,'write',0),(100,11,'read',0),(100,20,'read',0),(100,21,'read',0),(100,30,'read',0),(101,20,'read',0)");
+
+                String downstreamSql = String.join(" ", TableTaskRelationMapper.class
+                        .getMethod("selectCrossSpaceDownstreamWorkflows", Long.class)
+                        .getAnnotation(Select.class).value()).replace("#{spaceId}", "?");
+                try (PreparedStatement ps = db.prepareStatement(downstreamSql)) {
+                    ps.setLong(1, 1L);
+                    ps.setLong(2, 1L);
+                    var rs = ps.executeQuery();
+                    assertTrue(rs.next());
+                    assertEquals("财务空间", rs.getString("spaceName"));
+                    assertEquals("wf_finance", rs.getString("workflowName"));
+                    assertFalse(rs.next(), "同空间、已删除空间、已删除工作流或任务均应排除");
+                }
+            }
+        }
+    }
 }

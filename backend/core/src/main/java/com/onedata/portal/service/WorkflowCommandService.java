@@ -172,6 +172,15 @@ public class WorkflowCommandService {
     }
 
     public void deleteWorkflow(Long workflowId, boolean cascadeDeleteTasks) {
+        deleteWorkflowInternal(workflowId, cascadeDeleteTasks, true);
+    }
+
+    /** 空间到期清理（系统任务）调用：跳过已删除空间的成员鉴权，级联软删除关联任务。 */
+    public void deleteWorkflowForSpacePurge(Long workflowId) {
+        deleteWorkflowInternal(workflowId, true, false);
+    }
+
+    private void deleteWorkflowInternal(Long workflowId, boolean cascadeDeleteTasks, boolean checkAccess) {
         if (workflowId == null) {
             throw new IllegalArgumentException("工作流ID不能为空");
         }
@@ -182,7 +191,9 @@ public class WorkflowCommandService {
             return;
         }
 
-        spaces.require(workflow.getSpaceId(), true);
+        if (checkAccess) {
+            spaces.require(workflow.getSpaceId(), true);
+        }
         List<Long> taskIds = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
                         .eq(WorkflowTaskRelation::getWorkflowId, workflowId))
@@ -192,15 +203,18 @@ public class WorkflowCommandService {
                 .distinct()
                 .collect(Collectors.toList());
 
-        spaces.checkTasks(workflow.getSpaceId(), taskIds);
+        if (checkAccess) {
+            spaces.checkTasks(workflow.getSpaceId(), taskIds);
+        }
         log.info("开始删除工作流: workflowId={}, workflowCode={}, cascadeDeleteTasks={}, taskCount={}",
                 workflowId, workflow.getWorkflowCode(), cascadeDeleteTasks, taskIds.size());
 
         try {
             if (workflow.getWorkflowCode() != null && workflow.getWorkflowCode() > 0) {
+                boolean dolphinWorkflowExists = false;
                 try {
                     DolphinConfig target = dolphinSchedulerService.target(workflow);
-                    boolean dolphinWorkflowExists = dolphinSchedulerService.checkWorkflowExistsAtTarget(
+                    dolphinWorkflowExists = dolphinSchedulerService.checkWorkflowExistsAtTarget(
                             target, workflow.getWorkflowCode());
                     if (!dolphinWorkflowExists) {
                         log.info("DolphinScheduler中不存在工作流，跳过同步删除: {}", workflow.getWorkflowCode());
@@ -220,6 +234,9 @@ public class WorkflowCommandService {
                         log.info("已删除DolphinScheduler中的工作流定义: {}", workflow.getWorkflowCode());
                     }
                 } catch (Exception e) {
+                    if (!checkAccess && (dolphinWorkflowExists || !isMissingDolphinProject(e))) {
+                        throw e;
+                    }
                     log.warn("删除DolphinScheduler工作流定义失败: {}", e.getMessage());
                 }
             }
@@ -248,6 +265,11 @@ public class WorkflowCommandService {
             log.error("删除工作流失败: {}", workflowId, e);
             throw new RuntimeException("删除工作流失败: " + e.getMessage(), e);
         }
+    }
+
+    private static boolean isMissingDolphinProject(Exception e) {
+        String msg = e.getMessage();
+        return msg != null && (msg.contains("项目编码与绑定不符") || msg.contains("未找到 Dolphin 项目"));
     }
 
     private void updateRelationVersion(Long workflowId, Long versionId) {

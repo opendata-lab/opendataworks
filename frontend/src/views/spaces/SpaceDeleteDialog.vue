@@ -17,6 +17,21 @@
           <div class="box-title">保留</div>
           <div>运行记录、查询历史、质量检查结果、备份恢复记录和消息；Doris 里的表和数据不受影响</div>
         </div>
+        <el-alert
+          v-if="preview.downstreamWorkflows?.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="downstream-warning"
+          data-testid="space-delete-downstream-warning"
+          :title="`以下其他空间的工作流读取了本空间产出的表（共 ${preview.downstreamWorkflows.length} 个，不影响删除，请提前知会）`"
+        >
+          <ul class="downstream-list">
+            <li v-for="(item, idx) in preview.downstreamWorkflows" :key="`${item.spaceName}-${item.workflowName}-${idx}`">
+              {{ item.spaceName }} / {{ item.workflowName }}
+            </li>
+          </ul>
+        </el-alert>
         <template v-if="preview.dropLoginSql">
           <div class="box-title">请 DBA 在清理后删除这些账号（平台不会自动删除）</div>
           <el-input :model-value="preview.dropLoginSql" type="textarea" :rows="3" readonly data-testid="space-delete-sql" />
@@ -71,5 +86,7 @@ async function submit() {
 .lead { margin: 0 0 12px; }
 .box { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; line-height: 1.8; }
 .box-title { font-weight: 600; margin-bottom: 2px; font-size: 13px; }
+.downstream-warning { margin-bottom: 10px; }
+.downstream-list { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
 .confirm { margin-top: 12px; }
 </style>

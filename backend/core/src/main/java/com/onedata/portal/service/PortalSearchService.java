@@ -104,7 +104,7 @@ public class PortalSearchService {
         boolean isSearch = !kw.isEmpty();
         Map<Long, TableAcc> byTable = new LinkedHashMap<>();
         for (Long spaceId : allowedSpaces) {
-            String spaceName = spaceNames.getOrDefault(spaceId, "空间#" + spaceId);
+            String spaceName = spaceNames.getOrDefault(spaceId, SpaceLifecycleService.DELETED_SPACE_LABEL);
             spaces.inSpace(spaceId, () -> {
                 Set<Long> unavailable = new HashSet<>();
                 if (isSearch) {

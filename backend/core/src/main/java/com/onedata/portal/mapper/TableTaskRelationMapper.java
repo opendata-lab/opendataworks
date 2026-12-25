@@ -21,6 +21,8 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
 
     record Writer(Long taskId, Long tableId, String tableName, String taskName) {}
 
+    record DownstreamWorkflow(String spaceName, String workflowName) {}
+
     String WRITER_COLUMNS = """
             SELECT r.task_id AS taskId, r.table_id AS tableId,
                    CONCAT_WS('.', dt.db_name, dt.table_name) AS tableName, t.task_name AS taskName
@@ -145,4 +147,20 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
         "  AND EXISTS (SELECT 1 FROM data_task u JOIN data_task d ON u.space_id = d.space_id " +
         "              WHERE u.id = t_write.task_id AND d.id = t_read.task_id AND u.deleted = 0 AND d.deleted = 0)")
     int countDownstreamTasks(Long taskId);
+
+    /** 其他未删除空间中读取本空间任务写出表的工作流（删除空间前的跨空间影响提醒）。 */
+    @Select("""
+            SELECT DISTINCT s.name AS spaceName, w.workflow_name AS workflowName
+            FROM table_task_relation wr
+            JOIN data_task wt ON wt.id = wr.task_id AND wt.deleted = 0
+            JOIN data_table dt ON dt.id = wr.table_id AND dt.deleted = 0
+            JOIN table_task_relation rr ON rr.table_id = wr.table_id AND rr.relation_type = 'read' AND rr.deleted = 0
+            JOIN data_task rt ON rt.id = rr.task_id AND rt.deleted = 0 AND rt.space_id <> #{spaceId}
+            JOIN workflow_task_relation wtr ON wtr.task_id = rt.id AND wtr.deleted = 0
+            JOIN data_workflow w ON w.id = wtr.workflow_id AND w.deleted = 0 AND w.space_id = rt.space_id
+            JOIN space s ON s.id = w.space_id AND s.deleted_at IS NULL
+            WHERE wr.relation_type = 'write' AND wr.deleted = 0 AND wt.space_id = #{spaceId}
+            ORDER BY s.name, w.workflow_name
+            """)
+    List<DownstreamWorkflow> selectCrossSpaceDownstreamWorkflows(@Param("spaceId") Long spaceId);
 }
