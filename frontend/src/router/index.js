@@ -81,7 +81,7 @@ const routes = [
         path: '/domains',
         name: 'Domains',
         component: lazyView(() => import('@/views/domains/DomainManagement.vue')),
-        meta: { title: '数据建模' }
+        meta: { title: '数仓规划' }
       },
       {
         path: '/spaces',

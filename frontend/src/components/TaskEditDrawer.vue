@@ -2219,11 +2219,11 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
     if (!shouldPromptUnboundWorkflowGuidance(workflowId, options)) return
     try {
       await ElMessageBox.confirm(
-        '任务已创建，但尚未绑定工作流。如需进入 Dolphin 调度，请到任务调度页面将任务加入工作流，发布后再上线。',
+        '任务已创建，但尚未绑定工作流。如需进入 Dolphin 调度，请到数据开发 → 任务页面将任务加入工作流，发布后再上线。',
         '任务尚未进入工作流',
         {
           type: 'warning',
-          confirmButtonText: '去任务调度',
+          confirmButtonText: '去任务',
           cancelButtonText: '稍后处理'
         }
       )
@@ -2236,7 +2236,7 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
 
   try {
     await ElMessageBox.confirm(
-      '请跳转到任务调度页面，将工作流发布到 Dolphin。',
+      '请跳转到工作流页面，将工作流发布到 Dolphin。',
       '工作流有变化',
       {
         type: 'warning',

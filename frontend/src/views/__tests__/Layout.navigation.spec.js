@@ -112,14 +112,14 @@ describe('Layout 导航与空间切换器可见性', () => {
     expect(focusSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('普通成员看不到管理中心模块，点击数据开发进入 /datastudio、数据治理进入 /catalog', async () => {
+  it('普通成员看不到管理中心模块，点击数据开发进入 /datastudio、数据治理进入 /data-overview', async () => {
     const { wrapper, router } = await mountLayout({
       role: 'user',
       spaceItems: [{ id: 1, name: '研发', role: 'DEVELOPER' }],
       initialPath: '/home'
     })
     const topLabels = wrapper.findAll('.menu > .el-menu-item').map(item => item.text().trim())
-    expect(topLabels).toEqual(['首页', '数据开发', '数据治理', '智能问数'])
+    expect(topLabels).toEqual(['首页', '数据开发', '运维中心', '数据治理', '智能问数'])
     expect(topLabels).not.toContain('管理中心')
 
     await wrapper.findAll('.menu > .el-menu-item').find(item => item.text().includes('数据开发')).trigger('click')
@@ -128,7 +128,7 @@ describe('Layout 导航与空间切换器可见性', () => {
 
     await wrapper.findAll('.menu > .el-menu-item').find(item => item.text().includes('数据治理')).trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/catalog')
+    expect(router.currentRoute.value.path).toBe('/data-overview')
   })
 
   it('空间管理员可见管理中心，左侧仅显示空间设置（成员、数据源）', async () => {
@@ -160,7 +160,7 @@ describe('Layout 导航与空间切换器可见性', () => {
       initialPath: '/settings?tab=members'
     })
     const topLabels = wrapper.findAll('.menu > .el-menu-item').map(item => item.text().trim())
-    expect(topLabels).toEqual(['首页', '数据开发', '数据治理', '智能问数', '管理中心'])
+    expect(topLabels).toEqual(['首页', '数据开发', '运维中心', '数据治理', '智能问数', '管理中心'])
 
     const groupTitles = wrapper.findAll('.module-menu .el-menu-item-group__title').map(n => n.text().trim())
     expect(groupTitles).toEqual(['空间设置', '平台设置'])

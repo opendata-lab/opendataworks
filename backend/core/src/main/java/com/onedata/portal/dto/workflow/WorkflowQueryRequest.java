@@ -18,4 +18,7 @@ public class WorkflowQueryRequest {
     private String keyword;
 
     private String status;
+
+    /** 定时调度：ONLINE 只看开着的；OFFLINE 看关闭或从未设置的 */
+    private String scheduleState;
 }

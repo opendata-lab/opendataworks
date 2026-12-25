@@ -87,7 +87,7 @@
           <el-icon><Expand v-if="sidebarCollapsed" /><Fold v-else /></el-icon>
           <span v-if="!sidebarCollapsed">{{ activeModuleLabel }}</span>
         </el-button>
-        <el-menu :key="activeMenu" class="module-menu" :default-active="activeLeaf" :default-openeds="['map', 'scheduling']" :collapse="sidebarCollapsed" @select="navigateLeaf">
+        <el-menu :key="activeMenu" class="module-menu" :default-active="activeLeaf" :default-openeds="['map']" :collapse="sidebarCollapsed" @select="navigateLeaf">
           <template v-for="item in sidebarItems" :key="item.key">
             <el-menu-item-group v-if="item.group" :title="sidebarCollapsed ? '' : item.label" :data-group="item.key">
               <el-menu-item v-for="child in item.children" :key="child.key" :index="child.key"><el-icon><component :is="navigationIcons[child.icon]" /></el-icon><span>{{ child.label }}</span></el-menu-item>
