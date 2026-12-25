@@ -70,7 +70,9 @@ public class PortalSearchService {
             case "table" -> tables;
             case "workflow" -> workflows;
             case "task" -> tasks;
-            default -> { var all = new ArrayList<SearchItem>(counts.all()); all.addAll(tables); all.addAll(workflows); all.addAll(tasks); yield all; }
+            // 「全部」按匹配程度合并三类结果；同一档里保持表、工作流、任务的顺序（排序是稳定的）
+            default -> { var all = new ArrayList<SearchItem>(counts.all()); all.addAll(tables); all.addAll(workflows); all.addAll(tasks);
+                all.sort(byRelevance(kw)); yield all; }
         };
         return new SearchResponse(paginate(selected, page, size), counts, selected.size(), page, size, buildFacets(allTables, true));
     }
@@ -139,7 +141,7 @@ public class PortalSearchService {
             });
         }
         return byTable.values().stream().filter(acc -> !isSearch || acc.hasAnyHit())
-                .map(acc -> acc.toSearchItem(isSearch)).sorted(TABLE_ORDER).toList();
+                .map(acc -> acc.toSearchItem(isSearch)).sorted(byRelevance(kw).thenComparing(TABLE_ORDER)).toList();
     }
 
     private void addTableSpace(Map<Long, TableAcc> byTable, Long tableId, Long clusterId, Long sourceId, String sourceName,
@@ -162,21 +164,21 @@ public class PortalSearchService {
     }
 
     private List<SearchItem> loadWorkflows(List<Long> allowedSpaces, String kw, Set<String> favKeys) {
-        return dedupeNonTable(searchMapper.searchWorkflows(kw, allowedSpaces).stream().map(r -> new SearchItem(
+        return dedupeNonTable(kw, searchMapper.searchWorkflows(kw, allowedSpaces).stream().map(r -> new SearchItem(
                 ObjectRef.of(ObjectRef.WORKFLOW, r.id(), r.spaceId()), r.workflowName(), r.description(), r.spaceName(),
                 favKeys.contains(favKey(r.spaceId(), ObjectRef.WORKFLOW, r.id())), null, null, null, null, r.createdBy(), r.status(), List.of())).toList());
     }
 
     private List<SearchItem> loadTasks(List<Long> allowedSpaces, String kw, Set<String> favKeys) {
-        return dedupeNonTable(searchMapper.searchTasks(kw, allowedSpaces).stream().map(r -> new SearchItem(
+        return dedupeNonTable(kw, searchMapper.searchTasks(kw, allowedSpaces).stream().map(r -> new SearchItem(
                 ObjectRef.of(ObjectRef.TASK, r.id(), r.spaceId()), r.taskName(), r.taskDesc(), r.spaceName(),
                 favKeys.contains(favKey(r.spaceId(), ObjectRef.TASK, r.id())), null, null, null, null, r.owner(), r.dolphinNodeType(), List.of())).toList());
     }
 
-    private static List<SearchItem> dedupeNonTable(List<SearchItem> rows) {
+    private static List<SearchItem> dedupeNonTable(String kw, List<SearchItem> rows) {
         Map<String, SearchItem> unique = new LinkedHashMap<>();
         rows.forEach(i -> unique.putIfAbsent(i.ref().spaceId() + ":" + i.ref().id(), i));
-        return unique.values().stream().sorted(NON_TABLE_ORDER).toList();
+        return unique.values().stream().sorted(byRelevance(kw).thenComparing(NON_TABLE_ORDER)).toList();
     }
 
     private CatalogTreeResponse buildCatalogTree(List<SearchItem> tables, boolean requireHit) {
@@ -297,6 +299,23 @@ public class PortalSearchService {
     private static List<SearchItem> paginate(List<SearchItem> list, int page, int size) {
         int from = (page - 1) * size;
         return from >= list.size() ? List.of() : list.subList(from, Math.min(from + size, list.size()));
+    }
+
+    /**
+     * 匹配程度：名称完全相同 0 &lt; 名称以关键词开头 1 &lt; 名称包含 2 &lt; 描述包含 3 &lt; 其他（只命中字段）4。
+     * 不分大小写。关键词为空时都算 1 档，退回按名称排序。
+     */
+    static int relevance(String name, String comment, String kw) {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (n.equals(kw)) return 0;
+        if (n.startsWith(kw)) return 1;
+        if (n.contains(kw)) return 2;
+        if (comment != null && comment.toLowerCase(Locale.ROOT).contains(kw)) return 3;
+        return 4;
+    }
+
+    static Comparator<SearchItem> byRelevance(String kw) {
+        return Comparator.comparingInt(i -> relevance(i.name(), i.comment(), kw));
     }
 
     private static final Comparator<SearchItem> TABLE_ORDER = Comparator

@@ -226,4 +226,34 @@ class PortalSearchServiceTest {
         assertThrows(ForbiddenException.class,
                 () -> service.search("results", "订单", "all", "space", "99", null, null, null, 1, 20));
     }
+
+    @Test
+    void ranksNameMatchesAboveCommentAndFieldOnlyHits() throws SQLException {
+        try (var st = session.getConnection().createStatement()) {
+            st.execute("""
+                    INSERT INTO data_table VALUES
+                    (31,10,'dw','a_payments','支付流水',NULL,NULL,NULL,'王','active',0),
+                    (32,10,'dw','b_dim_user','下单用户 Order 来源',NULL,NULL,NULL,'王','active',0),
+                    (33,10,'dw','fact_order','订单事实',NULL,NULL,NULL,'王','active',0),
+                    (34,10,'dw','order_items','订单明细项',NULL,NULL,NULL,'王','active',0),
+                    (35,10,'dw','ORDER','订单',NULL,NULL,NULL,'王','active',0)
+                    """);
+            st.execute("INSERT INTO data_field VALUES (31,31,'order_id','订单号',0)");
+            st.execute("INSERT INTO data_workflow VALUES (14,1,'order','desc','online','u1',0)");
+        }
+        when(spaces.readable(null)).thenReturn(Set.of(1L));
+        when(datasourceAccess.isVisible(eq(10L), eq("dw"), anyString())).thenReturn(true);
+        when(datasourceAccess.isColumnVisible(eq(10L), eq("dw"), anyString(), anyString())).thenReturn(true);
+
+        SearchResponse tables = service.search("results", "order", "table", "all", null, null, null, null, 1, 20);
+        // 名称完全相同 > 名称开头 > 名称包含 > 描述包含 > 只命中字段（字母序在后者前面也一样）
+        assertEquals(List.of("ORDER", "order_items", "orders", "fact_order", "b_dim_user", "a_payments"),
+                tables.items().stream().map(SearchItem::name).toList());
+
+        // 「全部」里名称完全相同的工作流排在只命中字段的表前面
+        List<String> all = service.search("results", "order", "all", "all", null, null, null, null, 1, 20)
+                .items().stream().map(SearchItem::name).toList();
+        assertTrue(all.indexOf("order") < all.indexOf("a_payments"), all.toString());
+        assertTrue(all.indexOf("ORDER") < all.indexOf("order"), "同一档里表在前：" + all);
+    }
 }
