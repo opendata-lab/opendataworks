@@ -35,7 +35,7 @@ public class OperationAuditService {
     public static final String CAT_EXPORT = "EXPORT", CAT_TABLE = "TABLE", CAT_MEMBER = "MEMBER",
             CAT_SPACE = "SPACE", CAT_DATASOURCE = "DATASOURCE", CAT_WORKFLOW = "WORKFLOW",
             CAT_ACCOUNT = "ACCOUNT", CAT_SETTINGS = "SETTINGS";
-    public static final int RETENTION_DAYS = 180, DEFAULT_DAYS = 7, DEFAULT_PAGE_SIZE = 20, MAX_PAGE_SIZE = 100;
+    public static final int RETENTION_DAYS = 180, DEFAULT_DAYS = 7, PAGE_SIZE = 20;
     static final int PURGE_BATCH_SIZE = 1000;
     private static final Pattern SAFE_REASON = Pattern.compile("^[A-Z0-9_]{1,64}$");
     private static final DateTimeFormatter SPACE_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -61,7 +61,7 @@ public class OperationAuditService {
             List<Change> changes, Map<String, Object> summary) {}
     public record AuditPage(List<AuditListItem> items, long total, int page, int size, AuditCounts counts) {}
     public record QueryRequest(String from, String to, String actor, String category, String result,
-            String source, String spaceId, String q, String quick, int page, int size) {}
+            String source, String spaceId, String q, String quick, int page) {}
     private record Outcome(String result, String reasonCode) {}
 
     @Autowired
@@ -115,20 +115,6 @@ public class OperationAuditService {
                 SOURCE_SYSTEM, null, null, category, action, objectType, true);
         OperationAuditContext.setActive(h);
         return h;
-    }
-
-    public <T> T execute(String category, String action, String objectType, Supplier<T> body) {
-        return runWithHandle(open(category, action, objectType), body);
-    }
-
-    public <T> T executeSystem(String category, String action, String objectType, Supplier<T> body) {
-        return runWithHandle(openSystem(category, action, objectType), body);
-    }
-
-    private <T> T runWithHandle(Handle handle, Supplier<T> body) {
-        try { T res = body.get(); finishSuccess(handle); return res; }
-        catch (RuntimeException | Error ex) { finishException(handle, ex); throw ex; }
-        finally { OperationAuditContext.clearActive(handle); }
     }
 
     public void finishSuccess(Handle h) { complete(h, RESULT_SUCCESS, null); }
@@ -201,13 +187,13 @@ public class OperationAuditService {
     }
 
     private AuditPage query(QueryRequest req, CurrentPrincipal principal, boolean forceSpace, Long forcedSpaceId) {
-        int page = Math.max(1, req.page()), size = req.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(req.size(), MAX_PAGE_SIZE);
+        int page = Math.max(1, req.page());
         String quick = normalizeQuick(req.quick());
         LocalDateTime now = now(), minOccurred = now.minusDays(RETENTION_DAYS);
         LocalDateTime from = parseDateTime(req.from()), to = parseDateTime(req.to());
         if (from == null && to == null) from = now.minusDays(DEFAULT_DAYS);
         LocalDateTime effectiveFrom = (from == null || from.isBefore(minOccurred)) ? minOccurred : from;
-        if (to != null && !effectiveFrom.isBefore(to)) return new AuditPage(List.of(), 0, page, size, new AuditCounts(0, 0, 0));
+        if (to != null && !effectiveFrom.isBefore(to)) return new AuditPage(List.of(), 0, page, PAGE_SIZE, new AuditCounts(0, 0, 0));
 
         QueryFilter f = new QueryFilter();
         f.setFrom(effectiveFrom); f.setTo(to);
@@ -217,13 +203,13 @@ public class OperationAuditService {
         f.setResult(normalizeEnum(req.result(), Set.of(RESULT_SUCCESS, RESULT_FAILED, RESULT_DENIED), "结果"));
         f.setSource(normalizeEnum(req.source(), Set.of(SOURCE_PORTAL, SOURCE_MCP, SOURCE_SYSTEM), "来源"));
         f.setQPattern(toLikePattern(req.q())); f.setQuick(quick);
-        f.setCurrentUserId(principal.getSubjectId()); f.setLimit(size); f.setOffset((page - 1) * size);
+        f.setCurrentUserId(principal.getSubjectId()); f.setLimit(PAGE_SIZE); f.setOffset((page - 1) * PAGE_SIZE);
 
         CountsRow c = mapper.selectCounts(f);
         long all = c == null ? 0 : c.getAllCount(), bad = c == null ? 0 : c.getBadCount(), mine = c == null ? 0 : c.getMineCount();
         long total = "bad".equals(quick) ? bad : "mine".equals(quick) ? mine : all;
         List<AuditListItem> items = total == 0 ? List.of() : mapper.selectPage(f).stream().map(this::toListItem).toList();
-        return new AuditPage(items, total, page, size, new AuditCounts(all, bad, mine));
+        return new AuditPage(items, total, page, PAGE_SIZE, new AuditCounts(all, bad, mine));
     }
 
     private String resolveAccountUsername(Long id, String fallback) {

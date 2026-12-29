@@ -23,10 +23,9 @@ public class OperationAuditController {
             @RequestParam(required = false) String actor, @RequestParam(required = false) String category,
             @RequestParam(required = false) String result, @RequestParam(required = false) String source,
             @RequestParam(required = false) String spaceId, @RequestParam(required = false) String q,
-            @RequestParam(required = false) String quick,
-            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(required = false) String quick, @RequestParam(defaultValue = "1") int page) {
         return Result.success(auditService.listPlatform(
-                new QueryRequest(from, to, actor, category, result, source, spaceId, q, quick, page, size)));
+                new QueryRequest(from, to, actor, category, result, source, spaceId, q, quick, page)));
     }
 
     @RequireRole("admin")
@@ -42,9 +41,9 @@ public class OperationAuditController {
             @RequestParam(required = false) String actor, @RequestParam(required = false) String category,
             @RequestParam(required = false) String result, @RequestParam(required = false) String source,
             @RequestParam(required = false) String q, @RequestParam(required = false) String quick,
-            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "1") int page) {
         return Result.success(auditService.listSpace(spaceId,
-                new QueryRequest(from, to, actor, category, result, source, null, q, quick, page, size)));
+                new QueryRequest(from, to, actor, category, result, source, null, q, quick, page)));
     }
 
     @GetMapping("/spaces/{spaceId}/operation-audits/{id}")

@@ -15,7 +15,7 @@
 
 新增 core `OperationAuditService`。在已认证的命令入口建立一次记录，业务层只补充白名单字段。HTTP 在角色及空间校验前识别受审计命令，使用请求属性传递上下文，在 [AuthorizationAspect.java](../../backend/core/src/main/java/com/onedata/auth/aspect/AuthorizationAspect.java) 和空间校验的拒绝出口、业务返回或异常处理处完成。MCP 和定时任务显式传入上下文。相同调用只允许完成一次，内层服务不再写第二条。
 
-1. 以 [CurrentPrincipal.java](../../backend/core/src/main/java/com/onedata/auth/context/CurrentPrincipal.java) 和 `PrincipalContextHolder` 为准。会话取登录人。服务令牌取 `callerServiceAccountId` 对应账号，若主体为 USER，再记解析后的 `subjectId` 和用户名，显示“服务账号 代 用户”。代办用户名由调用方声明并经平台解析，不能证明用户本人登录。忽略 body 的 `operator` 及自报 ID。仅显式系统任务可写“系统”。请求 ID 由服务端生成，IP 取服务端所见对端，系统任务留空。
+1. 以 [CurrentPrincipal.java](../../backend/core/src/main/java/com/onedata/auth/context/CurrentPrincipal.java) 和 `PrincipalContextHolder` 为准。会话取登录人。服务令牌取 `callerServiceAccountId` 对应账号，若主体为 USER，再记解析后的 `subjectId` 和用户名，显示“服务账号 代 用户”。代办用户名由调用方声明并经平台解析，不能证明用户本人登录。忽略 body 的 `operator` 及自报 ID。仅显式系统任务可写“系统”。请求 ID 由服务端生成，IP 经受信代理时取转发的客户端地址，否则取对端地址，系统任务留空。
 2. [McpServerConfiguration.java](../../backend/mcp-server/src/main/java/com/onedata/portal/mcp/McpServerConfiguration.java#L63) 的 HTTP 工具授权、空间预检和 SDK 工具授权都有提前拒绝出口。按工具注册信息识别写工具，在拦截点记录拒绝，放行后由 [McpToolHandlers.java](../../backend/mcp-server/src/main/java/com/onedata/portal/mcp/McpToolHandlers.java#L80) 在异常转为工具结果前记录。复用同一请求 ID，记录工具名和业务动作。没有验证对象归属时只记安全 ID，无法验证空间的拒绝仅平台可见，不能按任意入参向别的空间写记录。
 3. 在事务代理外取得最终结果。业务提交且返回成功才记 `SUCCESS`，显式失败结果（含 HTTP 200 下的 `Result.fail` 及发布记录 `failed`）、异常或回滚记 `FAILED`，权限拒绝记 `DENIED`。有外层事务时在完成回调处理提交或回滚。以独立事务追加，失败不覆盖业务响应，日志只报请求 ID 和错误码。此方式允许进程在提交与追加间退出时丢失记录，不保证原子交付。
 4. 导出以服务端写流完成为准，断流记失败，不推断客户端下载结果。异步备份恢复记提交动作、受理状态和运行 ID，最终恢复状态仍查备份记录。清理按表记，`purgeIfDue` 返回 false 的跳过项不记。自动清理从同表最近一次成功软删事件取得原空间，不能确认时记平台级，不猜测当前所属空间。

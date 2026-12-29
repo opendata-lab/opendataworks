@@ -360,6 +360,7 @@ public class SpaceAccessService {
     }
 
     public void saveMember(Long spaceId, String type, Long id, String role, boolean create) {
+        auditSafeMemberId(type, id);
         requireManager(spaceId);
         auditVerifiedSpace(access(), spaceId);
         SysUser subject = null;
@@ -371,8 +372,8 @@ public class SpaceAccessService {
         }
         if (!canDevelop(role) && !"VIEWER".equals(role))
             throw new IllegalArgumentException("无效的空间角色");
-        auditMemberTarget(type, id, subject);
         if (create) {
+            auditMemberTarget(type, id, SpaceMember.ALL.equals(type) ? "所有用户" : displayName(subject));
             insertMember(spaceId, type, id, role);
             auditRoleChange(null, role);
             return;
@@ -381,6 +382,8 @@ public class SpaceAccessService {
         if (existing == null) {
             throw new IllegalArgumentException("成员不存在");
         }
+        auditMemberTarget(existing.getSubjectType(), existing.getSubjectId(),
+                SpaceMember.ALL.equals(existing.getSubjectType()) ? "所有用户" : displayName(subject));
         if (Objects.equals(existing.getRole(), role)) {
             OperationAuditContext.Handle audit = OperationAuditContext.active();
             if (audit != null) audit.putSummary("noChange", true);
@@ -396,20 +399,31 @@ public class SpaceAccessService {
     }
 
     public void removeMember(Long spaceId, String type, Long id) {
+        auditSafeMemberId(type, id);
         requireManager(spaceId);
         OperationAuditContext.Handle audit = OperationAuditContext.active();
         SpaceMember existing = null;
         if (audit != null) {
             auditVerifiedSpace(access(), spaceId);
-            existing = members.selectOne(memberKey(spaceId, type, id));
-            SysUser subject = !SpaceMember.ALL.equals(type) && users != null && id != null && id > 0
-                    ? users.selectById(id) : null;
-            auditMemberTarget(type, id, subject);
+            try {
+                existing = members.selectOne(memberKey(spaceId, type, id));
+            } catch (Exception ex) {
+                log.warn("Audit pre-lookup failed for member removal spaceId={}: {}", spaceId, ex.getMessage());
+            }
         }
         int deleted = members.delete(memberKey(spaceId, type, id));
         if (audit != null) {
-            if (deleted > 0) auditRoleChange(existing == null ? null : existing.getRole(), null);
-            else audit.putSummary("noChange", true);
+            if (deleted > 0) {
+                if (existing != null) {
+                    auditMemberTarget(existing.getSubjectType(), existing.getSubjectId(),
+                            resolveMemberNameSafely(existing.getSubjectType(), existing.getSubjectId()));
+                    auditRoleChange(existing.getRole(), null);
+                } else if (validatedSubjectType(type, id) != null) {
+                    auditMemberTarget(type, id, SpaceMember.ALL.equals(type) ? "所有用户" : String.valueOf(id));
+                }
+            } else {
+                audit.putSummary("noChange", true);
+            }
         }
         if (deleted > 0 && "USER".equals(type)) {
             publishMembershipEvent(spaceId, type, id, "REMOVED");
@@ -422,11 +436,37 @@ public class SpaceAccessService {
         a.space(spaceId, scope.all.stream().filter(s -> spaceId.equals(s.getId())).map(Space::getName).findFirst().orElse(null));
     }
 
-    private void auditMemberTarget(String type, Long id, SysUser subject) {
+    private void auditSafeMemberId(String type, Long id) {
         OperationAuditContext.Handle a = OperationAuditContext.active();
-        if (a == null) return;
-        a.object("SPACE_MEMBER", (type == null ? "" : type) + ":" + (id == null ? "" : id),
-                SpaceMember.ALL.equals(type) ? "所有用户" : Optional.ofNullable(displayName(subject)).orElse(id == null ? null : String.valueOf(id)));
+        String validType = validatedSubjectType(type, id);
+        if (a != null && validType != null) a.object("SPACE_MEMBER", validType + ":" + id, null);
+    }
+
+    private void auditMemberTarget(String type, Long id, String displayName) {
+        OperationAuditContext.Handle a = OperationAuditContext.active();
+        String validType = validatedSubjectType(type, id);
+        if (a == null || validType == null) return;
+        a.object("SPACE_MEMBER", validType + ":" + id,
+                displayName != null && !displayName.isBlank() ? displayName : String.valueOf(id));
+    }
+
+    private String resolveMemberNameSafely(String type, Long id) {
+        if (SpaceMember.ALL.equals(type)) return "所有用户";
+        if (users != null && id != null && id > 0) {
+            try {
+                String name = displayName(users.selectById(id));
+                if (name != null) return name;
+            } catch (Exception ex) {
+                log.warn("Audit display-name lookup failed subjectId={}: {}", id, ex.getMessage());
+            }
+        }
+        return id == null ? null : String.valueOf(id);
+    }
+
+    private static String validatedSubjectType(String type, Long id) {
+        if (SpaceMember.ALL.equals(type) && Long.valueOf(0).equals(id)) return SpaceMember.ALL;
+        if (("USER".equals(type) || "SERVICE".equals(type)) && id != null && id > 0) return type;
+        return null;
     }
 
     private void auditRoleChange(String before, String after) {

@@ -97,7 +97,7 @@
 
 平台在 `operation_audit` 表记录经认证的写操作事件，默认保留 180 天并由每日定时任务按同一时钟分批清理；所有查询与详情接口独立施加 180 天下界，清理延迟不扩大可见窗口，清理本身不产生递归事件。
 
-- **身份与结果**：以认证主体为准（门户登录人、服务账号及“服务账号 代 用户”、显式系统任务“系统”），忽略请求体自报操作人。服务端生成 `requestId`，记录对端 IP（系统任务留空）。业务提交成功记 `SUCCESS`，显式失败、异常或事务回滚记 `FAILED`，权限拒绝记 `DENIED`，仅保存固定原因码与白名单变更项（如空间成员新增、角色变更前后值与移除）。
+- **身份与结果**：以认证主体为准（门户登录人、服务账号及“服务账号 代 用户”、显式系统任务“系统”），忽略请求体自报操作人。服务端生成 `requestId`，IP 经受信代理时取转发的客户端地址，否则取对端地址（系统任务留空）。业务提交成功记 `SUCCESS`，显式失败、异常或事务回滚记 `FAILED`，权限拒绝记 `DENIED`，仅保存固定原因码与白名单变更项（如空间成员新增、角色变更前后值与移除）。
 - **查询接口**（仅登录普通用户会话可读，服务令牌与跨空间访问均被拒绝；角色变更后重新校验）：
-  - 平台管理员：`GET /v1/operation-audits`、`GET /v1/operation-audits/{id}`，支持 `from`/`to`（左闭右开，默认近 7 天）、`actor`、`category`、`result`、`source`、`spaceId`（含 `platform` 平台级）、`q`（对象名或请求 ID）、`quick=all|bad|mine`、`page`、`size`（默认 20）。返回 `items`、`total` 与 `counts{all,bad,mine}`（在普通筛选后、快捷过滤前统计；`bad` 含失败与被拒绝，`mine` 含本人及代本人执行）。
+  - 平台管理员：`GET /v1/operation-audits`、`GET /v1/operation-audits/{id}`，支持 `from`/`to`（左闭右开，默认近 7 天）、`actor`、`category`、`result`、`source`、`spaceId`（含 `platform` 平台级）、`q`（对象名或请求 ID）、`quick=all|bad|mine`、`page`（每页固定 20 条）。返回 `items`、`total` 与 `counts{all,bad,mine}`（在普通筛选后、快捷过滤前统计；`bad` 含失败与被拒绝，`mine` 含本人及代本人执行）。
   - 空间管理员：`GET /v1/spaces/{spaceId}/operation-audits`、`GET /v1/spaces/{spaceId}/operation-audits/{id}`，要求该空间有效 `ADMIN` 角色，强制按路径 `spaceId` 过滤；跨域或超出 180 天的详情统一返回 404。

@@ -86,7 +86,7 @@ class OperationAuditServiceTest {
 
         // 1. Outer tx commit -> persisted in REQUIRES_NEW only after commit
         TransactionSynchronizationManager.initSynchronization();
-        svc.execute("MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "ok");
+        run(svc, "MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "ok");
         assertTrue(saved.isEmpty(), "Must wait for outer tx completion");
         triggerCompletion(TransactionSynchronization.STATUS_COMMITTED);
         TransactionSynchronizationManager.clearSynchronization();
@@ -97,7 +97,7 @@ class OperationAuditServiceTest {
 
         // 2. Outer tx rollback -> downgraded to FAILED (TX_ROLLED_BACK)
         TransactionSynchronizationManager.initSynchronization();
-        svc.execute("MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "ok");
+        run(svc, "MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "ok");
         triggerCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
         TransactionSynchronizationManager.clearSynchronization();
         assertEquals(2, saved.size());
@@ -106,7 +106,7 @@ class OperationAuditServiceTest {
 
         // 3. Denied inside tx rollback -> stays DENIED (FORBIDDEN)
         TransactionSynchronizationManager.initSynchronization();
-        assertThrows(ForbiddenException.class, () -> svc.execute("MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> {
+        assertThrows(ForbiddenException.class, () -> run(svc, "MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> {
             throw new ForbiddenException("secret detail should not leak");
         }));
         triggerCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
@@ -117,7 +117,7 @@ class OperationAuditServiceTest {
 
         // 4. Only-once: nested execute + duplicate finish calls still write strictly 1 row
         Handle outer = svc.open("MEMBER", "MEMBER_UPDATE_ROLE", "SPACE_MEMBER");
-        svc.execute("MEMBER", "INNER_IGNORED", "SPACE_MEMBER", () -> "inner");
+        run(svc, "MEMBER", "INNER_IGNORED", "SPACE_MEMBER", () -> "inner");
         assertEquals(3, saved.size(), "Inner call must not finish outer audit");
         svc.finishSuccess(outer);
         svc.finishFailed(outer, "SHOULD_IGNORE");
@@ -130,7 +130,7 @@ class OperationAuditServiceTest {
         OperationAuditMapper brokenMapper = mock(OperationAuditMapper.class);
         when(brokenMapper.insert(any(OperationAudit.class))).thenThrow(new RuntimeException("disk full"));
         OperationAuditService resilient = new OperationAuditService(brokenMapper, users, spaces, null, null, FIXED_CLOCK);
-        assertEquals("biz-ok", resilient.execute("MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "biz-ok"));
+        assertEquals("biz-ok", run(resilient, "MEMBER", "MEMBER_ADD", "SPACE_MEMBER", () -> "biz-ok"));
         verify(brokenMapper, times(1)).insert(any(OperationAudit.class));
     }
 
@@ -156,7 +156,7 @@ class OperationAuditServiceTest {
         svc.close(h1);
 
         // Explicit system task
-        svc.executeSystem("TABLE", "TABLE_AUTO_PURGE", "TABLE", () -> null);
+        runSystem(svc, "TABLE", "TABLE_AUTO_PURGE", "TABLE", () -> null);
 
         assertEquals(2, saved.size());
         OperationAudit mcp = saved.get(0);
@@ -249,7 +249,7 @@ class OperationAuditServiceTest {
 
         // Even requesting 365 days ago is clamped to exact 180-day cutoff
         var page = svc.listPlatform(new QueryRequest(
-                NOW.minusDays(365).toString(), null, null, null, null, null, null, null, "all", 1, 20));
+                NOW.minusDays(365).toString(), null, null, null, null, null, null, null, "all", 1));
         assertEquals(1, page.total());
         assertEquals(List.of("10"), page.items().stream().map(OperationAuditService.AuditListItem::id).toList());
 
@@ -298,22 +298,22 @@ class OperationAuditServiceTest {
         PrincipalContextHolder.setContext(user);
 
         // Update role DEVELOPER -> VIEWER
-        svc.execute("MEMBER", "MEMBER_UPDATE_ROLE", "SPACE_MEMBER", () -> {
+        run(svc, "MEMBER", "MEMBER_UPDATE_ROLE", "SPACE_MEMBER", () -> {
             spaces.saveMember(1L, "USER", 10L, "VIEWER", false);
             return null;
         });
         // Remove member (captures before=VIEWER, after=null)
-        svc.execute("MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
+        run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
             spaces.removeMember(1L, "USER", 10L);
             return null;
         });
         // Non-admin in space 2 denied (still verified space 2 since user is DEVELOPER there)
-        assertThrows(ForbiddenException.class, () -> svc.execute("MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
+        assertThrows(ForbiddenException.class, () -> run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
             spaces.removeMember(2L, "USER", 10L);
             return null;
         }));
         // Outsider probing unknown space 999 denied with spaceId = null (platform-only)
-        assertThrows(ForbiddenException.class, () -> svc.execute("MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
+        assertThrows(ForbiddenException.class, () -> run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> {
             spaces.removeMember(999L, "USER", 10L);
             return null;
         }));
@@ -333,15 +333,41 @@ class OperationAuditServiceTest {
         assertEquals(2L, saved.get(2).getSpaceId());
         assertEquals("DENIED", saved.get(3).getResult());
         assertNull(saved.get(3).getSpaceId());
+        // Denied attempts keep the validated target id (review #3); unknown space stays platform-only
+        assertEquals("USER:10", saved.get(2).getObjectId());
+        assertEquals("USER:10", saved.get(3).getObjectId());
+
+        // Removing a missing membership: only the validated id, no account lookup, no change (review #1)
+        when(memberMapper.selectOne(any())).thenReturn(null);
+        when(memberMapper.delete(any())).thenReturn(0);
+        clearInvocations(users);
+        run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> { spaces.removeMember(1L, "USER", 77L); return null; });
+        verify(users, never()).selectById(77L);
+        assertEquals("USER:77", saved.get(4).getObjectId());
+        assertTrue(saved.get(4).getSummary().contains("noChange"));
+
+        // Unvalidated subject type never reaches object_id (review #1)
+        run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER", () -> { spaces.removeMember(1L, "x'; drop", 78L); return null; });
+        assertNull(saved.get(5).getObjectId());
+
+        // Audit-only name lookup failure does not block a real removal (review #2)
+        when(memberMapper.selectOne(any())).thenReturn(existingDev);
+        when(memberMapper.delete(any())).thenReturn(1);
+        when(users.selectById(10L)).thenThrow(new RuntimeException("user db down"));
+        assertDoesNotThrow(() -> run(svc, "MEMBER", "MEMBER_REMOVE", "SPACE_MEMBER",
+                () -> { spaces.removeMember(1L, "USER", 10L); return null; }));
+        assertEquals("SUCCESS", saved.get(6).getResult());
+        assertEquals("USER:10", saved.get(6).getObjectId());
+        doReturn(lilei).when(users).selectById(10L);
 
         // Space read scoping & role revocation
         CountsRow counts = new CountsRow(); counts.setAllCount(0);
         when(mapper.selectCounts(any())).thenReturn(counts);
-        assertNotNull(svc.listSpace(1L, new QueryRequest(null, null, null, null, null, null, null, null, null, 1, 20)));
+        assertNotNull(svc.listSpace(1L, new QueryRequest(null, null, null, null, null, null, null, null, null, 1)));
         assertThrows(ForbiddenException.class, () -> svc.listSpace(2L,
-                new QueryRequest(null, null, null, null, null, null, null, null, null, 1, 20)));
+                new QueryRequest(null, null, null, null, null, null, null, null, null, 1)));
         assertThrows(ForbiddenException.class, () -> svc.listPlatform(
-                new QueryRequest(null, null, null, null, null, null, null, null, null, 1, 20)));
+                new QueryRequest(null, null, null, null, null, null, null, null, null, 1)));
 
         // Role demoted from ADMIN to VIEWER on next request -> rejected
         SpaceMember demoted = new SpaceMember();
@@ -349,17 +375,33 @@ class OperationAuditServiceTest {
         when(memberMapper.selectList(any())).thenReturn(List.of(demoted));
         PrincipalContextHolder.setContext(user);
         assertThrows(ForbiddenException.class, () -> svc.listSpace(1L,
-                new QueryRequest(null, null, null, null, null, null, null, null, null, 1, 20)));
+                new QueryRequest(null, null, null, null, null, null, null, null, null, 1)));
 
         // Service token (even on behalf of admin) cannot read audit logs
         PrincipalContextHolder.setContext(CurrentPrincipal.serviceUser(1L, "admin", "user", "local", 7L, null, null));
         assertThrows(ForbiddenException.class, () -> svc.listPlatform(
-                new QueryRequest(null, null, null, null, null, null, null, null, null, 1, 20)));
+                new QueryRequest(null, null, null, null, null, null, null, null, null, 1)));
     }
 
     private static void triggerCompletion(int status) {
         for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
             sync.afterCompletion(status);
         }
+    }
+
+    /** Test stand-in for an audited entry point: open, run, complete, clear (production callers do this explicitly). */
+    private static <T> T run(OperationAuditService svc, String cat, String action, String type, java.util.function.Supplier<T> body) {
+        return complete(svc, svc.open(cat, action, type), body);
+    }
+
+    private static <T> T runSystem(OperationAuditService svc, String cat, String action, String type, java.util.function.Supplier<T> body) {
+        return complete(svc, svc.openSystem(cat, action, type), body);
+    }
+
+    private static <T> T complete(OperationAuditService svc, com.onedata.portal.audit.OperationAuditContext.Handle h,
+            java.util.function.Supplier<T> body) {
+        try { T res = body.get(); svc.finishSuccess(h); return res; }
+        catch (RuntimeException | Error ex) { svc.finishException(h, ex); throw ex; }
+        finally { com.onedata.portal.audit.OperationAuditContext.clearActive(h); }
     }
 }
