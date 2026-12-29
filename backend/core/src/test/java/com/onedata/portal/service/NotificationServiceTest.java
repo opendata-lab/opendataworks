@@ -36,6 +36,7 @@ class NotificationServiceTest {
     private com.onedata.portal.service.backup.BackupVisibility backups;
     private BackupRunMapper backupRuns;
     private NotificationService service;
+    private final org.springframework.context.ApplicationEventPublisher publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
 
     private final Map<String, NotificationEvent> eventsByKey = new LinkedHashMap<>();
     private final Map<Long, NotificationEvent> eventsById = new LinkedHashMap<>();
@@ -63,7 +64,7 @@ class NotificationServiceTest {
 
         service = new NotificationService(notifications, pendingMapper, spaces, members, users, workflows,
                 runs, tasks, sources, clusters, syncHistories,
-                mock(org.springframework.transaction.PlatformTransactionManager.class), tables, backups, backupRuns);
+                mock(org.springframework.transaction.PlatformTransactionManager.class), tables, backups, backupRuns, publisher);
         service.clock = Clock.fixed(Instant.parse("2026-12-17T08:00:00Z"), ZoneOffset.UTC);
 
         // In-memory stub for notification_event / recipient / preference
@@ -484,6 +485,30 @@ class NotificationServiceTest {
         prefMap.put("5:" + CAT_QUALITY, false);
         service.onQualityFailed(new com.onedata.portal.service.quality.QualityChecks.Failed(1L, 22L));
         assertEquals(1, recipients.size());
+        row.setOwner(null); row.setWorkflowOwnerId(null);
+        service.onQualityFailed(new com.onedata.portal.service.quality.QualityChecks.Failed(1L, 23L));
+        verify(publisher,times(3)).publishEvent(any(NotificationEvent.class));
+        assertEquals(3, eventsByKey.size());
+        assertEquals(1, recipients.size());
+    }
+
+    @Test void metadataObservationsKeepOneInboxRowPerFailureSeries() {
+        var source = new SpaceDatasource(); source.setId(3L); source.setSpaceId(1L);
+        when(sources.selectById(3L)).thenReturn(source);
+        var series = new ArrayList<MetadataSyncRow>();
+        when(pendingMapper.selectMetadataHistoriesBySpaceDatasource(3L)).thenReturn(series);
+        for (long i=1; i<=5; i++) {
+            var h = new MetadataSyncHistory(); h.setId(i); h.setSpaceDatasourceId(3L); h.setScopeType("all");
+            h.setFinishedAt(service.now().plusMinutes(i)); h.setStatus(i==4 ? "SUCCESS" : "FAILED");
+            when(syncHistories.selectById(i)).thenReturn(h);
+            series.add(syncRow(i,3L,null,"MYSQL","all",null,h.getStatus(),h.getFinishedAt()));
+            service.onMetadataSyncRecorded(new MetadataSyncRecordedEvent(i));
+        }
+        var captor = org.mockito.ArgumentCaptor.forClass(NotificationEvent.class);
+        verify(publisher,times(4)).publishEvent(captor.capture());
+        assertEquals(List.of(1L,5L),eventsByKey.values().stream().map(NotificationEvent::getHistoryId).toList());
+        assertEquals(List.of("metadata-repeat:2","metadata-repeat:3"),captor.getAllValues().subList(1,3)
+                .stream().map(NotificationEvent::getOccurrenceKey).toList());
     }
 
     @Test

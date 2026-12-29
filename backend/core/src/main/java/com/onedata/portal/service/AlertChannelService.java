@@ -30,17 +30,18 @@ public class AlertChannelService {
     private final ObjectMapper json;
     private final AlertSender sender;
 
-    private static void requireAdmin() {
+    static void requireAdmin() {
         var p = PrincipalContextHolder.getContext();
         if (p == null || !p.isAdmin() || p.getAuthenticationMethod() != CurrentPrincipal.AuthenticationMethod.SESSION)
             throw new ForbiddenException("仅平台管理员可管理告警通道");
     }
 
-    public List<Channel> list(String name, String type, Boolean enabled) {
+    public List<Channel> list(String name, String type, Boolean enabled, boolean failed) {
         requireAdmin();
         return channels.selectList(Wrappers.<AlertChannel>query().like(hasText(name), "name", name)
                 .eq(hasText(type), "type", type).eq(enabled != null, "enabled", enabled).orderByDesc("id"))
-                .stream().map(this::view).toList();
+                .stream().map(this::view)
+                .filter(c -> !failed || c.last() != null && "FAILED".equals(c.last().status())).toList();
     }
 
     private AlertChannel get(Long id) {
@@ -49,19 +50,42 @@ public class AlertChannelService {
         return row;
     }
 
+    private AlertChannel lock(long id) {
+        AlertChannel row = channels.lock(id);
+        if (row == null) throw new BusinessException("告警通道不存在");
+        return row;
+    }
+
+    boolean authorized(AlertChannel row, long scope) {
+        if (row == null) return false;
+        if (scope == 0 || row.getAllSpaces()) return true;
+        try { return List.of(json.readValue(row.getSpaceIds(), Long[].class)).contains(scope); }
+        catch (JsonProcessingException ex) { return false; }
+    }
+
+    Receipt send(AlertChannel row, com.onedata.portal.dto.portal.AlertModels.Message message) {
+        try {
+            var target = json.readValue(cipher.decrypt(row.getTargetCipher()), Target.class);
+            return sender.send(target, message.event(), message.card());
+        } catch (Exception ex) { return new Receipt(false, null, null, 0, "请检查通道凭据和接收地址"); }
+    }
+
     private Channel view(AlertChannel row) {
         try {
+            var since = java.time.LocalDateTime.now().minusDays(7);
             return new Channel(row.getId(), row.getName(), row.getType(), row.getEnabled(), row.getAllSpaces(),
                     List.of(json.readValue(row.getSpaceIds(), Long[].class)), true,
-                    row.getSecretConfigured(), row.getHeadersConfigured());
+                    row.getSecretConfigured(), row.getHeadersConfigured(), channels.references(row.getId()).size(),
+                    channels.last(row.getId()), channels.countSent(row.getId(), since, false),
+                    channels.countSent(row.getId(), since, true));
         } catch (JsonProcessingException e) { throw new BusinessException("无法读取通道可用空间"); }
     }
 
-    @Transactional
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Channel save(Long id, Draft draft) {
         requireAdmin();
         if (draft.id() != null && !draft.id().equals(id)) throw new BusinessException("通道 ID 不一致");
-        AlertChannel row = id == null ? new AlertChannel() : get(id);
+        AlertChannel row = id == null ? new AlertChannel() : lock(id);
         Channel before = id == null ? null : view(row);
         String name = draft.name() == null ? row.getName() : draft.name().trim();
         if (!hasText(name) || name.length() > 128) throw new BusinessException("通道名称须为 1 至 128 个字符");
@@ -73,6 +97,11 @@ public class AlertChannelService {
             List<Long> ids = all || draft.spaceIds() == null ? List.of() : draft.spaceIds().stream().distinct().toList();
             if (!all && (ids.isEmpty() || !spaces.manageable().stream().map(SpaceAccessService.Manageable::id)
                     .toList().containsAll(ids))) throw new BusinessException("请选择有效的可用空间");
+            if (id != null && !all) {
+                var blocked = channels.references(id).stream().filter(r -> r.scopeId() != 0 && !ids.contains(r.scopeId()))
+                        .map(r -> r.spaceName() + " · " + r.ruleName()).toList();
+                if (!blocked.isEmpty()) throw new BusinessException("通道仍被引用：" + String.join("、", blocked));
+            }
             row.setAllSpaces(all);
             row.setSpaceIds(ids.toString());
         }
@@ -140,13 +169,15 @@ public class AlertChannelService {
     public List<Reference> references(Long id) {
         requireAdmin();
         get(id);
-        return List.of(); // L2 随规则写入接入引用查询和事务内保护。
+        return channels.references(id);
     }
 
     @Transactional
     public List<Reference> delete(Long id) {
         requireAdmin();
-        AlertChannel row = get(id);
+        AlertChannel row = lock(id);
+        var refs = channels.references(id);
+        if (!refs.isEmpty()) return refs;
         if (channels.deleteById(id) == 0) throw new BusinessException("告警通道不存在");
         audit(row, null);
         return List.of();
