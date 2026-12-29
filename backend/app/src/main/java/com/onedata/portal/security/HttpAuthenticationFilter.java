@@ -8,6 +8,8 @@ import com.onedata.auth.user.McpUserProvisioner;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserService;
 import com.onedata.auth.user.UserProvisioningSupport;
+import com.onedata.portal.audit.OperationAuditContext;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.ServiceAccountTokenService;
 
 import jakarta.servlet.*;
@@ -137,9 +139,14 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
             if (principal != null) {
                 PrincipalContextHolder.setContext(principal);
                 req.setAttribute(PRINCIPAL_ATTRIBUTE, principal);
+                var auditMeta = new OperationAuditContext.RequestMeta(OperationAuditService.newRequestId(), principal,
+                        service ? OperationAuditService.SOURCE_MCP : OperationAuditService.SOURCE_PORTAL, resolveClientIp(req));
+                req.setAttribute(OperationAuditContext.REQUEST_META_ATTR, auditMeta);
+                OperationAuditContext.setRequestMeta(auditMeta);
             }
             chain.doFilter(req, res);
         } finally {
+            OperationAuditContext.clear();
             PrincipalContextHolder.clear();
         }
     }
@@ -183,21 +190,33 @@ public final class HttpAuthenticationFilter extends OncePerRequestFilter {
         return header != null && header.startsWith("Bearer ") ? header.substring(7) : null;
     }
 
+    String resolveClientIp(HttpServletRequest req) {
+        try {
+            return resolvePeerIp(req);
+        } catch (Exception ignored) {
+            return req.getRemoteAddr();
+        }
+    }
+
+    private String resolvePeerIp(HttpServletRequest req) throws java.net.UnknownHostException {
+        String peer = req.getRemoteAddr();
+        // Untrusted peers cannot influence address selection with forwarding headers.
+        if (http.getTrustedProxies().contains(peer)) {
+            String forwarded = req.getHeader("X-Forwarded-For");
+            if (forwarded != null) {
+                String[] hops = forwarded.split(",", -1);
+                for (String hop : hops) literal(hop.trim());
+                for (int i = hops.length - 1;
+                        i >= 0 && http.getTrustedProxies().contains(peer);
+                        i--) peer = hops[i].trim();
+            }
+        }
+        return peer;
+    }
+
     boolean privateClient(HttpServletRequest req) {
         try {
-            String peer = req.getRemoteAddr();
-            // Untrusted peers cannot influence address selection with forwarding headers.
-            if (http.getTrustedProxies().contains(peer)) {
-                String forwarded = req.getHeader("X-Forwarded-For");
-                if (forwarded != null) {
-                    String[] hops = forwarded.split(",", -1);
-                    for (String hop : hops) literal(hop.trim());
-                    for (int i = hops.length - 1;
-                            i >= 0 && http.getTrustedProxies().contains(peer);
-                            i--) peer = hops[i].trim();
-                }
-            }
-            InetAddress addr = literal(peer);
+            InetAddress addr = literal(resolvePeerIp(req));
             return addr.isLoopbackAddress()
                     || addr.isSiteLocalAddress()
                     || (addr.getAddress().length == 16 && (addr.getAddress()[0] & 0xfe) == 0xfc);

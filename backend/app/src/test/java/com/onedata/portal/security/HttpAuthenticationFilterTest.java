@@ -472,4 +472,27 @@ class HttpAuthenticationFilterTest {
             assertEquals(AuthenticationRoutePolicy.Route.SERVICE, routes.classify(path));
         assertEquals(AuthenticationRoutePolicy.Route.USER, routes.classify("/mcp-other"));
     }
+
+    @Test
+    void authenticatedRequestsCaptureAuditRequestMetaAndClearOnExit() throws Exception {
+        when(jwt.verify("valid-cookie")).thenReturn(human);
+        when(users.verifySession(human)).thenReturn(human);
+        policy.setTrustedProxies(List.of("127.0.0.1"));
+
+        var req = request("/v1/spaces/1/members");
+        req.setCookies(new Cookie("odw_session", "valid-cookie"));
+        req.addHeader("X-Forwarded-For", "10.0.8.21");
+        var res = new MockHttpServletResponse();
+        filter.doFilter(req, res, (r, s) -> {
+            var meta = com.onedata.portal.audit.OperationAuditContext.requestMeta();
+            assertNotNull(meta);
+            assertSame(meta, req.getAttribute(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR));
+            assertNotNull(meta.requestId());
+            assertFalse(meta.requestId().isBlank());
+            assertSame(human, meta.principal());
+            assertEquals("PORTAL", meta.source());
+            assertEquals("10.0.8.21", meta.ip());
+        });
+        assertNull(com.onedata.portal.audit.OperationAuditContext.requestMeta());
+    }
 }
