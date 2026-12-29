@@ -1613,6 +1613,7 @@ class WorkflowVersionOperationServiceTest {
 
         when(dataWorkflowMapper.selectById(5L)).thenReturn(workflow);
         when(workflowVersionMapper.selectById(200L)).thenReturn(targetV0);
+        org.mockito.Mockito.lenient().when(workflowVersionMapper.selectById(201L)).thenReturn(null);
         when(dataTaskMapper.selectBatchIds(Collections.singletonList(10L)))
                 .thenReturn(Collections.singletonList(existingTask));
 

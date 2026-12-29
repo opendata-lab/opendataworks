@@ -297,7 +297,7 @@ class McpSpaceHttpTest {
     @Test
     void seaTunnelRejectsHiddenTablesLikeAbsentTablesAndHidesStoredConfig() throws Exception {
         var fixture = new Fixture("/mcp", true);
-        fixture.salesDeveloper();
+        fixture.salesAdmin(); // sync nodes are space-admin only
         String create = """
                 {"spaceId":1,"task":{"taskName":"sync-orders","dolphinNodeType":"SEATUNNEL",
                 "syncConfig":{"source":{"datasource":"test-source","table":"finance.payroll"},
@@ -341,7 +341,7 @@ class McpSpaceHttpTest {
     @Test
     void seaTunnelRequiresVisibleColumnsBeforeBuildingMappings() throws Exception {
         var fixture = new Fixture("/mcp", true);
-        fixture.salesDeveloper();
+        fixture.salesAdmin(); // sync nodes are space-admin only
         var source = table(ORDERS_ID, "sales", "orders");
         var target = table(102L, "sales", "order_copy");
         target.setClusterId(2L);
@@ -591,6 +591,11 @@ class McpSpaceHttpTest {
         private void salesDeveloper() {
             memberships.removeIf(row -> "SERVICE".equals(row.getSubjectType()) && row.getSubjectId() == 7L);
             memberships.add(member(1L, "SERVICE", 7L, "DEVELOPER"));
+        }
+
+        private void salesAdmin() {
+            memberships.removeIf(row -> "SERVICE".equals(row.getSubjectType()) && row.getSubjectId() == 7L);
+            memberships.add(member(1L, "SERVICE", 7L, "ADMIN"));
         }
 
         private String toolError(String tool, String args) throws Exception {

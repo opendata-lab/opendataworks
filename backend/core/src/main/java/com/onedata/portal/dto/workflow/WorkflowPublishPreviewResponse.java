@@ -24,6 +24,8 @@ public class WorkflowPublishPreviewResponse {
 
     private Boolean requireConfirm = false;
 
+    private Boolean touchesSyncNodes = false;
+
     private RuntimeDiffSummary diffSummary;
     private List<WorkflowQualityCheckView.Check> qualityChecks = new ArrayList<>();
 

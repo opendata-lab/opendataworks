@@ -67,6 +67,7 @@ public class DataTaskService {
     private static final int DEFAULT_TASK_TIMEOUT_SECONDS = 60;
     private static final String DEFAULT_DOLPHIN_FLAG = "YES";
     private static final String DEFAULT_OPERATOR = "system";
+    static final String SYNC_NODE_ADMIN_MESSAGE = "同步节点仅空间管理员可创建、编辑或删除，请联系空间管理员";
 
     private enum UpdateSource { SAVE, RUNTIME_SYNC, VERSION_ROLLBACK }
 
@@ -227,6 +228,7 @@ public class DataTaskService {
         List<Long> effectiveOutputTableIds = outputTableIds;
 
         if (isBatchSyncNodeType(task.getDolphinNodeType())) {
+            spaces.requireAdmin(task.getSpaceId(), SYNC_NODE_ADMIN_MESSAGE);
             task.setDolphinNodeType(BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
             resolvedBatchSync = batchSyncConfigService.resolveAndValidate(task.getSyncConfig());
             validateWorkflowGlobalParamsForBatchSync(task.getWorkflowId());
@@ -405,6 +407,14 @@ public class DataTaskService {
         spaces.bind(exists.getSpaceId());
         SpaceAccessService.match(exists.getSpaceId(), task.getSpaceId());
         task.setSpaceId(exists.getSpaceId());
+        String effectiveNodeType =
+                normalizeText(
+                        task.getDolphinNodeType() != null
+                                ? task.getDolphinNodeType()
+                                : exists.getDolphinNodeType());
+        if (isBatchSyncNodeType(exists.getDolphinNodeType()) || isBatchSyncNodeType(effectiveNodeType)) {
+            spaces.requireAdmin(exists.getSpaceId(), SYNC_NODE_ADMIN_MESSAGE);
+        }
         if (previousWorkflowId != null)
             SpaceAccessService.match(spaces.workflow(previousWorkflowId, true), exists.getSpaceId());
         if (effectiveWorkflowId != null && !effectiveWorkflowId.equals(previousWorkflowId))
@@ -418,12 +428,6 @@ public class DataTaskService {
             inputTableIds = null;
             outputTableIds = null;
         }
-
-        String effectiveNodeType =
-                normalizeText(
-                        task.getDolphinNodeType() != null
-                                ? task.getDolphinNodeType()
-                                : exists.getDolphinNodeType());
 
         boolean lineageProvided = inputTableIds != null || outputTableIds != null;
         TaskLineageResponse currentLineage = getTaskLineage(task.getId());
@@ -1122,6 +1126,9 @@ public class DataTaskService {
         }
 
         spaces.require(task.getSpaceId(), true);
+        if (isBatchSyncNodeType(task.getDolphinNodeType())) {
+            spaces.requireAdmin(task.getSpaceId(), SYNC_NODE_ADMIN_MESSAGE);
+        }
         if (workflowId != null) SpaceAccessService.match(spaces.workflow(workflowId, true), task.getSpaceId());
         if (!dataTaskIdentityArchiver.archive(task)) {
             log.info("Task was already deleted while archiving identity: taskId={}", id);
@@ -1686,6 +1693,11 @@ public class DataTaskService {
             return true;
         }
         return tableIds.stream().noneMatch(Objects::nonNull);
+    }
+
+    List<DataTask> listWorkflowTasks(Long workflowId) {
+        List<Long> taskIds = findTaskIdsByWorkflow(workflowId);
+        return taskIds.isEmpty() ? List.of() : dataTaskMapper.selectBatchIds(taskIds);
     }
 
     private List<Long> findTaskIdsByWorkflow(Long workflowId) {

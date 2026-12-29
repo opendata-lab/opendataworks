@@ -84,7 +84,7 @@
           style="width: 100%"
         >
           <el-option label="SQL" value="SQL" />
-          <el-option label="SeaTunnel" value="SEATUNNEL" />
+          <el-option label="SeaTunnel" value="SEATUNNEL" :disabled="!isSpaceAdmin" />
           <el-option label="Shell" value="SHELL" />
           <el-option label="Python" value="PYTHON" />
         </el-select>
@@ -783,7 +783,7 @@ import {
   syncTaskDatasourceType
 } from './taskEditForm'
 
-const { workflowApi, taskApi, canWrite, signal, space } = useDevelopment()
+const { workflowApi, taskApi, canWrite, isSpaceAdmin = true, signal, space } = useDevelopment()
 const SqlEditor = defineAsyncComponent({
   loader: () => import('@/components/SqlEditor.vue'),
   suspensible: false

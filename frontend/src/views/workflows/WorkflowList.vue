@@ -145,16 +145,23 @@
 
         <el-table-column label="操作" :width="canWrite ? 460 : 170" fixed="right">
           <template #default="{ row }">
-            <el-button
+            <el-tooltip
               v-if="canWrite"
-              link
-              type="primary"
-              :loading="getActionLoading(row.id, 'deploy')"
-              :disabled="isDeployDisabled(row)"
-              @click="handleDeploy(row)"
+              :disabled="!getDeployDisabledReason(row)"
+              :content="getDeployDisabledReason(row)"
             >
-              发布
-            </el-button>
+              <span>
+                <el-button
+                  link
+                  type="primary"
+                  :loading="getActionLoading(row.id, 'deploy')"
+                  :disabled="isDeployDisabled(row)"
+                  @click="handleDeploy(row)"
+                >
+                  发布
+                </el-button>
+              </span>
+            </el-tooltip>
             <el-button
               v-if="canWrite"
               link
@@ -272,8 +279,9 @@ import WorkflowCreateDrawer from './WorkflowCreateDrawer.vue'
 import WorkflowBackfillDialog from './WorkflowBackfillDialog.vue'
 import WorkflowImportDialog from './WorkflowImportDialog.vue'
 import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
+import { SYNC_PUBLISH_DISABLED_TIP } from './workflowVersion'
 
-const { workflowApi, taskApi, space, canWrite } = useDevelopment()
+const { workflowApi, taskApi, space, canWrite, isSpaceAdmin = true } = useDevelopment()
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
@@ -543,10 +551,9 @@ const promptOnlineAfterDeploy = async (row, record) => {
   }
 }
 
-const isDeployDisabled = (row) => {
-  if (!row) return true
-  return getActionLoading(row.id, 'deploy')
-}
+const getDeployDisabledReason = (row) => (!isSpaceAdmin && row?.touchesSyncNodes ? SYNC_PUBLISH_DISABLED_TIP : '')
+
+const isDeployDisabled = (row) => !row || getActionLoading(row.id, 'deploy') || Boolean(getDeployDisabledReason(row))
 
 const isExecuteDisabled = (row) => {
   if (!row) return true

@@ -82,6 +82,7 @@ public class WorkflowPublishService {
     private static final String PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND = "PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND";
     private static final String PUBLISH_FIRST_DEPLOY = "PUBLISH_FIRST_DEPLOY";
     private static final String PUBLISH_METADATA_REPAIR_RECOMMENDED = "PUBLISH_METADATA_REPAIR_RECOMMENDED";
+    static final String SYNC_PUBLISH_ADMIN_MESSAGE = "本次发布涉及同步节点变更，仅空间管理员可发布，请联系空间管理员";
     private static final DateTimeFormatter SCHEDULE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter[] SCHEDULE_INPUT_FORMATTERS = new DateTimeFormatter[] {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
@@ -205,6 +206,9 @@ public class WorkflowPublishService {
             if (request.getVersionId() != null
                     && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
                 throw new IllegalArgumentException("部署只能发布当前定义；要部署历史版本请先回滚到该版本");
+            }
+            if (touchesSyncNodesForPublish(workflow, null)) {
+                spaces.requireAdmin(workflow.getSpaceId(), SYNC_PUBLISH_ADMIN_MESSAGE);
             }
             lineageConsistencyChecker.resolveWorkflowRecreated(workflowId).forEach((id, tables) ->
                     lineageWriter.replaceTaskLineage(id, tables.getInputTableIds(), tables.getOutputTableIds()));
@@ -387,6 +391,7 @@ public class WorkflowPublishService {
 
         RuntimeDiffSummary diffSummary = normalizePublishDiffSummary(rawDiffSummary);
         response.setDiffSummary(diffSummary);
+        response.setTouchesSyncNodes(touchesSyncNodesForPublish(workflow, boundTasks));
         response.setRequireConfirm((diffSummary != null && Boolean.TRUE.equals(diffSummary.getChanged()))
                 || response.getQualityChecks().stream().anyMatch(check -> check.change() != null));
         response.setCanPublish(response.getErrors().isEmpty());
@@ -1815,6 +1820,21 @@ public class WorkflowPublishService {
         } finally {
             workflow.setScheduleState("OFFLINE");
         }
+    }
+
+    private boolean touchesSyncNodesForPublish(DataWorkflow workflow, List<DataTask> preloadedTasks) {
+        if (workflow == null || workflow.getId() == null) return false;
+        List<DataTask> boundTasks = preloadedTasks;
+        if (boundTasks == null) {
+            if (workflowTaskRelationMapper == null || dataTaskMapper == null) return false;
+            List<Long> taskIds = workflowTaskRelationMapper.selectList(
+                    Wrappers.<WorkflowTaskRelation>lambdaQuery().eq(WorkflowTaskRelation::getWorkflowId, workflow.getId()))
+                    .stream().map(WorkflowTaskRelation::getTaskId).filter(Objects::nonNull).distinct().toList();
+            boundTasks = taskIds.isEmpty() ? List.of() : dataTaskMapper.selectBatchIds(taskIds);
+        }
+        WorkflowVersion lastPublished = workflow.getLastPublishedVersionId() != null && workflowVersionMapper != null
+                ? workflowVersionMapper.selectById(workflow.getLastPublishedVersionId()) : null;
+        return SyncNodeChangeDetector.touchesSyncNodesOnPublish(workflow, boundTasks, lastPublished);
     }
 
     private void handleDeploy(DataWorkflow workflow,
