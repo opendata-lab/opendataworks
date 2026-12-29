@@ -51,6 +51,20 @@ describe('exportRequest', () => {
     expect(built.body.targetTable).toBeUndefined()
   })
 
+  it('declares the ROWS source separately from the INSERT destination or picks the executed statement', () => {
+    const form = { ...baseForm, format: 'SQL', targetTable: 'copy.out' }
+    const table = { ...context, sourceTable: { dbName: 'sales', tableName: 'orders' } }
+    const { body } = buildExportRequest({ form, resultSet, context: table })
+    expect(body).toMatchObject({ sourceTable: 'sales.orders', targetTable: 'copy.out', sql: undefined })
+    const selected = buildExportRequest({
+      form: { ...baseForm, range: EXPORT_RANGE_SELECTED }, resultSet: { ...resultSet, statementIndex: 2 },
+      selectionRange: { startRow: 0, endRow: 2, startCol: 0, endCol: 0 },
+      context: { ...context, executedSql: 'select 1; select id from sales.orders' }
+    })
+    expect(selected.body).toMatchObject({ sql: 'select id from sales.orders', sourceTable: undefined })
+    expect(selected.body.rows).toHaveLength(3)
+  })
+
   it('slices the selected region for the selected range', () => {
     const range = { startRow: 1, endRow: 2, startCol: 1, endCol: 2 }
     const built = buildExportRequest({ form: { ...baseForm, range: EXPORT_RANGE_SELECTED }, resultSet, selectionRange: range, context })

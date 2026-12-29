@@ -1,6 +1,8 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.Result;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.SpaceDatasourceService;
 import com.onedata.portal.service.SpaceDatasourceService.*;
 import java.util.List;
@@ -42,22 +44,26 @@ public class SpaceDatasourceController {
         return Result.success(service.get(spaceId, id));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "DATASOURCE_CREATE", objectType = "SPACE_DATASOURCE")
     @PostMapping
     public Result<Saved> create(@PathVariable Long spaceId, @RequestBody Request request) {
         return Result.success(service.withSyncStatus(service.save(spaceId, null, request)));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "DATASOURCE_UPDATE", objectType = "SPACE_DATASOURCE")
     @PutMapping("/{id}")
     public Result<Saved> update(@PathVariable Long spaceId, @PathVariable Long id, @RequestBody Request request) {
         return Result.success(service.withSyncStatus(service.save(spaceId, id, request)));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "DATASOURCE_DEFAULT", objectType = "SPACE_DATASOURCE")
     @PostMapping("/{id}/default")
     public Result<Void> setDefault(@PathVariable Long spaceId, @PathVariable Long id) {
         service.setDefault(spaceId, id);
         return Result.success();
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "DATASOURCE_DELETE", objectType = "SPACE_DATASOURCE")
     @DeleteMapping("/{id}")
     public Result<String> delete(@PathVariable Long spaceId, @PathVariable Long id) {
         return Result.success(service.delete(spaceId, id));

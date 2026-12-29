@@ -3,6 +3,7 @@ package com.onedata.portal.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.annotation.RequireRole;
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.MetadataSyncConfigRequest;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
@@ -11,6 +12,7 @@ import com.onedata.portal.entity.MetadataSyncHistory;
 import com.onedata.portal.service.ComputeSourceService;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.MetadataSyncHistoryService;
+import com.onedata.portal.service.OperationAuditService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -55,18 +57,21 @@ public class ComputeSourceController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "COMPUTE_SOURCE_CREATE", objectType = "COMPUTE_SOURCE")
     @PostMapping
     public Result<DorisCluster> create(@RequestBody DorisCluster cluster) {
         return Result.success(computeSourceService.create(cluster));
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "COMPUTE_SOURCE_UPDATE", objectType = "COMPUTE_SOURCE")
     @PutMapping("/{id}")
     public Result<DorisCluster> update(@PathVariable Long id, @RequestBody DorisCluster cluster) {
         return Result.success(computeSourceService.update(id, cluster));
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "COMPUTE_SOURCE_DELETE", objectType = "COMPUTE_SOURCE")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         computeSourceService.delete(id);
@@ -74,6 +79,7 @@ public class ComputeSourceController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "COMPUTE_SOURCE_DEFAULT", objectType = "COMPUTE_SOURCE")
     @PostMapping("/{id}/default")
     public Result<Void> setDefault(@PathVariable Long id) {
         computeSourceService.setDefault(id);
@@ -101,6 +107,7 @@ public class ComputeSourceController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_DATASOURCE, action = "COMPUTE_SOURCE_SYNC_CONFIG", objectType = "COMPUTE_SOURCE")
     @PutMapping("/{id}/metadata-sync-config")
     public Result<DorisCluster> metadataSyncConfig(
             @PathVariable Long id, @Valid @RequestBody MetadataSyncConfigRequest request) {

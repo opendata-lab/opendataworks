@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.portal.audit.AuditOperation;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.SqlAnalyzeRequest;
 import com.onedata.portal.dto.SqlAnalyzeResponse;
@@ -14,9 +16,11 @@ import com.onedata.portal.dto.SqlQueryRequest;
 import com.onedata.portal.dto.SqlQueryResponse;
 import com.onedata.portal.dto.StopQueryRequest;
 import com.onedata.portal.entity.DataQueryHistory;
+import com.onedata.portal.exception.BusinessException;
 import com.onedata.portal.exception.PayloadTooLargeException;
 import com.onedata.portal.service.DataExportService;
 import com.onedata.portal.service.DataQueryService;
+import com.onedata.portal.service.OperationAuditService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -42,6 +46,7 @@ public class DataQueryController {
     private final DataQueryService dataQueryService;
     private final DataExportService dataExportService;
     private final ObjectMapper objectMapper;
+    private final OperationAuditService auditService;
 
     @RequireAuth
     @PostMapping("/analyze")
@@ -76,11 +81,36 @@ public class DataQueryController {
     }
 
     @RequireAuth
+    @AuditOperation(category = OperationAuditService.CAT_EXPORT, action = "DATA_EXPORT", objectType = "QUERY_RESULT")
     @PostMapping("/export")
     public void export(HttpServletRequest httpRequest, HttpServletResponse httpResponse)
             throws IOException {
-        SqlExportRequest request = readExportRequest(httpRequest);
-        dataExportService.export(
+        SqlExportRequest request;
+        try {
+            request = readExportRequest(httpRequest);
+        } catch (IOException e) {
+            auditService.finishFailed(OperationAuditContext.active(), "EXPORT_READ_FAILED");
+            throw e;
+        }
+        try {
+            var result = writeExport(request, httpResponse);
+            OperationAuditContext.enrich(h -> h.putSummary("rowCount", result.rowCount())
+                    .putSummary("truncated", result.truncated())
+                    .putSummary("cellTruncatedCount", result.cellTruncatedCount()));
+        } catch (IOException e) {
+            auditService.finishFailed(OperationAuditContext.active(), "STREAM_WRITE_FAILED");
+            throw e;
+        } catch (BusinessException e) {
+            if (findCause(e, java.sql.SQLTimeoutException.class) != null
+                    || findCause(e, java.net.SocketTimeoutException.class) != null)
+                auditService.finishFailed(OperationAuditContext.active(), "TIMEOUT");
+            throw e;
+        }
+    }
+
+    private DataExportService.ExportMetadata writeExport(SqlExportRequest request, HttpServletResponse httpResponse)
+            throws IOException {
+        return dataExportService.export(
                 request,
                 metadata -> {
                     httpResponse.setStatus(HttpServletResponse.SC_OK);

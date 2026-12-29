@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.onedata.auth.exception.ForbiddenException;
@@ -122,10 +124,22 @@ public class SpaceDatasourceService {
                 row.getDolphinDatasourceId(), row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
 
+    private DorisCluster previousEndpoint(SpaceDatasource old) {
+        try { return clusters.endpoint(old.getClusterId()); }
+        catch (RuntimeException ignored) { return null; }
+    }
+
+    private SpaceDatasource requireManagedSource(Long spaceId, Long id) {
+        enrich(h -> h.target(id, null));
+        access.requireManager(spaceId);
+        var row = id == null ? null : owned(spaceId, id);
+        enrich(h -> h.space(spaceId, access.spaceNames().get(spaceId)).target(id, row == null ? null : row.getName()));
+        return row;
+    }
+
     @Transactional
     public Saved save(Long spaceId, Long id, Request request) {
-        access.requireManager(spaceId);
-        var old = id == null ? null : owned(spaceId, id);
+        var old = requireManagedSource(spaceId, id);
         if (!StringUtils.hasText(request.clusterName()) || request.clusterName().trim().length() > 100)
             throw new IllegalArgumentException("请填写数据源名称（最多 100 字）");
         if (request.accounts() == null || !request.accounts().keySet().equals(Set.copyOf(ROLES)))
@@ -149,6 +163,7 @@ public class SpaceDatasourceService {
         boolean doris = "DORIS".equals(type);
         DorisCluster endpoint;
         boolean moved;
+        DorisCluster priorEndpoint;
         if (doris) {
             if (StringUtils.hasText(request.feHost()) || request.fePort() != null || StringUtils.hasText(request.databaseName()))
                 throw new IllegalArgumentException("Doris 数据源请从已登记的计算源中选择，不能填写地址");
@@ -158,6 +173,7 @@ public class SpaceDatasourceService {
             if (endpoint == null || !ComputeSourceService.isDoris(endpoint.getSourceType()))
                 throw new IllegalArgumentException("所选 Doris 计算源不存在");
             moved = old != null && !endpoint.getId().equals(old.getClusterId());
+            priorEndpoint = old == null || moved ? null : endpoint;
         } else {
             endpoint = new DorisCluster();
             endpoint.setSourceType(type);
@@ -165,7 +181,8 @@ public class SpaceDatasourceService {
             endpoint.setFePort(request.fePort());
             if ("POSTGRESQL".equals(type) && request.databaseName() != null)
                 endpoint.setDatabaseName(request.databaseName().trim());
-            moved = old != null && !clusters.sameEndpoint(clusters.endpoint(old.getClusterId()), endpoint);
+            priorEndpoint = old == null ? null : clusters.endpoint(old.getClusterId());
+            moved = old != null && !clusters.sameEndpoint(priorEndpoint, endpoint);
         }
         if (moved) clusters.ensureNoTaskReferences(spaceId, old.getClusterId(), old.getName(), old.getId());
 
@@ -268,14 +285,20 @@ public class SpaceDatasourceService {
                         row.getId(), ex.getMessage());
             }
         }
+        enrich(h -> {
+            h.target(row.getId(), row.getName()).changed("name", old == null ? null : old.getName(), row.getName());
+            SourceAudit.endpoint(h, doris && moved ? previousEndpoint(old) : priorEndpoint, endpoint, true);
+            if (request.accounts().values().stream().anyMatch(l -> l.password() != null && !l.password().isEmpty()))
+                h.addChange("credentials", null, "凭据已变更");
+        });
         events.publishEvent(new SpaceDatasourceSavedEvent(row.getId()));
         return new Saved(row.getId(), isolated, warnings, row.getDolphinSyncStatus(), row.getDolphinSyncError());
     }
 
     @Transactional
     public void setDefault(Long spaceId, Long id) {
-        access.requireManager(spaceId);
-        owned(spaceId, id);
+        var row = requireManagedSource(spaceId, id);
+        enrich(h -> h.changed("isDefault", String.valueOf(row.getIsDefault()), "1"));
         sources.clearDefault(spaceId);
         sources.update(Wrappers.<SpaceDatasource>lambdaUpdate().eq(SpaceDatasource::getId, id)
                 .set(SpaceDatasource::getIsDefault, 1));
@@ -283,11 +306,15 @@ public class SpaceDatasourceService {
 
     @Transactional
     public String delete(Long spaceId, Long id) {
-        access.requireManager(spaceId);
-        var row = owned(spaceId, id);
+        var row = requireManagedSource(spaceId, id);
         clusters.ensureNoTaskReferences(spaceId, row.getClusterId(), row.getName(), row.getId());
         String sql = "";
-        if ("DORIS".equals(clusters.endpoint(row.getClusterId()).getSourceType())) {
+        var endpoint = clusters.endpoint(row.getClusterId());
+        enrich(h -> {
+            h.addChange("name", row.getName(), null);
+            SourceAudit.endpoint(h, endpoint, null, true);
+        });
+        if ("DORIS".equals(endpoint.getSourceType())) {
             var doris = new DorisPermissionAdapter();
             sql = stored(id).values().stream().map(a -> doris.dropLogin(new Identity(a.getUsername(), a.getHost() == null ? "%" : a.getHost())) + ";")
                     .distinct().sorted().collect(Collectors.joining("\n"));

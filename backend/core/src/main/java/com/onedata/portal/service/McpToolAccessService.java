@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -71,7 +73,10 @@ public class McpToolAccessService {
     }
 
     public Selection get(Long serviceAccountId) {
-        SysUser user = requireServiceAccount(serviceAccountId);
+        return selectionOf(requireServiceAccount(serviceAccountId));
+    }
+
+    private Selection selectionOf(SysUser user) {
         if (user.getMcpTools() == null) return new Selection(true, List.of());
         try {
             List<String> tools = new ArrayList<>(mapper.readValue(user.getMcpTools(), new TypeReference<List<String>>() {}));
@@ -89,7 +94,8 @@ public class McpToolAccessService {
 
     /** known = 当前所有工具名，用来拒绝拼错或已下线的工具名。 */
     public Selection save(Long serviceAccountId, Selection selection, Collection<String> known) {
-        requireServiceAccount(serviceAccountId);
+        SysUser user = requireServiceAccount(serviceAccountId);
+        PlatformUserManagementService.auditAccount(user);
         String value = null;
         if (!selection.all()) {
             LinkedHashSet<String> tools = new LinkedHashSet<>();
@@ -105,7 +111,14 @@ public class McpToolAccessService {
             }
         }
         users.update(null, new LambdaUpdateWrapper<SysUser>().eq(SysUser::getId, serviceAccountId).set(SysUser::getMcpTools, value));
-        return selection.all() ? new Selection(true, List.of()) : new Selection(false, List.copyOf(parse(value)));
+        var saved = selection.all() ? new Selection(true, List.of()) : new Selection(false, List.copyOf(parse(value)));
+        enrich(h -> {
+            var before = selectionOf(user);
+            h.addChange("toolScope", before.all() ? "ALL" : "SELECTED", saved.all() ? "ALL" : "SELECTED")
+                    .addChange("toolCount", String.valueOf(before.all() ? known.size() : before.tools().size()),
+                            String.valueOf(saved.all() ? known.size() : saved.tools().size()));
+        });
+        return saved;
     }
 
     private List<String> parse(String json) {

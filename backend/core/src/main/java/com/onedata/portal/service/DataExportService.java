@@ -2,6 +2,7 @@ package com.onedata.portal.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.dto.SqlExportRequest;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
 import com.onedata.portal.entity.DorisCluster;
@@ -20,6 +21,9 @@ import com.onedata.portal.util.JdbcValues;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.statement.select.Select;
+import net.sf.jsqlparser.util.TablesNamesFinder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -83,9 +87,12 @@ public class DataExportService {
             throw new IllegalArgumentException("导出请求不能为空");
         }
         ExportMode mode = ExportMode.parse(request.getMode());
+        OperationAuditContext.enrich(h -> h.putSummary("mode", mode.name()));
         ExportFormat format = ExportFormat.parse(request.getFormat());
+        OperationAuditContext.enrich(h -> h.putSummary("format", format.name()));
 
         String sourceType = resolveSourceType(request.getClusterId(), mode);
+        OperationAuditContext.enrich(h -> h.target(request.getClusterId(), auditSource(request, mode)));
         String fallbackBase =
                 "export_" + FILE_TS_FORMATTER.format(LocalDateTime.now());
         String fileName =
@@ -116,6 +123,50 @@ public class DataExportService {
             writer.writeTo(out);
             return metadata;
         }
+    }
+
+    // Only exact identifiers in the current role's visible metadata can reach the audit log.
+    private String auditSource(SqlExportRequest request, ExportMode mode) {
+        String unknown = "来源未提供";
+        if (request.getClusterId() == null) return unknown;
+        try {
+            if (mode == ExportMode.ROWS) {
+                String table = visibleTable(request, request.getSourceTable());
+                if (table != null) return table;
+            }
+            String sql = request.getSql();
+            if (sql == null || sql.isBlank() || sql.length() > 65536
+                    || !(CCJSqlParserUtil.parse(sql) instanceof Select select)) return unknown;
+            StringBuilder summary = new StringBuilder();
+            for (String raw : new TablesNamesFinder().getTableList(select)) {
+                String table = visibleTable(request, raw);
+                if (table == null) continue;
+                String part = (summary.isEmpty() ? "SELECT … FROM " : ", ") + table;
+                if (summary.length() + part.length() > 255) break;
+                summary.append(part);
+            }
+            return summary.isEmpty() ? unknown : summary.toString();
+        } catch (Exception | StackOverflowError ignored) {
+            // An unsupported dialect or unavailable metadata must not prevent a download.
+            return unknown;
+        }
+    }
+
+    private String visibleTable(SqlExportRequest request, String raw) {
+        if (raw == null || raw.length() > 255) return null;
+        String[] parts = raw.split("\\.", -1);
+        if (parts.length > 2) return null;
+        String db = identifier(parts.length == 2 ? parts[0] : request.getDatabase());
+        String table = identifier(parts[parts.length - 1]);
+        if (db == null || table == null || db.length() + table.length() > 254) return null;
+        return datasourceAccess.isVisible(request.getClusterId(), db, table) ? db + "." + table : null;
+    }
+
+    private static String identifier(String value) {
+        if (value == null) return null;
+        if (value.length() >= 2 && ((value.startsWith("`") && value.endsWith("`"))
+                || (value.startsWith("\"") && value.endsWith("\"")))) value = value.substring(1, value.length() - 1);
+        return value.matches("[\\p{L}\\p{N}_$-]+") ? value : null;
     }
 
     private ExportExecution exportFromRows(SqlExportRequest request, ExportRowWriter writer)

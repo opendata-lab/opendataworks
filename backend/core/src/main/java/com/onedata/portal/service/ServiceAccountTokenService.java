@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.user.SysUser;
 import com.onedata.auth.user.SysUserMapper;
@@ -41,7 +43,7 @@ public class ServiceAccountTokenService {
     public Map<String, Object> create(Long userId, TokenRequest input) {
         // Serialize issuance with account enable/delete changes, not just token writes.
         users.lockUserById(userId);
-        requireService(userId, true);
+        PlatformUserManagementService.auditAccount(requireService(userId, true));
         if (!StringUtils.hasText(input.getName()) || input.getName().trim().length() > 100)
             throw new IllegalArgumentException("Token名称不能为空且最多100字");
         int days = input.getExpiresInDays() == null ? 90 : input.getExpiresInDays();
@@ -59,6 +61,7 @@ public class ServiceAccountTokenService {
         entity.setCreatedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         entity.setCreatedBy(operator());
         tokens.insert(entity);
+        enrich(h -> h.putSummary("tokenId", entity.getId()).putSummary("expiresInDays", days));
         Map<String, Object> result =
                 mapper.convertValue(
                         entity,
@@ -71,7 +74,8 @@ public class ServiceAccountTokenService {
 
     @Transactional
     public void revoke(Long userId, Long tokenId) {
-        requireService(userId, false);
+        PlatformUserManagementService.auditAccount(requireService(userId, false));
+        enrich(h -> h.putSummary("tokenId", tokenId));
         var entity = tokens.selectById(tokenId);
         if (entity == null || !userId.equals(entity.getUserId()))
             throw new IllegalArgumentException("Token不存在或不属于当前服务账号");

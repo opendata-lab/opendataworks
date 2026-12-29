@@ -175,6 +175,8 @@ public class SpaceAccessService {
         if (!access().roles.containsKey(id))
             throw new ForbiddenException("你还不是空间 " + id + " 的成员，请联系空间管理员");
         PrincipalContextHolder.bindSpace(id);
+        var audit = OperationAuditContext.active();
+        if (audit != null && OperationAuditService.CAT_EXPORT.equals(audit.category())) auditVerifiedSpace(access(), id);
     }
 
     public <T> T inSpace(Long id, java.util.function.Supplier<T> action) {
