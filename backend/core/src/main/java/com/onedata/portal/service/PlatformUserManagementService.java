@@ -170,7 +170,10 @@ public class PlatformUserManagementService {
     }
 
     static void auditAccount(SysUser user) {
-        enrich(h -> h.target(user.getId(), user.getUsername())
+        // 服务账号的 username 是系统生成的 svc_<uuid>，审计对象名用管理员起的名称
+        String name = user.isServiceAccount() && user.getNickname() != null && !user.getNickname().isBlank()
+                ? user.getNickname().trim() : user.getUsername();
+        enrich(h -> h.target(user.getId(), name)
                 .putSummary("accountType", user.isServiceAccount() ? "SERVICE" : "USER"));
     }
 
