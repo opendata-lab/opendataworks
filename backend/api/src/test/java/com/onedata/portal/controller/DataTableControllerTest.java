@@ -2,25 +2,31 @@ package com.onedata.portal.controller;
 
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.portal.dto.TableProfileDtos;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.DataTableQueryService;
 import com.onedata.portal.service.DataTableService;
+import com.onedata.portal.service.TableProfileService;
 import com.onedata.portal.service.freshness.TableFreshnessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -39,6 +45,9 @@ class DataTableControllerTest {
 
     @Mock
     private TableFreshnessService tableFreshnessService;
+
+    @Mock
+    private TableProfileService tableProfileService;
 
     private MockMvc mockMvc;
 
@@ -80,8 +89,52 @@ class DataTableControllerTest {
                 dataTableQueryService,
                 dataTableMetadataSyncService,
                 tableFreshnessService,
-                org.mockito.Mockito.mock(com.onedata.portal.service.backup.SpaceBackupService.class));
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+                org.mockito.Mockito.mock(com.onedata.portal.service.backup.SpaceBackupService.class),
+                tableProfileService);
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.onedata.portal.exception.GlobalExceptionHandler())
+                .build();
+    }
+
+    @Test
+    void profileEndpointsDelegateAndPropagateAuthErrors() throws Exception {
+        var opts = new TableProfileDtos.OptionsResponse(true, "DORIS", null, false, null, 100L, 5, 10_000, List.of(), List.of());
+        when(tableProfileService.options(9L)).thenReturn(opts);
+        mockMvc.perform(get("/v1/tables/9/profile/options"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.supported").value(true));
+
+        var preview = new TableProfileDtos.PreviewResponse("SELECT `status`\nFROM `dw`.`orders`\nLIMIT 10000",
+                new TableProfileDtos.ScopeInfo("FULL_TABLE", null, null, null, null), 10_000, 100L, "note");
+        when(tableProfileService.preview(eq(9L), any())).thenReturn(preview);
+        mockMvc.perform(post("/v1/tables/9/profile/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fieldIds\":[1],\"partitionId\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sql").value(preview.sql()));
+
+        var run = new TableProfileDtos.RunResponse("q-1", false, preview.scope(), 100L, 10_000, 100L, 12L, preview.sql(), List.of());
+        when(tableProfileService.run(eq(9L), any())).thenReturn(run);
+        mockMvc.perform(post("/v1/tables/9/profile/run")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fieldIds\":[1],\"partitionId\":null,\"queryId\":\"q-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sampleRows").value(100));
+
+        when(tableProfileService.cancel(eq(9L), any())).thenReturn(new TableProfileDtos.CancelResponse("q-1", true));
+        mockMvc.perform(post("/v1/tables/9/profile/cancel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"queryId\":\"q-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cancelled").value(true));
+
+        when(tableProfileService.preview(eq(99L), any())).thenThrow(new com.onedata.auth.exception.ForbiddenException("无权访问指定字段"));
+        mockMvc.perform(post("/v1/tables/99/profile/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fieldIds\":[999],\"partitionId\":null}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
     }
 
     @Test

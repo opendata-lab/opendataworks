@@ -58,6 +58,25 @@ public class DatasourceSubjectAccessService {
         return open(source(clusterId), spaces.currentRole(), database, readOnly);
     }
 
+    /** 始终以当前空间激活数据源的 VIEWER 只读账号打开连接，不随用户在空间内的更高角色升级。 */
+    public Connection openViewerConnection(Long clusterId, String database) throws SQLException {
+        return open(source(clusterId), "VIEWER", database, true);
+    }
+
+    /** 在已打开的连接上复用元数据 reader 枚举该连接对指定表的可读列；无法验证时拒绝。 */
+    public Set<String> readableColumns(
+            Long clusterId, Connection connection, String database, String table) {
+        DorisCluster cluster = clusterMapper.selectById(clusterId);
+        if (cluster == null) throw new ForbiddenException("数据源不存在");
+        try {
+            DatasourceMetadataReader reader = adapters.require(cluster.getSourceType()).metadata();
+            Set<String> cols = enumerate(reader, connection).get(restrictedKey(database, table));
+            return cols == null ? Set.of() : Set.copyOf(cols);
+        } catch (RuntimeException e) {
+            throw new ForbiddenException("无法验证只读账号的列读取权限");
+        }
+    }
+
     private static final ThreadLocal<Long> FRESHNESS_SPACE = new ThreadLocal<>();
 
     /**
