@@ -1,6 +1,9 @@
 package com.onedata.portal.controller;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.onedata.portal.audit.AuditOperation;
+import com.onedata.portal.audit.OperationAuditContext;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.portal.dto.PageResult;
@@ -53,7 +56,13 @@ public class WorkflowController {
 
     @ModelAttribute
     void checkRequestedSpace(@PathVariable(required = false) Long id) {
-        if (id != null) spaces.workflow(id, false);
+        if (id != null) {
+            OperationAuditContext.Handle audit = OperationAuditContext.active();
+            if (audit != null && id > 0 && "WORKFLOW".equals(audit.objectType()) && audit.objectId() == null) {
+                audit.object("WORKFLOW", String.valueOf(id), null);
+            }
+            spaces.workflow(id, false);
+        }
     }
 
     private final WorkflowService workflowService;
@@ -188,6 +197,7 @@ public class WorkflowController {
         return Result.success(lineageConsistencyChecker.report(id));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_WORKFLOW, action = "WORKFLOW_PUBLISH", objectType = "WORKFLOW")
     @PostMapping("/{id}/publish")
     public Result<WorkflowPublishRecord> publish(@PathVariable Long id,
                                                  @RequestBody WorkflowPublishRequest request) {
@@ -236,6 +246,7 @@ public class WorkflowController {
         return Result.success(workflow);
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_WORKFLOW, action = "WORKFLOW_DELETE", objectType = "WORKFLOW")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id,
                                @RequestParam(defaultValue = "false") Boolean cascadeDeleteTasks) {

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.dto.backup.DataBackupModels.*;
 import com.onedata.portal.dto.portal.NotificationModels;
 import com.onedata.portal.entity.*;
@@ -169,6 +170,17 @@ public class RestoreService {
     public Long submit(Long spaceId, RestoreRequest req) {
         Target t = resolve(spaceId, req.clusterId(), req.dbName(), req.tableName(), MODE_RECOVER.equals(mode(req)));
         boolean recover = MODE_RECOVER.equals(mode(req));
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            audit.space(spaceId, spaces.verifiedSpaceName(spaceId));
+            String db = t.scope().getDbName();
+            String objName = StringUtils.hasText(db) ? db + "." + t.table() : t.table();
+            audit.object("TABLE", t.tableId() != null ? String.valueOf(t.tableId()) : null, objName);
+            audit.putSummary("dbName", db);
+            audit.putSummary("originTableName", t.table());
+            audit.putSummary("restoreMode", mode(req));
+            if (!recover && req.targetRunId() != null) audit.putSummary("targetRunId", req.targetRunId());
+        }
         if (!recover && !Boolean.TRUE.equals(req.confirmed())) {
             throw new BusinessException("请先确认：恢复期间该表不可用、原表保留为 _bak");
         }
@@ -216,6 +228,16 @@ public class RestoreService {
                     .eq(BackupScope::getId, scope.getId()).set(BackupScope::getActiveRunId, r.getId()));
             return r;
         });
+        if (audit != null) {
+            if (audit.objectId() == null && run.getOriginalTableId() != null) {
+                audit.object("TABLE", String.valueOf(run.getOriginalTableId()), audit.objectName());
+            }
+            audit.putSummary("accepted", true);
+            audit.putSummary("runId", run.getId());
+            audit.putSummary("runStatus", run.getStatus());
+            if (run.getTargetDate() != null) audit.putSummary("targetDate", run.getTargetDate().toString());
+            if (run.getBackupTableName() != null) audit.putSummary("backupTableName", run.getBackupTableName());
+        }
         dispatch(run.getId());
         return run.getId();
     }
@@ -799,7 +821,11 @@ public class RestoreService {
 
     private void requireSpaceAdmin(Long spaceId) {
         spaces.bind(spaceId);
-        if (!"ADMIN".equals(spaces.currentRole())) throw new ForbiddenException("需要当前空间的管理员权限");
+        if (!"ADMIN".equals(spaces.currentRole())) {
+            OperationAuditContext.Handle audit = OperationAuditContext.active();
+            if (audit != null) audit.space(spaceId, spaces.verifiedSpaceName(spaceId));
+            throw new ForbiddenException("需要当前空间的管理员权限");
+        }
     }
 
     private static String mode(RestoreRequest req) {

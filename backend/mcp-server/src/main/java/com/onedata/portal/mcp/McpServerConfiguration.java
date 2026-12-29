@@ -1,6 +1,8 @@
 package com.onedata.portal.mcp;
 
 import com.onedata.auth.context.*;
+import com.onedata.portal.audit.OperationAuditContext;
+import com.onedata.portal.audit.OperationAuditContext.RequestMeta;
 
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonDefaults;
@@ -34,8 +36,16 @@ public class McpServerConfiguration {
                                                                 .getAttribute(
                                                                         CurrentPrincipal.class
                                                                                 .getName());
-                                        return McpTransportContext.create(
-                                                Map.of("principal", principal));
+                                        RequestMeta auditMeta =
+                                                (RequestMeta)
+                                                        request.servletRequest()
+                                                                .getAttribute(
+                                                                        OperationAuditContext
+                                                                                .REQUEST_META_ATTR);
+                                        Map<String, Object> ctx = new HashMap<>();
+                                        if (principal != null) ctx.put("principal", principal);
+                                        if (auditMeta != null) ctx.put("auditMeta", auditMeta);
+                                        return McpTransportContext.create(ctx);
                                     })
                             .build();
             var server = McpServer.sync(transport).serverInfo("opendataworks", "2.4.0");
@@ -62,16 +72,33 @@ public class McpServerConfiguration {
                 published.put(name, tool);
                 server.toolCall(
                         tool,
-                        (context, request) ->
-                                PrincipalContextHolder.runWith(
-                                        (CurrentPrincipal) context.get("principal"),
+                        (context, request) -> {
+                            CurrentPrincipal principal = (CurrentPrincipal) context.get("principal");
+                            RequestMeta meta = (RequestMeta) context.get("auditMeta");
+                            RequestMeta prev = OperationAuditContext.requestMeta();
+                            if (meta != null) OperationAuditContext.setRequestMeta(meta);
+                            try {
+                                return PrincipalContextHolder.runWith(
+                                        principal,
                                         () -> {
                                             // HTTP 过滤器已经挡过一次，这里再兜底，防止绕过过滤器的调用
-                                            if (!toolAccess.allows((CurrentPrincipal) context.get("principal"), name)) {
+                                            if (!toolAccess.allows(principal, name)) {
+                                                handlers.recordDeniedWriteTool(
+                                                        name,
+                                                        JSON.valueToTree(request.arguments()),
+                                                        principal,
+                                                        meta != null ? meta : OperationAuditContext.requestMeta(),
+                                                        "TOOL_NOT_GRANTED",
+                                                        null,
+                                                        null);
                                                 throw new com.onedata.auth.exception.ForbiddenException(notGranted(name));
                                             }
                                             return handlers.call(name, request.arguments());
-                                        }));
+                                        });
+                            } finally {
+                                OperationAuditContext.setRequestMeta(prev);
+                            }
+                        });
             }
             server.build();
             var transportRoutes =
@@ -98,14 +125,20 @@ public class McpServerConfiguration {
                             .body(McpJsonDefaults.getMapper().writeValueAsString(response));
                 }
             }
+            RequestMeta auditMeta = (RequestMeta) request.servletRequest()
+                    .getAttribute(OperationAuditContext.REQUEST_META_ATTR);
+            if (auditMeta == null) auditMeta = OperationAuditContext.requestMeta();
             if (rpc != null && "tools/call".equals(rpc.path("method").asText())) {
                 String name = rpc.path("params").path("name").asText();
                 if (!toolAccess.allows(principal, name)) {
+                    handlers.recordDeniedWriteTool(
+                            name, rpc.path("params").path("arguments"), principal, auditMeta,
+                            "TOOL_NOT_GRANTED", null, null);
                     return ServerResponse.status(403).body(Map.of("message", notGranted(name)));
                 }
             }
             try {
-                handlers.checkSpace(body);
+                handlers.checkSpace(body, principal, auditMeta);
             } catch (com.onedata.auth.exception.ForbiddenException denied) {
                 return ServerResponse.status(403).body(Map.of("message", denied.getMessage()));
             }

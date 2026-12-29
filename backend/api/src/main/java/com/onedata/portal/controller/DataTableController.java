@@ -3,7 +3,11 @@ package com.onedata.portal.controller;
 import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.AuditOperation;
+import com.onedata.portal.audit.OperationAuditContext;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.dto.ColumnValueProfile;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
@@ -216,10 +220,13 @@ public class DataTableController {
     }
 
     /** 删除表 */
+    @AuditOperation(category = OperationAuditService.CAT_TABLE, action = "TABLE_DELETE", objectType = "TABLE")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id, @RequestParam String confirmTableName) {
+        prepareTableAudit(id);
         spaces.requireTableWriter();
         DataTable table = dataTableService.requireVisible(id, null);
+        dataTableService.auditTableTarget(table);
         if (!DataTableService.isConfirmTableNameMatched(confirmTableName, table.getTableName())) {
             return Result.fail("确认失败：请输入正确的表名 " + table.getTableName());
         }
@@ -246,13 +253,16 @@ public class DataTableController {
 
     /** 软删除表（重命名为 tableName_deprecated_时间戳） */
     @RequireAuth
+    @AuditOperation(category = OperationAuditService.CAT_TABLE, action = "TABLE_SOFT_DELETE", objectType = "TABLE")
     @PostMapping("/{id}/soft-delete")
     public Result<Void> softDeleteTable(
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        prepareTableAudit(id);
         spaces.requireTableWriter();
-        dataTableService.requireVisible(id, clusterId);
+        DataTable table = dataTableService.requireVisible(id, clusterId);
+        dataTableService.auditTableTarget(table);
         try {
             dataTableService.softDeleteTable(id, clusterId, confirmTableName);
             return Result.success();
@@ -271,12 +281,15 @@ public class DataTableController {
 
     /** 恢复待删除表 */
     @RequireAuth
+    @AuditOperation(category = OperationAuditService.CAT_TABLE, action = "TABLE_RESTORE", objectType = "TABLE")
     @PostMapping("/{id}/restore")
     public Result<DataTable> restoreTable(
             @PathVariable Long id, @RequestParam(required = false) Long clusterId,
             @RequestParam(required = false) String newName) {
+        prepareTableAudit(id);
         spaces.requireTableWriter();
-        dataTableService.requireVisible(id, clusterId);
+        DataTable table = dataTableService.requireVisible(id, clusterId);
+        dataTableService.auditTableTarget(table);
         try {
             return Result.success(dataTableService.catalogEntry(dataTableService.restoreTable(id, clusterId, newName)));
         } catch (DataTableService.RestoreNameConflict e) {
@@ -288,18 +301,31 @@ public class DataTableController {
 
     /** 立即物理删除表 */
     @RequireAuth
+    @AuditOperation(category = OperationAuditService.CAT_TABLE, action = "TABLE_PURGE_NOW", objectType = "TABLE")
     @PostMapping("/{id}/purge-now")
     public Result<Void> purgeTableNow(
             @PathVariable Long id,
             @RequestParam(required = false) Long clusterId,
             @RequestParam String confirmTableName) {
+        prepareTableAudit(id);
         spaces.requireTableWriter();
-        dataTableService.requireVisible(id, clusterId);
+        DataTable table = dataTableService.requireVisible(id, clusterId);
+        dataTableService.auditTableTarget(table);
         try {
             dataTableService.purgeTableNow(id, clusterId, confirmTableName);
             return Result.success();
         } catch (Exception e) {
             return Result.fail(e.getMessage());
+        }
+    }
+
+    private void prepareTableAudit(Long id) {
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit == null) return;
+        if (id != null && id > 0) audit.object("TABLE", String.valueOf(id), null);
+        Long boundSpace = PrincipalContextHolder.spaceId();
+        if (boundSpace != null && spaces.isMember(boundSpace)) {
+            audit.space(boundSpace, spaces.verifiedSpaceName(boundSpace));
         }
     }
 

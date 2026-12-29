@@ -146,7 +146,24 @@ class RestoreServiceTest {
         assertThrows(BusinessException.class, () -> service.submit(11L, req(D22, false)), "未确认不提交");
         assertTrue(sql.isEmpty());
 
-        Long runId = service.submit(11L, req(D22, true));
+        when(spaces.verifiedSpaceName(11L)).thenReturn("销售");
+        var audit = new com.onedata.portal.audit.OperationAuditContext.Handle(
+                "req-restore-1", "USER", 7L, "alice", null, null, "PORTAL", null, "10.0.8.1",
+                "TABLE", "BACKUP_RESTORE_SUBMIT", "TABLE", true);
+        com.onedata.portal.audit.OperationAuditContext.setActive(audit);
+        Long runId;
+        try {
+            runId = service.submit(11L, req(D22, true));
+        } finally {
+            com.onedata.portal.audit.OperationAuditContext.clearActive(audit);
+        }
+        assertEquals(11L, audit.spaceId());
+        assertEquals("销售", audit.spaceName());
+        assertEquals("42", audit.objectId());
+        assertEquals("sales.orders", audit.objectName());
+        assertEquals(Boolean.TRUE, audit.summary().get("accepted"));
+        assertEquals(runId, audit.summary().get("runId"));
+        assertEquals("RESTORE", audit.summary().get("restoreMode"));
         BackupRun run = runs.get(runId);
         assertEquals(BackupRun.STATUS_SUCCESS, run.getStatus(), run.getErrorMessage());
         assertEquals(List.of(

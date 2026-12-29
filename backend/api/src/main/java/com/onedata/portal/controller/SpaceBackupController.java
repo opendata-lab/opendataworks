@@ -1,8 +1,10 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.PageResult;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.dto.backup.DataBackupModels.*;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.backup.SpaceBackupService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -59,6 +61,7 @@ public class SpaceBackupController {
         return Result.success(restores.manualSql(spaceId, body, targetDb));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_TABLE, action = "BACKUP_RESTORE_SUBMIT", objectType = "TABLE")
     @PostMapping("/spaces/{spaceId}/data-backup/restores")
     public Result<Long> restore(@PathVariable Long spaceId, @RequestBody RestoreRequest body) {
         return Result.success(restores.submit(spaceId, body));

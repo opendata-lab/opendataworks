@@ -431,6 +431,122 @@ class DataTableServiceTest {
         assertEquals(Integer.valueOf(0), options.get(1).getIsSynced());
     }
 
+    @Test
+    void autoPurgeAuditsSystemActorInheritsSoftDeleteSpaceAndSkipsNotDueOrRerun() {
+        var auditRows = new java.util.ArrayList<com.onedata.portal.entity.OperationAudit>();
+        var auditMapper = Mockito.mock(com.onedata.portal.mapper.OperationAuditMapper.class);
+        when(auditMapper.insert(any(com.onedata.portal.entity.OperationAudit.class))).thenAnswer(inv -> {
+            auditRows.add(inv.getArgument(0));
+            return 1;
+        });
+        var auditService = new OperationAuditService(auditMapper, null, spaces, null, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        service.setOperationAuditService(auditService);
+
+        when(config.get(any())).thenReturn("");
+        var now = java.time.LocalDateTime.of(2026, 12, 17, 3, 15);
+        var row = table(5L, 8L, 1);
+        row.setDbName("dw");
+        row.setOriginTableName("ods_user_tmp");
+        row.setDeprecatedAt(now.minusDays(30));
+        row.setPurgeAt(now);
+        row.setTableName(RecycleBinNames.name(5L, row.getDeprecatedAt()));
+
+        // Skipped (active / not due) -> no audit record
+        row.setStatus("active");
+        when(dataTableMapper.selectOne(any())).thenReturn(row);
+        assertEquals(false, service.purgeIfDue(5L, now));
+        row.setStatus("deprecated");
+        assertEquals(false, service.purgeIfDue(5L, now.minusSeconds(1)));
+        assertEquals(0, auditRows.size());
+
+        // Due with prior soft-delete space -> SYSTEM row inherits original spaceId/spaceName
+        var softDel = new com.onedata.portal.entity.OperationAudit();
+        softDel.setSpaceId(7L);
+        softDel.setSpaceName("用户");
+        when(auditMapper.selectLatestSoftDeleteSpace("5")).thenReturn(softDel);
+        when(dorisClusterMapper.selectById(8L)).thenReturn(cluster(8L, "DORIS"));
+        when(tableEngineHandlerRegistry.require("DORIS")).thenReturn(dorisHandler);
+        when(dorisHandler.sourceType()).thenReturn("DORIS");
+        assertEquals(true, service.purgeIfDue(5L, now));
+
+        // Rerun after deleted -> returns false, no duplicate row
+        when(dataTableMapper.selectOne(any())).thenReturn(null);
+        assertEquals(false, service.purgeIfDue(5L, now));
+        assertEquals(1, auditRows.size());
+        var auto = auditRows.get(0);
+        assertEquals("SYSTEM", auto.getActorType());
+        assertEquals("系统", auto.getActorName());
+        assertEquals("SYSTEM", auto.getSource());
+        assertEquals(7L, auto.getSpaceId());
+        assertEquals("用户", auto.getSpaceName());
+        assertEquals("TABLE_AUTO_PURGE", auto.getAction());
+        assertEquals("dw.ods_user_tmp", auto.getObjectName());
+        assertEquals("SUCCESS", auto.getResult());
+
+        // Due without prior soft-delete event -> falls back to platform level (spaceId=null)
+        var row2 = table(6L, 8L, 1);
+        row2.setDbName("dw");
+        row2.setOriginTableName("legacy_tmp");
+        row2.setStatus("deprecated");
+        row2.setDeprecatedAt(now.minusDays(30));
+        row2.setPurgeAt(now);
+        row2.setTableName(RecycleBinNames.name(6L, row2.getDeprecatedAt()));
+        when(dataTableMapper.selectOne(any())).thenReturn(row2);
+        when(auditMapper.selectLatestSoftDeleteSpace("6")).thenReturn(null);
+        assertEquals(true, service.purgeIfDue(6L, now));
+        assertEquals(2, auditRows.size());
+        assertNull(auditRows.get(1).getSpaceId());
+        assertEquals("dw.legacy_tmp", auditRows.get(1).getObjectName());
+    }
+
+    @Test
+    void softDeleteRestoreAndPurgeNowEnrichAuditSnapshots() {
+        when(config.get(any())).thenReturn("");
+        when(dorisClusterMapper.selectById(8L)).thenReturn(cluster(8L, "DORIS"));
+        when(tableEngineHandlerRegistry.require("DORIS")).thenReturn(dorisHandler);
+        var auditRows = new java.util.ArrayList<com.onedata.portal.entity.OperationAudit>();
+        var auditMapper = Mockito.mock(com.onedata.portal.mapper.OperationAuditMapper.class);
+        when(auditMapper.insert(any(com.onedata.portal.entity.OperationAudit.class))).thenAnswer(inv -> {
+            auditRows.add(inv.getArgument(0));
+            return 1;
+        });
+        var auditService = new OperationAuditService(auditMapper, null, spaces, null, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        service.setOperationAuditService(auditService);
+
+        DataTable t = table(12L, 8L, 1);
+        t.setDbName("dw");
+        t.setTableName("tmp_orders");
+        t.setStatus("active");
+        when(dataTableMapper.selectById(12L)).thenReturn(t);
+
+        var alice = new com.onedata.auth.context.CurrentPrincipal("7", "alice", "user", "local");
+        var hSoft = auditService.open("r-soft", alice, "PORTAL", null, "10.0.0.1", "TABLE", "TABLE_SOFT_DELETE", "TABLE");
+        try {
+            service.softDeleteTable(12L, 8L, "tmp_orders");
+            auditService.finishSuccess(hSoft);
+        } finally { auditService.close(hSoft); }
+        assertEquals("dw.tmp_orders", auditRows.get(0).getObjectName());
+        assertEquals("recycle_bin", hSoft.summary().get("destination"));
+
+        var hPurge = auditService.open("r-purge", alice, "PORTAL", null, "10.0.0.1", "TABLE", "TABLE_PURGE_NOW", "TABLE");
+        try {
+            service.purgeTableNow(12L, 8L, t.getTableName());
+            auditService.finishSuccess(hPurge);
+        } finally { auditService.close(hPurge); }
+        assertEquals("dw.tmp_orders", auditRows.get(1).getObjectName());
+        assertEquals("IMMEDIATE", hPurge.summary().get("purgeMode"));
+
+        t.setStatus("deprecated");
+        when(access.isVisible(8L, "dw", "tmp_orders")).thenReturn(true);
+        var hConflict = auditService.open("r-conflict", alice, "PORTAL", null, "10.0.0.1", "TABLE", "TABLE_RESTORE", "TABLE");
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(DataTableService.RestoreNameConflict.class,
+                    () -> service.restoreTable(12L, 8L, null));
+        } finally { auditService.close(hConflict); }
+        assertEquals("FAILED", auditRows.get(2).getResult());
+        assertEquals("NAME_CONFLICT", auditRows.get(2).getReasonCode());
+    }
+
     private DorisCluster cluster(Long id, String sourceType) {
         DorisCluster cluster = new DorisCluster();
         cluster.setId(id);

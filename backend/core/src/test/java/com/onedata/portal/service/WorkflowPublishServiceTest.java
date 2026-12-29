@@ -1843,6 +1843,98 @@ class WorkflowPublishServiceTest {
         assertTrue(serialized.contains("sha256:"), "发布预检差异应仅显示脚本摘要哈希");
     }
 
+    @Test
+    void publishAuditIgnoresForgedOperatorAndRecordsFailedStatusAndRollbackException() {
+        var rows = new java.util.ArrayList<com.onedata.portal.entity.OperationAudit>();
+        var auditMapper = mock(com.onedata.portal.mapper.OperationAuditMapper.class);
+        when(auditMapper.insert(any(com.onedata.portal.entity.OperationAudit.class))).thenAnswer(inv -> {
+            rows.add(inv.getArgument(0));
+            return 1;
+        });
+        var auditService = new OperationAuditService(auditMapper, null, null, null, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        service.setOperationAuditService(auditService);
+
+        DataWorkflow workflow = workflow(1L, 90010L, 101L);
+        workflow.setSpaceId(5L);
+        workflow.setWorkflowName("dws_trade_daily");
+        WorkflowVersion v1 = version(101L, 13);
+        when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
+        when(workflowVersionMapper.selectById(101L)).thenReturn(v1);
+
+        var alice = new com.onedata.auth.context.CurrentPrincipal("88", "alice", "user", "local");
+        com.onedata.auth.context.PrincipalContextHolder.setContext(alice);
+        try {
+            // 1) Portal forged operator ignored; online succeeds
+            var h1 = auditService.open("req-p1", alice, "PORTAL", null, "10.0.8.1", "WORKFLOW", "WORKFLOW_PUBLISH", "WORKFLOW");
+            try {
+                WorkflowPublishRequest req = new WorkflowPublishRequest();
+                req.setOperation("online");
+                req.setOperator("forged-superadmin");
+                WorkflowPublishRecord rec = service.publish(1L, req);
+                assertEquals("success", rec.getStatus());
+                auditService.finishSuccess(h1);
+            } finally { auditService.close(h1); }
+
+            // 2) Explicit status=failed (unsupported operation) records FAILED
+            var h2 = auditService.open("req-p2", alice, "PORTAL", null, "10.0.8.1", "WORKFLOW", "WORKFLOW_PUBLISH", "WORKFLOW");
+            try {
+                WorkflowPublishRequest req = new WorkflowPublishRequest();
+                req.setOperation("invalid_op");
+                req.setOperator("forged-superadmin");
+                WorkflowPublishRecord rec = service.publish(1L, req);
+                assertEquals("failed", rec.getStatus());
+            } finally { auditService.close(h2); }
+
+            // 3) Exception inside transaction rollback still persists FAILED row once
+            org.mockito.Mockito.doThrow(new RuntimeException("dolphin down")).when(dolphinSchedulerService).setWorkflowReleaseStateAtTarget(any(), eq(90010L), eq("OFFLINE"));
+            var h3 = auditService.open("req-p3", alice, "PORTAL", null, "10.0.8.1", "WORKFLOW", "WORKFLOW_PUBLISH", "WORKFLOW");
+            org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+            try {
+                WorkflowPublishRequest req = new WorkflowPublishRequest();
+                req.setOperation("offline");
+                req.setOperator("forged-superadmin");
+                assertThrows(RuntimeException.class, () -> service.publish(1L, req));
+                org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(s -> s.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK));
+            } finally {
+                org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+                auditService.close(h3);
+            }
+            // 4) ForbiddenException persists DENIED row
+            org.mockito.Mockito.doThrow(new com.onedata.auth.exception.ForbiddenException("无权修改"))
+                    .when(spaces).require(5L, true);
+            var h4 = auditService.open("req-p4", alice, "PORTAL", null, "10.0.8.1", "WORKFLOW", "WORKFLOW_PUBLISH", "WORKFLOW");
+            try {
+                WorkflowPublishRequest req = new WorkflowPublishRequest();
+                req.setOperation("deploy");
+                assertThrows(com.onedata.auth.exception.ForbiddenException.class, () -> service.publish(1L, req));
+            } finally { auditService.close(h4); }
+        } finally {
+            com.onedata.auth.context.PrincipalContextHolder.clear();
+            service.setOperationAuditService(null);
+        }
+
+        assertEquals(4, rows.size());
+        assertEquals("alice", rows.get(0).getActorName());
+        assertEquals("WORKFLOW_ONLINE", rows.get(0).getAction());
+        assertEquals("dws_trade_daily", rows.get(0).getObjectName());
+        assertEquals("SUCCESS", rows.get(0).getResult());
+        assertFalse(rows.get(0).toString().contains("forged-superadmin"));
+
+        assertEquals("alice", rows.get(1).getActorName());
+        assertEquals("FAILED", rows.get(1).getResult());
+        assertEquals("PUBLISH_FAILED", rows.get(1).getReasonCode());
+
+        assertEquals("alice", rows.get(2).getActorName());
+        assertEquals("WORKFLOW_OFFLINE", rows.get(2).getAction());
+        assertEquals("FAILED", rows.get(2).getResult());
+        assertEquals("ILLEGAL_STATE", rows.get(2).getReasonCode());
+
+        assertEquals("DENIED", rows.get(3).getResult());
+        assertEquals("FORBIDDEN", rows.get(3).getReasonCode());
+        assertEquals("WORKFLOW_DEPLOY", rows.get(3).getAction());
+    }
+
     private String seatunnelDraftSnapshot(Long taskCode, String canonicalSyncJson) {
         return "{\"schemaVersion\":3,\"processDefinition\":{\"name\":\"wf_test\"},"
                 + "\"taskDefinitionList\":[{\"code\":" + taskCode + ",\"taskCode\":" + taskCode
