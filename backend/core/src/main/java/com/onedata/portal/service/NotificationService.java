@@ -23,6 +23,7 @@ import java.util.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.*;
 import org.springframework.core.annotation.Order;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.*;
 import org.springframework.transaction.*;
@@ -48,6 +49,7 @@ public class NotificationService {
     private final DataTableService tables;
     private final BackupVisibility backups;
     private final BackupRunMapper backupRuns;
+    private final ApplicationEventPublisher events;
     private final TransactionTemplate requiresNewTx;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -60,7 +62,8 @@ public class NotificationService {
             WorkflowRunMapper workflowRunMapper, DataTaskMapper taskMapper, SpaceDatasourceMapper spaceDatasourceMapper,
             DorisClusterMapper dorisClusterMapper, MetadataSyncHistoryMapper syncHistoryMapper,
             PlatformTransactionManager txManager, DataTableService tables, BackupVisibility backups,
-            BackupRunMapper backupRuns) {
+            BackupRunMapper backupRuns, ApplicationEventPublisher events) {
+        this.events = events;
         this.backups = backups; this.backupRuns = backupRuns;
         this.notifications = notifications; this.pendingMapper = pendingMapper; this.spaces = spaces;
         this.spaceMemberMapper = spaceMemberMapper; this.sysUserMapper = sysUserMapper; this.workflowMapper = workflowMapper;
@@ -86,7 +89,6 @@ public class NotificationService {
                 recipients = findSpaceAdminUsers(spaceId).stream().map(SysUser::getId)
                         .filter(id -> canSeeQualityTable(spaceId, id, failure.getTableId())).toList();
             }
-            if (recipients.isEmpty()) return;
             deliverEvent(CAT_QUALITY, ObjectRef.QUALITY_RESULT, event.resultId(), spaceId,
                     "quality-result:" + event.resultId(), failure.getCreatedAt(), null, null, recipients);
         });
@@ -99,7 +101,13 @@ public class NotificationService {
         safeDeliver(CAT_SCHEMA_CHANGED, e.versionId(), () -> {
             DataTable upstream = tables.getById(e.tableId());
             if (upstream == null) return;
+            List<Map<String, String>> changes = new ArrayList<>();
+            e.removedColumns().forEach(c -> changes.add(Map.of("column", c, "change", "DROPPED")));
+            e.typeChanges().forEach(t -> changes.add(Map.of("column", t.column(), "change", "TYPE_CHANGED",
+                    "before", String.valueOf(t.before()), "after", String.valueOf(t.after()))));
             String context = toContextJson(Map.of(
+                    "upstreamId", e.tableId(),
+                    "changes", changes,
                     "upstreamTableId", e.tableId(),
                     "upstreamTable", qualifiedName(upstream),
                     "versionId", e.versionId(),
@@ -163,7 +171,7 @@ public class NotificationService {
                     ? pendingMapper.selectMetadataHistoriesBySpaceDatasource(key.sourceId())
                     : pendingMapper.selectMetadataHistoriesByComputeSource(key.sourceId());
             MetadataSyncRow first = findFirstAbnormalAfterLastSuccess(series, key);
-            if (first == null) return;
+            if (first == null || hasSuccessAfter(series, key, h.getFinishedAt(), h.getId())) return;
             Long spaceId = null;
             List<Long> recs;
             if (ObjectRef.SPACE_SOURCE.equals(key.sourceKind())) {
@@ -173,6 +181,15 @@ public class NotificationService {
                 recs = resolveSpaceAdminUsers(spaceId);
             } else {
                 recs = resolvePlatformAdminUsers();
+            }
+            if (!e.historyId().equals(first.getId())) {
+                // 后续观察不改站内首报，外发单独记录本次历史的抑制。
+                var repeat = new NotificationEvent();
+                repeat.setCategory(CAT_METADATA); repeat.setSpaceId(spaceId); repeat.setHistoryId(e.historyId());
+                repeat.setObjectType(key.sourceKind()); repeat.setObjectId(key.sourceId());
+                repeat.setOccurrenceKey("metadata-repeat:" + e.historyId()); repeat.setOccurredAt(norm(h.getFinishedAt()));
+                publish(repeat);
+                return;
             }
             deliverEvent(CAT_METADATA, key.sourceKind(), key.sourceId(), spaceId,
                     CAT_METADATA + ":" + key.keyPart() + ":" + first.getId(), norm(first.getFinishedAt()), null, first.getId(), recs);
@@ -385,15 +402,23 @@ public class NotificationService {
         List<Long> disabled = unique.isEmpty() ? List.of() : notifications.selectDisabledUserIds(cat, unique);
         Set<Long> disabledSet = disabled == null ? Set.of() : new HashSet<>(disabled);
         List<Long> targets = unique.stream().filter(id -> !disabledSet.contains(id)).toList();
-        requiresNewTx.executeWithoutResult(status -> {
-            if (notifications.selectEventByOccurrenceKey(occKey) != null) return;
+        NotificationEvent created = requiresNewTx.execute(status -> {
+            if (notifications.selectEventByOccurrenceKey(occKey) != null) return null;
             NotificationEvent ev = new NotificationEvent();
             ev.setCategory(cat); ev.setObjectType(objType); ev.setObjectId(objId); ev.setSpaceId(spaceId);
             ev.setOccurrenceKey(occKey); ev.setOccurredAt(norm(occurredAt)); ev.setDetailCode(detailCode); ev.setHistoryId(historyId);
             ev.setContextJson(contextJson);
-            try { notifications.insert(ev); } catch (DuplicateKeyException dup) { return; }
+            try { notifications.insert(ev); } catch (DuplicateKeyException dup) { return null; }
             if (ev.getId() != null) for (Long uid : targets) { try { notifications.insertRecipient(ev.getId(), uid); } catch (DuplicateKeyException ignored) {} }
+            return ev;
         });
+        if (created != null) publish(created);
+    }
+
+    void publish(NotificationEvent event) {
+        try { events.publishEvent(event); }
+        catch (RuntimeException ex) { log.warn("告警路由异常 category={} id={} type={}",
+                event.getCategory(), event.getObjectId(), ex.getClass().getSimpleName()); }
     }
 
     private void safeDeliver(String cat, Long bizId, Runnable action) {

@@ -16,7 +16,9 @@ public final class AlertChannelModels {
     }
 
     public record Channel(Long id, String name, String type, boolean enabled, boolean allSpaces, List<Long> spaceIds,
-                          boolean urlConfigured, boolean secretConfigured, boolean headersConfigured) {}
+                          boolean urlConfigured, boolean secretConfigured, boolean headersConfigured,
+                          int referenceCount, Last last, long sent7d, long failed7d) {}
+    public record Last(String status, java.time.LocalDateTime sentAt, String reason) {}
     public record Reference(Long scopeId, String spaceName, Long ruleId, String ruleName) {}
     public record Receipt(boolean success, Integer httpStatus, Integer businessCode, long elapsedMs, String reason) {}
 }

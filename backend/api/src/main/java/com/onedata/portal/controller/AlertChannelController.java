@@ -21,8 +21,9 @@ public class AlertChannelController {
     @RequireRole("admin")
     @GetMapping
     public Result<List<Channel>> list(@RequestParam(required = false) String name,
-            @RequestParam(required = false) String type, @RequestParam(required = false) Boolean enabled) {
-        return Result.success(service.list(name, type, enabled));
+            @RequestParam(required = false) String type, @RequestParam(required = false) Boolean enabled,
+            @RequestParam(defaultValue = "false") boolean failed) {
+        return Result.success(service.list(name, type, enabled, failed));
     }
 
     @RequireRole("admin")

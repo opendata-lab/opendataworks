@@ -52,6 +52,7 @@ class AlertChannelServiceTest {
         when(channels.insert(any())).thenAnswer(i -> { AlertChannel r = i.getArgument(0); r.setId(7L); rows.add(r); return 1; });
         when(channels.selectList(any())).thenReturn(rows);
         when(channels.selectById(7L)).thenAnswer(i -> rows.get(0));
+        when(channels.lock(7L)).thenAnswer(i -> rows.get(0));
         when(channels.updateById(any())).thenReturn(1);
         when(channels.deleteById(7L)).thenReturn(1);
         var sender = new AlertSender(json, "https://portal.test") {
@@ -117,6 +118,19 @@ class AlertChannelServiceTest {
             mvc.perform(delete(API + "/7")).andExpect(status().isForbidden());
         }
         verifyNoInteractions(channels);
+    }
+
+    @Test void referencesBlockDeletionAndAuthorizationNarrowingButAllowDisable() throws Exception {
+        mvc.perform(post(API).contentType(MediaType.APPLICATION_JSON).content(CREATE.replace("[2]","[2,3]")
+                .replace("\"allSpaces\":false","\"allSpaces\":true"))).andExpect(status().isOk());
+        when(channels.references(7L)).thenReturn(List.of(
+                new com.onedata.portal.dto.portal.AlertChannelModels.Reference(3L,"Ops",9L,"daily")));
+        mvc.perform(delete(API+"/7")).andExpect(status().isConflict()).andExpect(jsonPath("$.data[0].ruleName").value("daily"));
+        mvc.perform(put(API+"/7").contentType(MediaType.APPLICATION_JSON).content("{\"spaceIds\":[2]}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put(API+"/7").contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}"))
+                .andExpect(status().isOk());
+        verify(channels,never()).deleteById(7L);
     }
 
     @Test void rotatesWholeTargetUnderCurrentKey() throws Exception {

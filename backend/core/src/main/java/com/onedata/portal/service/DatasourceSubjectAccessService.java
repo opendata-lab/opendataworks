@@ -312,6 +312,25 @@ public class DatasourceSubjectAccessService {
         return reader.visibleColumns(connection);
     }
 
+    // 后台结构告警没有登录主体。按空间 ADMIN 账号核实表可见性，每个源只枚举一次。
+    Set<Long> visibleForAlerts(long spaceId, Collection<DataTable> tables) {
+        Set<Long> visible = new HashSet<>();
+        var byCluster = tables.stream().filter(t -> t.getClusterId() != null).collect(Collectors.groupingBy(DataTable::getClusterId));
+        if (byCluster.isEmpty()) return visible;
+        for (var source : sources.selectList(new LambdaQueryWrapper<SpaceDatasource>()
+                .eq(SpaceDatasource::getSpaceId, spaceId).eq(SpaceDatasource::getStatus, "active")
+                .in(SpaceDatasource::getClusterId, byCluster.keySet()))) {
+            try (Connection c = open(source, "ADMIN", null, true)) {
+                var cluster = clusterMapper.selectById(source.getClusterId());
+                var columns = enumerate(adapters.require(cluster.getSourceType()).metadata(), c);
+                for (var t : byCluster.get(source.getClusterId()))
+                    if (columns.containsKey(restrictedKey(t.getDbName(), TableVisibility.name(t.getDbName(), t.getTableName()))))
+                        visible.add(t.getId());
+            } catch (SQLException | RuntimeException ignored) { /* 无法确认时不披露 */ }
+        }
+        return visible;
+    }
+
     private String restrictedKey(String namespace, String table) {
         return namespace + "\u0000" + table;
     }
