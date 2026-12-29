@@ -44,6 +44,7 @@ describe('TaskTable sync-node space-admin states', () => {
     const createTip = findBtnTip(integration.find('.toolbar'), '新建任务')
     expect(createTip.attributes('data-content')).toBe('同步节点仅空间管理员可创建')
     expect(createTip.find('button').attributes('disabled')).toBeDefined()
+    expect(integration.find('.toolbar').findAll('button').find((b) => b.text().trim() === '批量同步')).toBeUndefined()
     integration.unmount()
 
     const list = mountTable('DEVELOPER', null, tasks)
@@ -60,6 +61,10 @@ describe('TaskTable sync-node space-admin states', () => {
     const wrapper = mountTable('ADMIN', 'SEATUNNEL', [tasks[0]])
     await flushPromises()
     expect(findBtnTip(wrapper.find('.toolbar'), '新建任务').find('button').attributes('disabled')).toBeUndefined()
+    const batchBtn = wrapper.find('.toolbar').findAll('button').find((b) => b.text().trim() === '批量同步')
+    expect(batchBtn).toBeTruthy()
+    await batchBtn.trigger('click')
+    expect(wrapper.emitted('batch-sync')).toHaveLength(1)
     const rowBtns = wrapper.find('.el-table__body-wrapper tbody tr').findAll('button')
     expect(rowBtns.find((b) => b.text().trim() === '编辑').attributes('disabled')).toBeUndefined()
     expect(rowBtns.find((b) => b.text().trim() === '删除').attributes('disabled')).toBeUndefined()

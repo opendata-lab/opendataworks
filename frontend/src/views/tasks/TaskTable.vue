@@ -52,14 +52,24 @@
         <el-button type="primary" size="small" @click="handleFilter">查询</el-button>
         <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
-      <el-tooltip v-if="canWrite" :disabled="!createDisabledReason" :content="createDisabledReason">
-        <span>
-          <el-button type="primary" size="small" :disabled="isDemoMode || Boolean(createDisabledReason)" @click="openCreateDrawer">
-            <el-icon><Plus /></el-icon>
-            新建任务
-          </el-button>
-        </span>
-      </el-tooltip>
+      <div class="toolbar-actions">
+        <el-button
+          v-if="showBatchSyncAction"
+          size="small"
+          :disabled="isDemoMode"
+          @click="openBatchSync"
+        >
+          批量同步
+        </el-button>
+        <el-tooltip v-if="canWrite" :disabled="!createDisabledReason" :content="createDisabledReason">
+          <span>
+            <el-button type="primary" size="small" :disabled="isDemoMode || Boolean(createDisabledReason)" @click="openCreateDrawer">
+              <el-icon><Plus /></el-icon>
+              新建任务
+            </el-button>
+          </span>
+        </el-tooltip>
+      </div>
     </div>
 
 
@@ -215,6 +225,7 @@ import { buildRelationCountFilter } from './taskListFilters'
 
 const { workflowApi, taskApi, canWrite, isSpaceAdmin = true, space, taskEntry } = useDevelopment()
 const isSyncNode = (type) => String(type || '').trim().toUpperCase() === 'SEATUNNEL'
+const showBatchSyncAction = computed(() => canWrite && isSpaceAdmin && isSyncNode(props.nodeType) && !props.workflowId)
 const createDisabledReason = computed(() => (isSyncNode(props.nodeType) && !isSpaceAdmin ? '同步节点仅空间管理员可创建' : ''))
 const syncRowReason = (row, action) => (canWrite && isSyncNode(row?.dolphinNodeType) && !isSpaceAdmin ? `同步节点仅空间管理员可${action}` : '')
 const props = defineProps({
@@ -256,7 +267,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['remove'])
+const emit = defineEmits(['remove', 'batch-sync'])
 
 const loading = ref(false)
 const tableData = ref([])
@@ -441,6 +452,15 @@ const handleRelationCountClick = (direction, row) => {
   filters.downstreamTaskId = relationFilter.downstreamTaskId
   pagination.pageNum = 1
   loadData()
+}
+
+const openBatchSync = () => {
+  if (isDemoMode) {
+    showDemoReadonlyMessage('批量同步')
+    return
+  }
+  if (!showBatchSyncAction.value) return
+  emit('batch-sync')
 }
 
 const openCreateDrawer = () => {
@@ -643,6 +663,12 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   margin-bottom: 16px;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .filters {

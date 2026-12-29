@@ -97,6 +97,19 @@ export const createTaskApi = request => ({
     return request.post('/v1/dolphin/schedules/preview', payload, { params })
   },
 
+  // 批量同步向导：候选源表、预检映射、事务生成
+  batchSyncCandidates(params) {
+    return request.get('/v1/tasks/batch-sync/candidates', { params })
+  },
+
+  batchSyncPreview(payload) {
+    return request.post('/v1/tasks/batch-sync/preview', payload)
+  },
+
+  batchSyncGenerate(payload) {
+    return request.post('/v1/tasks/batch-sync/generate', payload)
+  }
+
 })
 
 export const taskApi = createTaskApi(request)
