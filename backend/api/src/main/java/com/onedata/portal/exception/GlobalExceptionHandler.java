@@ -1,9 +1,11 @@
 package com.onedata.portal.exception;
 
 import com.onedata.portal.dto.Result;
+import com.onedata.portal.service.OperationAuditService;
 
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +25,15 @@ import java.util.concurrent.TimeoutException;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    private final OperationAuditService auditService;
+
+    public GlobalExceptionHandler() { this(null); }
+
+    @Autowired
+    public GlobalExceptionHandler(@Autowired(required = false) OperationAuditService auditService) { this.auditService = auditService; }
+
+    private void recordAudit(Throwable ex) { if (auditService != null) auditService.finishCurrentException(ex); }
+
     /** Preserve MVC routing status when a removed route reaches Boot's resource handler. */
     @ExceptionHandler({
         NoResourceFoundException.class,
@@ -30,6 +41,7 @@ public class GlobalExceptionHandler {
         HttpRequestMethodNotSupportedException.class
     })
     public ResponseEntity<Result<Void>> handleRoutingException(Exception exception) {
+        recordAudit(exception);
         ErrorResponse error = (ErrorResponse) exception;
         int status = error.getStatusCode().value();
         return new ResponseEntity<>(
@@ -42,6 +54,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(PayloadTooLargeException.class)
     @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
     public Result<Void> handlePayloadTooLargeException(PayloadTooLargeException e) {
+        recordAudit(e);
         log.warn("Payload too large: {}", e.getMessage());
         return Result.fail(HttpStatus.PAYLOAD_TOO_LARGE.value(), e.getMessage());
     }
@@ -50,6 +63,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Result<Void> handleBusinessException(BusinessException e) {
+        recordAudit(e);
         log.warn("Business exception: {}", e.getMessage());
         return Result.fail(e.getMessage());
     }
@@ -58,6 +72,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RuntimeException.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleRuntimeException(RuntimeException e) {
+        recordAudit(e);
         log.error("Runtime exception", e);
         return Result.fail("操作失败: " + e.getMessage());
     }
@@ -66,6 +81,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DuplicateKeyException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Result<Void> handleDuplicateKeyException(DuplicateKeyException e) {
+        recordAudit(e);
         log.warn("Duplicate key exception: {}", e.getMessage());
         String message = "数据已存在";
         if (e.getMessage() != null) {
@@ -85,6 +101,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RestClientResponseException.class)
     @ResponseStatus(HttpStatus.BAD_GATEWAY)
     public Result<Void> handleRestClientResponseException(RestClientResponseException e) {
+        recordAudit(e);
         log.error(
                 "Failed to call DolphinScheduler: status={}, body={}",
                 e.getStatusCode(),
@@ -97,6 +114,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TimeoutException.class)
     @ResponseStatus(HttpStatus.GATEWAY_TIMEOUT)
     public Result<Void> handleTimeoutException(TimeoutException e) {
+        recordAudit(e);
         log.error("Timeout exception", e);
         return Result.fail("操作超时，请稍后重试");
     }
@@ -105,6 +123,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Result<Void> handleIllegalArgumentException(IllegalArgumentException e) {
+        recordAudit(e);
         log.warn("Illegal argument: {}", e.getMessage());
         return Result.fail("参数错误: " + e.getMessage());
     }
@@ -113,6 +132,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleIllegalStateException(IllegalStateException e) {
+        recordAudit(e);
         log.error("Illegal state exception", e);
         return Result.fail("系统状态异常: " + e.getMessage());
     }
@@ -121,6 +141,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public Result<Void> handleException(Exception e) {
+        recordAudit(e);
         log.error("Unexpected exception", e);
         return Result.fail("系统错误，请联系管理员");
     }
@@ -128,17 +149,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(com.onedata.auth.exception.UnauthorizedException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public Result<Void> unauthorized(com.onedata.auth.exception.UnauthorizedException e) {
+        recordAudit(e);
         return Result.fail(401, e.getMessage());
     }
 
     @ExceptionHandler(com.onedata.auth.exception.ForbiddenException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public Result<Void> forbidden(com.onedata.auth.exception.ForbiddenException e) {
+        recordAudit(e);
         return Result.fail(403, e.getMessage());
     }
 
     @ExceptionHandler(com.onedata.auth.exception.AuthFailureException.class)
     public Result<Void> authFailure(com.onedata.auth.exception.AuthFailureException e) {
+        recordAudit(e);
         return Result.fail(400, e.getMessage());
     }
 }

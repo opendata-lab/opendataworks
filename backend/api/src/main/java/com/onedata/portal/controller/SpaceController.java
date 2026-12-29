@@ -1,8 +1,10 @@
 package com.onedata.portal.controller;
 
 import com.onedata.auth.annotation.RequireRole;
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.entity.SpaceMember;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.SpaceAccessService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -55,12 +57,14 @@ public class SpaceController {
         return Result.success(spaces.members(id));
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_MEMBER, action = "MEMBER_ADD", objectType = "SPACE_MEMBER")
     @PostMapping("/{id}/members")
     public Result<Void> add(@PathVariable Long id, @RequestBody SpaceMember member) {
         spaces.saveMember(id, member.getSubjectType(), member.getSubjectId(), member.getRole(), true);
         return Result.success();
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_MEMBER, action = "MEMBER_UPDATE_ROLE", objectType = "SPACE_MEMBER")
     @PutMapping("/{id}/members/{type}/{subjectId}")
     public Result<Void> update(@PathVariable Long id, @PathVariable String type,
                                @PathVariable Long subjectId, @RequestBody SpaceMember member) {
@@ -68,6 +72,7 @@ public class SpaceController {
         return Result.success();
     }
 
+    @AuditOperation(category = OperationAuditService.CAT_MEMBER, action = "MEMBER_REMOVE", objectType = "SPACE_MEMBER")
     @DeleteMapping("/{id}/members/{type}/{subjectId}")
     public Result<Void> delete(@PathVariable Long id, @PathVariable String type, @PathVariable Long subjectId) {
         spaces.removeMember(id, type, subjectId);
