@@ -49,6 +49,8 @@ MCP调用方使用账号管理生成的服务Token（`Authorization: Bearer`）�
 
 **旧个人账号清单**：升级到空间数据源账号版本后，首次启动时 backend 日志以 WARN 打印一次平台以前自动创建的个人数据库账号（不含密码，可能含建号失败的记录），交 DBA 核对后自行回收；之后可随时在门户库查询：`SELECT source_type, fe_host, fe_port, database_name, username, host, status FROM legacy_managed_login;`。
 
+启用[告警通道](../docs/handbook/features/alert-channels.md)或测试发送前，在 `.env` 中设置 `ODW_PORTAL_BASE_URL` 为收件人访问门户的绝对根地址（例如 `https://odw.example.org`，不含 `/api`、凭据、查询串或片段），并重建 backend。独立启动时设置同名环境变量。未配置时仍可启动或保存停用的通道。V96 创建通道、规则和发送记录表，原站内消息继续使用。接收端须能从 backend 经 HTTPS 访问。地址、可选签名密钥和请求头作为整体使用下述凭据密钥加密，随启动轮换。
+
 空间数据源的访问账号密码用 `ODW_CREDENTIAL_KEY`（AES-256-GCM，`openssl rand -base64 32` 生成）加密保存。未配置时使用内置默认密钥，升级和保存都能正常进行，但所有安装共用同一个默认密钥，生产环境建议在 `.env` 配置自有密钥。Compose 开发／生产配置均传给 backend；独立 Java 启动时同样设置该环境变量。密钥不得提交版本库或发到前端，备份时与平台库分开保管。更换密钥无需重填密码：从默认密钥换成自有密钥，配置后重启即可；以后再换，把原密钥填入 `ODW_CREDENTIAL_KEY_PREVIOUS`（可逗号分隔多个）后重启。启动时平台会自动用当前密钥重新加密旧密文。非空的 `ODW_CREDENTIAL_KEY` 格式无效时，后端启动失败。修正密钥后重启并核对导入队列。
 
 <a id="scheduler-account"></a>

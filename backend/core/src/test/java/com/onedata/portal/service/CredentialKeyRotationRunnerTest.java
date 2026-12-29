@@ -8,6 +8,7 @@ import static org.mockito.Mockito.*;
 import com.onedata.portal.entity.DorisCluster;
 import com.onedata.portal.entity.SpaceDatasourceAccount;
 import com.onedata.portal.mapper.DorisClusterMapper;
+import com.onedata.portal.mapper.AlertChannelMapper;
 import com.onedata.portal.mapper.SpaceDatasourceAccountMapper;
 import com.onedata.portal.service.permission.PermissionCredentialCipher;
 import java.util.Base64;
@@ -38,7 +39,7 @@ class CredentialKeyRotationRunnerTest {
     void migrationAndRunnerClearDeletedCredentialsWithoutChangingEndpointIdentity() throws Exception {
         var clusters = mock(DorisClusterMapper.class);
         new CredentialKeyRotationRunner(mock(SpaceDatasourceAccountMapper.class), clusters,
-                new PermissionCredentialCipher("")).run(null);
+                new PermissionCredentialCipher(""), mock(AlertChannelMapper.class)).run(null);
         verify(clusters).clearDeletedCredentials();
         var migration = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "../app/src/main/resources/db/migration/V75__space_credential_cleanup_and_query_identity.sql"));
@@ -79,7 +80,7 @@ class CredentialKeyRotationRunnerTest {
         DorisClusterMapper clusterMapper = mock(DorisClusterMapper.class);
         when(mapper.selectList(null)).thenReturn(List.of(row(oldCipher)));
         when(clusterMapper.selectList(null)).thenReturn(List.of());
-        new CredentialKeyRotationRunner(mapper, clusterMapper, own).run(null);
+        new CredentialKeyRotationRunner(mapper, clusterMapper, own, mock(AlertChannelMapper.class)).run(null);
         verify(mapper).update(isNull(), any());
     }
 
@@ -91,7 +92,7 @@ class CredentialKeyRotationRunnerTest {
         when(mapper.selectList(null)).thenReturn(List.of(row(own.encrypt("pw"))));
         when(clusterMapper.selectList(null)).thenReturn(List.of(
                 dorisCluster(1L, "DORIS", "root", own.encrypt("pw"))));
-        new CredentialKeyRotationRunner(mapper, clusterMapper, own).run(null);
+        new CredentialKeyRotationRunner(mapper, clusterMapper, own, mock(AlertChannelMapper.class)).run(null);
         verify(mapper, never()).update(any(), any());
         verify(clusterMapper, never()).update(any(), any());
     }
@@ -108,7 +109,7 @@ class CredentialKeyRotationRunnerTest {
         DorisClusterMapper clusterMapper = mock(DorisClusterMapper.class);
         when(mapper.selectList(null)).thenReturn(List.of(row(oldCipher)));
         when(clusterMapper.selectList(null)).thenReturn(List.of());
-        new CredentialKeyRotationRunner(mapper, clusterMapper, new PermissionCredentialCipher(next)).run(null);
+        new CredentialKeyRotationRunner(mapper, clusterMapper, new PermissionCredentialCipher(next), mock(AlertChannelMapper.class)).run(null);
         verify(mapper, never()).update(any(), any());
     }
 
@@ -124,7 +125,7 @@ class CredentialKeyRotationRunnerTest {
                 dorisCluster(2L, "DORIS", "admin", oldCipher),
                 dorisCluster(3L, "DORIS", "root", own.encrypt("current")),
                 dorisCluster(4L, "MYSQL", "", "")));
-        new CredentialKeyRotationRunner(mapper, clusterMapper, own).run(null);
+        new CredentialKeyRotationRunner(mapper, clusterMapper, own, mock(AlertChannelMapper.class)).run(null);
         verify(clusterMapper, times(2)).update(isNull(), any());
     }
 }
