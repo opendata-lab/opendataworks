@@ -218,6 +218,7 @@ public class DataTaskService {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
+        validateTaskKind(task);
         BatchSyncConfigService.ResolvedBatchSyncConfig resolvedBatchSync = null;
         task.setId(null);
         task.setSpaceId(spaces.target(task.getSpaceId(), true));
@@ -383,6 +384,7 @@ public class DataTaskService {
         if (task == null) {
             throw new IllegalArgumentException("任务不能为空");
         }
+        if (source == UpdateSource.SAVE) validateTaskKind(task);
         // 加排他行锁读取最新已提交的任务行，避免并发更新读取旧 syncConfigJson 写出互相矛盾的定义与血缘。
         DataTask exists =
                 task.getId() == null
@@ -958,6 +960,20 @@ public class DataTaskService {
             return "LOW";
         }
         return "LOWEST";
+    }
+
+    static final java.util.Set<String> TASK_TYPES = java.util.Set.of("batch", "stream");
+    static final java.util.Set<String> ENGINES = java.util.Set.of("dolphin");
+    static final java.util.Set<String> NODE_TYPES = java.util.Set.of("SQL", "SHELL", "PYTHON", BatchSyncConfigService.NODE_TYPE_SEATUNNEL);
+
+    /** 字段级校验，避免非法值落到数据库枚举列后只返回截断错误。 */
+    static void validateTaskKind(DataTask task) {
+        if (task.getTaskType() != null && !TASK_TYPES.contains(task.getTaskType().trim().toLowerCase(java.util.Locale.ROOT)))
+            throw new IllegalArgumentException("taskType 只能是 batch 或 stream；SQL/SHELL/PYTHON/SEATUNNEL 请填在 dolphinNodeType");
+        if (task.getEngine() != null && !ENGINES.contains(task.getEngine().trim().toLowerCase(java.util.Locale.ROOT)))
+            throw new IllegalArgumentException("engine 只能是 dolphin");
+        if (task.getDolphinNodeType() != null && !NODE_TYPES.contains(task.getDolphinNodeType().trim().toUpperCase(java.util.Locale.ROOT)))
+            throw new IllegalArgumentException("dolphinNodeType 只能是 SQL、SHELL、PYTHON 或 SEATUNNEL");
     }
 
     private int computeLaneByLayer(DataTask task) {
