@@ -87,14 +87,31 @@ class SyncNodeSpaceAdminTest {
     }
 
     private String snapshot(List<DataTask> tasks) throws Exception {
+        return snapshot(tasks, null);
+    }
+
+    private String snapshot(List<DataTask> tasks, Long envCode) throws Exception {
         List<Map<String, Object>> defs = new ArrayList<>();
         for (DataTask t : tasks) {
-            Map<String, Object> meta = new LinkedHashMap<>(Map.of("taskId", t.getId(), "engine", "dolphin", "platformTaskType", "batch"));
+            Map<String, Object> meta = new LinkedHashMap<>(Map.of(
+                    "taskId", t.getId(), "engine", "dolphin", "platformTaskType", "batch",
+                    "dolphinTaskCode", t.getDolphinTaskCode(), "dolphinTaskVersion", t.getDolphinTaskVersion()));
             if (t.getSyncConfigJson() != null) meta.put("syncConfig", MAPPER.readTree(t.getSyncConfigJson()));
-            Map<String, Object> item = new LinkedHashMap<>(Map.of("taskCode", t.getDolphinTaskCode(), "taskName", t.getTaskName(),
-                    "nodeType", t.getDolphinNodeType(), "taskType", t.getDolphinNodeType(), "flag", "YES",
-                    "inputTableIds", List.of(101L), "outputTableIds", List.of(201L), "xPlatformTaskMeta", meta));
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("code", t.getDolphinTaskCode()); item.put("taskCode", t.getDolphinTaskCode());
+            item.put("version", t.getDolphinTaskVersion()); item.put("taskName", t.getTaskName());
+            item.put("description", t.getTaskDesc()); item.put("nodeType", t.getDolphinNodeType());
+            item.put("taskType", t.getDolphinNodeType()); item.put("flag", t.getDolphinFlag());
+            item.put("failRetryTimes", t.getRetryTimes()); item.put("failRetryInterval", t.getRetryInterval());
+            item.put("timeout", t.getTimeoutSeconds()); item.put("taskPriority", t.getPriority());
+            item.put("taskGroupName", t.getTaskGroupName());
+            item.put("inputTableIds", List.of(101L)); item.put("outputTableIds", List.of(201L));
+            if (envCode != null) {
+                item.put("environmentCode", envCode);
+                item.put("taskParams", Map.of("rawScript", "rendered-script-" + envCode));
+            }
             if (t.getTaskSql() != null) item.put("taskSql", t.getTaskSql());
+            item.put("xPlatformTaskMeta", meta);
             defs.add(item);
         }
         return MAPPER.writeValueAsString(Map.of("schemaVersion", 3, "processDefinition", Map.of("name", "wf"),
@@ -225,11 +242,16 @@ class SyncNodeSpaceAdminTest {
                 wfSvc, asm, mock(WorkflowVersionService.class), checker, mock(TaskLineageWriteService.class),
                 mock(RuntimeBindingLock.class), MAPPER);
 
-        DataTask syncOld = task(10L, "SEATUNNEL", SYNC_V1, T0.minusHours(1));
-        DataTask syncNew = task(10L, "SEATUNNEL", SYNC_V2, T0.plusHours(1));
-        DataTask sql = task(11L, "SQL", null, T0.plusHours(1));
-        WorkflowVersion v1 = ver(101L, 1, T0, snapshot(List.of(syncOld, sql)));
-        WorkflowVersion v2 = ver(102L, 2, T0.plusMinutes(5), snapshot(List.of(syncOld, sql)));
+        DataTask syncPublished = task(10L, "SEATUNNEL", SYNC_V1, T0);
+        // Live sync task bumped by deploy/runtime writebacks (later updatedAt, version=2, processCode, status=published)
+        DataTask syncLiveRuntimeOnly = task(10L, "SEATUNNEL", SYNC_V1, T0.plusHours(2));
+        syncLiveRuntimeOnly.setDolphinTaskVersion(2);
+        syncLiveRuntimeOnly.setDolphinProcessCode(9001L);
+        syncLiveRuntimeOnly.setStatus("published");
+        DataTask syncEdited = task(10L, "SEATUNNEL", SYNC_V2, T0.plusHours(3));
+        DataTask sql = task(11L, "SQL", null, T0.plusHours(2));
+        WorkflowVersion v1 = ver(101L, 1, T0, snapshot(List.of(syncPublished, sql), 8001L));
+        WorkflowVersion v2 = ver(102L, 2, T0.plusMinutes(5), snapshot(List.of(syncLiveRuntimeOnly, sql)));
 
         DataWorkflow wf = new DataWorkflow();
         wf.setId(1L); wf.setSpaceId(SPACE_ID); wf.setWorkflowName("wf"); wf.setWorkflowCode(9001L);
@@ -252,14 +274,16 @@ class SyncNodeSpaceAdminTest {
         when(asm.applyPostDeployWorkflowCodes(any(), any(), any())).thenReturn(v2.getStructureSnapshot());
 
         WorkflowPublishRequest deploy = new WorkflowPublishRequest(); deploy.setOperation("deploy"); deploy.setOperator("alice"); deploy.setConfirmDiff(true);
+        // 1) DEVELOPER publish allowed when live sync task only differs in runtime fields & later updatedAt
         loginAs("DEVELOPER", "user");
-        when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncOld, sql));
+        when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncLiveRuntimeOnly, sql));
         assertFalse(Boolean.TRUE.equals(pub.previewPublish(1L).getTouchesSyncNodes()));
-        assertDoesNotThrow(() -> pub.publish(1L, deploy)); // SQL-only change
+        assertDoesNotThrow(() -> pub.publish(1L, deploy));
 
-        when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncNew, sql));
+        // 2) Editing syncConfig after publish -> DEVELOPER blocked, ADMIN allowed
+        when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncEdited, sql));
         assertTrue(Boolean.TRUE.equals(pub.previewPublish(1L).getTouchesSyncNodes()));
-        assertThrows(ForbiddenException.class, () -> pub.publish(1L, deploy)); // sync updated
+        assertThrows(ForbiddenException.class, () -> pub.publish(1L, deploy));
 
         loginAs("ADMIN", "user");
         assertDoesNotThrow(() -> pub.publish(1L, deploy));
@@ -283,22 +307,26 @@ class SyncNodeSpaceAdminTest {
                 taskSvc, wfSvc, batchSync, MAPPER, new WorkflowTableWriterGuard(dataWorkflowMapper, mock(TableTaskRelationMapper.class)));
 
         DataTask syncV1 = task(10L, "SEATUNNEL", SYNC_V1, T0), syncV2 = task(10L, "SEATUNNEL", SYNC_V2, T0);
+        DataTask syncV2RuntimeDiff = task(10L, "SEATUNNEL", SYNC_V2, T0);
+        syncV2RuntimeDiff.setDolphinTaskVersion(5); syncV2RuntimeDiff.setDolphinTaskCode(9999L);
         DataTask sqlV1 = task(11L, "SQL", null, T0), sqlV2 = task(11L, "SQL", null, T0); sqlV2.setTaskSql("SELECT 999");
         DataWorkflow wf = new DataWorkflow(); wf.setId(1L); wf.setSpaceId(SPACE_ID); wf.setWorkflowName("wf");
         wf.setLastPublishedVersionId(102L); wf.setCurrentVersionId(103L);
         when(dataWorkflowMapper.selectById(1L)).thenReturn(wf);
-        when(verMapper.selectById(101L)).thenReturn(ver(101L, 1, T0, snapshot(List.of(syncV1, sqlV1))));
-        when(verMapper.selectById(102L)).thenReturn(ver(102L, 2, T0, snapshot(List.of(syncV2, sqlV1))));
+        when(verMapper.selectById(101L)).thenReturn(ver(101L, 1, T0, snapshot(List.of(syncV1, sqlV1), 8001L)));
+        when(verMapper.selectById(102L)).thenReturn(ver(102L, 2, T0, snapshot(List.of(syncV2, sqlV1), 8002L)));
+        when(verMapper.selectById(105L)).thenReturn(ver(105L, 3, T0, snapshot(List.of(syncV2RuntimeDiff, sqlV1), 8009L)));
         when(verMapper.selectById(104L)).thenReturn(ver(104L, 4, T0, "{}"));
         when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncV2, sqlV2));
         DataWorkflow updated = new DataWorkflow(); updated.setId(1L); updated.setCurrentVersionId(104L);
         when(wfSvc.updateWorkflow(eq(1L), any())).thenReturn(updated);
 
+        // 3) Differing syncConfig -> DEVELOPER blocked; differing only in sync runtime fields -> DEVELOPER allowed
         loginAs("DEVELOPER", "user");
         assertThrows(ForbiddenException.class, () -> svc.rollback(1L, 101L, new WorkflowVersionRollbackRequest()));
         verify(taskSvc, never()).restoreVersionTask(any(), any(), any());
 
-        assertEquals(104L, svc.rollback(1L, 102L, new WorkflowVersionRollbackRequest()).getNewVersionId());
+        assertEquals(104L, svc.rollback(1L, 105L, new WorkflowVersionRollbackRequest()).getNewVersionId());
         verify(taskSvc, never()).restoreVersionTask(argThat(t -> Long.valueOf(10L).equals(t.getId())), any(), any());
 
         loginAs("ADMIN", "user");
