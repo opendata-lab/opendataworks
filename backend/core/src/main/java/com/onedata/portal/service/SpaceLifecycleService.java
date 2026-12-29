@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -73,6 +75,7 @@ public class SpaceLifecycleService {
         if (space == null) throw new IllegalArgumentException("空间不存在");
         if (space.getDeletedAt() == null) access.requireManager(spaceId);
         else requirePlatformAdmin(); // 回收期内只有平台管理员能改（恢复前腾名字）
+        enrich(h -> h.space(spaceId, space.getName()).target(spaceId, space.getName()));
         String next = name == null ? "" : name.trim();
         if (next.isEmpty() || next.length() > 100) throw new IllegalArgumentException("空间名称为 1–100 个字");
         if (space.getDeletedAt() == null && spaces.exists(Wrappers.<Space>lambdaQuery().eq(Space::getName, next)
@@ -80,6 +83,7 @@ public class SpaceLifecycleService {
             throw new IllegalArgumentException("空间名称已存在");
         }
         spaces.update(null, Wrappers.<Space>lambdaUpdate().eq(Space::getId, spaceId).set(Space::getName, next));
+        enrich(h -> h.changed("name", space.getName(), next));
         space.setName(next);
         return space;
     }
@@ -104,6 +108,7 @@ public class SpaceLifecycleService {
     public DeletionResult delete(Long spaceId, String confirmName) {
         Space space = activeForDelete(spaceId);
         lock.acquire();
+        enrich(h -> h.space(spaceId, space.getName()).target(spaceId, space.getName()));
         if (confirmName == null || !space.getName().equals(confirmName.trim())) {
             throw new IllegalArgumentException("请输入空间名称「" + space.getName() + "」确认删除");
         }
@@ -134,6 +139,7 @@ public class SpaceLifecycleService {
         spaces.update(null, Wrappers.<Space>lambdaUpdate().eq(Space::getId, spaceId).isNull(Space::getDeletedAt)
                 .set(Space::getDeletedAt, now()).set(Space::getDeletedBy, operator())
                 .set(Space::getDeletedSnapshot, write(new Snapshot(activeSources, offlined))));
+        enrich(h -> h.addChange("name", space.getName(), null).putSummary("retentionDays", RETENTION.toDays()));
         log.info("Space {} ({}) deleted by {}: {} schedules offlined, {} failed, {} datasources disabled",
                 spaceId, space.getName(), operator(), offlined.size(), failed.size(), activeSources.size());
         return new DeletionResult(offlined.size(), failed);
@@ -146,6 +152,7 @@ public class SpaceLifecycleService {
         lock.acquire();
         Space space = spaces.selectById(spaceId);
         if (space == null || space.getDeletedAt() == null) throw new IllegalArgumentException("空间不在回收期内");
+        enrich(h -> h.space(spaceId, space.getName()).target(spaceId, space.getName()));
         if (space.getPurgedAt() != null || space.getDeletedAt().plus(RETENTION).isBefore(now())) {
             throw new IllegalArgumentException("已过回收期，不能恢复");
         }
@@ -159,6 +166,7 @@ public class SpaceLifecycleService {
         }
         spaces.update(null, Wrappers.<Space>lambdaUpdate().eq(Space::getId, spaceId)
                 .set(Space::getDeletedAt, null).set(Space::getDeletedBy, null).set(Space::getDeletedSnapshot, null));
+        enrich(h -> h.addChange("name", null, space.getName()));
         space.setDeletedAt(null);
         return space;
     }

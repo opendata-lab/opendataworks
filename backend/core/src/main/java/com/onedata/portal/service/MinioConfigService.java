@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.onedata.portal.entity.MinioConfig;
@@ -61,6 +63,7 @@ public class MinioConfigService {
         validate(config, true);
         handleDefault(config, null);
         minioConfigMapper.insert(config);
+        auditConfig(config, null, true);
         log.info("Created MinIO config: {}", config.getConfigName());
         return config;
     }
@@ -101,8 +104,18 @@ public class MinioConfigService {
         config.setId(id);
         handleDefault(config, id);
         minioConfigMapper.updateById(config);
+        auditConfig(config, exists.getConfigName(),
+                !Objects.equals(exists.getSecretKey(), config.getSecretKey()) || !Objects.equals(exists.getAccessKey(), config.getAccessKey()));
         log.info("Updated MinIO config: {}({})", id, config.getConfigName());
         return minioConfigMapper.selectById(id);
+    }
+
+    private static void auditConfig(MinioConfig config, String previousName, boolean credentials) {
+        enrich(h -> {
+            h.target(config.getId(), config.getConfigName()).changed("name", previousName, config.getConfigName())
+                    .putSummary("enabled", "active".equals(config.getStatus())).putSummary("isDefault", config.getIsDefault());
+            if (credentials) h.addChange("credentials", null, "凭据已变更");
+        });
     }
 
     @Transactional
@@ -114,6 +127,7 @@ public class MinioConfigService {
         if (minioConfigMapper.countBackupReferences(id) > 0) {
             throw new BusinessException("已有数据备份仓库或策略引用该 MinIO 环境，不能删除");
         }
+        enrich(h -> h.target(id, exists.getConfigName()));
         minioConfigMapper.deleteById(id);
         log.info("Deleted MinIO config: {}({})", id, exists.getConfigName());
     }
@@ -125,6 +139,7 @@ public class MinioConfigService {
             throw new IllegalArgumentException("MinIO 环境不存在");
         }
         resetDefault(id);
+        enrich(h -> h.target(id, exists.getConfigName()).changed("isDefault", String.valueOf(exists.getIsDefault()), "1"));
         exists.setIsDefault(1);
         minioConfigMapper.updateById(exists);
     }

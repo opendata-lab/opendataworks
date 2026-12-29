@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.user.SysUser;
@@ -97,6 +99,8 @@ public class PlatformUserManagementService {
         user.setCreatedAt(LocalDateTime.now());
         user.setUpdatedAt(LocalDateTime.now());
         users.insert(user);
+        auditAccount(user);
+        enrich(h -> h.addChange("role", null, user.getRole()).addChange("enabled", null, user.getEnabled().toString()));
         audit(user.getId(), "CREATE", "role=" + user.getRole() + ",enabled=" + user.getEnabled());
         return users.selectById(user.getId());
     }
@@ -127,6 +131,8 @@ public class PlatformUserManagementService {
         // Changing enablement must invalidate old cookies even after re-enabling.
         change.setUpdatedAt(LocalDateTime.now());
         users.updateById(change);
+        enrich(h -> h.changed("role", user.getRole(), role)
+                .changed("enabled", String.valueOf(user.getEnabled()), String.valueOf(enabled)));
         if (!Objects.equals(enabled, user.getEnabled())) {
             users.incrementSessionVersion(id);
         }
@@ -143,6 +149,7 @@ public class PlatformUserManagementService {
         SysUserService.validatePassword(password);
         // SQL increments atomically, including concurrent password changes.
         users.updatePasswordAndInvalidateSession(id, encoder.encode(password));
+        enrich(h -> h.addChange("credentials", null, "凭据已变更"));
         audit(id, "RESET_PASSWORD", "旧会话已失效");
     }
 
@@ -158,7 +165,13 @@ public class PlatformUserManagementService {
     private SysUser require(Long id) {
         SysUser user = users.selectById(id);
         if (user == null) throw new IllegalArgumentException("用户不存在");
+        auditAccount(user);
         return user;
+    }
+
+    static void auditAccount(SysUser user) {
+        enrich(h -> h.target(user.getId(), user.getUsername())
+                .putSummary("accountType", user.isServiceAccount() ? "SERVICE" : "USER"));
     }
 
     private void validateType(String type) {

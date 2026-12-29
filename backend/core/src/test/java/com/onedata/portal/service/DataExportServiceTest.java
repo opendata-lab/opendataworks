@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.dto.SqlExportRequest;
 import com.onedata.portal.dto.SqlQueryColumnMeta;
@@ -86,7 +87,32 @@ class DataExportServiceTest {
 
     @AfterEach
     void tearDown() {
+        OperationAuditContext.clear();
         PrincipalContextHolder.clear();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "sales.orders, sales.orders",
+        "private.SENTINEL, SELECT … FROM sales.orders",
+        ", SELECT … FROM sales.orders",
+        "SENTINEL, 来源未提供"
+    })
+    void rowsAuditOnlyUsesVisibleSources(String source, String expected) throws Exception {
+        var audit = new OperationAuditService(null, null, null, null, null, null).open("EXPORT", "DATA_EXPORT", "QUERY_RESULT");
+        when(datasourceAccess.isVisible(1L, "sales", "orders")).thenReturn(!"SENTINEL".equals(source));
+        var req = rerunRequest(1L, "sales", "SELECT 'SENTINEL' FROM \"sales\".\"orders\" JOIN hidden ON 1=1", "CSV");
+        req.setMode("ROWS");
+        req.setSourceTable(source);
+        req.setTargetTable("SENTINEL");
+        req.setColumns(List.of("id"));
+        req.setRows(java.util.Collections.nCopies(3, Map.of("id", "SENTINEL")));
+        var result = exportService.export(req, m -> new ByteArrayOutputStream());
+        assertEquals(3, result.rowCount());
+        assertFalse(result.truncated());
+        assertEquals(expected, audit.objectName());
+        assertEquals(Map.of("mode", "ROWS", "format", "CSV"), audit.summary());
+        verify(datasourceAccess, never()).openPrincipalConnection(anyLong(), any(), anyBoolean());
     }
 
     @Test
@@ -132,8 +158,11 @@ class DataExportServiceTest {
         verify(datasourceAccess, never()).openPrincipalConnection(anyLong(), any(), anyBoolean());
     }
 
-    @Test
-    void rerunTruncatesAt10000RowsSetsTruncatedFlagAndKeepsFullCellValues() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"20000,10000", "10,10"})
+    void rerunTruncatesAtLimitAndKeepsFullCellValues(int requested, int limit) throws Exception {
+        var audit = new OperationAuditService(null, null, null, null, null, null).open("EXPORT", "DATA_EXPORT", "QUERY_RESULT");
+        when(datasourceAccess.isVisible(1L, "sales", "orders")).thenReturn(true);
         Connection conn = mock(Connection.class);
         Statement stmt = mock(Statement.class);
         ResultSet rs = mock(ResultSet.class);
@@ -153,22 +182,24 @@ class DataExportServiceTest {
         when(rsMeta.getColumnType(1)).thenReturn(Types.BIGINT);
         when(rsMeta.getColumnType(2)).thenReturn(Types.VARCHAR);
 
-        // 10001 rows available -> should stop at 10000 and set truncated=true
         AtomicInteger cursor = new AtomicInteger(0);
-        when(rs.next()).thenAnswer(inv -> cursor.incrementAndGet() <= 10001);
+        when(rs.next()).thenAnswer(inv -> cursor.incrementAndGet() <= limit + 1);
         when(rs.getObject(1)).thenAnswer(inv -> (long) cursor.get());
         when(rs.getObject(2)).thenAnswer(inv -> cursor.get() == 1 ? "L".repeat(70_000) : "ok");
 
         SqlExportRequest req = rerunRequest(1L, "sales", "SELECT id, payload FROM orders;", "CSV");
-        req.setLimit(20000); // clamped to 10000
+        req.setLimit(requested);
+        req.setSourceTable("SENTINEL");
         req.setFileName("orders_full");
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         DataExportService.ExportMetadata meta = exportService.export(req, m -> out);
 
         verify(datasourceAccess).openPrincipalConnection(1L, "sales", true);
-        verify(stmt).setMaxRows(10001);
-        assertEquals(10000, meta.rowCount());
+        verify(stmt).setMaxRows(limit + 1);
+        assertEquals(limit, meta.rowCount());
+        assertEquals("SELECT … FROM sales.orders", audit.objectName());
+        assertEquals(Map.of("mode", "RERUN", "format", "CSV"), audit.summary());
         assertTrue(meta.truncated());
         assertEquals("orders_full.csv", meta.fileName());
 

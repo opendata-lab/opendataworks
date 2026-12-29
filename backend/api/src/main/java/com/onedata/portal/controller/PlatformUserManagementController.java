@@ -2,7 +2,9 @@ package com.onedata.portal.controller;
 
 import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.user.SysUser;
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.Result;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.PlatformUserManagementService;
 import com.onedata.portal.service.PlatformUserManagementService.UserRequest;
 import com.onedata.portal.service.ServiceAccountTokenService;
@@ -43,18 +45,21 @@ public class PlatformUserManagementController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "USER_CREATE", objectType = "ACCOUNT")
     @PostMapping
     public Result<SysUser> create(@RequestBody UserRequest body) {
         return Result.success(service.create(body));
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "USER_UPDATE", objectType = "ACCOUNT")
     @PatchMapping("/{id}")
     public Result<SysUser> update(@PathVariable Long id, @RequestBody UserRequest body) {
         return Result.success(service.update(id, body));
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "USER_RESET_PASSWORD", objectType = "ACCOUNT")
     @PostMapping("/{id}/reset-password")
     public Result<Void> resetPassword(@PathVariable Long id, @RequestBody UserRequest body) {
         service.resetPassword(id, body.getPassword());
@@ -62,6 +67,7 @@ public class PlatformUserManagementController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "USER_DELETE", objectType = "ACCOUNT")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         service.delete(id);
@@ -76,6 +82,7 @@ public class PlatformUserManagementController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "TOKEN_ISSUE", objectType = "ACCOUNT")
     @PostMapping("/{id}/tokens")
     public Result<Map<String, Object>> createToken(
             @PathVariable Long id,
@@ -87,6 +94,7 @@ public class PlatformUserManagementController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "TOKEN_REVOKE", objectType = "ACCOUNT")
     @DeleteMapping("/{id}/tokens/{tokenId}")
     public Result<Void> revokeToken(@PathVariable Long id, @PathVariable Long tokenId) {
         tokens.revoke(id, tokenId);
@@ -107,6 +115,7 @@ public class PlatformUserManagementController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_ACCOUNT, action = "MCP_TOOLS_UPDATE", objectType = "ACCOUNT")
     @PutMapping("/{id}/mcp-tools")
     public Result<com.onedata.portal.service.McpToolAccessService.Selection> saveMcpTools(
             @PathVariable Long id, @RequestBody com.onedata.portal.service.McpToolAccessService.Selection body) {

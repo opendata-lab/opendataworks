@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.onedata.portal.entity.DolphinConfig;
@@ -98,6 +100,7 @@ public class DolphinConfigService {
             resetDefault(null);
         }
         dolphinConfigMapper.insert(config);
+        auditConfig(config, null, true);
         log.info("Created DolphinScheduler configuration: {}", config.getConfigName());
         return config;
     }
@@ -129,6 +132,8 @@ public class DolphinConfigService {
             resetDefault(id);
         }
         dolphinConfigMapper.updateById(config);
+        auditConfig(config, existing.getConfigName(),
+                !Objects.equals(existing.getToken(), config.getToken()));
         if (clearSeatunnelEnvironmentCode) {
             dolphinConfigMapper.update(
                     null,
@@ -163,6 +168,14 @@ public class DolphinConfigService {
         dolphinConfigMapper.update(null, wrapper);
     }
 
+    private static void auditConfig(DolphinConfig config, String previousName, boolean credentials) {
+        enrich(h -> {
+            h.target(config.getId(), config.getConfigName()).changed("name", previousName, config.getConfigName())
+                    .putSummary("enabled", config.getIsActive()).putSummary("isDefault", config.getIsDefault());
+            if (credentials) h.addChange("credentials", null, "凭据已变更");
+        });
+    }
+
     @Transactional
     public void delete(Long id) {
         // 同 update：与并发导入的运行态绑定互斥，否则会删掉一个刚被绑定上的环境
@@ -175,6 +188,7 @@ public class DolphinConfigService {
         if (countRuntimeBoundWorkflows(id) > 0) {
             throw new IllegalStateException("Dolphin 环境已被运行态工作流绑定，不能删除");
         }
+        enrich(h -> h.target(id, existing.getConfigName()));
         dolphinConfigMapper.deleteById(id);
         log.info("Deleted DolphinScheduler configuration: {}({})", id, displayName(existing));
     }
@@ -193,6 +207,7 @@ public class DolphinConfigService {
             throw new IllegalStateException("停用的 Dolphin 环境不能设为默认");
         }
         resetDefault(id);
+        enrich(h -> h.target(id, existing.getConfigName()).changed("isDefault", String.valueOf(existing.getIsDefault()), "1"));
         existing.setIsDefault(1);
         dolphinConfigMapper.updateById(existing);
     }

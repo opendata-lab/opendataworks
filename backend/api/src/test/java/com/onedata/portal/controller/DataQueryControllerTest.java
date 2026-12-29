@@ -13,11 +13,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.auth.context.CurrentPrincipal;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.dto.SqlExportRequest;
+import com.onedata.portal.entity.OperationAudit;
 import com.onedata.portal.exception.GlobalExceptionHandler;
+import com.onedata.portal.mapper.OperationAuditMapper;
 import com.onedata.portal.service.DataExportService;
 import com.onedata.portal.service.DataQueryService;
+import com.onedata.portal.service.OperationAuditService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,22 +55,56 @@ class DataQueryControllerTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private MockMvc mockMvc;
+    private final OperationAuditMapper audits = org.mockito.Mockito.mock(OperationAuditMapper.class);
+    private final OperationAuditService auditService = new OperationAuditService(audits, null, null, null, null, null);
 
     @BeforeEach
     void setUp() {
         DataQueryController controller =
-                new DataQueryController(dataQueryService, dataExportService, objectMapper);
+                new DataQueryController(dataQueryService, dataExportService, objectMapper, auditService);
+        PrincipalContextHolder.setContext(new CurrentPrincipal("42", "alice", "user", "local"));
+        var web = new OperationAuditWebSupport(auditService);
         mockMvc =
                 MockMvcBuilders.standaloneSetup(controller)
-                        .setControllerAdvice(new GlobalExceptionHandler())
+                        .addInterceptors(web)
+                        .setControllerAdvice(web, new GlobalExceptionHandler(auditService))
                         .build();
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clear() {
+        OperationAuditContext.clear();
+        PrincipalContextHolder.clear();
+    }
+
+    private OperationAudit event() {
+        var event = org.mockito.ArgumentCaptor.forClass(OperationAudit.class);
+        org.mockito.Mockito.verify(audits).insert(event.capture());
+        assertEquals("DATA_EXPORT", event.getValue().getAction());
+        assertEquals("alice", event.getValue().getActorName());
+        return event.getValue();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"TIMEOUT", "STREAM_WRITE_FAILED"})
+    void failureOmitsExceptionTextAndUnknownRowCount(String code) throws Exception {
+        Exception failure = code.equals("TIMEOUT")
+                ? new com.onedata.portal.exception.BusinessException("SENTINEL", new java.sql.SQLTimeoutException())
+                : new IOException("SENTINEL");
+        when(dataExportService.export(any(), any())).thenThrow(failure);
+        mockMvc.perform(post("/v1/data-query/export").content("{}"));
+        var row = event();
+        assertEquals("FAILED", row.getResult());
+        assertEquals(code, row.getReasonCode());
+        org.junit.jupiter.api.Assertions.assertNull(row.getSummary());
+        org.junit.jupiter.api.Assertions.assertFalse(row.toString().contains("SENTINEL"));
     }
 
     @Test
     void spaceIsRequiredBeforeReadingEvenAnExportBodyOrListingHistory() throws Exception {
         var spaces = org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class);
         org.mockito.Mockito.doThrow(new ForbiddenException("非成员")).when(spaces).bind(8L);
-        var mvc = MockMvcBuilders.standaloneSetup(new DataQueryController(dataQueryService, dataExportService, objectMapper))
+        var mvc = MockMvcBuilders.standaloneSetup(new DataQueryController(dataQueryService, dataExportService, objectMapper, auditService))
                 .setControllerAdvice(new DataSpaceAdvice(spaces), new GlobalExceptionHandler()).build();
         for (String route : List.of("analyze", "execute", "stop", "export")) {
             mvc.perform(post("/v1/data-query/" + route)).andExpect(status().isBadRequest());
@@ -125,6 +165,10 @@ class DataQueryControllerTest {
                                                 "3"))
                         .andReturn();
 
+        var row = event();
+        assertEquals("SUCCESS", row.getResult());
+        assertEquals(Map.of("rowCount", 10000, "truncated", true, "cellTruncatedCount", 3),
+                objectMapper.readValue(row.getSummary(), Map.class));
         assertEquals(
                 new String(payload, StandardCharsets.UTF_8),
                 result.getResponse().getContentAsString(StandardCharsets.UTF_8));
@@ -372,6 +416,7 @@ class DataQueryControllerTest {
                                         "{\"mode\":\"ROWS\",\"format\":\"CSV\",\"columns\":[\"id\"],\"rows\":[]} trailing_garbage"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("JSON")));
+        assertEquals("INVALID_ARGUMENT", event().getReasonCode());
 
         verifyNoInteractions(dataExportService);
     }

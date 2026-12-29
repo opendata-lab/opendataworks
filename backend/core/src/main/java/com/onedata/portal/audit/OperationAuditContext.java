@@ -53,6 +53,10 @@ public final class OperationAuditContext {
             if (type != null && !type.isBlank()) this.objectType = type;
             this.objectId = id; this.objectName = name; return this;
         }
+        public Handle target(Long id, String name) { return object(null, Objects.toString(id, null), name); }
+        public Handle changed(String field, String before, String after) {
+            return Objects.equals(before, after) ? this : addChange(field, before, after);
+        }
         public Handle addChange(String field, String before, String after) {
             if (field != null && !field.isBlank()) this.changes.add(new Change(field, before, after));
             return this;
@@ -65,6 +69,10 @@ public final class OperationAuditContext {
 
     public static void setRequestMeta(RequestMeta m) { if (m == null) REQUEST_META.remove(); else REQUEST_META.set(m); }
     public static RequestMeta requestMeta() { return REQUEST_META.get(); }
+    public static void enrich(java.util.function.Consumer<Handle> fields) {
+        Handle h = active();
+        if (h != null && !h.isFinished()) fields.accept(h);
+    }
     public static void setActive(Handle h) { if (h == null) ACTIVE_HANDLE.remove(); else ACTIVE_HANDLE.set(h); }
     public static Handle active() { return ACTIVE_HANDLE.get(); }
     public static void clearActive(Handle h) { if (h != null && h.owner() && ACTIVE_HANDLE.get() == h) ACTIVE_HANDLE.remove(); }

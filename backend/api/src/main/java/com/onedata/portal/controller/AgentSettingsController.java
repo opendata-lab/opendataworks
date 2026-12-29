@@ -1,10 +1,14 @@
 package com.onedata.portal.controller;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.annotation.RequireAuth;
 import com.onedata.auth.context.PrincipalContextHolder;
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.service.AgentSettingsService;
+import com.onedata.portal.service.OperationAuditService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -41,9 +45,13 @@ public class AgentSettingsController {
 
     @RequireAuth
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_SETTINGS, action = "SETTINGS_UPDATE", objectType = "AGENT_SETTINGS")
     @PutMapping
     public Result<Map<String, String>> updateSettings(@RequestBody(required = false) Map<String, String> body) {
-        return Result.success(
-                agentSettingsService.updateSettings(body, PrincipalContextHolder.getCurrentUsername()));
+        enrich(h -> h.target(null, "智能助手"));
+        var saved = agentSettingsService.updateSettings(body, PrincipalContextHolder.getCurrentUsername());
+        enrich(h -> h.putSummary("metadataAgentId", saved.get("metadataAgentId"))
+                .putSummary("queryAgentId", saved.get("queryAgentId")));
+        return Result.success(saved);
     }
 }

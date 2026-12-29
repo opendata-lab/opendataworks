@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
@@ -46,6 +48,8 @@ public class SpaceProjectService {
         space.setProjectName("odw_" + UUID.randomUUID().toString().replace("-", ""));
         space.setProjectCode(createVerified(config, space.getProjectName()));
         spaces.insert(space);
+        enrich(h -> h.space(space.getId(), space.getName()).target(space.getId(), space.getName())
+                .addChange("name", null, space.getName()).putSummary("allUsersReadOnly", allUsersReadOnly));
         access.insertMember(space.getId(), "USER", creator.getSubjectId(), "ADMIN");
         if (assignAdmin && !("USER".equals(adminSubjectType) && creator.getSubjectId().equals(adminSubjectId)))
             access.insertMember(space.getId(), adminSubjectType, adminSubjectId, "ADMIN");
@@ -66,6 +70,8 @@ public class SpaceProjectService {
         if (StringUtils.hasText(config.getProjectCode()) && !"0".equals(config.getProjectCode())
                 && !code.toString().equals(config.getProjectCode()))
             throw new IllegalStateException("环境项目编码不一致");
+        enrich(h -> h.space(space.getId(), space.getName()).target(space.getId(), space.getName())
+                .putSummary("dolphinConfig", config.getConfigName()));
         space.setDolphinConfigId(configId);
         space.setProjectName(name);
         space.setProjectCode(code);

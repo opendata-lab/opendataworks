@@ -25,6 +25,7 @@ public class SpaceController {
     public record Delete(String confirmName) {}
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_SPACE, action = "SPACE_CREATE", objectType = "SPACE")
     @PostMapping
     public Result<com.onedata.portal.entity.Space> create(@RequestBody Create request) {
         return Result.success(projects.create(request.name(), request.dolphinConfigId(),
@@ -32,6 +33,7 @@ public class SpaceController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_SPACE, action = "SPACE_BIND_DEFAULT", objectType = "SPACE")
     @PostMapping("/default/binding")
     public Result<com.onedata.portal.entity.Space> bindDefault(@RequestBody Binding request) {
         return Result.success(projects.bindDefault(request.dolphinConfigId(), request.createProject()));
@@ -80,6 +82,7 @@ public class SpaceController {
     }
 
     /** 平台管理员或该空间的空间管理员改空间名称（Dolphin 项目名不变）。 */
+    @AuditOperation(category = OperationAuditService.CAT_SPACE, action = "SPACE_RENAME", objectType = "SPACE")
     @PutMapping("/{id}")
     public Result<com.onedata.portal.entity.Space> rename(@PathVariable Long id, @RequestBody Rename request) {
         return Result.success(lifecycle.rename(id, request.name()));
@@ -93,6 +96,7 @@ public class SpaceController {
 
     /** 删除进入 14 天回收期：下线定时调度、停用空间数据源，空间对所有人隐藏。 */
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_SPACE, action = "SPACE_DELETE", objectType = "SPACE")
     @DeleteMapping("/{id}")
     public Result<com.onedata.portal.service.SpaceLifecycleService.DeletionResult> deleteSpace(@PathVariable Long id, @RequestBody Delete request) {
         return Result.success(lifecycle.delete(id, request.confirmName()));
@@ -105,6 +109,7 @@ public class SpaceController {
     }
 
     @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_SPACE, action = "SPACE_RESTORE", objectType = "SPACE")
     @PostMapping("/{id}/restore")
     public Result<com.onedata.portal.entity.Space> restore(@PathVariable Long id) {
         return Result.success(lifecycle.restore(id));

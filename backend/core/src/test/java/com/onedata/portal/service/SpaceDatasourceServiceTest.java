@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.config.DatasourceJdbcProperties;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.*;
@@ -124,9 +125,21 @@ class SpaceDatasourceServiceTest {
                 new Request(8L, "sales", "DORIS", null, null, null, Map.of(), 1, "active", logins, null)));
         verifyNoInteractions(connections);
         verify(clusters).ensureNoTaskReferences(1L, 7L, "sales", 42L);
-        service.save(1L, 42L, request("DORIS", "", false));
-        verify(connections, times(4)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
-        verify(sources).updateById(any(SpaceDatasource.class));
+        when(access.spaceNames()).thenReturn(Map.of(1L, "交易"));
+        var audit = new OperationAuditService(null, null, null, null, null, null)
+                .openSystem("DATASOURCE", "DATASOURCE_UPDATE", "SPACE_DATASOURCE");
+        try {
+            service.save(1L, 42L, request("DORIS", "", false));
+            verify(connections, times(4)).open(anyString(), any(), isNull(), anyString(), eq("secret"), eq(false));
+            verify(sources).updateById(any(SpaceDatasource.class));
+            assertTrue(audit.changes().isEmpty());
+            service.save(1L, 42L, request("DORIS", "SENTINEL", false));
+            assertEquals("交易", audit.spaceName());
+            assertEquals("sales", audit.objectName());
+            assertEquals("42", audit.objectId());
+            assertEquals(List.of(new OperationAuditContext.Change("credentials", null, "凭据已变更")), audit.changes());
+            assertTrue(audit.summary().isEmpty());
+        } finally { OperationAuditContext.clear(); }
     }
 
     @Test void savesTrimsAndClearsDefaultDatabaseAndExposesItInView() throws Exception {

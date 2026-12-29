@@ -23,7 +23,10 @@ public class SqlExportRequest {
     /** 导出模式：ROWS / RERUN */
     private String mode;
 
-    /** 原始 SQL（RERUN 模式必填，用于只读重查） */
+    /** ROWS 可选申报来源 db.table，不作为 INSERT 目的地。 */
+    private String sourceTable;
+
+    /** RERUN 必填的只读重查语句；ROWS 仅作申报来源，不执行。 */
     private String sql;
 
     /** RERUN 模式最大导出行数（不超过 10000，默认 10000） */

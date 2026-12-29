@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import static com.onedata.portal.audit.OperationAuditContext.enrich;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -124,6 +126,7 @@ public class ComputeSourceService {
         if (Integer.valueOf(1).equals(cluster.getAutoSync()) && "active".equals(cluster.getStatus())) {
             events.publishEvent(new MetadataRefresh(cluster.getId(), null, null, false, null));
         }
+        SourceAudit.compute(null, cluster, true);
         log.info("Created Doris compute source: {}", cluster.getClusterName());
         return describe(dorisClusterMapper.selectById(cluster.getId()));
     }
@@ -131,6 +134,7 @@ public class ComputeSourceService {
     @Transactional
     public DorisCluster update(Long id, DorisCluster cluster) {
         DorisCluster exists = requireComputeSource(id);
+        enrich(h -> h.target(id, exists.getClusterName()));
         if (!StringUtils.hasText(cluster.getSourceType())) {
             cluster.setSourceType("DORIS");
         }
@@ -198,6 +202,7 @@ public class ComputeSourceService {
         if (connectionChanged) {
             clearConnectionTest(id);
         }
+        SourceAudit.compute(exists, cluster, !keepPassword);
         log.info("Updated Doris compute source: {}", cluster.getClusterName());
         return describe(dorisClusterMapper.selectById(id));
     }
@@ -205,6 +210,7 @@ public class ComputeSourceService {
     @Transactional
     public void delete(Long id) {
         DorisCluster cluster = requireComputeSource(id);
+        enrich(h -> h.target(id, cluster.getClusterName()));
         if (dorisClusterMapper.countSpaceBindings(id) > 0) {
             throw new BusinessException("已有空间引用该计算源，不能删除");
         }
@@ -215,6 +221,7 @@ public class ComputeSourceService {
         int deletedFields = dataFieldMapper.softDeleteByClusterId(id);
         int deletedTables = dataTableMapper.softDeleteByClusterId(id);
         dorisClusterMapper.deleteById(id);
+        SourceAudit.compute(cluster, null, false);
         log.info("Deleted Doris compute source: {}, soft-deleted tables={}, fields={}",
                 id, deletedTables, deletedFields);
     }
@@ -222,6 +229,7 @@ public class ComputeSourceService {
     @Transactional
     public void setDefault(Long id) {
         DorisCluster exists = requireComputeSource(id);
+        enrich(h -> h.target(id, exists.getClusterName()).changed("isDefault", String.valueOf(exists.getIsDefault()), "1"));
         resetDefaultFlag(id);
         exists.setIsDefault(1);
         dorisClusterMapper.updateById(exists);
@@ -334,6 +342,8 @@ public class ComputeSourceService {
         if (enabled == 1 && !Integer.valueOf(1).equals(existing.getAutoSync())) {
             update.set(DorisCluster::getLastSyncTime, LocalDateTime.now());
         }
+        enrich(h -> h.target(id, existing.getClusterName()).changed("autoSync",
+                String.valueOf(existing.getAutoSync()), enabled.toString()));
         dorisClusterMapper.update(null, update);
         return describe(dorisClusterMapper.selectById(id));
     }

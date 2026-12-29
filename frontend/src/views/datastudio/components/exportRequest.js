@@ -109,7 +109,6 @@ export const buildExportRequest = ({ form, resultSet, selectionRange, context })
     clusterId: context?.clusterId ? Number(context.clusterId) : undefined,
     database: context?.database || undefined,
     format,
-    sql: statementSql || undefined,
     targetTable: format === 'SQL' ? targetTable : undefined,
     includeHeader: format === 'CSV' ? form?.includeHeader !== false : undefined,
     bom: format === 'CSV' ? form?.bom !== false : undefined,
@@ -123,6 +122,7 @@ export const buildExportRequest = ({ form, resultSet, selectionRange, context })
     return { ok: true, body: { ...body, sql: rerunSql, mode: 'RERUN', limit: RERUN_MAX_ROWS } }
   }
 
+  const sourceTable = formatSourceTableName(context?.sourceTable)
   let scope
   if (form?.range === EXPORT_RANGE_SELECTED) {
     scope = sliceSelection(resultSet, selectionRange)
@@ -141,6 +141,8 @@ export const buildExportRequest = ({ form, resultSet, selectionRange, context })
     body: {
       ...body,
       mode: 'ROWS',
+      sourceTable: sourceTable || undefined,
+      sql: sourceTable ? undefined : statementSql || undefined,
       columns: scope.columns.map((column) => column.key),
       columnMeta: scope.columns,
       rows: scope.rows.map((row) => pickRow(row, scope.columns))
