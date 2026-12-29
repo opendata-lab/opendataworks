@@ -135,6 +135,23 @@ export const tableApi = {
     })
   },
 
+  // 字段剖析：只用当前空间的只读账号现查，结果不保存
+  profileOptions(id) {
+    return request.get(`/v1/tables/${id}/profile/options`, { errorNotification: 'silent' })
+  },
+
+  profilePreview(id, body) {
+    return request.post(`/v1/tables/${id}/profile/preview`, body, { errorNotification: 'silent' })
+  },
+
+  profileRun(id, body, signal) {
+    return request.post(`/v1/tables/${id}/profile/run`, body, { signal, timeout: 60000, errorNotification: 'silent' })
+  },
+
+  profileCancel(id, queryId) {
+    return request.post(`/v1/tables/${id}/profile/cancel`, { queryId }, { errorNotification: 'silent' })
+  },
+
   // 预览表数据
   previewTableData(id, clusterId = null, limit = 100) {
     return request.get(`/v1/tables/${id}/preview`, {

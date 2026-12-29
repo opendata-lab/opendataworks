@@ -9,6 +9,8 @@
       <p>{{ detail.tableComment || '暂无表描述' }}</p>
     </header>
 
+    <el-tabs v-model="activeTab" class="detail-tabs">
+      <el-tab-pane label="概览" name="overview">
     <el-descriptions :column="3" direction="vertical" border>
       <el-descriptions-item label="负责人">{{ detail.owner || '—' }}</el-descriptions-item>
       <el-descriptions-item label="业务域">{{ detail.businessDomain || '—' }}</el-descriptions-item>
@@ -21,18 +23,25 @@
         {{ detail.accessCount30d ?? '暂无统计' }}
         <span v-if="detail.accessCount30d != null && detail.partialAccessStats">（仅已同步数据）</span>
       </el-descriptions-item>
-      <el-descriptions-item label="数据质量" :span="2">
-        <template v-if="quality">
-          {{ quality.ruleCount }} 条规则 · {{ quality.latest ? '最近结果 ' + RESULTS[quality.latest.status] : '暂无检查结果' }}
-          <el-button link type="primary" @click="openStudio('quality')">在 Data Studio 中查看</el-button>
-        </template>
-        <span v-else>—</span>
-      </el-descriptions-item>
-      <el-descriptions-item label="数据备份">
+      <el-descriptions-item label="数据备份" :span="3">
         <span data-testid="table-backup-status">{{ backupText }}</span>
       </el-descriptions-item>
     </el-descriptions>
+      </el-tab-pane>
 
+      <el-tab-pane :label="`字段（${detail.fields.length}）`" name="fields">
+      <el-table :data="detail.fields" border empty-text="暂无可见字段">
+        <el-table-column prop="fieldName" label="字段名" min-width="150" />
+        <el-table-column prop="fieldType" label="类型" min-width="120" />
+        <el-table-column prop="fieldComment" label="字段注释" min-width="240" />
+      </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="字段剖析" name="profile" lazy>
+        <TableProfile :table-id="route.params.id" />
+      </el-tab-pane>
+
+      <el-tab-pane label="血缘" name="lineage">
     <section>
       <div class="section-heading">
         <h3>表血缘</h3>
@@ -57,15 +66,18 @@
       </div>
       <span v-if="tasks.otherSpaceTasks">其他空间的任务</span>
     </section>
+      </el-tab-pane>
 
-    <section>
-      <h3>字段（{{ detail.fields.length }}）</h3>
-      <el-table :data="detail.fields" border empty-text="暂无可见字段">
-        <el-table-column prop="fieldName" label="字段名" min-width="150" />
-        <el-table-column prop="fieldType" label="类型" min-width="120" />
-        <el-table-column prop="fieldComment" label="字段注释" min-width="240" />
-      </el-table>
-    </section>
+      <el-tab-pane label="数据质量" name="quality">
+        <div class="quality-summary">
+          <template v-if="quality">
+            {{ quality.ruleCount }} 条规则 · {{ quality.latest ? '最近结果 ' + RESULTS[quality.latest.status] : '暂无检查结果' }}
+            <el-button link type="primary" @click="openStudio('quality')">在 Data Studio 中查看</el-button>
+          </template>
+          <span v-else>暂无质量规则</span>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
   </article>
   <el-empty v-else-if="error" :description="error">
     <p v-if="error === '无权查看'" class="access-hint">
@@ -79,6 +91,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSpaceStore } from '@/stores/spaces'
 import TaskLink from './spaces/TaskLink.vue'
+import TableProfile from './TableProfile.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { qualityApi } from '@/api/quality'
@@ -92,6 +105,7 @@ const route = useRoute()
 const router = useRouter()
 const spaces = useSpaceStore()
 const tasks = ref()
+const activeTab = ref('overview')
 const taskTypes = { writeTasks: '写入任务', readTasks: '读取任务' }
 const quality = ref(null)
 const backup = ref(null)
@@ -185,7 +199,9 @@ h2, h3, p { margin: 0; }
 h2 { font-size: 20px; }
 h3 { font-size: 16px; margin-bottom: 12px; }
 p { margin: 6px 0 16px; white-space: pre-wrap; color: var(--odw-text-secondary); }
-section { margin-top: 24px; }
+section + section { margin-top: 24px; }
+.detail-tabs { margin-top: 12px; }
+.quality-summary { color: var(--odw-text-secondary); }
 .section-heading, .neighbors { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
 .section-heading { justify-content: space-between; }
 .neighbors { line-height: 1.9; color: var(--odw-text-secondary); }

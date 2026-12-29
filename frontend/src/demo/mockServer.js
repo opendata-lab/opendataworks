@@ -2955,6 +2955,37 @@ export const demoAdapter = async (config) => {
     return createResponse(config, getTableTasks(tableId))
   }
 
+  if (pathname.match(/^\/v1\/tables\/\d+\/profile\/(options|preview|run|cancel)$/)) {
+    const [, , , rawId, , action] = pathname.split('/')
+    const table = getTableById(Number(rawId))
+    if (!table) return createRejectedResponse(config, '表不存在', 404)
+    const fields = getTableFields(Number(rawId))
+    const category = type => (/INT|DECIMAL|DOUBLE|FLOAT/i.test(type) ? 'NUMERIC' : /DATE|TIME/i.test(type) ? 'DATETIME' : 'TEXT')
+    if (action === 'options') {
+      return createResponse(config, {
+        supported: true, sourceType: 'DORIS', partitioned: false, defaultPartitionId: null, tableEstimatedRows: 5000,
+        maxColumns: 5, sampleLimit: 10000, partitions: [],
+        fields: fields.map(f => ({ id: f.id, name: f.fieldName, comment: f.fieldComment, type: f.fieldType, category: category(f.fieldType), selectable: true, disabledReason: null }))
+      })
+    }
+    const body = typeof config.data === 'string' ? JSON.parse(config.data || '{}') : (config.data || {})
+    if (action === 'cancel') return createResponse(config, { queryId: body.queryId, cancelled: true })
+    const picked = fields.filter(f => (body.fieldIds || []).includes(f.id))
+    const sql = `SELECT ${picked.map(f => '`' + f.fieldName + '`').join(', ')}\nFROM \`${table.dbName}\`.\`${table.tableName}\`\nLIMIT 10000`
+    if (action === 'preview') return createResponse(config, { sql, scope: { type: 'FULL_TABLE' }, limit: 10000, estimatedRows: 5000, note: '' })
+    return createResponse(config, {
+      queryId: body.queryId, cancelled: false, scope: { type: 'FULL_TABLE' }, sampleRows: 5000, limit: 10000, estimatedRows: 5000, elapsedMs: 1200, sql,
+      columns: picked.map((f, i) => {
+        const cat = category(f.fieldType)
+        const base = { fieldId: f.id, fieldName: f.fieldName, fieldComment: f.fieldComment, fieldType: f.fieldType, category: cat, nullCount: i * 50, nullRate: i * 0.01 }
+        if (f.isPrimary) return { ...base, distinctCount: 5000 - i * 50, allUnique: true, min: cat === 'NUMERIC' ? '1' : null, max: cat === 'NUMERIC' ? '5000' : null }
+        if (cat === 'NUMERIC') return { ...base, distinctCount: 812, allUnique: false, min: '0', max: '9860.50', avg: '312.48', zeroCount: 120, zeroRate: 0.024 }
+        if (cat === 'DATETIME') return { ...base, distinctCount: 30, allUnique: false, min: '2026-11-28 00:00:00', max: '2026-12-27 23:59:59' }
+        return { ...base, distinctCount: 4, allUnique: false, emptyCount: 0, emptyRate: 0, topValues: [{ value: '甲', count: 2400 }, { value: '乙', count: 1500 }, { value: '丙', count: 900 }, { value: null, count: 200 }] }
+      })
+    })
+  }
+
   if (method === 'get' && pathname.match(/^\/v1\/tables\/\d+\/detail$/)) {
     const tableId = Number(pathname.split('/')[3])
     const table = getTableById(tableId)
