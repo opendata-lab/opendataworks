@@ -10,14 +10,14 @@ public final class TableProfileDtos {
 
     public record FieldOption(Long id, String name, String comment, String type,
             ColumnCategory category, boolean selectable, String disabledReason) {}
-    public record PartitionOption(Long partitionId, String partitionName, String partitionKey,
+    public record PartitionOption(Long partitionId, String partitionName,
             String range, Long estimatedRows, boolean latest) {}
     public record OptionsResponse(boolean supported, String sourceType, String unsupportedReason,
             boolean partitioned, Long defaultPartitionId, Long tableEstimatedRows,
             int maxColumns, int sampleLimit, List<FieldOption> fields, List<PartitionOption> partitions) {}
 
     public record PreviewRequest(List<Long> fieldIds, Long partitionId) {}
-    public record ScopeInfo(String type, Long partitionId, String partitionName, String partitionKey, String range) {}
+    public record ScopeInfo(String type, Long partitionId, String partitionName, String range) {}
     public record PreviewResponse(String sql, ScopeInfo scope, int limit, Long estimatedRows, String note) {}
 
     public record RunRequest(List<Long> fieldIds, Long partitionId, String queryId) {}

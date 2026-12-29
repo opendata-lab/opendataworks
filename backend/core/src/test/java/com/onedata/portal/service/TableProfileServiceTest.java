@@ -145,7 +145,7 @@ class TableProfileServiceTest {
         assertEquals("PARTITION", prev.scope().type());
         assertEquals(100L, prev.estimatedRows());
         // 预览不执行数据查询 Statement
-        verify(connection, never()).createStatement();
+        verify(connection, never()).createStatement(anyInt(), anyInt());
 
         // 伪造/受限列（仅开发可读、VIEWER 不可读）、跨表列、6 列、非法分区在预览和运行均拒绝
         assertThrows(ForbiddenException.class, () -> service.preview(10L, new PreviewRequest(List.of(2L, 5L), 202L)));
@@ -179,7 +179,7 @@ class TableProfileServiceTest {
                 .thenReturn(Set.of("order_id", "status", "amount", "biz_date"));
         TablePartitionInfo p27 = partition(202L, "p20261227", "dt", "[types: [DATEV2]; keys: [2026-12-27]; ..types: [DATEV2]; keys: [2026-12-28]; )", 100L);
         when(dorisConnectionService.listPartitions(connection, "sales", "orders", 20)).thenReturn(List.of(p27));
-        when(connection.createStatement()).thenReturn(statement);
+        when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)).thenReturn(statement);
         when(statement.executeQuery(anyString())).thenReturn(resultSet);
 
         // 目2: 同一样本 100 行 status + amount + biz_date
@@ -196,6 +196,8 @@ class TableProfileServiceTest {
         RunResponse res2 = service.run(10L, new RunRequest(List.of(2L, 3L, 4L), 202L, "q-anchor2"));
         assertFalse(res2.cancelled());
         assertEquals(100L, res2.sampleRows());
+        verify(statement).setFetchSize(Integer.MIN_VALUE); // Connector/J streaming, so the byte budget bounds memory
+        verify(statement).setMaxRows(10_000);
         assertEquals(10_000, res2.limit());
         assertEquals(10L, res2.columns().get(0).nullCount());
         assertEquals(0.1d, res2.columns().get(0).nullRate(), 1e-9);
@@ -229,7 +231,7 @@ class TableProfileServiceTest {
     void runReleasesResourcesOnTimeoutAndDisconnectAndSupportsScopedCancel() throws Exception {
         when(datasourceAccess.openViewerConnection(1L, "sales")).thenReturn(connection);
         when(datasourceAccess.readableColumns(1L, connection, "sales", "orders")).thenReturn(Set.of("status"));
-        when(connection.createStatement()).thenReturn(statement);
+        when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)).thenReturn(statement);
 
         // 超时与断连都必须释放连接与登记项
         doThrow(new SQLTimeoutException("timeout")).when(statement).executeQuery(anyString());

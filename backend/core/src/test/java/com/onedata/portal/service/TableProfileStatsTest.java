@@ -103,6 +103,8 @@ class TableProfileStatsTest {
         assertEquals("0.0000", p.min());
         assertEquals("10000000000000000003.0003", p.max());
         assertEquals("5000000000000000001.0001", p.avg());
+        // 0.01 与 9,999 个 0.00：平均 0.000001，不能被舍成 0
+        assertEquals("0.000001", TableProfileStats.formatAverage(new BigDecimal("0.01"), 10_000, 2));
 
         // 唯一 BIGINT/LARGEINT ID
         var idAcc = new ColumnAccumulator(field(5L, "order_id", "LARGEINT"), ColumnCategory.NUMERIC, new ReadBudget(DEFAULT_MAX_READ_BYTES));

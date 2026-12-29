@@ -97,6 +97,28 @@ class DataTableControllerTest {
     }
 
     @Test
+    void profilePreviewAndRunRequireAnAuthorizedSpaceBeforeProfiling() throws Exception {
+        var spaces = org.mockito.Mockito.mock(com.onedata.portal.service.SpaceAccessService.class);
+        org.mockito.Mockito.doThrow(new com.onedata.auth.exception.ForbiddenException("无权访问该空间"))
+                .when(spaces).bind(8L);
+        DataTableController controller = new DataTableController(spaces, dataTableService, dataTableQueryService,
+                dataTableMetadataSyncService, tableFreshnessService,
+                org.mockito.Mockito.mock(com.onedata.portal.service.backup.SpaceBackupService.class), tableProfileService);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new DataSpaceAdvice(spaces), new com.onedata.portal.exception.GlobalExceptionHandler())
+                .build();
+        String previewBody = "{\"fieldIds\":[1],\"partitionId\":null}";
+        String runBody = "{\"fieldIds\":[1],\"partitionId\":null,\"queryId\":\"q-1\"}";
+        for (String[] call : new String[][] {{"preview", previewBody}, {"run", runBody}}) {
+            mvc.perform(post("/v1/tables/9/profile/" + call[0]).contentType(MediaType.APPLICATION_JSON).content(call[1]))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(post("/v1/tables/9/profile/" + call[0] + "?spaceId=8").contentType(MediaType.APPLICATION_JSON).content(call[1]))
+                    .andExpect(status().isForbidden());
+        }
+        org.mockito.Mockito.verifyNoInteractions(tableProfileService);
+    }
+
+    @Test
     void profileEndpointsDelegateAndPropagateAuthErrors() throws Exception {
         var opts = new TableProfileDtos.OptionsResponse(true, "DORIS", null, false, null, 100L, 5, 10_000, List.of(), List.of());
         when(tableProfileService.options(9L)).thenReturn(opts);
@@ -106,7 +128,7 @@ class DataTableControllerTest {
                 .andExpect(jsonPath("$.data.supported").value(true));
 
         var preview = new TableProfileDtos.PreviewResponse("SELECT `status`\nFROM `dw`.`orders`\nLIMIT 10000",
-                new TableProfileDtos.ScopeInfo("FULL_TABLE", null, null, null, null), 10_000, 100L, "note");
+                new TableProfileDtos.ScopeInfo("FULL_TABLE", null, null, null), 10_000, 100L, "note");
         when(tableProfileService.preview(eq(9L), any())).thenReturn(preview);
         mockMvc.perform(post("/v1/tables/9/profile/preview")
                         .contentType(MediaType.APPLICATION_JSON)

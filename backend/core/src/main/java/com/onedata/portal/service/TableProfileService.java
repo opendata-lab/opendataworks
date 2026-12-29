@@ -9,7 +9,7 @@ import com.onedata.portal.dto.TableProfileDtos.*;
 import com.onedata.portal.entity.*;
 import com.onedata.portal.mapper.DorisClusterMapper;
 import com.onedata.portal.service.datasource.core.DatasourceAdapterRegistry;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
  * 不借用平台、调度或更高角色账号；不写查询历史、审计、日志样本值或共享缓存。
  */
 @Service
+@RequiredArgsConstructor
 public class TableProfileService {
     public static final int MAX_COLUMNS = 5, SAMPLE_LIMIT = 10_000, QUERY_TIMEOUT_SECONDS = 20;
     private static final int MAX_QUERY_ID_LENGTH = 128;
@@ -41,26 +42,7 @@ public class TableProfileService {
     private final DorisConnectionService dorisConnectionService;
     private final DorisClusterMapper dorisClusterMapper;
     private final SpaceAccessService spaces;
-    private final long maxReadBytes;
     private final Map<ActiveKey, ActiveExecution> activeQueries = new ConcurrentHashMap<>();
-
-    @Autowired
-    public TableProfileService(DataTableService dataTableService, DatasourceSubjectAccessService datasourceAccess,
-            DorisConnectionService dorisConnectionService, DorisClusterMapper dorisClusterMapper, SpaceAccessService spaces) {
-        this(dataTableService, datasourceAccess, dorisConnectionService, dorisClusterMapper, spaces,
-                TableProfileStats.DEFAULT_MAX_READ_BYTES);
-    }
-
-    TableProfileService(DataTableService dataTableService, DatasourceSubjectAccessService datasourceAccess,
-            DorisConnectionService dorisConnectionService, DorisClusterMapper dorisClusterMapper,
-            SpaceAccessService spaces, long maxReadBytes) {
-        this.dataTableService = dataTableService;
-        this.datasourceAccess = datasourceAccess;
-        this.dorisConnectionService = dorisConnectionService;
-        this.dorisClusterMapper = dorisClusterMapper;
-        this.spaces = spaces;
-        this.maxReadBytes = maxReadBytes;
-    }
 
     public OptionsResponse options(Long tableId) {
         DataTable table = requireActiveVisibleTable(tableId);
@@ -126,13 +108,15 @@ public class TableProfileService {
                 active.checkCancelled();
                 plan = buildExecutionPlan(table, loc, selected, request.partitionId(), conn);
                 active.checkCancelled();
-                try (Statement stmt = conn.createStatement()) {
+                try (Statement stmt = conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
                     active.attach(stmt);
                     active.checkCancelled();
                     try { stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS); } catch (SQLException ignored) {}
-                    try { stmt.setMaxRows(SAMPLE_LIMIT); } catch (SQLException ignored) {}
+                    stmt.setMaxRows(SAMPLE_LIMIT);
+                    // MySQL Connector/J 默认整批缓存在内存；使用流式模式使字节预算能及时中止读取。
+                    stmt.setFetchSize(Integer.MIN_VALUE);
                     try (ResultSet rs = stmt.executeQuery(plan.sql())) {
-                        var budget = new TableProfileStats.ReadBudget(maxReadBytes);
+                        var budget = new TableProfileStats.ReadBudget(TableProfileStats.DEFAULT_MAX_READ_BYTES);
                         List<TableProfileStats.ColumnAccumulator> accs = selected.stream()
                                 .map(s -> new TableProfileStats.ColumnAccumulator(s.field(), s.category(), budget)).toList();
                         long sampleRows = 0;
@@ -189,7 +173,7 @@ public class TableProfileService {
         String partitionName = null;
         Long estimatedRows;
         if (partitionId == null) {
-            scope = new ScopeInfo("FULL_TABLE", null, null, null, null);
+            scope = new ScopeInfo("FULL_TABLE", null, null, null);
             estimatedRows = table.getRowCount();
         } else {
             List<TablePartitionInfo> raw = dorisConnectionService.listPartitions(
@@ -199,8 +183,7 @@ public class TableProfileService {
                     .filter(p -> partitionId.equals(p.getPartitionId()) && StringUtils.hasText(p.getPartitionName()))
                     .findFirst().orElseThrow(() -> new IllegalArgumentException("分区不存在或不可用"));
             partitionName = matched.getPartitionName();
-            scope = new ScopeInfo("PARTITION", matched.getPartitionId(), partitionName,
-                    matched.getPartitionKey(), matched.getRange());
+            scope = new ScopeInfo("PARTITION", matched.getPartitionId(), partitionName, matched.getRange());
             estimatedRows = matched.getRowCount();
         }
         List<String> colNames = selected.stream().map(s -> s.field().getFieldName()).toList();
@@ -248,7 +231,7 @@ public class TableProfileService {
         }
         Long latestId = defaultId;
         List<PartitionOption> opts = ordered.stream()
-                .map(p -> new PartitionOption(p.getPartitionId(), p.getPartitionName(), p.getPartitionKey(),
+                .map(p -> new PartitionOption(p.getPartitionId(), p.getPartitionName(),
                         p.getRange(), p.getRowCount(), latestId != null && latestId.equals(p.getPartitionId())))
                 .toList();
         return new PartitionResolution(true, defaultId, totalEst, opts);

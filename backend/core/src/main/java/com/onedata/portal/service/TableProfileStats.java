@@ -182,7 +182,7 @@ final class TableProfileStats {
     }
 
     static String formatAverage(BigDecimal sum, long nonNullCount, int maxScale) {
-        BigDecimal avg = sum.divide(BigDecimal.valueOf(nonNullCount), Math.max(maxScale + 2, 4), RoundingMode.HALF_UP);
+        BigDecimal avg = sum.divide(BigDecimal.valueOf(nonNullCount), maxScale + 6, RoundingMode.HALF_UP);
         return avg.compareTo(BigDecimal.ZERO) == 0 ? "0" : avg.stripTrailingZeros().toPlainString();
     }
 
