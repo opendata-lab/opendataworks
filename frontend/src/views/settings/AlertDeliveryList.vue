@@ -116,7 +116,7 @@ function formatNote(row) {
   const parts = []
   if (row?.httpStatus != null && row.status === 'FAILED') parts.push(`HTTP ${row.httpStatus}`)
   if (row?.businessCode != null && row.businessCode !== 0) parts.push(`code ${row.businessCode}`)
-  if (row?.reason) parts.push(row.reason)
+  if (row?.reason && !parts.includes(row.reason)) parts.push(row.reason)
   return parts.join('，') || '—'
 }
 const canResend = row => Boolean(row && row.status === 'FAILED' && (isPlatform.value || (row.scopeId != null && String(row.scopeId) === String(props.spaceId))))

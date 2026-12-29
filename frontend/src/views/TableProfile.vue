@@ -56,7 +56,7 @@
             <div class="info" data-testid="profile-info">
               {{ result.sampleRows ? `样本 ${fmt(result.sampleRows)} 行` : '当前范围无数据' }}
               · {{ scopeLabel(result.scope) }}
-              <template v-if="result.estimatedRows != null"> · 约 {{ fmt(result.estimatedRows) }} 行</template>
+              <template v-if="result.estimatedRows != null && result.estimatedRows >= 0"> · 约 {{ fmt(result.estimatedRows) }} 行</template>
               · 用时 {{ formatDurationMs(result.elapsedMs) }}
             </div>
             <el-table v-if="result.sampleRows" :data="result.columns" border>

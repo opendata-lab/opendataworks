@@ -113,16 +113,19 @@ public class NotificationService {
                     "versionId", e.versionId(),
                     "removed", e.removedColumns(),
                     "typeChanges", e.typeChanges()));
+            // 先把这次变化涉及的所有下游表都写成事件（没有有效负责人的也写，只是没有站内收件人），
+            // 写完后每个空间只交给告警路由一次，群里的汇总才能列全所有下游表。
+            Map<Long, NotificationEvent> lastPerSpace = new LinkedHashMap<>();
             for (var down : tableTaskRelations.selectDirectDownstream(e.tableId())) {
                 if (down.getSpaceId() == null) continue;
                 DataTable table = tables.getById(down.getTableId());
                 if (table == null) continue;
-                List<Long> owners = tableOwnerIds(down.getSpaceId(), table);
-                if (owners.isEmpty()) continue;
-                deliverEvent(CAT_SCHEMA_CHANGED, ObjectRef.TABLE, table.getId(), down.getSpaceId(),
+                NotificationEvent created = deliverEvent(CAT_SCHEMA_CHANGED, ObjectRef.TABLE, table.getId(), down.getSpaceId(),
                         "schema:" + e.versionId() + ":" + down.getSpaceId() + ":" + table.getId(),
-                        e.occurredAt(), null, null, owners, context);
+                        e.occurredAt(), null, null, tableOwnerIds(down.getSpaceId(), table), context, false);
+                if (created != null) lastPerSpace.put(down.getSpaceId(), created);
             }
+            lastPerSpace.values().forEach(this::publish);
         });
     }
 
@@ -398,6 +401,13 @@ public class NotificationService {
     private void deliverEvent(String cat, String objType, Long objId, Long spaceId, String occKey,
                               LocalDateTime occurredAt, String detailCode, Long historyId, List<Long> candidates,
                               String contextJson) {
+        deliverEvent(cat, objType, objId, spaceId, occKey, occurredAt, detailCode, historyId, candidates, contextJson, true);
+    }
+
+    /** publishNow=false 时只写事件，由调用方在一批事件都写完后再交给告警路由 */
+    private NotificationEvent deliverEvent(String cat, String objType, Long objId, Long spaceId, String occKey,
+                              LocalDateTime occurredAt, String detailCode, Long historyId, List<Long> candidates,
+                              String contextJson, boolean publishNow) {
         List<Long> unique = candidates == null ? List.of() : candidates.stream().filter(Objects::nonNull).distinct().toList();
         List<Long> disabled = unique.isEmpty() ? List.of() : notifications.selectDisabledUserIds(cat, unique);
         Set<Long> disabledSet = disabled == null ? Set.of() : new HashSet<>(disabled);
@@ -412,7 +422,8 @@ public class NotificationService {
             if (ev.getId() != null) for (Long uid : targets) { try { notifications.insertRecipient(ev.getId(), uid); } catch (DuplicateKeyException ignored) {} }
             return ev;
         });
-        if (created != null) publish(created);
+        if (created != null && publishNow) publish(created);
+        return created;
     }
 
     void publish(NotificationEvent event) {
