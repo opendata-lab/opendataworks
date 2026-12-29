@@ -138,6 +138,7 @@ class NotificationServiceTest {
         r.setEventId(ev.getId()); r.setCategory(ev.getCategory()); r.setObjectType(ev.getObjectType());
         r.setObjectId(ev.getObjectId()); r.setSpaceId(ev.getSpaceId());
         r.setOccurredAt(ev.getOccurredAt()); r.setDetailCode(ev.getDetailCode()); r.setHistoryId(ev.getHistoryId());
+        r.setContextJson(ev.getContextJson());
         r.setReadAt(readMap.get(ev.getId() + ":" + uid));
         return r;
     }
@@ -302,7 +303,7 @@ class NotificationServiceTest {
 
         PrincipalContextHolder.setContext(new CurrentPrincipal("6", "sadmin", "user", "local"));
         var settings = service.getSettings();
-        assertEquals(7, settings.size());
+        assertEquals(8, settings.size());
         assertTrue(settings.stream().anyMatch(s -> CAT_BACKUP.equals(s.category()) && !s.comingSoon() && !s.adminOnly()));
 
         // Existing RO_ISOLATION notification delivered while enabled
@@ -483,6 +484,49 @@ class NotificationServiceTest {
         prefMap.put("5:" + CAT_QUALITY, false);
         service.onQualityFailed(new com.onedata.portal.service.quality.QualityChecks.Failed(1L, 22L));
         assertEquals(1, recipients.size());
+    }
+
+    @Test
+    void schemaChangeNotifiesEachDownstreamOwnerOnceAndHidesUnseenUpstream() {
+        var relations = mock(com.onedata.portal.mapper.TableTaskRelationMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "tableTaskRelations", relations);
+        SysUser alice = user(5L, "alice", "USER", "user", true);
+        when(users.selectList(any())).thenReturn(List.of(alice));
+        when(users.selectById(5L)).thenReturn(alice);
+        when(members.selectOne(any())).thenReturn(member(1L, 5L, "DEVELOPER"));
+        when(spaces.inSpace(eq(1L), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+        DataTable up = new DataTable(); up.setId(1L); up.setDbName("ods"); up.setTableName("orders");
+        DataTable b = new DataTable(); b.setId(2L); b.setDbName("dws"); b.setTableName("orders_d"); b.setOwner("alice");
+        DataTable c = new DataTable(); c.setId(3L); c.setDbName("dws"); c.setTableName("orders_m"); // no owner -> no message
+        when(tables.getById(1L)).thenReturn(up);
+        when(tables.getById(2L)).thenReturn(b);
+        when(tables.getById(3L)).thenReturn(c);
+        when(tables.isVisible(any())).thenReturn(true);
+        var dB = new com.onedata.portal.mapper.TableTaskRelationMapper.Downstream(); dB.setSpaceId(1L); dB.setTableId(2L);
+        var dC = new com.onedata.portal.mapper.TableTaskRelationMapper.Downstream(); dC.setSpaceId(1L); dC.setTableId(3L);
+        when(relations.selectDirectDownstream(1L)).thenReturn(List.of(dB, dC));
+
+        var event = new SchemaChangedEvent(1L, 77L, LocalDateTime.of(2026, 12, 17, 7, 0), List.of("note"),
+                List.of(new SchemaChangedEvent.TypeChange("amount", "INT", "BIGINT")));
+        service.onSchemaChanged(event);
+        service.onSchemaChanged(event); // re-delivery of the same version is ignored
+        assertEquals(1, eventsById.size());
+        assertEquals(List.of(5L), recipients.stream().map(r -> r[1]).toList());
+        NotificationEvent ev = eventsById.values().iterator().next();
+        assertEquals("schema:77:1:2", ev.getOccurrenceKey());
+        assertEquals(CAT_SCHEMA_CHANGED, ev.getCategory());
+
+        when(spaces.currentUserRoles()).thenReturn(Map.of(1L, "DEVELOPER"));
+        when(spaces.spaceNames()).thenReturn(Map.of(1L, "销售空间"));
+        PrincipalContextHolder.setContext(new CurrentPrincipal("5", "alice", "user", "local"));
+        var item = service.listNotifications(null, null, null, 1, 20).items().get(0);
+        assertEquals("上游表结构变化：影响 dws.orders_d", item.title());
+        assertEquals("上游 ods.orders：删除列 note；类型变化 amount：INT → BIGINT", item.summary());
+
+        // the owner cannot see the upstream table: no upstream name or columns
+        when(tables.isVisible(up)).thenReturn(false);
+        var hidden = service.listNotifications(null, null, null, 1, 20).items().get(0);
+        assertNull(hidden.summary());
     }
 
     private static MetadataSyncRow syncRow(Long id, Long sdId, Long clusterId, String srcType,

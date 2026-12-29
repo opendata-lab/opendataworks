@@ -49,6 +49,10 @@ public class NotificationService {
     private final BackupVisibility backups;
     private final BackupRunMapper backupRuns;
     private final TransactionTemplate requiresNewTx;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.onedata.portal.mapper.TableTaskRelationMapper tableTaskRelations;
+    private static final com.fasterxml.jackson.databind.ObjectMapper CONTEXT_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     Clock clock = Clock.systemDefaultZone();
 
     public NotificationService(NotificationMapper notifications, PendingMapper pendingMapper, SpaceAccessService spaces,
@@ -86,6 +90,55 @@ public class NotificationService {
             deliverEvent(CAT_QUALITY, ObjectRef.QUALITY_RESULT, event.resultId(), spaceId,
                     "quality-result:" + event.resultId(), failure.getCreatedAt(), null, null, recipients);
         });
+    }
+
+    /** 上游表删列/改类型：每个空间里每张直接下游表一条站内消息，发给该下游表有效的负责人 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onSchemaChanged(SchemaChangedEvent e) {
+        if (e == null || e.tableId() == null || e.versionId() == null || tableTaskRelations == null) return;
+        safeDeliver(CAT_SCHEMA_CHANGED, e.versionId(), () -> {
+            DataTable upstream = tables.getById(e.tableId());
+            if (upstream == null) return;
+            String context = toContextJson(Map.of(
+                    "upstreamTableId", e.tableId(),
+                    "upstreamTable", qualifiedName(upstream),
+                    "versionId", e.versionId(),
+                    "removed", e.removedColumns(),
+                    "typeChanges", e.typeChanges()));
+            for (var down : tableTaskRelations.selectDirectDownstream(e.tableId())) {
+                if (down.getSpaceId() == null) continue;
+                DataTable table = tables.getById(down.getTableId());
+                if (table == null) continue;
+                List<Long> owners = tableOwnerIds(down.getSpaceId(), table);
+                if (owners.isEmpty()) continue;
+                deliverEvent(CAT_SCHEMA_CHANGED, ObjectRef.TABLE, table.getId(), down.getSpaceId(),
+                        "schema:" + e.versionId() + ":" + down.getSpaceId() + ":" + table.getId(),
+                        e.occurredAt(), null, null, owners, context);
+            }
+        });
+    }
+
+    private static String toContextJson(Map<String, Object> value) {
+        try { return CONTEXT_JSON.writeValueAsString(value); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static String qualifiedName(DataTable t) {
+        return StringUtils.hasText(t.getDbName()) ? t.getDbName() + "." + t.getTableName() : t.getTableName();
+    }
+
+    /** 表负责人（用户名优先、昵称唯一）、是该空间有效开发或管理员、并且看得到这张表 */
+    List<Long> tableOwnerIds(Long spaceId, DataTable table) {
+        if (!StringUtils.hasText(table.getOwner())) return List.of();
+        String name = table.getOwner().trim();
+        var users = sysUserMapper.selectList(Wrappers.<SysUser>lambdaQuery()
+                .eq(SysUser::getAccountType, "USER").eq(SysUser::getEnabled, true)
+                .and(q -> q.eq(SysUser::getUsername, name).or().eq(SysUser::getNickname, name)));
+        var candidates = users.stream().filter(u -> findValidSpaceDeveloperOrAdmin(spaceId, u.getId()) != null).toList();
+        return candidates.stream().filter(u -> name.equalsIgnoreCase(u.getUsername())).findFirst()
+                .or(() -> candidates.size() == 1 ? Optional.of(candidates.get(0)) : Optional.empty())
+                .map(SysUser::getId).filter(id -> canSeeQualityTable(spaceId, id, table.getId()))
+                .map(List::of).orElse(List.of());
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -322,6 +375,12 @@ public class NotificationService {
 
     private void deliverEvent(String cat, String objType, Long objId, Long spaceId, String occKey,
                               LocalDateTime occurredAt, String detailCode, Long historyId, List<Long> candidates) {
+        deliverEvent(cat, objType, objId, spaceId, occKey, occurredAt, detailCode, historyId, candidates, null);
+    }
+
+    private void deliverEvent(String cat, String objType, Long objId, Long spaceId, String occKey,
+                              LocalDateTime occurredAt, String detailCode, Long historyId, List<Long> candidates,
+                              String contextJson) {
         List<Long> unique = candidates == null ? List.of() : candidates.stream().filter(Objects::nonNull).distinct().toList();
         List<Long> disabled = unique.isEmpty() ? List.of() : notifications.selectDisabledUserIds(cat, unique);
         Set<Long> disabledSet = disabled == null ? Set.of() : new HashSet<>(disabled);
@@ -331,6 +390,7 @@ public class NotificationService {
             NotificationEvent ev = new NotificationEvent();
             ev.setCategory(cat); ev.setObjectType(objType); ev.setObjectId(objId); ev.setSpaceId(spaceId);
             ev.setOccurrenceKey(occKey); ev.setOccurredAt(norm(occurredAt)); ev.setDetailCode(detailCode); ev.setHistoryId(historyId);
+            ev.setContextJson(contextJson);
             try { notifications.insert(ev); } catch (DuplicateKeyException dup) { return; }
             if (ev.getId() != null) for (Long uid : targets) { try { notifications.insertRecipient(ev.getId(), uid); } catch (DuplicateKeyException ignored) {} }
         });
@@ -364,6 +424,7 @@ public class NotificationService {
             case CAT_METADATA -> resolveMetadata(r, ctx);
             case CAT_MEMBERSHIP -> resolveMembership(r, ctx);
             case CAT_BACKUP -> resolveBackup(r, ctx);
+            case CAT_SCHEMA_CHANGED -> resolveSchemaChanged(r, ctx);
             default -> null;
         };
     }
@@ -396,6 +457,32 @@ public class NotificationService {
         }
         // 巡检已下线：历史上的巡检问题消息不再显示
         return null;
+    }
+
+    private NotificationItem resolveSchemaChanged(InboxRow r, ResolveCtx ctx) {
+        Long sid = r.getSpaceId();
+        if (sid == null || !canDevelop(ctx.roles.get(sid)) || !ObjectRef.TABLE.equals(r.getObjectType())) return null;
+        DataTable down = tables.getById(r.getObjectId());
+        if (down == null || !spaces.inSpace(sid, () -> tables.isVisible(down))) return null;
+        String detail = null;
+        try {
+            var ctxNode = CONTEXT_JSON.readTree(r.getContextJson() == null ? "{}" : r.getContextJson());
+            DataTable up = tables.getById(ctxNode.path("upstreamTableId").asLong(-1));
+            // 看不到上游表时不展示它的名字和列
+            if (up != null && spaces.inSpace(sid, () -> tables.isVisible(up))) {
+                List<String> parts = new ArrayList<>();
+                List<String> removed = new ArrayList<>();
+                ctxNode.path("removed").forEach(n -> removed.add(n.asText()));
+                if (!removed.isEmpty()) parts.add("删除列 " + String.join("、", removed));
+                List<String> types = new ArrayList<>();
+                ctxNode.path("typeChanges").forEach(n -> types.add(n.path("column").asText() + "：" + n.path("before").asText() + " → " + n.path("after").asText()));
+                if (!types.isEmpty()) parts.add("类型变化 " + String.join("、", types));
+                detail = "上游 " + qualifiedName(up) + (parts.isEmpty() ? "" : "：" + String.join("；", parts));
+            }
+        } catch (Exception ignored) { }
+        return new NotificationItem(String.valueOf(r.getEventId()), CAT_SCHEMA_CHANGED, r.getOccurredAt(),
+                ObjectRef.of(ObjectRef.TABLE, down.getId(), sid), ctx.spaceNames.get(sid),
+                "上游表结构变化：影响 " + qualifiedName(down), detail, r.getReadAt(), false, "active", false, null);
     }
 
     private NotificationItem resolveSpaceSourceEvent(InboxRow r, ResolveCtx ctx, boolean roMode) {

@@ -311,4 +311,15 @@ class TableMetadataVersionServiceTest {
         field.setFieldOrder(order);
         return field;
     }
+
+    @Test
+    void schemaBreaksOnlyForRemovedColumnsAndTypeChanges() throws Exception {
+        String before = "{\"table\":{},\"fields\":[{\"fieldName\":\"id\",\"fieldType\":\"INT\",\"fieldComment\":\"a\"},{\"fieldName\":\"note\",\"fieldType\":\"VARCHAR(10)\"}]}";
+        String dropAndRetype = "{\"table\":{},\"fields\":[{\"fieldName\":\"id\",\"fieldType\":\"BIGINT\",\"fieldComment\":\"a\"}]}";
+        String addAndComment = "{\"table\":{},\"fields\":[{\"fieldName\":\"id\",\"fieldType\":\"INT\",\"fieldComment\":\"b\"},{\"fieldName\":\"note\",\"fieldType\":\"VARCHAR(10)\"},{\"fieldName\":\"x\",\"fieldType\":\"INT\"}]}";
+        var change = service.schemaBreaks(TABLE_ID, 9L, before, dropAndRetype);
+        assertEquals(java.util.List.of("note"), change.removedColumns());
+        assertEquals("BIGINT", change.typeChanges().get(0).after());
+        assertNull(service.schemaBreaks(TABLE_ID, 9L, before, addAndComment));
+    }
 }

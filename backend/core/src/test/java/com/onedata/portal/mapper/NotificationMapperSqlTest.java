@@ -34,7 +34,7 @@ class NotificationMapperSqlTest {
                     CREATE TABLE notification_event (
                         id BIGINT, category VARCHAR, object_type VARCHAR, object_id BIGINT,
                         space_id BIGINT, occurrence_key VARCHAR, occurred_at TIMESTAMP,
-                        detail_code VARCHAR, history_id BIGINT
+                        detail_code VARCHAR, history_id BIGINT, context_json VARCHAR
                     )""");
             st.execute("""
                     CREATE TABLE notification_recipient_rel (
@@ -49,7 +49,7 @@ class NotificationMapperSqlTest {
                         id BIGINT, ro_isolated INTEGER, ro_unisolated_since TIMESTAMP
                     )""");
             st.execute("""
-                    INSERT INTO notification_event VALUES
+                    INSERT INTO notification_event (id, category, object_type, object_id, space_id, occurrence_key, occurred_at, detail_code, history_id) VALUES
                         (10, 'RUN_FAILED', 'RUN', 100, 1, 'RUN_FAILED:100:20261217010000000000', '2026-12-17 01:00:00', NULL, NULL),
                         (11, 'METADATA', 'SPACE_SOURCE', 200, 1, 'METADATA:SPACE_SOURCE:200:metadata:all::501', '2026-12-17 02:00:00', NULL, 501),
                         (12, 'METADATA', 'SPACE_SOURCE', 200, 1, 'METADATA:SPACE_SOURCE:200:metadata:all::502', '2026-12-17 03:00:00', NULL, 502)

@@ -52,6 +52,22 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
             """;
     String ACTIVE_WRITES = "WHERE r.relation_type = 'write' AND r.deleted = 0 ";
 
+    /** 直接下游：读上游表的任务写入的表（不递归、去掉自环与已删除的任务/表），按任务所属空间返回 */
+    @Select("SELECT DISTINCT t.space_id AS space_id, w.table_id AS table_id "
+            + "FROM table_task_relation r "
+            + "JOIN data_task t ON t.id = r.task_id AND t.deleted = 0 "
+            + "JOIN table_task_relation w ON w.task_id = r.task_id AND w.relation_type = 'write' AND w.deleted = 0 "
+            + "JOIN data_table d ON d.id = w.table_id AND d.deleted = 0 AND d.status = 'active' "
+            + "WHERE r.table_id = #{tableId} AND r.relation_type = 'read' AND r.deleted = 0 AND w.table_id <> #{tableId} "
+            + "ORDER BY t.space_id, w.table_id")
+    List<Downstream> selectDirectDownstream(@Param("tableId") Long tableId);
+
+    @lombok.Data
+    class Downstream {
+        private Long spaceId;
+        private Long tableId;
+    }
+
     @Select(WRITER_COLUMNS + WRITE_RELATIONS + WORKFLOW_BINDINGS + ACTIVE_WRITES
             + "AND wtr.workflow_id = #{workflowId} ORDER BY r.table_id, r.task_id FOR UPDATE")
     List<Writer> selectWorkflowWriters(Long workflowId);
