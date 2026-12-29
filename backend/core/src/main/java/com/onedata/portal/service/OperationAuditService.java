@@ -1,5 +1,7 @@
 package com.onedata.portal.service;
 
+import com.fasterxml.jackson.core.JsonEncoding;
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.context.*;
@@ -11,6 +13,9 @@ import com.onedata.portal.entity.OperationAudit;
 import com.onedata.portal.exception.*;
 import com.onedata.portal.mapper.OperationAuditMapper;
 import com.onedata.portal.mapper.OperationAuditMapper.*;
+import com.onedata.portal.service.export.ExportLiteralFormatter;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -35,10 +40,18 @@ public class OperationAuditService {
     public static final String CAT_EXPORT = "EXPORT", CAT_TABLE = "TABLE", CAT_MEMBER = "MEMBER",
             CAT_SPACE = "SPACE", CAT_DATASOURCE = "DATASOURCE", CAT_WORKFLOW = "WORKFLOW",
             CAT_ACCOUNT = "ACCOUNT", CAT_SETTINGS = "SETTINGS";
-    public static final int RETENTION_DAYS = 180, DEFAULT_DAYS = 7, PAGE_SIZE = 20;
-    static final int PURGE_BATCH_SIZE = 1000;
+    public static final String ACTION_AUDIT_EXPORT = "AUDIT_EXPORT";
+    public static final int RETENTION_DAYS = 180, DEFAULT_DAYS = 7, PAGE_SIZE = 20, MAX_EXPORT_ROWS = 50_000;
+    static final int PURGE_BATCH_SIZE = 1000, EXPORT_BATCH_SIZE = 1000;
     private static final Pattern SAFE_REASON = Pattern.compile("^[A-Z0-9_]{1,64}$");
     private static final DateTimeFormatter SPACE_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
+    private static final String[] EXPORT_HEADERS = {
+            "id", "requestId", "occurredAt", "actorType", "actorId", "actorName",
+            "onBehalfId", "onBehalfName", "source", "toolName", "ip", "spaceId", "spaceName",
+            "category", "action", "objectType", "objectId", "objectName", "result",
+            "reasonCode", "changes", "summary"
+    };
     private static final TypeReference<List<Change>> CHANGE_LIST = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> SUMMARY_MAP = new TypeReference<>() {};
 
@@ -62,6 +75,13 @@ public class OperationAuditService {
     public record AuditPage(List<AuditListItem> items, long total, int page, int size, AuditCounts counts) {}
     public record QueryRequest(String from, String to, String actor, String category, String result,
             String source, String spaceId, String q, String quick, int page) {}
+    public record ExportRequest(String from, String to, String actor, String category, String result,
+            String source, String spaceId, String q, String quick, String format) {}
+    public record ExportMetadata(String fileName, String contentType, String format) {}
+    @FunctionalInterface
+    public interface ExportSink { OutputStream openStream(ExportMetadata metadata) throws IOException; }
+    @FunctionalInterface
+    private interface RowEmitter { void accept(OperationAudit row) throws IOException; }
     private record Outcome(String result, String reasonCode) {}
 
     @Autowired
@@ -186,15 +206,67 @@ public class OperationAuditService {
         return total;
     }
 
+    public int exportPlatform(ExportRequest req, ExportSink sink) throws IOException {
+        CurrentPrincipal principal = requirePlatformAdminSession();
+        if (req == null) throw new IllegalArgumentException("导出请求不能为空");
+        String format = normalizeEnum(nonBlank(req.format()) ? req.format() : "CSV", Set.of("CSV", "JSON"), "导出格式");
+        String quick = normalizeQuick(req.quick());
+        QueryRequest qr = new QueryRequest(req.from(), req.to(), req.actor(), req.category(),
+                req.result(), req.source(), req.spaceId(), req.q(), quick, 1);
+        QueryFilter f = buildFilter(qr, principal, false, null, quick);
+        String fileName = "operation_audits_" + FILE_TS.format(now()) + ("CSV".equals(format) ? ".csv" : ".json");
+        Handle h = OperationAuditContext.active();
+        if (h != null) {
+            h.object("OPERATION_AUDIT", null, fileName).putSummary("format", format).putSummary("quick", quick);
+            if (nonBlank(req.spaceId())) h.putSummary("spaceFilter", req.spaceId().trim());
+            if (nonBlank(req.category())) h.putSummary("category", req.category().trim());
+            if (nonBlank(req.result())) h.putSummary("result", req.result().trim().toUpperCase(Locale.ROOT));
+            if (nonBlank(req.source())) h.putSummary("source", req.source().trim().toUpperCase(Locale.ROOT));
+        }
+        long total = f == null ? 0 : countForQuick(mapper.selectCounts(f), quick);
+        if (total > MAX_EXPORT_ROWS) {
+            if (h != null) finishFailed(h, "EXPORT_LIMIT_EXCEEDED");
+            throw new IllegalArgumentException("导出记录超过 50,000 条上限，请缩小筛选范围");
+        }
+        String contentType = "CSV".equals(format) ? "text/csv; charset=UTF-8" : "application/json; charset=UTF-8";
+        int written;
+        try {
+            OutputStream out = sink.openStream(new ExportMetadata(fileName, contentType, format));
+            written = "CSV".equals(format) ? writeCsv(f, total, out) : writeJson(f, total, out);
+            out.flush();
+        } catch (IOException ex) {
+            if (h != null) finishFailed(h, "STREAM_WRITE_FAILED");
+            throw ex;
+        } catch (RuntimeException ex) {
+            if (h != null) finishException(h, ex);
+            throw ex;
+        }
+        if (h != null) {
+            h.putSummary("rowCount", written).putSummary("truncated", false);
+            finishSuccess(h);
+        }
+        return written;
+    }
+
     private AuditPage query(QueryRequest req, CurrentPrincipal principal, boolean forceSpace, Long forcedSpaceId) {
         int page = Math.max(1, req.page());
         String quick = normalizeQuick(req.quick());
+        QueryFilter f = buildFilter(req, principal, forceSpace, forcedSpaceId, quick);
+        if (f == null) return new AuditPage(List.of(), 0, page, PAGE_SIZE, new AuditCounts(0, 0, 0));
+        f.setLimit(PAGE_SIZE); f.setOffset((page - 1) * PAGE_SIZE);
+        CountsRow c = mapper.selectCounts(f);
+        long all = c == null ? 0 : c.getAllCount(), bad = c == null ? 0 : c.getBadCount(), mine = c == null ? 0 : c.getMineCount();
+        long total = countForQuick(c, quick);
+        List<AuditListItem> items = total == 0 ? List.of() : mapper.selectPage(f).stream().map(this::toListItem).toList();
+        return new AuditPage(items, total, page, PAGE_SIZE, new AuditCounts(all, bad, mine));
+    }
+
+    private QueryFilter buildFilter(QueryRequest req, CurrentPrincipal principal, boolean forceSpace, Long forcedSpaceId, String quick) {
         LocalDateTime now = now(), minOccurred = now.minusDays(RETENTION_DAYS);
         LocalDateTime from = parseDateTime(req.from()), to = parseDateTime(req.to());
         if (from == null && to == null) from = now.minusDays(DEFAULT_DAYS);
         LocalDateTime effectiveFrom = (from == null || from.isBefore(minOccurred)) ? minOccurred : from;
-        if (to != null && !effectiveFrom.isBefore(to)) return new AuditPage(List.of(), 0, page, PAGE_SIZE, new AuditCounts(0, 0, 0));
-
+        if (to != null && !effectiveFrom.isBefore(to)) return null;
         QueryFilter f = new QueryFilter();
         f.setFrom(effectiveFrom); f.setTo(to);
         if (forceSpace) f.setSpaceId(forcedSpaceId); else applyPlatformSpaceFilter(f, req.spaceId());
@@ -203,14 +275,89 @@ public class OperationAuditService {
         f.setResult(normalizeEnum(req.result(), Set.of(RESULT_SUCCESS, RESULT_FAILED, RESULT_DENIED), "结果"));
         f.setSource(normalizeEnum(req.source(), Set.of(SOURCE_PORTAL, SOURCE_MCP, SOURCE_SYSTEM), "来源"));
         f.setQPattern(toLikePattern(req.q())); f.setQuick(quick);
-        f.setCurrentUserId(principal.getSubjectId()); f.setLimit(PAGE_SIZE); f.setOffset((page - 1) * PAGE_SIZE);
-
-        CountsRow c = mapper.selectCounts(f);
-        long all = c == null ? 0 : c.getAllCount(), bad = c == null ? 0 : c.getBadCount(), mine = c == null ? 0 : c.getMineCount();
-        long total = "bad".equals(quick) ? bad : "mine".equals(quick) ? mine : all;
-        List<AuditListItem> items = total == 0 ? List.of() : mapper.selectPage(f).stream().map(this::toListItem).toList();
-        return new AuditPage(items, total, page, PAGE_SIZE, new AuditCounts(all, bad, mine));
+        f.setCurrentUserId(principal.getSubjectId());
+        return f;
     }
+
+    private static long countForQuick(CountsRow c, String quick) {
+        if (c == null) return 0;
+        return "bad".equals(quick) ? c.getBadCount() : "mine".equals(quick) ? c.getMineCount() : c.getAllCount();
+    }
+
+    private int writeCsv(QueryFilter f, long total, OutputStream out) throws IOException {
+        BufferedWriter w = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
+        w.write('\uFEFF');
+        for (int i = 0; i < EXPORT_HEADERS.length; i++) {
+            if (i > 0) w.write(',');
+            w.write(EXPORT_HEADERS[i]);
+        }
+        w.write("\r\n");
+        int written = forEachExportRow(f, total, row -> {
+            AuditDetail d = toDetail(row);
+            Object[] vals = {
+                    d.id(), d.requestId(), formatExportTime(d.occurredAt()), d.actorType(), d.actorId(), d.actorName(),
+                    d.onBehalfId(), d.onBehalfName(), d.source(), d.toolName(), d.ip(), str(d.spaceId()), d.spaceName(),
+                    d.category(), d.action(), d.objectType(), d.objectId(), d.objectName(), d.result(),
+                    d.reasonCode(), d.changes().isEmpty() ? null : d.changes(), d.summary().isEmpty() ? null : d.summary()
+            };
+            for (int i = 0; i < vals.length; i++) {
+                if (i > 0) w.write(',');
+                w.write(ExportLiteralFormatter.formatCsvCell(vals[i], json));
+            }
+            w.write("\r\n");
+        });
+        w.flush();
+        return written;
+    }
+
+    private int writeJson(QueryFilter f, long total, OutputStream out) throws IOException {
+        JsonGenerator g = json.getFactory().createGenerator(out, JsonEncoding.UTF8);
+        g.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+        g.writeStartArray();
+        int written = forEachExportRow(f, total, row -> json.writeValue(g, toExportMap(toDetail(row))));
+        g.writeEndArray();
+        g.flush();
+        return written;
+    }
+
+    private int forEachExportRow(QueryFilter f, long total, RowEmitter emitter) throws IOException {
+        if (f == null || total <= 0) return 0;
+        f.setLimit(EXPORT_BATCH_SIZE); f.setOffset(0);
+        int written = 0;
+        Long prevCursorId = null;
+        while (written < MAX_EXPORT_ROWS) {
+            List<OperationAudit> batch = mapper.selectPage(f);
+            if (batch == null || batch.isEmpty()) break;
+            for (OperationAudit row : batch) {
+                if (written >= MAX_EXPORT_ROWS) break;
+                emitter.accept(row);
+                written++;
+            }
+            if (batch.size() < EXPORT_BATCH_SIZE) break;
+            OperationAudit last = batch.get(batch.size() - 1);
+            if (last.getId() == null || last.getOccurredAt() == null || Objects.equals(prevCursorId, last.getId())) break;
+            prevCursorId = last.getId();
+            f.setCursorOccurredAt(last.getOccurredAt());
+            f.setCursorId(last.getId());
+        }
+        return written;
+    }
+
+    private static Map<String, Object> toExportMap(AuditDetail d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", d.id()); m.put("requestId", d.requestId()); m.put("occurredAt", formatExportTime(d.occurredAt()));
+        m.put("actorType", d.actorType()); m.put("actorId", d.actorId()); m.put("actorName", d.actorName());
+        m.put("onBehalfId", d.onBehalfId()); m.put("onBehalfName", d.onBehalfName());
+        m.put("source", d.source()); m.put("toolName", d.toolName()); m.put("ip", d.ip());
+        m.put("spaceId", d.spaceId()); m.put("spaceName", d.spaceName());
+        m.put("category", d.category()); m.put("action", d.action());
+        m.put("objectType", d.objectType()); m.put("objectId", d.objectId()); m.put("objectName", d.objectName());
+        m.put("result", d.result()); m.put("reasonCode", d.reasonCode());
+        m.put("changes", d.changes()); m.put("summary", d.summary());
+        return m;
+    }
+
+    private static String formatExportTime(LocalDateTime dt) { return dt == null ? null : SPACE_DT.format(dt); }
 
     private String resolveAccountUsername(Long id, String fallback) {
         SysUser u = id != null && users != null ? users.selectById(id) : null;

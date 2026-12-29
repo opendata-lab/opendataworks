@@ -119,6 +119,18 @@ class OperationAuditMapperTest {
         search.setLimit(20);
         search.setOffset(0);
         assertEquals(List.of(102L), queryIds(pageSql, Map.of("q", search)));
+
+        // Keyset cursor pagination handles same-second ties deterministically (after 102 -> only 101)
+        QueryFilter cursor = new QueryFilter();
+        cursor.setFrom(NOW.minusDays(7));
+        cursor.setSpaceId(1L);
+        cursor.setCurrentUserId(5L);
+        cursor.setQuick("all");
+        cursor.setCursorOccurredAt(LocalDateTime.of(2026, 12, 28, 9, 30, 0));
+        cursor.setCursorId(102L);
+        cursor.setLimit(20);
+        cursor.setOffset(0);
+        assertEquals(List.of(101L), queryIds(pageSql, Map.of("q", cursor)));
     }
 
     @Test

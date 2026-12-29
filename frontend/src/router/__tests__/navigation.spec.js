@@ -51,12 +51,22 @@ describe('门户导航', () => {
 
     const spaceAdminMenus = getModuleMenus('management', { isAdmin: false, isSpaceAdmin: true })
     expect(spaceAdminMenus.map(g => g.label)).toEqual(['空间设置'])
-    expect(spaceAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource'])
+    expect(spaceAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'space-audit'])
 
     const platformAdminMenus = getModuleMenus('management', { isAdmin: true, isSpaceAdmin: false })
     expect(platformAdminMenus.map(g => g.label)).toEqual(['空间设置', '平台设置'])
-    expect(platformAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource'])
-    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent'])
+    expect(platformAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'space-audit'])
+    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit'])
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'space-audit' } })).toMatchObject({
+      moduleKey: 'management',
+      key: 'space-audit',
+      title: '操作审计'
+    })
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'audit' } })).toMatchObject({
+      moduleKey: 'management',
+      key: 'audit',
+      title: '操作审计'
+    })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'backup' } })).toMatchObject({
       moduleKey: 'management',
       key: 'backup',

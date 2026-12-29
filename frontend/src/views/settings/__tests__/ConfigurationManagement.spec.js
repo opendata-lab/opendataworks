@@ -31,6 +31,7 @@ const stubs = {
   DolphinConfig: { template: '<div>Dolphin 配置内容</div>' },
   MinioConfigManagement: { template: '<div>MinIO 环境内容</div>' },
   AgentSettings: { template: '<div>智能助手设置内容</div>' },
+  OperationAudit: { props: ['mode', 'spaceId', 'spaceName'], template: '<div data-testid="audit-view" :data-mode="mode" :data-space-id="spaceId">操作审计内容</div>' },
   'el-alert': { props: ['title'], template: '<div data-testid="spaces-load-error">{{ title }}<slot /></div>' },
   'el-button': { template: '<button><slot /></button>' },
   'el-empty': { props: ['description'], template: '<div data-testid="empty">{{ description }}</div>' },
@@ -69,6 +70,9 @@ describe('ConfigurationManagement', () => {
     expect(mountView({ tab: 'dolphin' }, pinia).text()).toContain('Dolphin 配置内容')
     expect(mountView({ tab: 'minio' }, pinia).text()).toContain('MinIO 环境内容')
     expect(mountView({ tab: 'agent' }, pinia).text()).toContain('智能助手设置内容')
+    const auditView = mountView({ tab: 'audit' }, pinia).find('[data-testid="audit-view"]')
+    expect(auditView.exists()).toBe(true)
+    expect(auditView.attributes('data-mode')).toBe('platform')
   })
 
   it('非平台管理员访问平台设置页签时回退到空间设置（成员）', async () => {
@@ -81,12 +85,18 @@ describe('ConfigurationManagement', () => {
     spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
     spaces.loaded = true
 
-    for (const tab of ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent']) {
+    for (const tab of ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit']) {
       const wrapper = mountView({ tab }, pinia)
       await flushPromises()
       expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)
       wrapper.unmount()
     }
+
+    const spaceAudit = mountView({ tab: 'space-audit' }, pinia)
+    await flushPromises()
+    expect(spaceAudit.get('[data-testid="audit-view"]').attributes('data-mode')).toBe('space')
+    expect(spaceAudit.get('[data-testid="audit-view"]').attributes('data-space-id')).toBe('2')
+    spaceAudit.unmount()
   })
 
   it('空间设置下拉只列可管理空间（不含平台数据源），默认选中当前可管理空间', async () => {

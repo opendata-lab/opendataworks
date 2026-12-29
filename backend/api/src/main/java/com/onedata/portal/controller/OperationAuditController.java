@@ -1,10 +1,16 @@
 package com.onedata.portal.controller;
 
 import com.onedata.auth.annotation.RequireRole;
+import com.onedata.portal.audit.AuditOperation;
 import com.onedata.portal.dto.Result;
 import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.OperationAuditService.*;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -32,6 +38,23 @@ public class OperationAuditController {
     @GetMapping("/operation-audits/{id}")
     public ResponseEntity<Result<AuditDetail>> detailPlatform(@PathVariable Long id) {
         return detailResponse(auditService.detailPlatform(id));
+    }
+
+    @RequireRole("admin")
+    @AuditOperation(category = OperationAuditService.CAT_EXPORT,
+            action = OperationAuditService.ACTION_AUDIT_EXPORT, objectType = "OPERATION_AUDIT")
+    @PostMapping("/operation-audits/export")
+    public void exportPlatform(@RequestBody(required = false) ExportRequest request,
+                               HttpServletResponse response) throws IOException {
+        ExportRequest req = request != null ? request
+                : new ExportRequest(null, null, null, null, null, null, null, null, null, "CSV");
+        auditService.exportPlatform(req, metadata -> {
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setContentType(metadata.contentType());
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                    .filename(metadata.fileName(), StandardCharsets.UTF_8).build().toString());
+            return response.getOutputStream();
+        });
     }
 
     @GetMapping("/spaces/{spaceId}/operation-audits")
