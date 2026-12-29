@@ -51,12 +51,14 @@ describe('门户导航', () => {
 
     const spaceAdminMenus = getModuleMenus('management', { isAdmin: false, isSpaceAdmin: true })
     expect(spaceAdminMenus.map(g => g.label)).toEqual(['空间设置'])
-    expect(spaceAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'space-audit'])
+    expect(spaceAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'alert-rules', 'space-audit'])
 
     const platformAdminMenus = getModuleMenus('management', { isAdmin: true, isSpaceAdmin: false })
     expect(platformAdminMenus.map(g => g.label)).toEqual(['空间设置', '平台设置'])
-    expect(platformAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'space-audit'])
-    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit'])
+    expect(platformAdminMenus[0].children.map(n => n.key)).toEqual(['members', 'datasource', 'alert-rules', 'space-audit'])
+    expect(platformAdminMenus[1].children.map(n => n.key)).toEqual(['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'alert-channels', 'audit'])
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'alert-rules' } })).toMatchObject({ moduleKey: 'management', key: 'alert-rules', title: '告警规则' })
+    expect(resolveNavigation({ path: '/settings', query: { tab: 'alert-channels' } })).toMatchObject({ moduleKey: 'management', key: 'alert-channels', title: '告警通道' })
     expect(resolveNavigation({ path: '/settings', query: { tab: 'space-audit' } })).toMatchObject({
       moduleKey: 'management',
       key: 'space-audit',

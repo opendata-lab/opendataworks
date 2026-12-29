@@ -36,6 +36,7 @@ export const moduleMenus = {
     { key: 'space-settings', label: '空间设置', group: true, spaceAdmin: true, children: [
       { key: 'members', label: '成员', icon: 'UserFilled', target: '/settings?tab=members' },
       { key: 'datasource', label: '数据源', icon: 'Coin', target: '/settings?tab=datasource' },
+      { key: 'alert-rules', label: '告警规则', icon: 'Bell', target: '/settings?tab=alert-rules' },
       { key: 'space-audit', label: '操作审计', icon: 'List', target: '/settings?tab=space-audit' }
     ] },
     { key: 'platform-settings', label: '平台设置', group: true, admin: true, children: [
@@ -47,13 +48,14 @@ export const moduleMenus = {
       { key: 'minio', label: 'MinIO', icon: 'FolderOpened', target: '/settings?tab=minio', admin: true },
       { key: 'retention', label: '回收站设置', icon: 'Delete', target: '/settings?tab=retention', admin: true },
       { key: 'agent', label: '智能助手', icon: 'MagicStick', target: '/settings?tab=agent', admin: true },
+      { key: 'alert-channels', label: '告警通道', icon: 'Bell', target: '/settings?tab=alert-channels', admin: true },
       { key: 'audit', label: '操作审计', icon: 'List', target: '/settings?tab=audit', admin: true }
     ] }
   ]
 }
 
-export const managementTabs = ['members', 'datasource', 'space-audit', 'spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit']
-export const platformManagementTabs = ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit']
+export const managementTabs = ['members', 'datasource', 'alert-rules', 'space-audit', 'spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'alert-channels', 'audit']
+export const platformManagementTabs = ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'alert-channels', 'audit']
 
 export function getNavigationModules({ isAdmin = false, isSpaceAdmin = false, demo = false } = {}) {
   return navigationModules.filter(item => item.key !== 'management' || (!demo && (isAdmin || isSpaceAdmin)))
