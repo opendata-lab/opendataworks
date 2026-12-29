@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 // Data Studio 纯展示/判定工具：无 Vue 依赖、无副作用，纯输入输出，便于单测。
 // 从 DataStudioNew.vue 的格式化簇逐字抽出（P2-2 F1），行为保持不变。
 
@@ -30,10 +31,7 @@ export const formatStorageSize = (size) => {
   return value >= 10 ? `${value.toFixed(0)} ${units[unitIndex]}` : `${value.toFixed(1)} ${units[unitIndex]}`
 }
 
-export const formatDuration = (ms) => {
-  if (!ms) return '0ms'
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`
-}
+export const formatDuration = (ms) => formatDurationMs(ms || 0)
 
 export const formatDateTime = (value) => {
   if (!value) return '-'

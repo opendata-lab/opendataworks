@@ -1,3 +1,4 @@
+import { formatDuration } from '@/utils/duration'
 // 工作流实例行的展示映射与格式化纯工具，供执行监控与工作流详情「执行历史」共用。
 // 纯函数、无 Vue 依赖、无副作用，便于单测。
 import dayjs from 'dayjs'
@@ -64,11 +65,4 @@ export const formatInstanceDateTime = (datetime) => {
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : String(datetime)
 }
 
-export const formatDurationSeconds = (seconds) => {
-  const value = Number(seconds)
-  if (!Number.isFinite(value) || value < 0) return '-'
-  if (value < 60) return `${Math.round(value)}s`
-  const minutes = Math.floor(value / 60)
-  const remainingSeconds = Math.round(value % 60)
-  return `${minutes}m ${remainingSeconds}s`
-}
+export const formatDurationSeconds = formatDuration

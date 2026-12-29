@@ -58,10 +58,10 @@ describe('formatStorageSize', () => {
 
 describe('formatDuration', () => {
   it('formats ms and seconds, 0 for falsy', () => {
-    expect(formatDuration(0)).toBe('0ms')
-    expect(formatDuration(null)).toBe('0ms')
-    expect(formatDuration(250)).toBe('250ms')
-    expect(formatDuration(1500)).toBe('1.50s')
+    expect(formatDuration(0)).toBe('0 毫秒')
+    expect(formatDuration(null)).toBe('0 毫秒')
+    expect(formatDuration(250)).toBe('250 毫秒')
+    expect(formatDuration(1500)).toBe('1.5 秒')
   })
 })
 
