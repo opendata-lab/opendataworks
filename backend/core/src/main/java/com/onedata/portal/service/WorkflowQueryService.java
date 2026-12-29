@@ -242,7 +242,7 @@ public class WorkflowQueryService {
         List<WorkflowTaskRelation> rels = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery().in(WorkflowTaskRelation::getWorkflowId, wfIds));
         Set<Long> taskIds = rels.stream().map(WorkflowTaskRelation::getTaskId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, com.onedata.portal.entity.DataTask> taskById = taskIds.isEmpty() ? Map.of()
+        Map<Long, com.onedata.portal.entity.DataTask> taskById = taskIds.isEmpty() ? java.util.Collections.<Long, com.onedata.portal.entity.DataTask>emptyMap()
                 : dataTaskMapper.selectBatchIds(taskIds).stream().filter(Objects::nonNull)
                         .collect(Collectors.toMap(com.onedata.portal.entity.DataTask::getId, t -> t, (a, b) -> a));
         Map<Long, List<com.onedata.portal.entity.DataTask>> tasksByWf = rels.stream()
@@ -251,7 +251,7 @@ public class WorkflowQueryService {
                         Collectors.mapping(r -> taskById.get(r.getTaskId()), Collectors.toList())));
         Set<Long> pubIds = workflows.stream().map(DataWorkflow::getLastPublishedVersionId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, WorkflowVersion> pubById = pubIds.isEmpty() || workflowVersionMapper == null ? Map.of()
+        Map<Long, WorkflowVersion> pubById = pubIds.isEmpty() || workflowVersionMapper == null ? java.util.Collections.<Long, WorkflowVersion>emptyMap()
                 : workflowVersionMapper.selectBatchIds(pubIds).stream().filter(Objects::nonNull)
                         .collect(Collectors.toMap(WorkflowVersion::getId, v -> v, (a, b) -> a));
         for (DataWorkflow wf : workflows) {
