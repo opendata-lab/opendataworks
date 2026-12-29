@@ -116,7 +116,7 @@
                 </el-select>
               </td>
               <td class="mono">{{ row.taskName || '—' }}</td>
-              <td><span class="pill" :class="row.status === 'ok' ? 'ok' : row.status === 'warn' ? 'warn' : 'bad'">{{ row.reason }}</span></td>
+              <td class="reason-cell"><span class="pill" :class="row.status === 'ok' ? 'ok' : row.status === 'warn' ? 'warn' : 'bad'">{{ row.reason }}</span></td>
               <td><button type="button" class="link" @click="s.fieldDrawerRow = row">字段对比</button></td>
             </tr>
             <tr v-if="!s.previewLoading && !filteredPreviewRows.length"><td colspan="7" class="empty muted">无匹配映射行</td></tr>
@@ -454,6 +454,7 @@ th, td { text-align: left; padding: 8px 11px; border-bottom: 1px solid #e2e8f0; 
 th { color: #64748b; font-weight: 500; font-size: 12px; background: #f1f5f9; }
 tr:last-child td { border-bottom: 0; }
 .sub { display: block; font-size: 12px; color: #64748b; margin-top: 2px; }
+.reason-cell { white-space: normal; min-width: 180px; max-width: 280px; }
 .num { font-variant-numeric: tabular-nums; text-align: right; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .muted { color: #64748b; }

@@ -191,7 +191,7 @@ const ACTION_LABELS = {
   SPACE_BIND_DEFAULT: '设置空间默认配置', BACKUP_RUN: '立即备份', BACKUP_RETRY: '重试备份', BACKUP_RESOLVE: '标记恢复已处理',
   BACKUP_SCOPE_SAVE: '修改备份范围', BACKUP_SCOPE_DELETE: '移出备份范围',
   ALERT_CHANNEL_CREATE: '新增告警通道', ALERT_CHANNEL_UPDATE: '修改告警通道', ALERT_CHANNEL_DELETE: '删除告警通道',
-  TOKEN_ISSUE: '签发令牌', TOKEN_REVOKE: '撤销令牌', MCP_TOOLS_UPDATE: '修改 MCP 工具权限', SETTINGS_UPDATE: '修改平台设置'
+  BATCH_SYNC_GENERATE: '批量生成同步节点', TOKEN_ISSUE: '签发令牌', TOKEN_REVOKE: '撤销令牌', MCP_TOOLS_UPDATE: '修改 MCP 工具权限', SETTINGS_UPDATE: '修改平台设置'
 }
 const REASON_LABELS = {
   FORBIDDEN: '无权执行该操作', UNAUTHORIZED: '未登录或会话已失效', INVALID_ARGUMENT: '参数无效',
@@ -208,7 +208,7 @@ const FIELD_LABELS = {
   operation: '操作', versionId: '版本 ID', versionNo: '版本号', publishStatus: '发布状态', publishRecordId: '发布记录 ID', engineWorkflowCode: '调度引擎工作流编号',
   cascadeDeleteTasks: '同时删除任务', taskCount: '任务数', credentials: '凭据', host: '主机', port: '端口', engine: '引擎', type: '类型',
   clusterName: '数据源名称', computeSource: '计算源', enabled: '启用', comment: '说明', accountType: '账号类型', tokenId: '令牌 ID', expiresInDays: '有效天数',
-  toolScope: '工具范围', toolCount: '工具数', accepted: '已受理', runId: '运行 ID', runStatus: '运行状态', restoreMode: '恢复方式', targetRunId: '目标备份记录',
+  selectedCount: '已选表数', taskIds: '生成任务 ID', workflowId: '工作流 ID', toolScope: '工具范围', toolCount: '工具数', accepted: '已受理', runId: '运行 ID', runStatus: '运行状态', restoreMode: '恢复方式', targetRunId: '目标备份记录',
   targetDate: '目标日期', backupTableName: '备份表名', backupMode: '备份方式', scheduleCron: '调度表达式', scheduleState: '调度状态', nodeType: '节点类型',
   appliedCount: '已应用数', failedCount: '失败数', skippedCount: '跳过数', isDefault: '默认', autoSync: '自动同步', dolphinConfig: '调度配置', minioConfigName: 'MinIO 配置', spaceFilter: '空间范围', category: '操作类别', result: '结果筛选', source: '来源筛选', noChange: '无变化'
 }
