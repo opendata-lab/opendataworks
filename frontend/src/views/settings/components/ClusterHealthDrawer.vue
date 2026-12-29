@@ -48,7 +48,7 @@
           <el-table-column label="开始" width="110"><template #default="{ row }">{{ time(row.startedAt) }}</template></el-table-column>
           <el-table-column prop="user" label="用户" width="110" />
           <el-table-column prop="database" label="库" width="100" />
-          <el-table-column label="耗时" width="80"><template #default="{ row }"><span class="tnum">{{ Math.round(row.durationMs / 1000) }}s</span></template></el-table-column>
+          <el-table-column label="耗时" width="100"><template #default="{ row }"><span class="tnum">{{ formatDurationMs(row.durationMs) }}</span></template></el-table-column>
           <el-table-column label="扫描行数" width="100"><template #default="{ row }"><span class="tnum">{{ row.scanRows?.toLocaleString() ?? '—' }}</span></template></el-table-column>
           <el-table-column prop="statement" label="SQL" min-width="240" show-overflow-tooltip />
         </el-table>
@@ -88,6 +88,7 @@
 </template>
 
 <script setup>
+import { formatDurationMs } from '@/utils/duration'
 import { computed, reactive, ref, watch } from 'vue'
 import { computeSourceApi } from '@/api/doris'
 

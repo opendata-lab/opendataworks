@@ -1,3 +1,4 @@
+import { formatDuration } from '@/utils/duration'
 import { ElMessageBox } from 'element-plus'
 
 export const TYPES = {
@@ -19,7 +20,7 @@ export const resultType = result => result?.status === 'PASS' ? 'success'
 
 export function valueLabel(result) {
   if (result?.actualValue == null) return ''
-  if (result.ruleType === 'FRESHNESS' && result.strength === 'WEAK') return `数据年龄 ${result.actualValue} 秒`
+  if (result.ruleType === 'FRESHNESS' && result.strength === 'WEAK') return `数据年龄 ${formatDuration(result.actualValue)}`
   if (result.ruleType === 'ROW_COUNT') return `${result.actualValue} 行`
   if (result.ruleType === 'ROW_COUNT_CHANGE') return `波动 ${result.actualValue}%`
   if (result.ruleType === 'NULL_RATE') return `空值率 ${result.actualValue}%`

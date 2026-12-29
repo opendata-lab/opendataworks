@@ -206,7 +206,7 @@
               </template>
             </el-table-column>
             <el-table-column label="耗时" min-width="90">
-              <template #default="{ row }">{{ formatDuration(row.durationMs) }}</template>
+              <template #default="{ row }">{{ formatDurationMs(row.durationMs) }}</template>
             </el-table-column>
             <el-table-column label="变更统计" min-width="240">
               <template #default="{ row }">
@@ -337,7 +337,7 @@
         <el-descriptions-item label="范围">{{ scopeLabels[syncHistoryDetail.scopeType] || syncHistoryDetail.scopeType }} {{ syncHistoryDetail.scopeTarget || '-' }}</el-descriptions-item>
         <el-descriptions-item label="开始时间">{{ formatDateTime(syncHistoryDetail.startedAt) }}</el-descriptions-item>
         <el-descriptions-item label="结束时间">{{ formatDateTime(syncHistoryDetail.finishedAt) }}</el-descriptions-item>
-        <el-descriptions-item label="耗时">{{ formatDuration(syncHistoryDetail.durationMs) }}</el-descriptions-item>
+        <el-descriptions-item label="耗时">{{ formatDurationMs(syncHistoryDetail.durationMs) }}</el-descriptions-item>
         <el-descriptions-item label="错误数">{{ syncHistoryDetail.errorCount || 0 }}</el-descriptions-item>
         <el-descriptions-item label="错误摘要" :span="2">
           <div class="error-summary-box" data-testid="error-summary-box">{{ syncHistoryDetail.errorSummary || '-' }}</div>
@@ -430,6 +430,7 @@
 </template>
 
 <script setup>
+import { formatDurationMs } from '@/utils/duration'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@element-plus/icons-vue'
@@ -548,16 +549,6 @@ const formatDateTime = value => {
   return dayjs(value).format('YYYY-MM-DD HH:mm:ss')
 }
 
-const formatDuration = value => {
-  const ms = Number(value || 0)
-  if (!Number.isFinite(ms) || ms < 0) return '-'
-  if (ms < 1000) return `${ms}ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`
-  const seconds = Math.floor(ms / 1000)
-  const mins = Math.floor(seconds / 60)
-  const remain = seconds % 60
-  return `${mins}m ${remain}s`
-}
 
 const triggerLabels = { manual: '手动', auto: '周期' }
 const scopeLabels = { all: '全源', database: '数据库', table: '数据表' }

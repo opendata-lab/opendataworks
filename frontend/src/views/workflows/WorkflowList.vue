@@ -256,6 +256,7 @@
 </template>
 
 <script setup>
+import { formatDurationMs } from '@/utils/duration'
 import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, h } from 'vue'
 import dayjs from 'dayjs'
@@ -458,17 +459,8 @@ const formatDateTime = (value) => {
 }
 
 const formatDuration = (durationMs, startTime, endTime) => {
-  let duration = durationMs
-  if (!duration && startTime && endTime) {
-    duration = dayjs(endTime).diff(dayjs(startTime))
-  }
-  if (!duration) {
-    return '-'
-  }
-  const seconds = Math.floor(duration / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const remainSeconds = seconds % 60
-  return minutes ? `${minutes}分${remainSeconds}秒` : `${remainSeconds}秒`
+  const duration = durationMs || (startTime && endTime ? dayjs(endTime).diff(dayjs(startTime)) : 0)
+  return duration ? formatDurationMs(duration) : '-'
 }
 
 const formatLog = (log) => {

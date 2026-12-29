@@ -40,9 +40,9 @@ describe('workflow instance display', () => {
   })
 
   it('formats durations in seconds and falls back to a dash', () => {
-    expect(formatDurationSeconds(45)).toBe('45s')
-    expect(formatDurationSeconds(192)).toBe('3m 12s')
-    expect(formatDurationSeconds(0)).toBe('0s')
+    expect(formatDurationSeconds(45)).toBe('45 秒')
+    expect(formatDurationSeconds(192)).toBe('3 分 12 秒')
+    expect(formatDurationSeconds(0)).toBe('0 秒')
     expect(formatDurationSeconds(undefined)).toBe('-')
     expect(formatDurationSeconds('abc')).toBe('-')
     expect(formatDurationSeconds(-1)).toBe('-')

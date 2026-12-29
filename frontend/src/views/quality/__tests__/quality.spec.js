@@ -61,7 +61,8 @@ describe('Data Studio table quality', () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.text()).toContain('业务日期分区（dt = ${biz_date}）')
-    expect(wrapper.text()).toContain('通过')
+    expect(wrapper.text()).toContain('最近 2026-12-23 01:00')
+    expect(wrapper.text()).not.toContain('绿 通过')
     await press(wrapper, '立即检查')
     await flushPromises()
     expect(api.check).toHaveBeenCalledWith(1, 5, { bizDate: '2026-12-22' })
@@ -179,4 +180,16 @@ it('loads the dashboard, paginated rules and result filters in their respective 
   expect(api.rules).toHaveBeenCalledWith({ keyword: '', page: 1, size: 20, strength: '' })
   expect(api.results).toHaveBeenCalledWith({ keyword: '', page: 1, size: 20, status: '', days: 7, tableId: undefined })
   wrapper.unmount()
+})
+
+describe('freshness age label', () => {
+  it('picks seconds, minutes, hours or days by size', async () => {
+    const { valueLabel } = await import('../qualityDisplay')
+    const fresh = seconds => valueLabel({ ruleType: 'FRESHNESS', strength: 'WEAK', actualValue: seconds })
+    expect(fresh(7980)).toBe('数据年龄 2 小时 13 分')
+    expect(fresh(93600)).toBe('数据年龄 1 天 2 小时')
+    expect(fresh(600)).toBe('数据年龄 10 分')
+    expect(fresh(750)).toBe('数据年龄 12 分 30 秒')
+    expect(fresh(20)).toBe('数据年龄 20 秒')
+  })
 })

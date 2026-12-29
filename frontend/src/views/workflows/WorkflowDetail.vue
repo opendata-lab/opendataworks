@@ -569,7 +569,7 @@
                   <template #default="{ row }">{{ row.maxLoadedAt ? formatDateTime(row.maxLoadedAt) : '-' }}</template>
                 </el-table-column>
                 <el-table-column label="数据年龄" min-width="120">
-                  <template #default="{ row }">{{ humanizeAge(row.ageSeconds) }}</template>
+                  <template #default="{ row }">{{ formatDuration(row.ageSeconds) }}</template>
                 </el-table-column>
               </el-table>
               <el-empty
@@ -855,6 +855,7 @@ import { useRouter } from 'vue-router'
 import { Link, Delete, Edit, Plus, Close } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { formatDuration } from '@/utils/duration'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import { personalObjectsApi, onFavoriteChanged } from '@/api/personalObjects'
 import { normalizePositiveId, refKey } from '@/utils/objectLocation'
@@ -960,16 +961,6 @@ const FRESHNESS_STATUS = {
 }
 const freshnessStatusLabel = (s) => FRESHNESS_STATUS[s]?.label || s || '-'
 const freshnessStatusType = (s) => FRESHNESS_STATUS[s]?.type || 'info'
-const humanizeAge = (seconds) => {
-  if (seconds === null || seconds === undefined) return '-'
-  let s = Math.max(0, Number(seconds))
-  const d = Math.floor(s / 86400); s -= d * 86400
-  const h = Math.floor(s / 3600); s -= h * 3600
-  const m = Math.floor(s / 60)
-  if (d > 0) return h > 0 ? `${d} 天 ${h} 小时` : `${d} 天`
-  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`
-  return `${m} 分钟`
-}
 const loadWorkflowFreshness = async () => {
   const id = workflow.value?.workflow?.id
   if (!id) return

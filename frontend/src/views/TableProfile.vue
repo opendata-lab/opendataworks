@@ -57,7 +57,7 @@
               {{ result.sampleRows ? `样本 ${fmt(result.sampleRows)} 行` : '当前范围无数据' }}
               · {{ scopeLabel(result.scope) }}
               <template v-if="result.estimatedRows != null"> · 约 {{ fmt(result.estimatedRows) }} 行</template>
-              · 用时 {{ (result.elapsedMs / 1000).toFixed(1) }} 秒
+              · 用时 {{ formatDurationMs(result.elapsedMs) }}
             </div>
             <el-table v-if="result.sampleRows" :data="result.columns" border>
               <el-table-column prop="fieldName" label="字段" min-width="140" />
@@ -112,6 +112,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tableApi } from '@/api/table'
+import { formatDurationMs } from '@/utils/duration'
 
 const props = defineProps({ tableId: { type: [String, Number], required: true } })
 

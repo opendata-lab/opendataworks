@@ -39,7 +39,7 @@ describe('ClusterHealthDrawer', () => {
     expect(nodes).toContain('1.16 TB / 4.00 TB')
     expect(nodes).toContain('不可用')
     expect(nodes).toContain('离线')
-    expect(text).toContain('184s')
+    expect(text).toContain('3 分 4 秒')
     expect(text).toContain('2 个 tablet 副本不健康')
     expect(text).toContain('未分区大表读取失败：超时')
 
