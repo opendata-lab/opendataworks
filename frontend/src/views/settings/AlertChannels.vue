@@ -88,7 +88,7 @@
         </el-form-item>
         <el-form-item label="名称" required><el-input v-model.trim="form.name" maxlength="128" data-testid="ch-name" /></el-form-item>
         <el-form-item :label="form.type === 'FEISHU' ? 'Webhook 地址' : '接收地址'" :required="!form.id">
-          <el-input v-model.trim="form.url" :placeholder="form.id ? '已配置，留空保留原地址' : (form.type === 'FEISHU' ? 'https://open.feishu.cn/open-apis/bot/v2/hook/...' : 'https://...')" data-testid="ch-url" />
+          <el-input v-model.trim="form.url" :placeholder="form.id ? '已配置，留空保留原地址' : (form.type === 'FEISHU' ? 'https://open.feishu.cn/open-apis/bot/v2/hook/...' : 'http(s)://...')" data-testid="ch-url" />
         </el-form-item>
         <el-form-item label="签名密钥">
           <el-input v-model="form.secret" type="password" show-password :placeholder="secretPlaceholder" data-testid="ch-secret" />

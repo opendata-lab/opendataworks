@@ -60,8 +60,10 @@ public class AlertSender {
 
     InetAddress[] validate(Target target) {
         URI uri = parse(target.url());
-        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()))
-            throw new BusinessException("请填写有效的 HTTPS 接收地址，不能包含用户信息或片段");
+        // 飞书只认官方 HTTPS 地址；通用 Webhook 允许 http 和 https（内网系统常只有 http）
+        if (uri == null || !("https".equalsIgnoreCase(uri.getScheme())
+                || ("WEBHOOK".equals(target.type()) && "http".equalsIgnoreCase(uri.getScheme()))))
+            throw new BusinessException("请填写有效的 http(s) 接收地址，不能包含用户信息或片段");
         if ("FEISHU".equals(target.type())) {
             if (!"open.feishu.cn".equalsIgnoreCase(uri.getHost()) || uri.getRawQuery() != null
                     || (uri.getPort() != -1 && uri.getPort() != 443)

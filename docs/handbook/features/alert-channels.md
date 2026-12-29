@@ -17,7 +17,7 @@
    }
    ```
 
-2. 查看返回的 `data.success`、`httpStatus`、`businessCode`、`elapsedMs` 和 `reason`。通用 Webhook 以 HTTP 2xx 为成功，飞书还须返回数字业务码 0。测试只发一次，超时后先向接收方核实。接收地址要求 HTTPS，不跟随重定向，拒绝回环、链路本地和元数据地址。
+2. 查看返回的 `data.success`、`httpStatus`、`businessCode`、`elapsedMs` 和 `reason`。通用 Webhook 以 HTTP 2xx 为成功，飞书还须返回数字业务码 0。测试只发一次，超时后先向接收方核实。飞书须用官方 HTTPS 地址，通用 Webhook 可用 http 或 https（http 明文传输，建议只用于内网），不跟随重定向，拒绝回环、链路本地和元数据地址。
 3. 确认收到测试消息后，将草稿提交到 `POST /v1/alerts/channels`。同一地址只登记一次。默认启用，默认全部空间。指定空间时传 `allSpaces=false` 和非空、有效的 `spaceIds`。暂不启用可传 `enabled=false`。
 
 通用 Webhook 收到 UTF-8 JSON，测试事件为 `TEST`，附带 `space`、`object`、`occurredAt` 和门户 `url`。可选的 `headers` 为请求头名称到值的对象，不能覆盖 Host、传输控制头或签名头。填写 `secret` 后，`X-ODW-Signature` 为 `sha256=` 加以密钥对原始请求体计算的 HMAC-SHA256 小写十六进制值。
