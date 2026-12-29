@@ -73,7 +73,8 @@ public class DataTaskController {
             audit.putSummary("taskIds", result.created().stream().map(Outcome::taskId).toList())
                     .putSummary("workflowId", result.workflowId());
             if (result.workflowId() != null)
-                audit.object("WORKFLOW", result.workflowId().toString(), request.newWorkflowName());
+                audit.object("WORKFLOW", result.workflowId().toString(), request.newWorkflowName() != null
+                        ? request.newWorkflowName() : spaces.verifiedWorkflowName(result.workflowId(), spaceId));
         }
         return Result.success(result);
     }
