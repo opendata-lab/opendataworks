@@ -97,7 +97,7 @@ it('shows the SQL, runs and renders summary and distribution for the sample', as
   expect(info).toContain('样本 100 行')
   expect(info).toContain('分区 p20261227')
   expect(wrapper.text()).toContain('10%')
-  expect(wrapper.findAll('.bar').map(b => b.text().replace(/\s+/g, ''))).toEqual(['A60', 'B30'])
+  expect(wrapper.findAll('.bar').map(b => b.text().replace(/\s+/g, ''))).toEqual(['A60', 'B30', 'NULL10'])
 })
 
 it('cancels a running query, ignores its late response and resets when the table changes', async () => {

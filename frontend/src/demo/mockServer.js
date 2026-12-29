@@ -2981,7 +2981,7 @@ export const demoAdapter = async (config) => {
         if (f.isPrimary) return { ...base, distinctCount: 5000 - i * 50, allUnique: true, min: cat === 'NUMERIC' ? '1' : null, max: cat === 'NUMERIC' ? '5000' : null }
         if (cat === 'NUMERIC') return { ...base, distinctCount: 812, allUnique: false, min: '0', max: '9860.50', avg: '312.48', zeroCount: 120, zeroRate: 0.024 }
         if (cat === 'DATETIME') return { ...base, distinctCount: 30, allUnique: false, min: '2026-11-28 00:00:00', max: '2026-12-27 23:59:59' }
-        return { ...base, distinctCount: 4, allUnique: false, emptyCount: 0, emptyRate: 0, topValues: [{ value: '甲', count: 2400 }, { value: '乙', count: 1500 }, { value: '丙', count: 900 }, { value: null, count: 200 }] }
+        return { ...base, distinctCount: 4, allUnique: false, emptyCount: 0, emptyRate: 0, topValues: [{ value: '甲', count: 2400 }, { value: '乙', count: 1500 }, { value: '丙', count: 900 }] }
       })
     })
   }

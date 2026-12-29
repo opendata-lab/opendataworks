@@ -78,9 +78,9 @@
               <section v-for="c in result.columns" :key="c.fieldId" class="profile-card">
                 <h4>{{ c.fieldName }} <small>{{ c.fieldComment }}</small></h4>
                 <div v-if="c.topValues?.length" class="bars">
-                  <div v-for="v in c.topValues" :key="`${v.value}`" class="bar">
+                  <div v-for="v in distribution(c)" :key="v.value == null ? '\u0000null' : `v:${v.value}`" class="bar">
                     <span :class="{ muted: v.value == null }">{{ v.value == null ? 'NULL' : (v.value === '' ? '（空串）' : v.value) }}</span>
-                    <span class="track"><i :style="{ width: `${(v.count / c.topValues[0].count) * 100}%` }" /></span>
+                    <span class="track"><i :style="{ width: `${(v.count / maxCount(c)) * 100}%` }" /></span>
                     <span class="num">{{ fmt(v.count) }}</span>
                   </div>
                 </div>
@@ -156,6 +156,10 @@ function feature(c) {
   if (c.category === 'DATETIME' && c.min != null) return `${c.min} ~ ${c.max}`
   return '—'
 }
+
+// 文本列：非空值频次在前，NULL 另起一行灰显（与字符串 "NULL" 区分）
+const distribution = c => (c.nullCount > 0 ? [...c.topValues, { value: null, count: c.nullCount }] : c.topValues)
+const maxCount = c => Math.max(...distribution(c).map(v => v.count), 1)
 
 function stopTimer() {
   if (timer) clearInterval(timer)
