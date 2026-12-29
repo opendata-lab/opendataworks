@@ -11,7 +11,8 @@ public final class NotificationModels {
 
     public static final String CAT_RUN_FAILED = "RUN_FAILED", CAT_QUALITY = "QUALITY",
             CAT_SOURCE_SYNC = "SOURCE_SYNC", CAT_METADATA = "METADATA",
-            CAT_RO_ISOLATION = "RO_ISOLATION", CAT_MEMBERSHIP = "MEMBERSHIP", CAT_BACKUP = "BACKUP";
+            CAT_RO_ISOLATION = "RO_ISOLATION", CAT_MEMBERSHIP = "MEMBERSHIP", CAT_BACKUP = "BACKUP",
+            CAT_SCHEMA_CHANGED = "SCHEMA_CHANGED";
 
     public record CategorySpec(String category, String label, String description, boolean comingSoon, boolean adminOnly) {}
 
@@ -20,12 +21,13 @@ public final class NotificationModels {
             new CategorySpec(CAT_QUALITY, "数据质量异常", "表质量规则未通过与恢复提醒", false, false),
             new CategorySpec(CAT_SOURCE_SYNC, "数据源调度同步失败", "空间数据源调度账号同步到 Dolphin 失败提醒", false, false),
             new CategorySpec(CAT_METADATA, "元数据采集失败", "空间数据源或计算源元数据采集异常提醒", false, false),
+            new CategorySpec(CAT_SCHEMA_CHANGED, "上游表结构变化", "直接上游表删列或改类型时提醒下游表负责人", false, false),
             new CategorySpec(CAT_RO_ISOLATION, "只读账号未隔离", "空间数据源未配置独立只读账号时的安全提醒", false, false),
             new CategorySpec(CAT_MEMBERSHIP, "空间成员与角色变更", "被加入/移出空间或角色调整时的个人通知", false, false),
             new CategorySpec(CAT_BACKUP, "数据备份异常", "可见库的备份失败（空间管理员与平台管理员），备份空间超过 80%（仅平台管理员）", false, false));
 
     public static final Set<String> VALID_CATEGORIES = Set.of(
-            CAT_RUN_FAILED, CAT_QUALITY, CAT_SOURCE_SYNC, CAT_METADATA, CAT_RO_ISOLATION, CAT_MEMBERSHIP, CAT_BACKUP);
+            CAT_RUN_FAILED, CAT_QUALITY, CAT_SOURCE_SYNC, CAT_METADATA, CAT_SCHEMA_CHANGED, CAT_RO_ISOLATION, CAT_MEMBERSHIP, CAT_BACKUP);
 
     public record NotificationItem(String eventId, String category, LocalDateTime occurredAt, ObjectRef ref, String spaceName,
             String title, String summary, LocalDateTime readAt, boolean recovered, String status, boolean hasPending,

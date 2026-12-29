@@ -19,4 +19,5 @@ public class NotificationEvent {
     private LocalDateTime occurredAt;
     private String detailCode;
     private Long historyId;
+    private String contextJson;
 }

@@ -53,6 +53,9 @@ public class TableMetadataVersionService {
     private final DataTableVersionMapper dataTableVersionMapper;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     /**
      * 捕获一次版本：从 DB 重载表与字段（调用方实体可能是部分更新，不可信）， 构建规范化快照并与最新版本哈希比对，仅在变化时插入新版本。
      * 任何异常只记日志不上抛——同步路径运行在大事务中，版本记录失败不允许回滚业务写入。
@@ -92,6 +95,10 @@ public class TableMetadataVersionService {
             version.setTriggerSource(triggerSource);
             version.setCreatedBy(resolveOperator(operator));
             dataTableVersionMapper.insert(version);
+            if (latest != null && TRIGGER_METADATA_SYNC.equals(triggerSource) && events != null) {
+                SchemaChangedEvent change = schemaBreaks(tableId, version.getId(), latest.getMetadataSnapshot(), snapshotJson);
+                if (change != null) events.publishEvent(change);
+            }
             return version;
         } catch (DuplicateKeyException e) {
             // 手动编辑与定时同步并发捕获同一表时由唯一键兜底，跳过本次记录
@@ -282,6 +289,23 @@ public class TableMetadataVersionService {
             log.warn("Failed to build change summary", e);
             return "元数据变更";
         }
+    }
+
+    /** 只取删列和改类型；新增列、只改注释等返回 null */
+    SchemaChangedEvent schemaBreaks(Long tableId, Long versionId, String previousJson, String currentJson) {
+        TableVersionCompareResponse diff = new TableVersionCompareResponse();
+        diffColumns(readSnapshot(previousJson), readSnapshot(currentJson), diff);
+        List<SchemaChangedEvent.TypeChange> types = new ArrayList<>();
+        for (TableVersionCompareResponse.ColumnChange column : diff.getColumnsModified()) {
+            for (TableVersionCompareResponse.AttributeChange change : column.getChanges()) {
+                if ("fieldType".equals(change.getName())) {
+                    types.add(new SchemaChangedEvent.TypeChange(column.getFieldName(), change.getOldValue(), change.getNewValue()));
+                }
+            }
+        }
+        if (diff.getColumnsRemoved().isEmpty() && types.isEmpty()) return null;
+        return new SchemaChangedEvent(tableId, versionId, java.time.LocalDateTime.now(),
+                List.copyOf(diff.getColumnsRemoved()), List.copyOf(types));
     }
 
     // ---------------- 结构化 diff ----------------

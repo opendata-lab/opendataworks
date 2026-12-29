@@ -9,6 +9,7 @@ export const NOTIFICATION_CATEGORY_LABELS = Object.freeze({
   QUALITY_WEAK: '弱规则',
   SOURCE_SYNC: '数据源调度同步失败',
   METADATA: '元数据采集失败',
+  SCHEMA_CHANGED: '上游表结构变化',
   RO_ISOLATION: '只读账号未隔离',
   MEMBERSHIP: '空间成员与角色变更',
   BACKUP: '数据备份异常'

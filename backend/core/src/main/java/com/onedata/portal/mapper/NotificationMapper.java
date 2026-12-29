@@ -15,13 +15,13 @@ public interface NotificationMapper extends BaseMapper<NotificationEvent> {
     @Data
     class InboxRow {
         private Long eventId, objectId, spaceId, historyId;
-        private String category, objectType, detailCode;
+        private String category, objectType, detailCode, contextJson;
         private LocalDateTime occurredAt, readAt;
     }
 
     @Select("""
             SELECT e.id AS event_id, e.category, e.object_type, e.object_id, e.space_id,
-                   e.occurred_at, e.detail_code, e.history_id, r.read_at
+                   e.occurred_at, e.detail_code, e.history_id, e.context_json, r.read_at
             FROM notification_recipient_rel r
             JOIN notification_event e ON e.id = r.event_id
             WHERE r.user_id = #{userId}
@@ -30,7 +30,7 @@ public interface NotificationMapper extends BaseMapper<NotificationEvent> {
 
     @Select("""
             SELECT e.id AS event_id, e.category, e.object_type, e.object_id, e.space_id,
-                   e.occurred_at, e.detail_code, e.history_id, r.read_at
+                   e.occurred_at, e.detail_code, e.history_id, e.context_json, r.read_at
             FROM notification_recipient_rel r
             JOIN notification_event e ON e.id = r.event_id
             WHERE r.user_id = #{userId} AND e.id = #{eventId}""")
