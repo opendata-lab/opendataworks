@@ -25,7 +25,6 @@
         {{ valueLabel(rule.recent[0]) }}
       </div>
     </div>
-    <p v-if="rules.length" class="recent">最近 7 次结果 · 绿 通过 · 红 强规则未通过 · 黄 弱规则未通过 · 灰 执行失败</p>
     <QualityRuleDrawer v-if="drawer" v-model="drawer" :rule="editing" :table="table" :readonly="!canWrite" @changed="reload" />
   </section>
   <el-empty v-else description="表尚未纳入数据目录" :image-size="64" />

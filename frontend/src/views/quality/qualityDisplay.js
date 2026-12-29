@@ -17,9 +17,21 @@ export const timeLabel = value => value?.replace('T', ' ').slice(0, 16) || '—'
 export const resultType = result => result?.status === 'PASS' ? 'success'
   : result?.status === 'FAIL' ? (result.strength === 'STRONG' ? 'danger' : 'warning') : 'info'
 
+/** 按大小自适应：x 秒 / x 分 y 秒 / x 小时 y 分 / x 天 y 小时 */
+export function durationLabel(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds)))
+  if (!Number.isFinite(total)) return '—'
+  const d = Math.floor(total / 86400), h = Math.floor((total % 86400) / 3600), m = Math.floor((total % 3600) / 60)
+  if (d) return h ? `${d} 天 ${h} 小时` : `${d} 天`
+  if (h) return m ? `${h} 小时 ${m} 分` : `${h} 小时`
+  const sec = total % 60
+  if (m) return sec ? `${m} 分 ${sec} 秒` : `${m} 分`
+  return `${sec} 秒`
+}
+
 export function valueLabel(result) {
   if (result?.actualValue == null) return ''
-  if (result.ruleType === 'FRESHNESS' && result.strength === 'WEAK') return `数据年龄 ${result.actualValue} 秒`
+  if (result.ruleType === 'FRESHNESS' && result.strength === 'WEAK') return `数据年龄 ${durationLabel(result.actualValue)}`
   if (result.ruleType === 'ROW_COUNT') return `${result.actualValue} 行`
   if (result.ruleType === 'ROW_COUNT_CHANGE') return `波动 ${result.actualValue}%`
   if (result.ruleType === 'NULL_RATE') return `空值率 ${result.actualValue}%`
