@@ -98,6 +98,8 @@
 平台在 `operation_audit` 表记录经认证的写操作事件，默认保留 180 天并由每日定时任务按同一时钟分批清理；所有查询与详情接口独立施加 180 天下界，清理延迟不扩大可见窗口，清理本身不产生递归事件。
 
 - **身份与结果**：以认证主体为准（门户登录人、服务账号及“服务账号 代 用户”、显式系统任务“系统”），忽略请求体自报操作人。服务端生成 `requestId`，IP 经受信代理时取转发的客户端地址，否则取对端地址（系统任务留空）。业务提交成功记 `SUCCESS`，显式失败、异常或事务回滚记 `FAILED`，权限拒绝记 `DENIED`，仅保存固定原因码与白名单变更项（如空间成员新增、角色变更前后值与移除）。
-- **查询接口**（仅登录普通用户会话可读，服务令牌与跨空间访问均被拒绝；角色变更后重新校验）：
+- **查询与导出接口**（仅登录普通用户会话可读，服务令牌与跨空间访问均被拒绝；角色变更后重新校验）：
   - 平台管理员：`GET /v1/operation-audits`、`GET /v1/operation-audits/{id}`，支持 `from`/`to`（左闭右开，默认近 7 天）、`actor`、`category`、`result`、`source`、`spaceId`（含 `platform` 平台级）、`q`（对象名或请求 ID）、`quick=all|bad|mine`、`page`（每页固定 20 条）。返回 `items`、`total` 与 `counts{all,bad,mine}`（在普通筛选后、快捷过滤前统计；`bad` 含失败与被拒绝，`mine` 含本人及代本人执行）。
-  - 空间管理员：`GET /v1/spaces/{spaceId}/operation-audits`、`GET /v1/spaces/{spaceId}/operation-audits/{id}`，要求该空间有效 `ADMIN` 角色，强制按路径 `spaceId` 过滤；跨域或超出 180 天的详情统一返回 404。
+  - 平台导出：`POST /v1/operation-audits/export`，仅平台管理员登录会话可调，接受与列表相同的筛选条件及 `format=CSV|JSON`（默认 `CSV`），单次上限 50,000 条（写出前按当前筛选重查，超限返回 400）。导出同一脱敏投影，CSV 带 UTF-8 BOM 并做 RFC 4180 转义与电子表格公式注入防护；以服务端写流完成为准，断流记 `FAILED`，完成后追加本次审计导出记录，导出内容不包含本次导出自身。
+  - 空间管理员：`GET /v1/spaces/{spaceId}/operation-audits`、`GET /v1/spaces/{spaceId}/operation-audits/{id}`，要求该空间有效 `ADMIN` 角色，强制按路径 `spaceId` 过滤；跨域或超出 180 天的详情统一返回 404，不提供导出接口。
+- **管理中心页面**：平台管理员通过 **管理中心 → 平台设置 → 操作审计**（`/settings?tab=audit`）查看全部及平台级事件并按当前筛选导出 CSV/JSON（导出后自动刷新列表）；空间管理员通过 **管理中心 → 空间设置 → 操作审计**（`/settings?tab=space-audit`）查看当前所选可管理空间的记录（无空间列、空间筛选和导出按钮，切换空间时立即清空已打开的详情抽屉）。点击任意行打开右侧详情抽屉，可复制事件 ID 和请求 ID，查看来源 IP、失败或拒绝原因、变更前后对比、摘要以及可展开的脱敏 JSON。

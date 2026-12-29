@@ -6,6 +6,8 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.onedata.auth.annotation.RequireRole;
 import com.onedata.auth.aspect.AuthorizationAspect;
 import com.onedata.auth.context.CurrentPrincipal;
@@ -27,15 +29,21 @@ import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.SpaceAccessService;
 import com.onedata.portal.service.SpaceLifecycleService;
 import com.onedata.portal.service.SpaceProjectService;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -191,5 +199,129 @@ class OperationAuditControllerTest {
         assertEquals("FAILED", saved.get(2).getResult());
         assertEquals("RESULT_FAILED", saved.get(2).getReasonCode());
         assertEquals("PROBE_FAIL", saved.get(2).getAction());
+    }
+
+    @Test
+    void exportEnforcesPermissionCapCsvFormulaDefenseJsonProjectionAndExcludesSelf() throws Exception {
+        MockMvc mvc = buildMvc();
+        List<OperationAudit> store = new ArrayList<>();
+        OperationAudit row = new OperationAudit();
+        row.setId(501L);
+        row.setRequestId("req-501");
+        row.setOccurredAt(LocalDateTime.of(2026, 12, 28, 9, 55, 0));
+        row.setActorType("USER");
+        row.setActorId(5L);
+        row.setActorName("=CMD('calc')");
+        row.setSource("PORTAL");
+        row.setIp("10.0.8.21");
+        row.setSpaceId(1L);
+        row.setSpaceName("交易");
+        row.setCategory("DATASOURCE");
+        row.setAction("DATASOURCE_UPDATE");
+        row.setObjectType("DATASOURCE");
+        row.setObjectId("12");
+        row.setObjectName("+evil,\"quoted\"\nline2");
+        row.setResult("SUCCESS");
+        row.setChanges("[{\"field\":\"password\",\"before\":null,\"after\":\"凭据已变更\"}]");
+        row.setSummary("{\"format\":\"CSV\",\"rowCount\":3}");
+        store.add(row);
+
+        when(auditMapper.insert(any(OperationAudit.class))).thenAnswer(inv -> {
+            OperationAudit inserted = inv.getArgument(0);
+            inserted.setId(900L + store.size());
+            store.add(inserted);
+            return 1;
+        });
+
+        // 1. Space admin & service token calling platform export -> 403 + DENIED self-audit
+        PrincipalContextHolder.setContext(spaceAdmin);
+        mvc.perform(post("/v1/operation-audits/export")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"CSV\"}"))
+                .andExpect(status().isForbidden());
+        assertEquals("DENIED", store.get(store.size() - 1).getResult());
+        assertEquals("AUDIT_EXPORT", store.get(store.size() - 1).getAction());
+
+        CurrentPrincipal svcAdmin = new CurrentPrincipal(9L, CurrentPrincipal.AccountType.SERVICE,
+                CurrentPrincipal.AuthenticationMethod.SERVICE_TOKEN, "svc-admin", "admin",
+                "service_token", 0, null, null, 9L);
+        PrincipalContextHolder.setContext(svcAdmin);
+        mvc.perform(post("/v1/operation-audits/export")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"CSV\"}"))
+                .andExpect(status().isForbidden());
+        assertEquals("DENIED", store.get(store.size() - 1).getResult());
+
+        // 2. Cap boundary: 50,001 rejected before streaming (no rowCount in summary); 50,000 allowed
+        PrincipalContextHolder.setContext(platformAdmin);
+        CountsRow overCap = new CountsRow();
+        overCap.setAllCount(50_001);
+        when(auditMapper.selectCounts(any())).thenReturn(overCap);
+        mvc.perform(post("/v1/operation-audits/export")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"CSV\"}"))
+                .andExpect(status().isBadRequest());
+        verify(auditMapper, never()).selectPage(any());
+        OperationAudit capFail = store.get(store.size() - 1);
+        assertEquals("FAILED", capFail.getResult());
+        assertEquals("EXPORT_LIMIT_EXCEEDED", capFail.getReasonCode());
+        assertFalse(capFail.getSummary().contains("rowCount"));
+
+        CountsRow atCap = new CountsRow();
+        atCap.setAllCount(50_000);
+        when(auditMapper.selectCounts(any())).thenReturn(atCap);
+        when(auditMapper.selectPage(any())).thenAnswer(inv -> List.of(row));
+        MvcResult csvRes = mvc.perform(post("/v1/operation-audits/export")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"CSV\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString(".csv")))
+                .andReturn();
+        String csv = new String(csvRes.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
+        assertTrue(csv.startsWith("\uFEFFid,requestId,occurredAt,"));
+        // OWASP formula defense + RFC 4180 quoting
+        assertTrue(csv.contains("'=CMD('calc')"));
+        assertTrue(csv.contains("\"'+evil,\"\"quoted\"\"\nline2\""));
+        // Export does not include its own self-audit row
+        assertFalse(csv.contains("AUDIT_EXPORT"));
+        OperationAudit csvAudit = store.get(store.size() - 1);
+        assertEquals("SUCCESS", csvAudit.getResult());
+        assertEquals("AUDIT_EXPORT", csvAudit.getAction());
+        assertTrue(csvAudit.getSummary().contains("\"format\":\"CSV\""));
+        assertTrue(csvAudit.getSummary().contains("\"rowCount\":1"));
+
+        // 3. JSON export returns sanitized projection and excludes itself
+        CountsRow one = new CountsRow();
+        one.setAllCount(1);
+        when(auditMapper.selectCounts(any())).thenReturn(one);
+        when(auditMapper.selectPage(any())).thenAnswer(inv -> List.of(row));
+        MvcResult jsonRes = mvc.perform(post("/v1/operation-audits/export")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"format\":\"JSON\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString(".json")))
+                .andReturn();
+        JsonNode arr = new ObjectMapper().readTree(jsonRes.getResponse().getContentAsByteArray());
+        assertEquals(1, arr.size());
+        assertEquals("501", arr.get(0).get("id").asText());
+        assertEquals("2026-12-28 09:55:00", arr.get(0).get("occurredAt").asText());
+        assertEquals("凭据已变更", arr.get(0).get("changes").get(0).get("after").asText());
+        assertNotEquals("AUDIT_EXPORT", arr.get(0).get("action").asText());
+        OperationAudit jsonAudit = store.get(store.size() - 1);
+        assertEquals("SUCCESS", jsonAudit.getResult());
+        assertTrue(jsonAudit.getSummary().contains("\"format\":\"JSON\""));
+
+        // 4. Broken stream during write records FAILED (STREAM_WRITE_FAILED) without rowCount
+        OperationAuditContext.Handle h = auditService.open("req-broken", platformAdmin,
+                OperationAuditService.SOURCE_PORTAL, null, "10.0.0.9",
+                OperationAuditService.CAT_EXPORT, OperationAuditService.ACTION_AUDIT_EXPORT, "OPERATION_AUDIT");
+        try {
+            assertThrows(IOException.class, () -> auditService.exportPlatform(
+                    new OperationAuditService.ExportRequest(null, null, null, null, null, null, null, null, null, "CSV"),
+                    meta -> new OutputStream() {
+                        @Override public void write(int b) throws IOException { throw new IOException("client reset"); }
+                    }));
+        } finally {
+            auditService.close(h);
+        }
+        OperationAudit brokenAudit = store.get(store.size() - 1);
+        assertEquals("FAILED", brokenAudit.getResult());
+        assertEquals("STREAM_WRITE_FAILED", brokenAudit.getReasonCode());
+        assertFalse(brokenAudit.getSummary().contains("rowCount"));
     }
 }

@@ -13,9 +13,9 @@ public interface OperationAuditMapper extends BaseMapper<OperationAudit> {
 
     @Data
     class QueryFilter {
-        private LocalDateTime from, to;
+        private LocalDateTime from, to, cursorOccurredAt;
         private Boolean platformOnly;
-        private Long spaceId, currentUserId;
+        private Long spaceId, currentUserId, cursorId;
         private String actorPattern, category, result, source, qPattern, quick;
         private int limit, offset;
     }
@@ -47,6 +47,7 @@ public interface OperationAuditMapper extends BaseMapper<OperationAudit> {
     @Select("<script>SELECT " + COLS + " FROM operation_audit " + FILTER_WHERE + """
             <if test="q.quick == 'bad'">AND result IN ('FAILED', 'DENIED')</if>
             <if test="q.quick == 'mine'">AND ((actor_type = 'USER' AND actor_id = #{q.currentUserId}) OR on_behalf_id = #{q.currentUserId})</if>
+            <if test="q.cursorOccurredAt != null and q.cursorId != null">AND (occurred_at &lt; #{q.cursorOccurredAt} OR (occurred_at = #{q.cursorOccurredAt} AND id &lt; #{q.cursorId}))</if>
             ORDER BY occurred_at DESC, id DESC LIMIT #{q.limit} OFFSET #{q.offset}</script>""")
     List<OperationAudit> selectPage(@Param("q") QueryFilter q);
 
