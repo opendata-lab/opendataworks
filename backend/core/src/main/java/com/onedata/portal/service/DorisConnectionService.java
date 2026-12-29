@@ -786,44 +786,69 @@ public class DorisConnectionService {
         return listPartitions(clusterId, database, tableName, true);
     }
 
+    /** 使用调用方已打开的 Doris 只读连接读取分区列表，复用同一套结果解析。 */
+    public List<TablePartitionInfo> listPartitions(
+            Connection connection, String database, String tableName, int timeoutSeconds)
+            throws SQLException {
+        String sql = "SHOW PARTITIONS FROM " + quoteBacktick(database) + "." + quoteBacktick(tableName);
+        try (Statement stmt = connection.createStatement()) {
+            if (timeoutSeconds > 0) {
+                try {
+                    stmt.setQueryTimeout(timeoutSeconds);
+                } catch (SQLException ignored) {
+                    // Driver or mock without query timeout support.
+                }
+            }
+            try (ResultSet rs = stmt.executeQuery(sql)) {
+                return parsePartitions(rs);
+            }
+        }
+    }
+
     private List<TablePartitionInfo> listPartitions(
             Long clusterId, String database, String tableName, boolean asSystem) {
         DorisCluster cluster = resolveCluster(clusterId);
         adapterRegistry.requireCapability(cluster.getSourceType(), "partitions");
         String sql = "SHOW PARTITIONS FROM " + quoteIdentifier(cluster, database)
                 + "." + quoteIdentifier(cluster, tableName);
-        List<TablePartitionInfo> partitions = new ArrayList<>();
 
         try (Connection connection = asSystem ? getSystemConnection(cluster, null)
                 : DatasourceSubjectAccessService.freshnessSpace() != null
                     ? subjectAccounts.openFreshnessConnection(cluster.getId(), null) : getConnection(cluster, null);
                 Statement stmt = connection.createStatement();
                 ResultSet rs = stmt.executeQuery(sql)) {
-
-            Set<String> columns = availableColumnLabels(rs.getMetaData());
-            while (rs.next()) {
-                TablePartitionInfo info = new TablePartitionInfo();
-                info.setPartitionName(readString(rs, columns, "PartitionName"));
-                info.setPartitionKey(readString(rs, columns, "PartitionKey"));
-                info.setRange(readString(rs, columns, "Range"));
-                info.setDistributionKey(readString(rs, columns, "DistributionKey"));
-                info.setBuckets(readInteger(rs, columns, "Buckets"));
-                info.setReplicationNum(readInteger(rs, columns, "ReplicationNum"));
-                info.setDataSize(readString(rs, columns, "DataSize"));
-                info.setRowCount(readLong(rs, columns, "RowCount"));
-                info.setState(readString(rs, columns, "State"));
-                info.setStorageMedium(readString(rs, columns, "StorageMedium"));
-                info.setVisibleVersionTime(readString(rs, columns, "VisibleVersionTime"));
-                info.setPartitionId(readLong(rs, columns, "PartitionId"));
-                info.setVisibleVersion(readLong(rs, columns, "VisibleVersion"));
-                partitions.add(info);
-            }
+            return parsePartitions(rs);
         } catch (SQLException e) {
             log.error("Failed to list partitions for {}.{}", database, tableName, e);
             throw new RuntimeException("获取分区列表失败: " + e.getMessage(), e);
         }
+    }
 
+    private List<TablePartitionInfo> parsePartitions(ResultSet rs) throws SQLException {
+        List<TablePartitionInfo> partitions = new ArrayList<>();
+        Set<String> columns = availableColumnLabels(rs.getMetaData());
+        while (rs.next()) {
+            TablePartitionInfo info = new TablePartitionInfo();
+            info.setPartitionName(readString(rs, columns, "PartitionName"));
+            info.setPartitionKey(readString(rs, columns, "PartitionKey"));
+            info.setRange(readString(rs, columns, "Range"));
+            info.setDistributionKey(readString(rs, columns, "DistributionKey"));
+            info.setBuckets(readInteger(rs, columns, "Buckets"));
+            info.setReplicationNum(readInteger(rs, columns, "ReplicationNum"));
+            info.setDataSize(readString(rs, columns, "DataSize"));
+            info.setRowCount(readLong(rs, columns, "RowCount"));
+            info.setState(readString(rs, columns, "State"));
+            info.setStorageMedium(readString(rs, columns, "StorageMedium"));
+            info.setVisibleVersionTime(readString(rs, columns, "VisibleVersionTime"));
+            info.setPartitionId(readLong(rs, columns, "PartitionId"));
+            info.setVisibleVersion(readLong(rs, columns, "VisibleVersion"));
+            partitions.add(info);
+        }
         return partitions;
+    }
+
+    static String quoteBacktick(String identifier) {
+        return "`" + identifier.replace("`", "``") + "`";
     }
 
     /**

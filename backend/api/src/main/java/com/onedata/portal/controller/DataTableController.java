@@ -13,6 +13,7 @@ import com.onedata.portal.dto.TableFreshnessRequest;
 import com.onedata.portal.dto.TableFreshnessResponse;
 import com.onedata.portal.dto.TableOption;
 import com.onedata.portal.dto.TablePartitionInfo;
+import com.onedata.portal.dto.TableProfileDtos;
 import com.onedata.portal.dto.TableRelatedLineageResponse;
 import com.onedata.portal.dto.TableRelatedTasksResponse;
 import com.onedata.portal.dto.TableSearchResult;
@@ -24,6 +25,7 @@ import com.onedata.portal.entity.TableStatisticsHistory;
 import com.onedata.portal.service.DataTableMetadataSyncService;
 import com.onedata.portal.service.DataTableQueryService;
 import com.onedata.portal.service.DataTableService;
+import com.onedata.portal.service.TableProfileService;
 import com.onedata.portal.service.freshness.TableFreshnessService;
 
 import lombok.RequiredArgsConstructor;
@@ -51,6 +53,7 @@ public class DataTableController {
     private final DataTableMetadataSyncService dataTableMetadataSyncService;
     private final TableFreshnessService tableFreshnessService;
     private final com.onedata.portal.service.backup.SpaceBackupService spaceBackupService;
+    private final TableProfileService tableProfileService;
 
     /** 分页查询表列表 */
     @GetMapping
@@ -405,6 +408,35 @@ public class DataTableController {
         } catch (Exception e) {
             return Result.fail(e.getMessage());
         }
+    }
+
+    // ---- 字段按需剖析（仅 API 与门户使用，固定当前空间 VIEWER 只读账号） ----
+
+    @RequireAuth
+    @GetMapping("/{id}/profile/options")
+    public Result<TableProfileDtos.OptionsResponse> profileOptions(@PathVariable Long id) {
+        return Result.success(tableProfileService.options(id));
+    }
+
+    @RequireAuth
+    @PostMapping("/{id}/profile/preview")
+    public Result<TableProfileDtos.PreviewResponse> profilePreview(
+            @PathVariable Long id, @RequestBody TableProfileDtos.PreviewRequest request) {
+        return Result.success(tableProfileService.preview(id, request));
+    }
+
+    @RequireAuth
+    @PostMapping("/{id}/profile/run")
+    public Result<TableProfileDtos.RunResponse> profileRun(
+            @PathVariable Long id, @RequestBody TableProfileDtos.RunRequest request) {
+        return Result.success(tableProfileService.run(id, request));
+    }
+
+    @RequireAuth
+    @PostMapping("/{id}/profile/cancel")
+    public Result<TableProfileDtos.CancelResponse> profileCancel(
+            @PathVariable Long id, @RequestBody TableProfileDtos.CancelRequest request) {
+        return Result.success(tableProfileService.cancel(id, request));
     }
 
     /** 预览表数据 */

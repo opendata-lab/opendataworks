@@ -233,4 +233,28 @@ class DatasourceSubjectAccessServiceTest {
                 denyEx.getMessage());
     }
 
+    @Test
+    void openViewerConnectionAlwaysUsesViewerSlotAndReadableColumnsFailsClosed() throws Exception {
+        PrincipalContextHolder.setContext(new CurrentPrincipal("17", "alice", "admin", "local"));
+        when(spaces.currentRole()).thenReturn("ADMIN");
+        DorisCluster doris = new DorisCluster();
+        doris.setId(1L);
+        doris.setSourceType("DORIS");
+        when(clusters.selectById(1L)).thenReturn(doris);
+        when(accounts.slot(any(), eq("VIEWER"))).thenAnswer(inv -> {
+            var account = new SpaceDatasourceAccount();
+            account.setUsername("space_viewer");
+            account.setPasswordCipher(cipher.encrypt("viewer-pwd"));
+            return account;
+        });
+
+        service.openViewerConnection(1L, "sales");
+        verify(factory).open(eq("DORIS"), any(), eq("sales"), eq("space_viewer"), eq("viewer-pwd"), eq(true));
+
+        java.sql.Connection broken = mock(java.sql.Connection.class);
+        when(broken.createStatement()).thenThrow(new java.sql.SQLException("connection reset"));
+        assertThrows(com.onedata.auth.exception.ForbiddenException.class,
+                () -> service.readableColumns(1L, broken, "sales", "orders"));
+    }
+
 }
