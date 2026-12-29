@@ -191,13 +191,26 @@ const REASON_LABELS = {
   FORBIDDEN: '无权执行该操作', UNAUTHORIZED: '未登录或会话已失效', INVALID_ARGUMENT: '参数无效',
   EXPORT_LIMIT_EXCEEDED: '超过 50,000 条导出上限', STREAM_WRITE_FAILED: '文件写出中断', TIMEOUT: '操作超时',
   DUPLICATE: '对象已存在', PAYLOAD_TOO_LARGE: '请求体过大', UPSTREAM_ERROR: '上游服务异常', BUSINESS_ERROR: '业务校验未通过',
-  ILLEGAL_STATE: '当前状态不允许此操作', TX_ROLLED_BACK: '事务已回滚', RESULT_FAILED: '操作未成功', OPERATION_FAILED: '操作失败', INTERNAL_ERROR: '系统内部错误'
+  ILLEGAL_STATE: '当前状态不允许此操作', TOOL_NOT_GRANTED: '服务账号未开通该工具', NAME_CONFLICT: '目标表名已被占用',
+  PUBLISH_FAILED: '发布未成功', EXPORT_READ_FAILED: '导出请求无法读取', QUERY_TIMEOUT: '查询超时', TX_ROLLED_BACK: '事务已回滚', RESULT_FAILED: '操作未成功', OPERATION_FAILED: '操作失败', INTERNAL_ERROR: '系统内部错误'
 }
 const FIELD_LABELS = {
   role: '角色', name: '名称', format: '格式', rowCount: '导出行数', truncated: '是否截断', cellTruncatedCount: '单元格截断数',
-  mode: '导出模式', quick: '快捷筛选', spaceFilter: '空间范围', category: '操作类别', result: '结果筛选', source: '来源筛选', noChange: '无变化'
+  mode: '导出模式', quick: '快捷筛选',
+  status: '状态', tableName: '表名', dbName: '库', originTableName: '原表名', recycleTableName: '回收站表名', restoredTableName: '恢复后表名',
+  purgeMode: '清理方式', retentionDays: '保留天数', retentionWeeks: '保留周数', destination: '去向', purgeAt: '计划清理时间',
+  operation: '操作', versionId: '版本 ID', versionNo: '版本号', publishStatus: '发布状态', publishRecordId: '发布记录 ID', engineWorkflowCode: '调度引擎工作流编号',
+  cascadeDeleteTasks: '同时删除任务', taskCount: '任务数', credentials: '凭据', host: '主机', port: '端口', engine: '引擎', type: '类型',
+  clusterName: '数据源名称', computeSource: '计算源', enabled: '启用', comment: '说明', accountType: '账号类型', tokenId: '令牌 ID', expiresInDays: '有效天数',
+  toolScope: '工具范围', toolCount: '工具数', accepted: '已受理', runId: '运行 ID', runStatus: '运行状态', restoreMode: '恢复方式', targetRunId: '目标备份记录',
+  targetDate: '目标日期', backupTableName: '备份表名', backupMode: '备份方式', scheduleCron: '调度表达式', scheduleState: '调度状态', nodeType: '节点类型',
+  appliedCount: '已应用数', failedCount: '失败数', skippedCount: '跳过数', isDefault: '默认', autoSync: '自动同步', dolphinConfig: '调度配置', minioConfigName: 'MinIO 配置', spaceFilter: '空间范围', category: '操作类别', result: '结果筛选', source: '来源筛选', noChange: '无变化'
 }
 const ROLE_LABELS = { ADMIN: '空间管理员', DEVELOPER: '开发', VIEWER: '只读' }
+const VALUE_LABELS = {
+  active: '正常', deprecated: '已删除（回收站）', purged: '已清理', AUTO_EXPIRED: '到期自动清理', IMMEDIATE: '立即清理',
+  success: '成功', failed: '失败', ONLINE: '已上线', OFFLINE: '已下线', deploy: '发布', online: '上线', offline: '下线'
+}
 
 const props = defineProps({
   mode: { type: String, default: 'platform' },
@@ -223,7 +236,7 @@ const actionLabel = code => ACTION_LABELS[code] || code || '—'
 const reasonLabel = code => REASON_LABELS[code] || code || '操作失败'
 const fieldLabel = key => FIELD_LABELS[key] || key
 const resultMeta = res => ({ SUCCESS: { label: '成功', type: 'success' }, FAILED: { label: '失败', type: 'danger' }, DENIED: { label: '被拒绝', type: 'warning' } }[res] || { label: res || '—', type: 'info' })
-const valueLabel = (k, v) => v === true ? '是' : v === false ? '否' : k === 'role' && ROLE_LABELS[v] ? ROLE_LABELS[v] : k === 'category' ? categoryLabel(v) : k === 'result' ? resultMeta(v).label : k === 'source' ? (findLabel(SOURCES, v) || String(v)) : String(v)
+const valueLabel = (k, v) => v === true ? '是' : v === false ? '否' : k === 'role' && ROLE_LABELS[v] ? ROLE_LABELS[v] : k === 'category' ? categoryLabel(v) : k === 'result' ? resultMeta(v).label : k === 'source' ? (findLabel(SOURCES, v) || String(v)) : (VALUE_LABELS[v] || String(v))
 const formatTime = val => (val ? String(val).replace('T', ' ').slice(0, 19) : '—')
 const formatSource = row => { const b = findLabel(SOURCES, row?.source) || row?.source || '—'; return row?.toolName ? `${b} · ${row.toolName}` : b }
 const formatActorDetail = d => !d ? '—' : d.onBehalfName ? `${d.actorName}（服务账号，代 ${d.onBehalfName} 调用）` : d.actorType === 'SERVICE' ? `${d.actorName}（服务账号）` : d.actorType === 'SYSTEM' ? `${d.actorName || '系统'}（系统自动任务）` : (d.actorName || '—')

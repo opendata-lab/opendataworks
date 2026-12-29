@@ -375,6 +375,8 @@ public class OperationAuditService {
 
     private String resolveAccountUsername(Long id, String fallback) {
         SysUser u = id != null && users != null ? users.selectById(id) : null;
+        // 服务账号的 username 是系统生成的 svc_<uuid>，审计里显示管理员起的名称（nickname）
+        if (u != null && "SERVICE".equals(u.getAccountType()) && nonBlank(u.getNickname())) return u.getNickname().trim();
         if (u != null && nonBlank(u.getUsername())) return u.getUsername().trim();
         return nonBlank(fallback) ? fallback.trim() : (id == null ? "service" : "service-" + id);
     }

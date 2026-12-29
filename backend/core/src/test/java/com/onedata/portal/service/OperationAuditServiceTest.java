@@ -143,7 +143,9 @@ class OperationAuditServiceTest {
         });
         SysUser svcAcct = new SysUser();
         svcAcct.setId(7L);
-        svcAcct.setUsername("svc-agent");
+        svcAcct.setUsername("svc_4513e7aab8174177a1749aff367fc465");
+        svcAcct.setNickname("数据助手");
+        svcAcct.setAccountType("SERVICE");
         when(users.selectById(7L)).thenReturn(svcAcct);
 
         OperationAuditService svc = service(null);
@@ -162,7 +164,7 @@ class OperationAuditServiceTest {
         OperationAudit mcp = saved.get(0);
         assertEquals("SERVICE", mcp.getActorType());
         assertEquals(7L, mcp.getActorId());
-        assertEquals("svc-agent", mcp.getActorName());
+        assertEquals("数据助手", mcp.getActorName()); // nickname, not the generated svc_<uuid>
         assertEquals(42L, mcp.getOnBehalfId());
         assertEquals("wangfang", mcp.getOnBehalfName());
         assertEquals("MCP", mcp.getSource());
