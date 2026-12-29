@@ -395,7 +395,9 @@ public class DorisAuditAccessSyncService {
                         lastCursorKey = cursor;
                     }
                     String sqlText = resultSet.getString("statement_text");
-                    if (eventTime == null || !StringUtils.hasText(sqlText) || DorisAuditSqlTableParser.isQualityCheck(sqlText)) {
+                    if (eventTime == null || !StringUtils.hasText(sqlText)
+                            || DorisAuditSqlTableParser.isQualityCheck(sqlText)
+                            || isShowStatement(sqlText)) {
                         continue;
                     }
                     String defaultDatabase = normalizeIdentifier(resultSet.getString("database_name"));
@@ -559,6 +561,16 @@ public class DorisAuditAccessSyncService {
             return "";
         }
         return value.replace("`", "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean isShowStatement(String sql) {
+        if (!StringUtils.hasText(sql)) {
+            return false;
+        }
+        String trimmed = sql.stripLeading();
+        return trimmed.length() >= 4
+                && trimmed.regionMatches(true, 0, "SHOW", 0, 4)
+                && (trimmed.length() == 4 || Character.isWhitespace(trimmed.charAt(4)));
     }
 
     private String nullToEmpty(String value) {

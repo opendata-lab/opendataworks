@@ -4,44 +4,89 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.onedata.auth.context.CurrentPrincipal;
 import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.config.DorisAuditAccessSyncProperties;
 import com.onedata.portal.dto.portal.ObjectRef;
 import com.onedata.portal.dto.portal.PortalSearchDtos.*;
+import com.onedata.portal.entity.DorisAuditAccessCheckpoint;
+import com.onedata.portal.mapper.DataTableMapper;
+import com.onedata.portal.mapper.DorisAuditAccessCheckpointMapper;
 import com.onedata.portal.mapper.PortalSearchMapper;
+import com.onedata.portal.mapper.TableAccessDailyMapper;
+import com.onedata.portal.mapper.TableAccessUserDailyMapper;
 import com.onedata.portal.mapper.UserObjectMapper;
+import java.io.InputStream;
+import java.sql.CallableStatement;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
-import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.session.SqlSession;
-import org.apache.ibatis.session.SqlSessionFactoryBuilder;
-import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.apache.ibatis.type.BaseTypeHandler;
+import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class PortalSearchServiceTest {
 
+    private static final Clock FIXED_CLOCK =
+            Clock.fixed(Instant.parse("2026-12-28T04:00:00Z"), ZoneId.of("Asia/Shanghai"));
+
     private final SpaceAccessService spaces = mock(SpaceAccessService.class);
     private final DatasourceSubjectAccessService datasourceAccess = mock(DatasourceSubjectAccessService.class);
+    private final DorisAuditAccessCheckpointMapper checkpointMapper = mock(DorisAuditAccessCheckpointMapper.class);
     private SqlSession session;
+    private PortalSearchMapper searchMapper;
     private UserObjectMapper userObjectMapper;
+    private TableAccessDailyMapper dailyMapper;
+    private DorisTableAccessService tableAccessService;
     private PortalSearchService service;
 
     @BeforeEach
-    void setUp() throws SQLException {
+    void setUp() throws Exception {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), DorisAuditAccessCheckpoint.class);
         var config = com.onedata.portal.mapper.DuckDbMyBatisTestHelper.newConfiguration(
                 PortalSearchMapper.class, UserObjectMapper.class);
+        config.getTypeHandlerRegistry().register(LocalDate.class, new BaseTypeHandler<LocalDate>() {
+            @Override public void setNonNullParameter(PreparedStatement ps, int i, LocalDate p, JdbcType jt) throws SQLException { ps.setDate(i, Date.valueOf(p)); }
+            @Override public LocalDate getNullableResult(ResultSet rs, String col) throws SQLException { Date d = rs.getDate(col); return d == null ? null : d.toLocalDate(); }
+            @Override public LocalDate getNullableResult(ResultSet rs, int idx) throws SQLException { Date d = rs.getDate(idx); return d == null ? null : d.toLocalDate(); }
+            @Override public LocalDate getNullableResult(CallableStatement cs, int idx) throws SQLException { Date d = cs.getDate(idx); return d == null ? null : d.toLocalDate(); }
+        });
+        try (InputStream xml = getClass().getClassLoader().getResourceAsStream("mapper/TableAccessDailyMapper.xml")) {
+            assertNotNull(xml);
+            new XMLMapperBuilder(xml, config, "mapper/TableAccessDailyMapper.xml", config.getSqlFragments()).parse();
+        }
         session = com.onedata.portal.mapper.DuckDbMyBatisTestHelper.openSession(config);
+        searchMapper = spy(session.getMapper(PortalSearchMapper.class));
         userObjectMapper = session.getMapper(UserObjectMapper.class);
+        dailyMapper = spy(session.getMapper(TableAccessDailyMapper.class));
+        tableAccessService = new DorisTableAccessService(
+                new DorisAuditAccessSyncProperties(),
+                mock(DataTableMapper.class),
+                checkpointMapper,
+                dailyMapper,
+                mock(TableAccessUserDailyMapper.class),
+                new TableAccessSummaryCache());
         service = new PortalSearchService(
-                spaces, datasourceAccess, session.getMapper(PortalSearchMapper.class), userObjectMapper);
+                spaces, datasourceAccess, searchMapper, userObjectMapper, tableAccessService, FIXED_CLOCK);
 
         when(spaces.inSpace(anyLong(), any())).thenAnswer(inv -> {
             Long sid = inv.getArgument(0);
@@ -55,8 +100,8 @@ class PortalSearchServiceTest {
         try (var st = session.getConnection().createStatement()) {
             st.execute("CREATE TABLE space(id BIGINT, name VARCHAR)");
             st.execute("INSERT INTO space VALUES (1,'空间A'),(2,'空间B'),(3,'空间C')");
-            st.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
-            st.execute("INSERT INTO doris_cluster VALUES (10,'集群1',0),(20,'集群2',0),(30,'故障集群',0)");
+            st.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, source_type VARCHAR, deleted INTEGER)");
+            st.execute("INSERT INTO doris_cluster VALUES (10,'集群1','DORIS',0),(20,'集群2','DORIS',0),(30,'故障集群','DORIS',0)");
             st.execute("CREATE TABLE space_datasource(id BIGINT, space_id BIGINT, cluster_id BIGINT, name VARCHAR, status VARCHAR)");
             st.execute("INSERT INTO space_datasource VALUES "
                     + "(101,1,10,'A别名-主库','active'),(102,2,10,'B别名-主库','active'),"
@@ -65,13 +110,18 @@ class PortalSearchServiceTest {
                     CREATE TABLE data_table(
                         id BIGINT, cluster_id BIGINT, db_name VARCHAR, table_name VARCHAR,
                         table_comment VARCHAR, layer VARCHAR, business_domain VARCHAR,
-                        data_domain VARCHAR, owner VARCHAR, status VARCHAR, deleted INTEGER)
+                        data_domain VARCHAR, owner VARCHAR, status VARCHAR, doris_update_time TIMESTAMP, deleted INTEGER)
                     """);
             st.execute("""
                     INSERT INTO data_table VALUES
-                    (1,10,'dw','dw.orders','订单明细','DWD','交易域','订单','王','active',0),
-                    (2,20,'dw','orders','同表异源订单',NULL,NULL,NULL,'李','active',0),
-                    (3,30,'dw','broken_orders','故障源表','ODS','交易域','订单','赵','active',0)
+                    (1,10,'dw','dw.orders','订单明细','DWD','交易域','订单','王','active','2026-12-28 03:00:00',0),
+                    (2,20,'dw','orders','同表异源订单',NULL,NULL,NULL,'李','active','2026-12-28 08:00:00',0),
+                    (3,30,'dw','broken_orders','故障源表','ODS','交易域','订单','赵','active',NULL,0)
+                    """);
+            st.execute("""
+                    CREATE TABLE table_access_daily(
+                        cluster_id BIGINT, access_date DATE, db_name VARCHAR, table_name VARCHAR,
+                        total_access_count BIGINT, last_access_time TIMESTAMP)
                     """);
             st.execute("CREATE TABLE data_field(id BIGINT, table_id BIGINT, field_name VARCHAR, field_comment VARCHAR, deleted INTEGER)");
             st.execute("INSERT INTO data_field VALUES (1,1,'secret_margin','敏感毛利',0),(2,1,'amount','订单金额',0)");
@@ -232,11 +282,11 @@ class PortalSearchServiceTest {
         try (var st = session.getConnection().createStatement()) {
             st.execute("""
                     INSERT INTO data_table VALUES
-                    (31,10,'dw','a_payments','支付流水',NULL,NULL,NULL,'王','active',0),
-                    (32,10,'dw','b_dim_user','下单用户 Order 来源',NULL,NULL,NULL,'王','active',0),
-                    (33,10,'dw','fact_order','订单事实',NULL,NULL,NULL,'王','active',0),
-                    (34,10,'dw','order_items','订单明细项',NULL,NULL,NULL,'王','active',0),
-                    (35,10,'dw','ORDER','订单',NULL,NULL,NULL,'王','active',0)
+                    (31,10,'dw','a_payments','支付流水',NULL,NULL,NULL,'王','active',NULL,0),
+                    (32,10,'dw','b_dim_user','下单用户 Order 来源',NULL,NULL,NULL,'王','active',NULL,0),
+                    (33,10,'dw','fact_order','订单事实',NULL,NULL,NULL,'王','active',NULL,0),
+                    (34,10,'dw','order_items','订单明细项',NULL,NULL,NULL,'王','active',NULL,0),
+                    (35,10,'dw','ORDER','订单',NULL,NULL,NULL,'王','active',NULL,0)
                     """);
             st.execute("INSERT INTO data_field VALUES (31,31,'order_id','订单号',0)");
             st.execute("INSERT INTO data_workflow VALUES (14,1,'order','desc','online','u1',0)");
@@ -255,5 +305,118 @@ class PortalSearchServiceTest {
                 .items().stream().map(SearchItem::name).toList();
         assertTrue(all.indexOf("order") < all.indexOf("a_payments"), all.toString());
         assertTrue(all.indexOf("ORDER") < all.indexOf("order"), "同一档里表在前：" + all);
+    }
+
+    @Test
+    void catalogHeatSortingBoundariesPartialCoveragePagingMaxFavoritesAndBatchCalls() throws Exception {
+        try (var st = session.getConnection().createStatement()) {
+            st.execute("INSERT INTO doris_cluster VALUES (40,'MySQL源','MYSQL',0),(50,'未采集Doris','DORIS',0)");
+            st.execute("INSERT INTO space_datasource VALUES (106,1,40,'MySQL库','active'),(107,1,50,'未采集源','active')");
+            st.execute("""
+                    INSERT INTO data_table VALUES
+                    (4,10,'dw','tie_table','同分表','DWD','交易域','订单','王','active','2026-12-27 01:00:00',0),
+                    (5,10,'dw','zero_table','零访问表','DWD','交易域','订单','王','active',NULL,0),
+                    (6,10,'dw','secret_hot','无权高频表','DWD','交易域','订单','王','active','2026-12-28 09:00:00',0),
+                    (7,40,'dw','mysql_users','非Doris表','ODS','交易域','订单','王','active','2026-12-26 00:00:00',0),
+                    (8,50,'dw','unsynced_tbl','无覆盖Doris','ODS','交易域','订单','王','active','2026-12-25 00:00:00',0)
+                    """);
+            // 固定日期 2026-12-28 -> 30日含今天窗口起点为 2026-11-29；2026-11-28 必须排除
+            st.execute("""
+                    INSERT INTO table_access_daily VALUES
+                    (10,'2026-11-28','dw','orders',999,'2026-11-28 23:59:00'),
+                    (10,'2026-11-29','dw','orders',3,'2026-11-29 10:00:00'),
+                    (10,'2026-12-28','dw','orders',2,'2026-12-28 09:00:00'),
+                    (10,'2026-12-20','dw','tie_table',5,'2026-12-20 08:00:00'),
+                    (10,'2026-12-28','dw','secret_hot',50000,'2026-12-28 10:00:00'),
+                    (20,'2026-12-25','dw','orders',12,'2026-12-25 11:00:00')
+                    """);
+        }
+        when(spaces.readable(null)).thenReturn(Set.of(1L, 2L));
+        when(datasourceAccess.isVisible(anyLong(), eq("dw"), anyString())).thenAnswer(inv -> {
+            String tbl = inv.getArgument(2);
+            return !"broken_orders".equals(tbl) && !"secret_hot".equals(tbl);
+        });
+        when(datasourceAccess.isColumnVisible(10L, "dw", "orders", "secret_margin"))
+                .thenAnswer(inv -> Long.valueOf(2L).equals(PrincipalContextHolder.spaceId()));
+
+        DorisAuditAccessCheckpoint cp10 = new DorisAuditAccessCheckpoint();
+        cp10.setClusterId(10L);
+        cp10.setSyncStatus("READY");
+        cp10.setCoverageStart(LocalDateTime.of(2026, 11, 1, 0, 0));
+        cp10.setLastSyncedAt(LocalDateTime.of(2026, 12, 28, 11, 55));
+
+        DorisAuditAccessCheckpoint cp20 = new DorisAuditAccessCheckpoint();
+        cp20.setClusterId(20L);
+        cp20.setSyncStatus("READY");
+        cp20.setCoverageStart(LocalDateTime.of(2026, 12, 15, 0, 0));
+        cp20.setLastSyncedAt(LocalDateTime.of(2026, 12, 28, 11, 55));
+        when(checkpointMapper.selectList(any())).thenReturn(List.of(cp10, cp20));
+
+        // 1. 热度降序：12 -> 5(id=1) -> 5(id=4) -> 0(id=5) -> null(id=7) -> null(id=8)，无权高频表不计入
+        CatalogTablesResponse hotDesc = service.catalogTables(
+                null, null, null, null, null, null, null, null, 1, 20, false, "hot_desc");
+        assertEquals(List.of("2", "1", "4", "5", "7", "8"),
+                hotDesc.items().stream().map(i -> i.ref().id()).toList());
+        assertEquals(12L, hotDesc.maxAccessCount30d());
+        assertEquals(5L, hotDesc.metrics().get("1").accessCount30d());
+        assertFalse(hotDesc.metrics().get("1").partialAccessStats());
+        assertEquals(12L, hotDesc.metrics().get("2").accessCount30d());
+        assertTrue(hotDesc.metrics().get("2").partialAccessStats());
+        assertEquals(0L, hotDesc.metrics().get("5").accessCount30d());
+        assertNull(hotDesc.metrics().get("7").accessCount30d());
+        assertEquals("UNSUPPORTED", hotDesc.metrics().get("7").status());
+        assertNull(hotDesc.metrics().get("8").accessCount30d());
+        assertEquals("UNAVAILABLE", hotDesc.metrics().get("8").status());
+
+        // 验证批量调用次数：元数据 1 次、检查点 1 次、聚合 1 次且仅查已同步 Doris 源
+        verify(searchMapper, times(1)).selectCatalogTableMeta(anyList());
+        verify(checkpointMapper, times(1)).selectList(any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Long>> clustersCaptor = ArgumentCaptor.forClass(List.class);
+        verify(dailyMapper, times(1)).selectDashboardAggregates(
+                clustersCaptor.capture(), eq(LocalDate.of(2026, 11, 29)), eq(LocalDate.of(2026, 11, 29)));
+        assertEquals(Set.of(10L, 20L), Set.copyOf(clustersCaptor.getValue()));
+
+        // 2. 热度升序 + 分页：未知仍置底，第一页不含最热表，maxAccessCount30d 仍为全结果最大值 12，metrics 仅含本页
+        CatalogTablesResponse hotAscP1 = service.catalogTables(
+                null, null, null, null, null, null, null, null, 1, 2, false, "hot_asc");
+        assertEquals(List.of("5", "1"), hotAscP1.items().stream().map(i -> i.ref().id()).toList());
+        assertEquals(Set.of("5", "1"), hotAscP1.metrics().keySet());
+        assertEquals(12L, hotAscP1.maxAccessCount30d());
+        CatalogTablesResponse hotAscAll = service.catalogTables(
+                null, null, null, null, null, null, null, null, 1, 20, false, "hot_asc");
+        assertEquals(List.of("5", "1", "4", "2", "7", "8"),
+                hotAscAll.items().stream().map(i -> i.ref().id()).toList());
+
+        // 3. 最近更新降序（缺失置底）与表名升序（同值按 ID）
+        CatalogTablesResponse byUpdated = service.catalogTables(
+                null, null, null, null, null, null, null, null, 1, 20, false, "updated_desc");
+        assertEquals(List.of("2", "1", "4", "7", "8", "5"),
+                byUpdated.items().stream().map(i -> i.ref().id()).toList());
+        CatalogTablesResponse byName = service.catalogTables(
+                null, null, null, null, null, null, null, null, 1, 20, false, "name");
+        assertEquals(List.of("7", "1", "2", "4", "8", "5"),
+                byName.items().stream().map(i -> i.ref().id()).toList());
+
+        // 4. 非法排序枚举拒绝
+        assertThrows(IllegalArgumentException.class,
+                () -> service.catalogTables(null, null, null, null, null, null, null, null, 1, 20, false, "invalid"));
+
+        // 5. 收藏与字段命中必须在同一空间：仅收藏空间1，但敏感列仅空间2可见 -> 不可命中
+        userObjectMapper.insertRow(5L, 1L, ObjectRef.TABLE, 1L, null, LocalDateTime.of(2026, 12, 28, 10, 0));
+        CatalogTablesResponse mismatch = service.catalogTables(
+                null, null, null, null, null, null, null, "敏感毛利", 1, 20, true, "default");
+        assertEquals(0, mismatch.total());
+        assertTrue(mismatch.metrics().isEmpty());
+        assertNull(mismatch.maxAccessCount30d());
+
+        // 空间2也收藏后，命中空间2且 ref/favorite 沿用空间2
+        userObjectMapper.insertRow(5L, 2L, ObjectRef.TABLE, 1L, null, LocalDateTime.of(2026, 12, 28, 10, 5));
+        CatalogTablesResponse matched = service.catalogTables(
+                null, null, null, null, null, null, null, "敏感毛利", 1, 20, true, "hot_desc");
+        assertEquals(1, matched.total());
+        assertEquals("2", matched.items().get(0).ref().spaceId());
+        assertTrue(matched.items().get(0).favorite());
+        assertEquals(1, matched.items().get(0).spaces().size());
     }
 }

@@ -32,8 +32,11 @@ export const summaryScopes = {
   '/catalog': {
     defaultAll: true,
     read: spaceIdRead,
-    // The browsing dimension stays; the selected node, filters and page belong to one space.
-    write: (query, value) => ({ ...pick(query, ['q', 'dim']), ...(value === 'all' ? {} : { spaceId: value }) })
+    // Keep browsing dimension, keyword, sort and favorite filter; space-bound node, source and page reset.
+    write: (query, value) => ({
+      ...pick(query, ['q', 'dim', 'sort', 'favoriteOnly']),
+      ...(value === 'all' ? {} : { spaceId: value })
+    })
   },
   '/search': {
     defaultAll: true,

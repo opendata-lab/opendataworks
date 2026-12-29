@@ -1,5 +1,6 @@
 package com.onedata.portal.controller;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -19,7 +20,9 @@ import com.onedata.portal.service.PersonalObjectService;
 import com.onedata.portal.service.PortalSearchService;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -115,5 +118,24 @@ class PortalSearchControllerTest {
                 .thenThrow(new UnauthorizedException("未登录"));
         mvc.perform(get("/v1/portal/search").param("q", "订单"))
                 .andExpect(status().isUnauthorized());
+
+        Map<String, CatalogTableMetrics> metrics = new LinkedHashMap<>();
+        metrics.put("42", new CatalogTableMetrics(0L, LocalDateTime.of(2026, 11, 1, 0, 0), false, "READY",
+                LocalDateTime.of(2026, 12, 28, 3, 12)));
+        metrics.put("43", new CatalogTableMetrics(null, null, false, "UNSUPPORTED", null));
+        when(searchService.catalogTables(null, null, null, null, null, null, null, null, null, null, true, "hot_desc"))
+                .thenReturn(new CatalogTablesResponse(List.of(item), 1, 1, 20,
+                        new SearchFacets(List.of(), List.of("DWD"), List.of("王")), metrics, 15L));
+        mvc.perform(get("/v1/portal/catalog/tables").param("favoriteOnly", "true").param("sort", "hot_desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.maxAccessCount30d").value(15))
+                .andExpect(jsonPath("$.data.metrics['42'].accessCount30d").value(0))
+                .andExpect(jsonPath("$.data.metrics['43'].accessCount30d").value(nullValue()))
+                .andExpect(jsonPath("$.data.metrics['43'].status").value("UNSUPPORTED"));
+
+        when(searchService.catalogTables(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean(), eq("bad")))
+                .thenThrow(new IllegalArgumentException("不支持的 sort: bad"));
+        mvc.perform(get("/v1/portal/catalog/tables").param("sort", "bad"))
+                .andExpect(status().isBadRequest());
     }
 }

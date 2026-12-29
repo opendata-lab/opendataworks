@@ -1,5 +1,6 @@
 package com.onedata.portal.mapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -19,6 +20,8 @@ public interface PortalSearchMapper {
     record TaskCandidate(Long id, Long spaceId, String spaceName, String taskName, String taskDesc, String dolphinNodeType, String owner) {}
     record ActiveSource(Long id, Long spaceId, Long clusterId, String name) {}
     record SpaceNameRow(Long id, String name) {}
+    record CatalogTableMeta(Long tableId, Long clusterId, String sourceType, String dbName, String tableName,
+            LocalDateTime dorisUpdateTime) {}
 
     @Select("""
             SELECT t.id AS table_id, t.cluster_id, sd.id AS source_id, sd.name AS source_name,
@@ -79,4 +82,13 @@ public interface PortalSearchMapper {
               id IN <foreach collection="spaceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
             </when><otherwise>1 = 0</otherwise></choose> ORDER BY id ASC</script>""")
     List<SpaceNameRow> selectSpaceNames(@Param("spaceIds") List<Long> spaceIds);
+
+    @Select("""
+            <script>SELECT t.id AS table_id, t.cluster_id, c.source_type, t.db_name, t.table_name, t.doris_update_time
+            FROM data_table t
+            JOIN doris_cluster c ON c.id = t.cluster_id AND c.deleted = 0
+            WHERE t.deleted = 0 AND <choose><when test="tableIds != null and !tableIds.isEmpty()">
+              t.id IN <foreach collection="tableIds" item="tid" open="(" separator="," close=")">#{tid}</foreach>
+            </when><otherwise>1 = 0</otherwise></choose></script>""")
+    List<CatalogTableMeta> selectCatalogTableMeta(@Param("tableIds") List<Long> tableIds);
 }
