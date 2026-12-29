@@ -54,6 +54,13 @@ public class WorkflowQueryService {
     @org.springframework.beans.factory.annotation.Autowired
     private WorkflowQualityChecks qualityChecks;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.onedata.portal.mapper.DataTaskMapper dataTaskMapper;
+
+    void setDataTaskMapper(com.onedata.portal.mapper.DataTaskMapper dataTaskMapper) {
+        this.dataTaskMapper = dataTaskMapper;
+    }
+
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
     private final WorkflowPublishRecordMapper workflowPublishRecordMapper;
@@ -105,6 +112,7 @@ public class WorkflowQueryService {
         attachLatestInstanceInfo(result.getRecords());
         attachCurrentVersionInfo(result.getRecords());
         attachOwnerDisplayNames(result.getRecords());
+        attachSyncNodeChangeFlags(result.getRecords());
         if (qualityChecks != null) {
             var pending = qualityChecks.needsRepublish(result.getRecords().stream().map(DataWorkflow::getId).toList());
             result.getRecords().forEach(workflow -> workflow.setQualityNeedsRepublish(pending.contains(workflow.getId())));
@@ -135,6 +143,7 @@ public class WorkflowQueryService {
                 .map(WorkflowVersion::getVersionNo)
                 .findFirst()
                 .orElse(null));
+        attachDetailSyncNodeFlags(workflow, relations, versions);
         List<WorkflowInstanceCache> recentInstances = resolveRecentInstances(workflow, 10);
         List<WorkflowVersion> safeVersions = redactVersionsForApi(versions);
         return WorkflowDetailResponse.builder()
@@ -176,6 +185,7 @@ public class WorkflowQueryService {
             copy.setTriggerSource(version.getTriggerSource());
             copy.setCreatedBy(version.getCreatedBy());
             copy.setCreatedAt(version.getCreatedAt());
+            copy.setRollbackTouchesSyncNodes(version.getRollbackTouchesSyncNodes());
             result.add(copy);
         }
         return anyRedacted ? result : versions;
@@ -223,6 +233,111 @@ public class WorkflowQueryService {
         if (ownerIds.isEmpty()) return;
         Map<Long, String> names = spaces.resolveUserDisplayNames(ownerIds);
         workflows.forEach(w -> w.setOwnerDisplayName(names.get(w.getOwnerUserId())));
+    }
+
+    private void attachSyncNodeChangeFlags(List<DataWorkflow> workflows) {
+        if (CollectionUtils.isEmpty(workflows) || workflowTaskRelationMapper == null || dataTaskMapper == null) {
+            return;
+        }
+        List<Long> workflowIds = workflows.stream()
+                .map(DataWorkflow::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (workflowIds.isEmpty()) {
+            return;
+        }
+        List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
+                Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                        .in(WorkflowTaskRelation::getWorkflowId, workflowIds));
+        Map<Long, List<Long>> taskIdsByWorkflow = new java.util.LinkedHashMap<>();
+        Set<Long> allTaskIds = new java.util.LinkedHashSet<>();
+        if (!CollectionUtils.isEmpty(relations)) {
+            for (WorkflowTaskRelation relation : relations) {
+                if (relation == null || relation.getWorkflowId() == null || relation.getTaskId() == null) {
+                    continue;
+                }
+                taskIdsByWorkflow.computeIfAbsent(relation.getWorkflowId(), key -> new java.util.ArrayList<>())
+                        .add(relation.getTaskId());
+                allTaskIds.add(relation.getTaskId());
+            }
+        }
+        Map<Long, com.onedata.portal.entity.DataTask> taskById = allTaskIds.isEmpty()
+                ? Collections.emptyMap()
+                : dataTaskMapper.selectBatchIds(allTaskIds).stream()
+                        .filter(Objects::nonNull)
+                        .filter(t -> t.getId() != null)
+                        .collect(Collectors.toMap(
+                                com.onedata.portal.entity.DataTask::getId, t -> t, (a, b) -> a));
+
+        Set<Long> publishedVersionIds = workflows.stream()
+                .map(DataWorkflow::getLastPublishedVersionId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, WorkflowVersion> publishedVersionById =
+                publishedVersionIds.isEmpty() || workflowVersionMapper == null
+                        ? Collections.emptyMap()
+                        : workflowVersionMapper.selectBatchIds(publishedVersionIds).stream()
+                                .filter(Objects::nonNull)
+                                .filter(v -> v.getId() != null)
+                                .collect(Collectors.toMap(WorkflowVersion::getId, v -> v, (a, b) -> a));
+
+        for (DataWorkflow workflow : workflows) {
+            if (workflow == null || workflow.getId() == null) {
+                continue;
+            }
+            List<com.onedata.portal.entity.DataTask> boundTasks = taskIdsByWorkflow
+                    .getOrDefault(workflow.getId(), Collections.emptyList())
+                    .stream()
+                    .map(taskById::get)
+                    .filter(Objects::nonNull)
+                    .toList();
+            WorkflowVersion lastPublished = workflow.getLastPublishedVersionId() != null
+                    ? publishedVersionById.get(workflow.getLastPublishedVersionId())
+                    : null;
+            workflow.setTouchesSyncNodes(
+                    SyncNodeChangeDetector.touchesSyncNodesOnPublish(workflow, boundTasks, lastPublished, null));
+        }
+    }
+
+    private void attachDetailSyncNodeFlags(
+            DataWorkflow workflow,
+            List<WorkflowTaskRelation> relations,
+            List<WorkflowVersion> versions) {
+        if (workflow == null || dataTaskMapper == null) {
+            return;
+        }
+        List<Long> taskIds = CollectionUtils.isEmpty(relations)
+                ? Collections.emptyList()
+                : relations.stream()
+                        .map(WorkflowTaskRelation::getTaskId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+        List<com.onedata.portal.entity.DataTask> boundTasks =
+                taskIds.isEmpty() ? Collections.emptyList() : dataTaskMapper.selectBatchIds(taskIds);
+        WorkflowVersion lastPublished = null;
+        if (workflow.getLastPublishedVersionId() != null && !CollectionUtils.isEmpty(versions)) {
+            lastPublished = versions.stream()
+                    .filter(v -> v != null && Objects.equals(v.getId(), workflow.getLastPublishedVersionId()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (lastPublished == null && workflow.getLastPublishedVersionId() != null && workflowVersionMapper != null) {
+            lastPublished = workflowVersionMapper.selectById(workflow.getLastPublishedVersionId());
+        }
+        workflow.setTouchesSyncNodes(
+                SyncNodeChangeDetector.touchesSyncNodesOnPublish(workflow, boundTasks, lastPublished, null));
+        if (!CollectionUtils.isEmpty(versions)) {
+            for (WorkflowVersion version : versions) {
+                if (version == null) {
+                    continue;
+                }
+                version.setRollbackTouchesSyncNodes(
+                        SyncNodeChangeDetector.syncNodesDiffer(
+                                boundTasks, workflow.getTaskGroupName(), version.getStructureSnapshot(), null));
+            }
+        }
     }
 
     private void attachLatestInstanceInfo(List<DataWorkflow> workflows) {

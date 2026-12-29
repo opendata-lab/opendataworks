@@ -16,7 +16,10 @@ export const formatDolphinConfigOption = (item) => {
   return parts.join(' / ')
 }
 
-export const rollbackDisabledReason = (row, currentVersionId) => {
+export const SYNC_PUBLISH_DISABLED_TIP = '本次改动涉及同步节点，需空间管理员发布'
+
+export const rollbackDisabledReason = (row, currentVersionId, options = {}) => {
+  const { isSpaceAdmin = true } = options || {}
   if (!row) {
     return '无效版本'
   }
@@ -29,6 +32,9 @@ export const rollbackDisabledReason = (row, currentVersionId) => {
   const current = Number(currentVersionId)
   if (row?.isCurrent || (Number.isFinite(rowVersionId) && rowVersionId === current)) {
     return '当前版本无需恢复'
+  }
+  if (!isSpaceAdmin && row?.rollbackTouchesSyncNodes) {
+    return SYNC_PUBLISH_DISABLED_TIP
   }
   return ''
 }

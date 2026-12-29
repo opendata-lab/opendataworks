@@ -82,6 +82,7 @@ public class WorkflowPublishService {
     private static final String PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND = "PUBLISH_RUNTIME_WORKFLOW_NOT_FOUND";
     private static final String PUBLISH_FIRST_DEPLOY = "PUBLISH_FIRST_DEPLOY";
     private static final String PUBLISH_METADATA_REPAIR_RECOMMENDED = "PUBLISH_METADATA_REPAIR_RECOMMENDED";
+    static final String SYNC_PUBLISH_ADMIN_MESSAGE = "本次发布涉及同步节点变更，仅空间管理员可发布，请联系空间管理员";
     private static final DateTimeFormatter SCHEDULE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter[] SCHEDULE_INPUT_FORMATTERS = new DateTimeFormatter[] {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
@@ -206,6 +207,9 @@ public class WorkflowPublishService {
                     && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
                 throw new IllegalArgumentException("部署只能发布当前定义；要部署历史版本请先回滚到该版本");
             }
+            if (touchesSyncNodesForPublish(workflow, null)) {
+                spaces.requireAdmin(workflow.getSpaceId(), SYNC_PUBLISH_ADMIN_MESSAGE);
+            }
             lineageConsistencyChecker.resolveWorkflowRecreated(workflowId).forEach((id, tables) ->
                     lineageWriter.replaceTaskLineage(id, tables.getInputTableIds(), tables.getOutputTableIds()));
             workflow = workflowService.syncCurrentVersion(workflowId, request.getOperator(), "publish_auto_save");
@@ -326,13 +330,21 @@ public class WorkflowPublishService {
         List<RuntimeTaskEdge> platformEdges = normalizePublishEdges(inferEdgesFromLineage(platformDefinition.getTasks()));
         WorkflowRuntimeDiffService.RuntimeSnapshot platformSnapshot =
                 runtimeDiffService.buildSnapshot(platformDefinition, platformEdges);
+        Set<Long> protectedSeatunnelTaskCodes = collectProtectedSeatunnelTaskCodes(workflow, platformDefinition);
         String baselineSnapshotJson = null;
         if (runtimeDefinition != null) {
+            if (!CollectionUtils.isEmpty(runtimeDefinition.getTasks())) {
+                for (RuntimeTaskDefinition rt : runtimeDefinition.getTasks()) {
+                    if (rt != null && rt.getTaskCode() != null
+                            && BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(rt.getNodeType())) {
+                        protectedSeatunnelTaskCodes.add(rt.getTaskCode());
+                    }
+                }
+            }
             List<RuntimeTaskEdge> runtimeEdges = CollectionUtils.isEmpty(runtimeDefinition.getExplicitEdges())
                     ? inferEdgesFromLineage(runtimeDefinition.getTasks())
                     : runtimeDefinition.getExplicitEdges();
             runtimeEdges = normalizePublishEdges(runtimeEdges);
-            Set<Long> protectedSeatunnelTaskCodes = collectProtectedSeatunnelTaskCodes(workflow, platformDefinition);
             boolean hasTypeChangedSeatunnel =
                     hasTypeChangedProtectedTask(runtimeDefinition, protectedSeatunnelTaskCodes);
             WorkflowRuntimeDiffService.RuntimeSnapshot runtimeSnapshot =
@@ -387,6 +399,9 @@ public class WorkflowPublishService {
 
         RuntimeDiffSummary diffSummary = normalizePublishDiffSummary(rawDiffSummary);
         response.setDiffSummary(diffSummary);
+        boolean touchesSyncNodes = touchesSyncNodesForPublish(workflow, boundTasks)
+                || SyncNodeChangeDetector.diffTouchesSyncNodes(diffSummary, protectedSeatunnelTaskCodes);
+        response.setTouchesSyncNodes(touchesSyncNodes);
         response.setRequireConfirm((diffSummary != null && Boolean.TRUE.equals(diffSummary.getChanged()))
                 || response.getQualityChecks().stream().anyMatch(check -> check.change() != null));
         response.setCanPublish(response.getErrors().isEmpty());
@@ -1817,12 +1832,43 @@ public class WorkflowPublishService {
         }
     }
 
+    private boolean touchesSyncNodesForPublish(DataWorkflow workflow, List<DataTask> preloadedTasks) {
+        if (workflow == null || workflow.getId() == null) {
+            return false;
+        }
+        List<DataTask> boundTasks = preloadedTasks;
+        if (boundTasks == null) {
+            if (workflowTaskRelationMapper == null || dataTaskMapper == null) {
+                return false;
+            }
+            List<WorkflowTaskRelation> relations = workflowTaskRelationMapper.selectList(
+                    Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                            .eq(WorkflowTaskRelation::getWorkflowId, workflow.getId()));
+            List<Long> taskIds = CollectionUtils.isEmpty(relations)
+                    ? Collections.emptyList()
+                    : relations.stream()
+                            .map(WorkflowTaskRelation::getTaskId)
+                            .filter(Objects::nonNull)
+                            .distinct()
+                            .collect(Collectors.toList());
+            boundTasks = taskIds.isEmpty() ? Collections.emptyList() : dataTaskMapper.selectBatchIds(taskIds);
+        }
+        WorkflowVersion lastPublished =
+                workflow.getLastPublishedVersionId() != null && workflowVersionMapper != null
+                        ? workflowVersionMapper.selectById(workflow.getLastPublishedVersionId())
+                        : null;
+        return SyncNodeChangeDetector.touchesSyncNodesOnPublish(workflow, boundTasks, lastPublished, objectMapper);
+    }
+
     private void handleDeploy(DataWorkflow workflow,
             WorkflowVersion version,
             WorkflowPublishRecord record,
             WorkflowPublishRequest request) {
         // ensureBlockingRepairIssuesResolved 已在同一事务内完成批同步预检，此处避免重复探测远端数据源。
         WorkflowPublishPreviewResponse preview = buildPublishPreview(workflow, false);
+        if (Boolean.TRUE.equals(preview.getTouchesSyncNodes())) {
+            spaces.requireAdmin(workflow.getSpaceId(), SYNC_PUBLISH_ADMIN_MESSAGE);
+        }
         if (!Boolean.TRUE.equals(preview.getCanPublish())) {
             RuntimeSyncIssue issue = CollectionUtils.isEmpty(preview.getErrors()) ? null : preview.getErrors().get(0);
             String detail = issue != null && StringUtils.hasText(issue.getMessage())

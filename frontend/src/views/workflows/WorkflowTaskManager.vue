@@ -31,7 +31,7 @@
             height="400"
             @selection-change="handleLeftSelectionChange"
           >
-            <el-table-column type="selection" width="40" />
+            <el-table-column type="selection" width="40" :selectable="isAvailableTaskSelectable" />
             <el-table-column prop="id" label="ID" width="60" />
             <el-table-column prop="taskName" label="名称" min-width="120" show-overflow-tooltip />
             <el-table-column prop="taskType" label="类型" width="70">
@@ -93,14 +93,19 @@
 </template>
 
 <script setup>
-import { useDevelopment } from '@/views/spaces/development'
+import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
 import { ref, computed, onMounted, watch, toRaw } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Right, Refresh } from '@element-plus/icons-vue'
 import { notifyError } from '@/utils/errorNotification'
 import TaskTable from '../tasks/TaskTable.vue'
 
-const { workflowApi, taskApi, canWrite } = useDevelopment()
+const dev = useDevelopment()
+const { workflowApi, taskApi, canWrite } = dev
+const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
+const isAvailableTaskSelectable = (row) => (
+  isSpaceAdmin.value || String(row?.dolphinNodeType || '').trim().toUpperCase() !== 'SEATUNNEL'
+)
 const props = defineProps({
   workflowId: {
     type: Number,

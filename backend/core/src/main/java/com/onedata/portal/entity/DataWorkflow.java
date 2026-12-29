@@ -153,4 +153,7 @@ public class DataWorkflow {
 
     @TableField(exist = false)
     private String ownerDisplayName;
+
+    @TableField(exist = false)
+    private Boolean touchesSyncNodes;
 }

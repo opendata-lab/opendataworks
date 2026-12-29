@@ -155,6 +155,17 @@ public class SpaceAccessService {
         if (!"ADMIN".equals(currentRole())) throw new ForbiddenException("需要当前空间的管理员权限");
     }
 
+    public void requireAdmin(Long spaceId) {
+        requireAdmin(spaceId, "需要当前空间的管理员权限");
+    }
+
+    public void requireAdmin(Long spaceId, String message) {
+        match(spaceId, PrincipalContextHolder.spaceId());
+        if (!"ADMIN".equals(access().roles.get(spaceId))) {
+            throw new ForbiddenException(message != null ? message : "需要当前空间的管理员权限");
+        }
+    }
+
     public Long target(Long id, boolean write) {
         if (id == null) {
             List<Space> all = access().all;

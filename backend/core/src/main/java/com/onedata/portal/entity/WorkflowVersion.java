@@ -44,4 +44,7 @@ public class WorkflowVersion {
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
+
+    @TableField(exist = false)
+    private Boolean rollbackTouchesSyncNodes;
 }

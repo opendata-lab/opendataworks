@@ -12,16 +12,23 @@
             <FavoriteButton v-if="workflowRef && workflow?.workflow" :object-ref="workflowRef" v-model="workflowFavorite" :disabled="!workflowFavoriteReady" />
           </div>
           <div class="actions">
-            <el-button
-               v-if="canWrite && workflow?.workflow"
-               link
-               type="primary"
-               :loading="getActionLoading(workflow.workflow.id, 'deploy')"
-               :disabled="isDeployDisabled(workflow.workflow)"
-               @click="handleDeploy(workflow.workflow)"
-             >
-               发布
-             </el-button>
+            <el-tooltip
+              v-if="canWrite && workflow?.workflow"
+              :disabled="!getDeployDisabledReason(workflow.workflow)"
+              :content="getDeployDisabledReason(workflow.workflow)"
+            >
+              <span>
+                <el-button
+                  link
+                  type="primary"
+                  :loading="getActionLoading(workflow.workflow.id, 'deploy')"
+                  :disabled="isDeployDisabled(workflow.workflow)"
+                  @click="handleDeploy(workflow.workflow)"
+                >
+                  发布
+                </el-button>
+              </span>
+            </el-tooltip>
              <el-button
                v-if="canWrite && workflow?.workflow"
                link
@@ -841,7 +848,7 @@
 </template>
 
 <script setup>
-import { useDevelopment } from '@/views/spaces/development'
+import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, h, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
@@ -885,6 +892,7 @@ import {
   formatGlobalParamDisplay
 } from './globalParams'
 import {
+  SYNC_PUBLISH_DISABLED_TIP,
   rollbackDisabledReason,
   versionDeleteDisabledReason
 } from './workflowVersion'
@@ -895,7 +903,9 @@ import { useVersionMutations } from './composables/useVersionMutations'
 
 const WorkflowQualityCanvas = defineAsyncComponent(() => import('./WorkflowQualityCanvas.vue'))
 
-const { workflowApi, taskApi, space, canWrite, signal } = useDevelopment()
+const dev = useDevelopment()
+const { workflowApi, taskApi, space, canWrite, signal } = dev
+const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
@@ -1390,7 +1400,9 @@ const isVersionSelectable = (row) => {
 }
 
 const getRollbackDisabledReason = (row) =>
-  rollbackDisabledReason(row, workflow.value?.workflow?.currentVersionId)
+  rollbackDisabledReason(row, workflow.value?.workflow?.currentVersionId, {
+    isSpaceAdmin: isSpaceAdmin.value
+  })
 
 const getVersionDeleteDisabledReason = (row) =>
   versionDeleteDisabledReason(
@@ -1669,9 +1681,18 @@ const promptOnlineAfterDeploy = async (row, record) => {
   }
 }
 
+const getDeployDisabledReason = (row) => {
+  if (!row) return ''
+  if (!isSpaceAdmin.value && row.touchesSyncNodes) {
+    return SYNC_PUBLISH_DISABLED_TIP
+  }
+  return ''
+}
+
 const isDeployDisabled = (row) => {
   if (!row) return true
-  return getActionLoading(row.id, 'deploy')
+  if (getActionLoading(row.id, 'deploy')) return true
+  return Boolean(getDeployDisabledReason(row))
 }
 
 const isExecuteDisabled = (row) => {

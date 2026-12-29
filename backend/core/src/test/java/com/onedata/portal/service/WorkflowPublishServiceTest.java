@@ -1684,6 +1684,7 @@ class WorkflowPublishServiceTest {
 
         when(dataWorkflowMapper.selectById(1L)).thenReturn(workflow);
         when(workflowService.syncCurrentVersion(1L, "tester", "publish_auto_save")).thenReturn(workflow);
+        lenient().when(workflowVersionMapper.selectById(101L)).thenReturn(null);
         when(workflowVersionMapper.selectById(102L)).thenReturn(v2);
         when(runtimeDefinitionService.loadRuntimeDefinitionFromExportAtTarget(null, 11L, 90010L))
                 .thenReturn(new RuntimeWorkflowDefinition());

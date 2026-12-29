@@ -145,16 +145,23 @@
 
         <el-table-column label="操作" :width="canWrite ? 460 : 170" fixed="right">
           <template #default="{ row }">
-            <el-button
+            <el-tooltip
               v-if="canWrite"
-              link
-              type="primary"
-              :loading="getActionLoading(row.id, 'deploy')"
-              :disabled="isDeployDisabled(row)"
-              @click="handleDeploy(row)"
+              :disabled="!getDeployDisabledReason(row)"
+              :content="getDeployDisabledReason(row)"
             >
-              发布
-            </el-button>
+              <span>
+                <el-button
+                  link
+                  type="primary"
+                  :loading="getActionLoading(row.id, 'deploy')"
+                  :disabled="isDeployDisabled(row)"
+                  @click="handleDeploy(row)"
+                >
+                  发布
+                </el-button>
+              </span>
+            </el-tooltip>
             <el-button
               v-if="canWrite"
               link
@@ -249,8 +256,8 @@
 </template>
 
 <script setup>
-import { useDevelopment } from '@/views/spaces/development'
-import { ref, reactive, onMounted, watch, h } from 'vue'
+import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
+import { ref, reactive, computed, onMounted, watch, h } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -272,8 +279,11 @@ import WorkflowCreateDrawer from './WorkflowCreateDrawer.vue'
 import WorkflowBackfillDialog from './WorkflowBackfillDialog.vue'
 import WorkflowImportDialog from './WorkflowImportDialog.vue'
 import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
+import { SYNC_PUBLISH_DISABLED_TIP } from './workflowVersion'
 
-const { workflowApi, taskApi, space, canWrite } = useDevelopment()
+const dev = useDevelopment()
+const { workflowApi, taskApi, space, canWrite } = dev
+const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
@@ -543,9 +553,18 @@ const promptOnlineAfterDeploy = async (row, record) => {
   }
 }
 
+const getDeployDisabledReason = (row) => {
+  if (!row) return ''
+  if (!isSpaceAdmin.value && row.touchesSyncNodes) {
+    return SYNC_PUBLISH_DISABLED_TIP
+  }
+  return ''
+}
+
 const isDeployDisabled = (row) => {
   if (!row) return true
-  return getActionLoading(row.id, 'deploy')
+  if (getActionLoading(row.id, 'deploy')) return true
+  return Boolean(getDeployDisabledReason(row))
 }
 
 const isExecuteDisabled = (row) => {

@@ -82,6 +82,32 @@ class McpContractTest {
     }
 
     @Test
+    void syncNodeAdminForbiddenErrorsSurfaceThroughMcpTaskAndPublishTools() {
+        when(tasks.createFromDefinition(any(), any()))
+                .thenThrow(new com.onedata.auth.exception.ForbiddenException("同步节点仅空间管理员可创建、编辑或删除，请联系空间管理员"));
+        var taskRes = handlers.call(
+                "odw_create_task",
+                Map.of(
+                        "spaceId", 19,
+                        "task", Map.of(
+                                "taskName", "sync_orders",
+                                "dolphinNodeType", "SEATUNNEL",
+                                "syncConfig", Map.of(
+                                        "source", Map.of("datasource", "mysql_order", "table", "shop.orders"),
+                                        "target", Map.of("datasource", "doris_dw", "table", "ods.ods_orders", "writeMode", "append")))));
+        assertTrue(taskRes.isError());
+        assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) taskRes.content().get(0)).text().contains("403"));
+        assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) taskRes.content().get(0)).text().contains("空间管理员"));
+
+        when(publish.publish(eq(1L), any()))
+                .thenThrow(new com.onedata.auth.exception.ForbiddenException("本次发布涉及同步节点变更，仅空间管理员可发布，请联系空间管理员"));
+        var pubRes = handlers.call("odw_publish_workflow", Map.of("spaceId", 19, "workflowId", 1, "operation", "deploy"));
+        assertTrue(pubRes.isError());
+        assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) pubRes.content().get(0)).text().contains("403"));
+        assertTrue(((io.modelcontextprotocol.spec.McpSchema.TextContent) pubRes.content().get(0)).text().contains("空间管理员"));
+    }
+
+    @Test
     void acceptsServiceTokenUserPrincipalAndRejectsSessionPrincipal() {
         when(tasks.listTasks("orders", null, 50, 1L)).thenReturn(List.of());
         PrincipalContextHolder.setContext(

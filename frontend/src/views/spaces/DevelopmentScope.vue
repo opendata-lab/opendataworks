@@ -6,7 +6,7 @@ import request from '@/utils/request'
 import { createWorkflowApi } from '@/api/workflow'
 import { createTaskApi } from '@/api/task'
 import { createExecutionApi } from '@/api/execution'
-import { canWriteSpace, useSpaceStore } from '@/stores/spaces'
+import { canWriteSpace, isSpaceAdmin, useSpaceStore } from '@/stores/spaces'
 
 // Layout keys the subtree by user, space, binding, role and page. Never look up
 // the next space from an old dialog, confirmation or asynchronous callback.
@@ -41,7 +41,7 @@ const client = {
   put: (url, data, config) => write('put', url, data, config)
 }
 provide('development', {
-  space, signal, taskEntry, canWrite: canWriteSpace(space),
+  space, signal, taskEntry, canWrite: canWriteSpace(space), isSpaceAdmin: isSpaceAdmin(space),
   workflowApi: createWorkflowApi(client),
   taskApi: createTaskApi(client),
   execution: createExecutionApi(send)

@@ -6,6 +6,7 @@ import { useAuthStore } from './auth'
 export const spaceRoles = { VIEWER: '只读', DEVELOPER: '开发', ADMIN: '空间管理员' }
 export const spaceShortRoles = { VIEWER: '只读', DEVELOPER: '开发', ADMIN: '管理员' }
 export const canWriteSpace = space => space.role === 'DEVELOPER' || space.role === 'ADMIN'
+export const isSpaceAdmin = space => space?.role === 'ADMIN'
 
 export const useSpaceStore = defineStore('spaces', () => {
   const auth = useAuthStore()

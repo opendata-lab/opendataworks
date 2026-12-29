@@ -52,10 +52,23 @@
         <el-button type="primary" size="small" @click="handleFilter">查询</el-button>
         <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
-      <el-button v-if="canWrite" type="primary" size="small" :disabled="isDemoMode" @click="openCreateDrawer">
-        <el-icon><Plus /></el-icon>
-        新建任务
-      </el-button>
+      <el-tooltip
+        v-if="canWrite"
+        :disabled="!createDisabledReason"
+        :content="createDisabledReason"
+      >
+        <span>
+          <el-button
+            type="primary"
+            size="small"
+            :disabled="isDemoMode || Boolean(createDisabledReason)"
+            @click="openCreateDrawer"
+          >
+            <el-icon><Plus /></el-icon>
+            新建任务
+          </el-button>
+        </span>
+      </el-tooltip>
     </div>
 
 
@@ -162,23 +175,52 @@
       </el-table-column>
       <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" :disabled="isDemoMode" @click="openEditDrawer(row)">{{ canWrite ? '编辑' : '详情' }}</el-button>
+          <el-tooltip
+            :disabled="!editDisabledReason(row)"
+            :content="editDisabledReason(row)"
+          >
+            <span>
+              <el-button
+                link
+                type="primary"
+                :disabled="isDemoMode || Boolean(editDisabledReason(row))"
+                @click="openEditDrawer(row)"
+              >
+                {{ canWrite ? '编辑' : '详情' }}
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button link type="info" @click="openDolphinTask(row)" v-if="row.executionStatus && row.executionStatus.dolphinTaskUrl">
             查看任务
           </el-button>
-          <el-button 
+          <el-tooltip
             v-if="canWrite && showRemoveAction"
-            link 
-            type="warning"
-            @click="handleRemove(row.id)"
+            :disabled="!removeDisabledReason(row)"
+            :content="removeDisabledReason(row)"
           >
-            移除
-          </el-button>
-          <el-popconfirm v-if="canWrite && !hideDeleteAction" title="确定删除吗?" @confirm="handleDelete(row.id)">
-            <template #reference>
-              <el-button link type="danger" :disabled="isDemoMode">删除</el-button>
-            </template>
-          </el-popconfirm>
+            <span>
+              <el-button
+                link
+                type="warning"
+                :disabled="Boolean(removeDisabledReason(row))"
+                @click="handleRemove(row.id)"
+              >
+                移除
+              </el-button>
+            </span>
+          </el-tooltip>
+          <template v-if="canWrite && !hideDeleteAction">
+            <el-tooltip v-if="deleteDisabledReason(row)" :content="deleteDisabledReason(row)">
+              <span>
+                <el-button link type="danger" disabled>删除</el-button>
+              </span>
+            </el-tooltip>
+            <el-popconfirm v-else title="确定删除吗?" @confirm="handleDelete(row.id)">
+              <template #reference>
+                <el-button link type="danger" :disabled="isDemoMode">删除</el-button>
+              </template>
+            </el-popconfirm>
+          </template>
         </template>
       </el-table-column>
     </el-table>
@@ -199,7 +241,7 @@
 </template>
 
 <script setup>
-import { useDevelopment } from '@/views/spaces/development'
+import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
 import { ref, reactive, onMounted, watch, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -209,7 +251,22 @@ import { notifyError } from '@/utils/errorNotification'
 import TaskEditDrawer from '@/components/TaskEditDrawer.vue'
 import { buildRelationCountFilter } from './taskListFilters'
 
-const { workflowApi, taskApi, canWrite, space, taskEntry } = useDevelopment()
+const dev = useDevelopment()
+const { workflowApi, taskApi, canWrite, space, taskEntry } = dev
+const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
+const isSyncNodeType = (type) => String(type || '').trim().toUpperCase() === 'SEATUNNEL'
+const createDisabledReason = computed(() => (
+  isSyncNodeType(props.nodeType) && !isSpaceAdmin.value ? '同步节点仅空间管理员可创建' : ''
+))
+const editDisabledReason = (row) => (
+  canWrite && isSyncNodeType(row?.dolphinNodeType) && !isSpaceAdmin.value ? '同步节点仅空间管理员可编辑' : ''
+)
+const deleteDisabledReason = (row) => (
+  canWrite && isSyncNodeType(row?.dolphinNodeType) && !isSpaceAdmin.value ? '同步节点仅空间管理员可删除' : ''
+)
+const removeDisabledReason = (row) => (
+  canWrite && isSyncNodeType(row?.dolphinNodeType) && !isSpaceAdmin.value ? '同步节点仅空间管理员可操作' : ''
+)
 const props = defineProps({
   workflowId: {
     type: Number,
@@ -441,6 +498,9 @@ const openCreateDrawer = () => {
     showDemoReadonlyMessage('新建任务')
     return
   }
+  if (createDisabledReason.value) {
+    return
+  }
   const initialData = {}
   const workflowId = props.workflowId || parseNumericFilter(filters.workflowId)
   if (workflowId) {
@@ -458,6 +518,9 @@ const openCreateDrawer = () => {
 const openEditDrawer = (row) => {
   if (isDemoMode) {
     showDemoReadonlyMessage('编辑任务')
+    return
+  }
+  if (editDisabledReason(row)) {
     return
   }
   drawerRef.value?.open(row.id, props.dolphinConfigId ? { dolphinConfigId: props.dolphinConfigId } : {})

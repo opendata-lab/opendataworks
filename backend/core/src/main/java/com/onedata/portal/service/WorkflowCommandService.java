@@ -46,6 +46,7 @@ public class WorkflowCommandService {
     private final SpaceAccessService spaces;
 
     private static final int SNAPSHOT_SCHEMA_VERSION_DEFINITION = 3;
+    static final String SYNC_BINDING_ADMIN_MESSAGE = "同步节点的工作流绑定仅空间管理员可变更，请联系空间管理员";
 
     private final DataWorkflowMapper dataWorkflowMapper;
     private final WorkflowTaskRelationMapper workflowTaskRelationMapper;
@@ -70,6 +71,9 @@ public class WorkflowCommandService {
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
         spaces.checkTasks(workflow.getSpaceId(), taskIdsInOrder);
+        if (containsSyncTask(taskIdsInOrder)) {
+            spaces.requireAdmin(workflow.getSpaceId(), SYNC_BINDING_ADMIN_MESSAGE);
+        }
         String effectiveGlobalParams =
                 request.getGlobalParams() != null
                         ? request.getGlobalParams()
@@ -120,6 +124,9 @@ public class WorkflowCommandService {
         request.setTasks(taskBindings);
         List<Long> taskIdsInOrder = workflowTaskRelationService.collectTaskIds(taskBindings);
         spaces.checkTasks(workflow.getSpaceId(), taskIdsInOrder);
+        if (syncTaskBindingsChanged(workflowId, taskIdsInOrder)) {
+            spaces.requireAdmin(workflow.getSpaceId(), SYNC_BINDING_ADMIN_MESSAGE);
+        }
         String effectiveGlobalParams =
                 request.getGlobalParams() != null
                         ? request.getGlobalParams()
@@ -205,6 +212,9 @@ public class WorkflowCommandService {
 
         if (checkAccess) {
             spaces.checkTasks(workflow.getSpaceId(), taskIds);
+            if (containsSyncTask(taskIds)) {
+                spaces.requireAdmin(workflow.getSpaceId(), SYNC_BINDING_ADMIN_MESSAGE);
+            }
         }
         log.info("开始删除工作流: workflowId={}, workflowCode={}, cascadeDeleteTasks={}, taskCount={}",
                 workflowId, workflow.getWorkflowCode(), cascadeDeleteTasks, taskIds.size());
@@ -415,6 +425,47 @@ public class WorkflowCommandService {
             return Collections.emptyList();
         }
         return tasks;
+    }
+
+    private boolean containsSyncTask(List<Long> taskIds) {
+        if (CollectionUtils.isEmpty(taskIds) || dataTaskMapper == null) {
+            return false;
+        }
+        List<DataTask> tasks = dataTaskMapper.selectBatchIds(taskIds);
+        return SyncNodeChangeDetector.hasAnySyncTask(tasks);
+    }
+
+    private boolean syncTaskBindingsChanged(Long workflowId, List<Long> nextTaskIds) {
+        if (dataTaskMapper == null || workflowTaskRelationMapper == null) {
+            return false;
+        }
+        java.util.Set<Long> beforeIds = workflowTaskRelationMapper.selectList(
+                Wrappers.<WorkflowTaskRelation>lambdaQuery()
+                        .eq(WorkflowTaskRelation::getWorkflowId, workflowId))
+                .stream()
+                .map(WorkflowTaskRelation::getTaskId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        java.util.Set<Long> afterIds = CollectionUtils.isEmpty(nextTaskIds)
+                ? Collections.emptySet()
+                : nextTaskIds.stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        java.util.Set<Long> changedIds = new java.util.LinkedHashSet<>();
+        for (Long id : beforeIds) {
+            if (!afterIds.contains(id)) {
+                changedIds.add(id);
+            }
+        }
+        for (Long id : afterIds) {
+            if (!beforeIds.contains(id)) {
+                changedIds.add(id);
+            }
+        }
+        if (changedIds.isEmpty()) {
+            return false;
+        }
+        return SyncNodeChangeDetector.hasAnySyncTask(dataTaskMapper.selectBatchIds(changedIds));
     }
 
     private void validateWorkflowGlobalParamsForBatchSync(String globalParams, List<Long> taskIds) {
