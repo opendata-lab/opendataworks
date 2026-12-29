@@ -6,18 +6,18 @@
       </el-select>
       <el-date-picker v-if="timeRange === 'custom'" v-model="customRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" :disabled-date="isDisabledDate" data-testid="audit-custom-range" class="w-range" @change="applyFilters" />
       <el-input v-model="filters.actor" clearable placeholder="操作人（用户、服务账号、系统）" aria-label="操作人" data-testid="audit-actor" class="w-actor" @keyup.enter="applyFilters" @clear="applyFilters" @blur="applyFiltersIfDirty" />
-      <el-select v-model="filters.category" aria-label="操作类别" data-testid="audit-category" class="w-cat" @change="applyFilters">
+      <el-select v-model="filters.category" aria-label="操作类别" placeholder="全部类别" data-testid="audit-category" class="w-cat" @change="applyFilters">
         <el-option v-for="[v, l] in CATEGORIES" :key="v" :label="l" :value="v" />
       </el-select>
-      <el-select v-model="filters.result" aria-label="结果" data-testid="audit-result" class="w-res" @change="applyFilters">
+      <el-select v-model="filters.result" aria-label="结果" placeholder="全部结果" data-testid="audit-result" class="w-res" @change="applyFilters">
         <el-option v-for="[v, l] in RESULTS" :key="v" :label="l" :value="v" />
       </el-select>
-      <el-select v-if="isPlatform" v-model="filters.spaceId" aria-label="空间" data-testid="audit-space" class="w-space" @change="applyFilters">
+      <el-select v-if="isPlatform" v-model="filters.spaceId" aria-label="空间" data-testid="audit-space" placeholder="全部空间" class="w-space" @change="applyFilters">
         <el-option label="全部空间" value="" />
         <el-option label="平台" value="platform" />
         <el-option v-for="sp in allSpaces" :key="String(sp.id)" :label="sp.name" :value="String(sp.id)" />
       </el-select>
-      <el-select v-model="filters.source" aria-label="来源" data-testid="audit-source" class="w-src" @change="applyFilters">
+      <el-select v-model="filters.source" aria-label="来源" placeholder="全部来源" data-testid="audit-source" class="w-src" @change="applyFilters">
         <el-option v-for="[v, l] in SOURCES" :key="v" :label="l" :value="v" />
       </el-select>
       <el-input v-model="filters.q" clearable placeholder="对象名称、请求 ID" aria-label="关键字" data-testid="audit-q" class="w-keyword" @keyup.enter="applyFilters" @clear="applyFilters" @blur="applyFiltersIfDirty" />
@@ -179,6 +179,10 @@ const ACTION_LABELS = {
   COMPUTE_SOURCE_CREATE: '新增计算源', COMPUTE_SOURCE_UPDATE: '修改计算源', COMPUTE_SOURCE_DELETE: '删除计算源',
   TABLE_DELETE: '删除表', TABLE_SOFT_DELETE: '删除表', TABLE_RESTORE: '恢复表',
   TABLE_PURGE: '清理回收站的表', TABLE_PURGE_NOW: '立即清理表', TABLE_AUTO_PURGE: '到期清理表', BACKUP_RESTORE: '提交备份恢复',
+  WORKFLOW_DEPLOY: '发布工作流', BACKUP_RESTORE_SUBMIT: '提交备份恢复',
+  TABLE_CREATE: '新建表', TABLE_UPDATE_METADATA: '修改表信息', TASK_CREATE: '新建任务', TASK_UPDATE: '修改任务',
+  WORKFLOW_CREATE: '新建工作流', WORKFLOW_UPDATE: '修改工作流', WORKFLOW_SCHEDULE_UPSERT: '设置定时调度',
+  WORKFLOW_SCHEDULE_ONLINE: '开启定时调度', WORKFLOW_SCHEDULE_OFFLINE: '关闭定时调度',
   WORKFLOW_PUBLISH: '发布工作流', WORKFLOW_ONLINE: '上线工作流', WORKFLOW_OFFLINE: '下线工作流', WORKFLOW_DELETE: '删除工作流',
   USER_CREATE: '新增账号', USER_UPDATE: '修改账号', USER_DELETE: '删除账号', USER_RESET_PASSWORD: '重置密码',
   TOKEN_ISSUE: '签发令牌', TOKEN_REVOKE: '撤销令牌', MCP_TOOLS_UPDATE: '修改 MCP 工具权限', SETTINGS_UPDATE: '修改平台设置'
@@ -288,7 +292,7 @@ async function openDetail(row) {
 }
 
 async function copyField(value, label) {
-  try { await copyText(value); ElMessage.success(`已复制${label}`) } catch { ElMessage.error(`复制${label}失败`) }
+  try { await copyText(value); ElMessage.success(`已复制${label}`) } catch (err) { notifyError(err, { message: `复制${label}失败` }) }
 }
 function openExportDialog() { exportFormat.value = 'CSV'; exportDialogVisible.value = true }
 
