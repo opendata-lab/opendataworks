@@ -102,7 +102,7 @@ class AlertChannelServiceTest {
                 .andExpect(jsonPath("$.data.success").value(false));
         mvc.perform(put(API + "/7").contentType(MediaType.APPLICATION_JSON).content(change)).andExpect(status().isBadRequest());
         mvc.perform(post(API + "/test").contentType(MediaType.APPLICATION_JSON).content("{\"url\":\"private-url\"}"))
-                .andExpect(jsonPath("$.data.reason").value(org.hamcrest.Matchers.containsString("HTTPS")));
+                .andExpect(jsonPath("$.data.reason").value(org.hamcrest.Matchers.containsString("http(s)")));
         mvc.perform(post(API).contentType(MediaType.APPLICATION_JSON).content("{\"id\":\"private-key\"}"))
                 .andExpect(status().isBadRequest());
         verify(channels, never()).updateById(any());
