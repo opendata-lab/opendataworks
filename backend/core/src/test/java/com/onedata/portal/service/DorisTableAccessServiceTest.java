@@ -25,9 +25,12 @@ import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,7 +69,7 @@ class DorisTableAccessServiceTest {
         table.setDbName("dw");
         table.setTableName("orders");
         table.setDorisCreateTime(LocalDateTime.now().minusDays(180));
-        when(dataTableMapper.selectList(any())).thenReturn(Collections.singletonList(table));
+        lenient().when(dataTableMapper.selectList(any())).thenReturn(Collections.singletonList(table));
     }
 
     @Test
@@ -279,5 +282,54 @@ class DorisTableAccessServiceTest {
                 null, Collections.emptySet(), 30, 10, 90, 10);
         assertTrue(emptyUser.getHotTables().isEmpty());
         assertFalse(emptyUser.getTableAccessCoverageComplete());
+    }
+
+    @Test
+    void loadCatalogAccessMetricsHandlesDorisStatesNonDorisDisabledAndEmpty() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 28, 12, 0);
+        assertTrue(service.loadCatalogAccessMetrics(Collections.emptyList(), now).isEmpty());
+        verify(checkpointMapper, never()).selectList(any());
+
+        DorisAuditAccessCheckpoint ready = checkpoint("READY", now.minusDays(45), now.minusMinutes(5));
+        DorisAuditAccessCheckpoint degraded = checkpoint("DEGRADED", now.minusDays(10), now.minusMinutes(10));
+        degraded.setClusterId(2L);
+        DorisAuditAccessCheckpoint neverSynced = checkpoint("BACKFILLING", now, null);
+        neverSynced.setClusterId(3L);
+
+        when(checkpointMapper.selectList(any())).thenReturn(java.util.List.of(ready, degraded, neverSynced));
+        when(dailyMapper.selectDashboardAggregates(anyList(), any(), any())).thenReturn(java.util.List.of(
+                aggregate(1L, "dw", "orders", 5L, now.minusHours(1)),
+                aggregate(2L, "dw", "partial_tbl", 9L, now.minusHours(2))));
+
+        var targets = java.util.List.of(
+                new DorisTableAccessService.CatalogTableTarget(1L, 1L, "DORIS", "dw", "dw.orders"),
+                new DorisTableAccessService.CatalogTableTarget(2L, 1L, "DORIS", "dw", "zero_tbl"),
+                new DorisTableAccessService.CatalogTableTarget(3L, 2L, "DORIS", "dw", "partial_tbl"),
+                new DorisTableAccessService.CatalogTableTarget(4L, 3L, "DORIS", "dw", "no_sync"),
+                new DorisTableAccessService.CatalogTableTarget(5L, 4L, "MYSQL", "app", "users"));
+
+        var metrics = service.loadCatalogAccessMetrics(targets, now);
+        assertEquals(5L, metrics.get(1L).accessCount30d());
+        assertFalse(metrics.get(1L).partialAccessStats());
+        assertEquals(0L, metrics.get(2L).accessCount30d());
+        assertEquals(9L, metrics.get(3L).accessCount30d());
+        assertTrue(metrics.get(3L).partialAccessStats());
+        assertEquals("DEGRADED", metrics.get(3L).status());
+        assertNull(metrics.get(4L).accessCount30d());
+        assertEquals("UNAVAILABLE", metrics.get(4L).status());
+        assertNull(metrics.get(5L).accessCount30d());
+        assertEquals("UNSUPPORTED", metrics.get(5L).status());
+
+        ArgumentCaptor<LocalDate> hotStart = ArgumentCaptor.forClass(LocalDate.class);
+        ArgumentCaptor<LocalDate> historyStart = ArgumentCaptor.forClass(LocalDate.class);
+        verify(dailyMapper).selectDashboardAggregates(anyList(), hotStart.capture(), historyStart.capture());
+        assertEquals(LocalDate.of(2026, 11, 29), hotStart.getValue());
+        assertEquals(LocalDate.of(2026, 11, 29), historyStart.getValue());
+
+        properties.setEnabled(false);
+        var disabled = service.loadCatalogAccessMetrics(targets, now);
+        assertNull(disabled.get(1L).accessCount30d());
+        assertEquals("DISABLED", disabled.get(1L).status());
+        assertEquals("UNSUPPORTED", disabled.get(5L).status());
     }
 }

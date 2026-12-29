@@ -25,17 +25,14 @@ class PortalSearchMapperSqlTest {
 
     @BeforeEach
     void setUp() throws SQLException {
-        var db = new UnpooledDataSource("org.duckdb.DuckDBDriver", "jdbc:duckdb:", null, null);
-        config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
-        config.setMapUnderscoreToCamelCase(true);
-        config.addMapper(PortalSearchMapper.class);
-        session = new SqlSessionFactoryBuilder().build(config).openSession(true);
+        config = DuckDbMyBatisTestHelper.newConfiguration(PortalSearchMapper.class);
+        session = DuckDbMyBatisTestHelper.openSession(config);
         mapper = session.getMapper(PortalSearchMapper.class);
         try (var st = session.getConnection().createStatement()) {
             st.execute("CREATE TABLE space(id BIGINT, name VARCHAR)");
             st.execute("INSERT INTO space VALUES (1,'销售'),(2,'分析'),(3,'财务')");
-            st.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, deleted INTEGER)");
-            st.execute("INSERT INTO doris_cluster VALUES (10,'主集群',0),(20,'备集群',0),(30,'已删集群',1)");
+            st.execute("CREATE TABLE doris_cluster(id BIGINT, cluster_name VARCHAR, source_type VARCHAR, deleted INTEGER)");
+            st.execute("INSERT INTO doris_cluster VALUES (10,'主集群','DORIS',0),(20,'备集群','MYSQL',0),(30,'已删集群','DORIS',1)");
             st.execute("CREATE TABLE space_datasource(id BIGINT, space_id BIGINT, cluster_id BIGINT, name VARCHAR, status VARCHAR)");
             st.execute("INSERT INTO space_datasource VALUES "
                     + "(101,1,10,'交易库A','active'),(102,2,10,'订单库B','active'),"
@@ -44,16 +41,16 @@ class PortalSearchMapperSqlTest {
                     CREATE TABLE data_table(
                         id BIGINT, cluster_id BIGINT, db_name VARCHAR, table_name VARCHAR,
                         table_comment VARCHAR, layer VARCHAR, business_domain VARCHAR,
-                        data_domain VARCHAR, owner VARCHAR, status VARCHAR, deleted INTEGER)
+                        data_domain VARCHAR, owner VARCHAR, status VARCHAR, doris_update_time TIMESTAMP, deleted INTEGER)
                     """);
             st.execute("""
                     INSERT INTO data_table VALUES
-                    (1,10,'dw','dw.orders','订单明细','DWD','交易','订单','王','active',0),
-                    (2,20,'dw','orders','同表异源',NULL,NULL,NULL,'李','active',0),
-                    (3,10,'dw','legacy','订单旧表','ODS','交易','订单','张','deprecated',0),
-                    (4,10,'dw','deleted_orders','订单已删','ODS','交易','订单','张','active',1),
-                    (5,10,NULL,'no_db_orders','无库名','ODS','交易','订单','张','active',0),
-                    (6,30,'dw','orders_gone','删集群表','ODS','交易','订单','张','active',0)
+                    (1,10,'dw','dw.orders','订单明细','DWD','交易','订单','王','active','2026-12-28 03:12:00',0),
+                    (2,20,'dw','orders','同表异源',NULL,NULL,NULL,'李','active',NULL,0),
+                    (3,10,'dw','legacy','订单旧表','ODS','交易','订单','张','deprecated',NULL,0),
+                    (4,10,'dw','deleted_orders','订单已删','ODS','交易','订单','张','active',NULL,1),
+                    (5,10,NULL,'no_db_orders','无库名','ODS','交易','订单','张','active',NULL,0),
+                    (6,30,'dw','orders_gone','删集群表','ODS','交易','订单','张','active',NULL,0)
                     """);
             st.execute("CREATE TABLE data_field(id BIGINT, table_id BIGINT, field_name VARCHAR, field_comment VARCHAR, deleted INTEGER)");
             st.execute("INSERT INTO data_field VALUES (1,1,'secret_amt','敏感订单额',0),(2,1,'removed_col','订单',1)");
@@ -115,5 +112,22 @@ class PortalSearchMapperSqlTest {
         assertNull(mapper.findActiveSpaceSource(105L));
         assertEquals(102L, mapper.findActiveSpaceSourceByCluster(2L, 10L).id());
         assertNull(mapper.findActiveSpaceSourceByCluster(1L, 20L));
+    }
+
+    @Test
+    void catalogTableMetaHandlesEmptyAndBatchIds() {
+        BoundSql emptySql = config.getMappedStatement(PortalSearchMapper.class.getName() + ".selectCatalogTableMeta")
+                .getBoundSql(Map.of("tableIds", List.of()));
+        assertTrue(emptySql.getSql().contains("1 = 0"));
+        assertTrue(mapper.selectCatalogTableMeta(List.of()).isEmpty());
+
+        var rows = mapper.selectCatalogTableMeta(List.of(1L, 2L, 4L, 6L));
+        assertEquals(2, rows.size());
+        var first = rows.stream().filter(r -> r.tableId().equals(1L)).findFirst().orElseThrow();
+        assertEquals("DORIS", first.sourceType());
+        assertNotNull(first.dorisUpdateTime());
+        var second = rows.stream().filter(r -> r.tableId().equals(2L)).findFirst().orElseThrow();
+        assertEquals("MYSQL", second.sourceType());
+        assertNull(second.dorisUpdateTime());
     }
 }

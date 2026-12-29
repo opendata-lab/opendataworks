@@ -1,6 +1,9 @@
 package com.onedata.portal.dto.portal;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /** 门户全局搜索与数据目录 DTO。 */
 public final class PortalSearchDtos {
@@ -17,5 +20,10 @@ public final class PortalSearchDtos {
     public record SearchResponse(List<SearchItem> items, SearchCounts counts, int total, int page, int size, SearchFacets facets) {}
     public record CatalogTreeNode(String key, String label, int count, String spaceId, String sourceId, String db, List<CatalogTreeNode> children) {}
     public record CatalogTreeResponse(int totalTables, List<CatalogTreeNode> sources, List<CatalogTreeNode> layers, List<CatalogTreeNode> domains) {}
-    public record CatalogTablesResponse(List<SearchItem> items, int total, int page, int size, SearchFacets facets) {}
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record CatalogTableMetrics(Long accessCount30d, LocalDateTime coverageStart, boolean partialAccessStats,
+            String status, LocalDateTime updatedAt) {}
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record CatalogTablesResponse(List<SearchItem> items, int total, int page, int size, SearchFacets facets,
+            Map<String, CatalogTableMetrics> metrics, Long maxAccessCount30d) {}
 }

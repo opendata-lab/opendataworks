@@ -203,6 +203,97 @@ class DorisAuditAccessSyncServiceTest {
     }
 
     @Test
+    void syncSkipsShowStatementsAndStillCountsSelect() throws Exception {
+        DorisCluster cluster = new DorisCluster();
+        cluster.setId(1L);
+        cluster.setClusterName("doris-prod");
+        cluster.setSourceType("DORIS");
+        cluster.setStatus("active");
+        when(dorisClusterMapper.selectList(any())).thenReturn(Collections.singletonList(cluster));
+        when(dataTableMapper.selectCount(any())).thenReturn(1L);
+
+        LocalDateTime now = LocalDateTime.of(2026, 12, 28, 12, 0, 0);
+        LocalDateTime showTime = now.minusMinutes(2);
+        LocalDateTime selectTime = now.minusMinutes(1);
+        DorisAuditAccessCheckpoint checkpoint = new DorisAuditAccessCheckpoint();
+        checkpoint.setClusterId(1L);
+        checkpoint.setCoverageStart(now.minusHours(1));
+        checkpoint.setWatermarkTime(now.minusMinutes(5));
+        checkpoint.setWatermarkEventKey("");
+        checkpoint.setSyncStatus("READY");
+        when(checkpointMapper.selectById(1L)).thenReturn(checkpoint);
+
+        Connection metaConn = mock(Connection.class);
+        Statement metaStmt = mock(Statement.class);
+        ResultSet metaRs = mock(ResultSet.class);
+        ResultSetMetaData rsMeta = mock(ResultSetMetaData.class);
+        String[] columns = {"time", "db", "stmt", "user", "query_time", "query_id", "stmt_id"};
+        when(metaConn.createStatement()).thenReturn(metaStmt);
+        when(metaStmt.executeQuery(anyString())).thenReturn(metaRs);
+        when(metaRs.getMetaData()).thenReturn(rsMeta);
+        when(rsMeta.getColumnCount()).thenReturn(columns.length);
+        for (int i = 0; i < columns.length; i++) {
+            when(rsMeta.getColumnLabel(i + 1)).thenReturn(columns[i]);
+        }
+
+        Connection nowConn = mock(Connection.class);
+        Statement nowStmt = mock(Statement.class);
+        ResultSet nowRs = mock(ResultSet.class);
+        when(nowConn.createStatement()).thenReturn(nowStmt);
+        when(nowStmt.executeQuery("SELECT NOW() AS source_now")).thenReturn(nowRs);
+        when(nowRs.next()).thenReturn(true);
+        when(nowRs.getObject("source_now")).thenReturn(Timestamp.valueOf(now));
+
+        Connection batchConn = mock(Connection.class);
+        PreparedStatement batchStmt = mock(PreparedStatement.class);
+        ResultSet batchRs = mock(ResultSet.class);
+        when(batchConn.prepareStatement(anyString())).thenReturn(batchStmt);
+        when(batchStmt.executeQuery()).thenReturn(batchRs);
+        when(batchRs.next()).thenReturn(true, true, false);
+        when(batchRs.getObject("event_time"))
+                .thenReturn(Timestamp.valueOf(showTime), Timestamp.valueOf(selectTime));
+        when(batchRs.getString("cursor_key")).thenReturn("q-show", "q-select");
+        when(batchRs.getString("statement_text"))
+                .thenReturn("  SHOW PARTITIONS FROM sales.orders", "SELECT * FROM sales.orders");
+        when(batchRs.getString("database_name")).thenReturn("sales");
+        when(batchRs.getString("user_name")).thenReturn("alice");
+        when(batchRs.getString("statement_id")).thenReturn("stmt-2");
+        when(batchRs.getString("query_id")).thenReturn("q-select");
+        when(batchRs.getObject("query_time_ms")).thenReturn(12L);
+
+        when(dorisConnectionService.getSystemConnection(1L))
+                .thenReturn(metaConn, nowConn, batchConn);
+        when(batchService.applyBatch(
+                        eq(1L),
+                        eq("`__internal_schema`.`audit_log`"),
+                        eq(checkpoint.getCoverageStart()),
+                        anyList(),
+                        eq(selectTime),
+                        eq("q-select"),
+                        eq("READY")))
+                .thenReturn(new DorisAuditAccessBatchService.BatchApplyResult(1, 0, 1, 1));
+
+        syncService.syncActiveClusters();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DorisAuditAccessEvent>> eventsCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(batchService)
+                .applyBatch(
+                        eq(1L),
+                        eq("`__internal_schema`.`audit_log`"),
+                        eq(checkpoint.getCoverageStart()),
+                        eventsCaptor.capture(),
+                        eq(selectTime),
+                        eq("q-select"),
+                        eq("READY"));
+        List<DorisAuditAccessEvent> events = eventsCaptor.getValue();
+        assertEquals(1, events.size());
+        assertEquals("q-select", events.get(0).getEventKey());
+        assertEquals("orders", events.get(0).getTableReferences().get(0).getTableName());
+    }
+
+    @Test
     void syncFallsBackToAuditLoaderTableOfDoris12To20() throws Exception {
         DorisCluster cluster = new DorisCluster();
         cluster.setId(1L);

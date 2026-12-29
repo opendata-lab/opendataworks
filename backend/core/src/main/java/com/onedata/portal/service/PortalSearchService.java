@@ -8,30 +8,55 @@ import com.onedata.portal.dto.portal.PortalSearchDtos.*;
 import com.onedata.portal.mapper.PortalSearchMapper;
 import com.onedata.portal.mapper.PortalSearchMapper.*;
 import com.onedata.portal.mapper.UserObjectMapper;
+import com.onedata.portal.service.DorisTableAccessService.CatalogTableAccessMetric;
+import com.onedata.portal.service.DorisTableAccessService.CatalogTableTarget;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /** 门户跨空间全局搜索与数据目录服务。先按空间逐源/逐列鉴权，再合并、计数、分页。 */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PortalSearchService {
     public static final String UNLAYERED = "未分层";
     public static final String UNCLASSIFIED_DOMAIN = "未归类";
+    private static final int META_BATCH_CHUNK = 1000;
     private static final List<String> LAYER_ORDER = List.of("ODS", "DWD", "DIM", "DWS", "ADS");
     private static final Set<String> MODES = Set.of("suggest", "results"),
-            TYPES = Set.of("all", "table", "workflow", "task"), SCOPES = Set.of("all", "current", "space");
+            TYPES = Set.of("all", "table", "workflow", "task"), SCOPES = Set.of("all", "current", "space"),
+            SORTS = Set.of("default", "hot_desc", "hot_asc", "updated_desc", "name");
     private static final SearchFacets EMPTY_FACETS = new SearchFacets(List.of(), List.of(), List.of());
 
     private final SpaceAccessService spaces;
     private final DatasourceSubjectAccessService datasourceAccess;
     private final PortalSearchMapper searchMapper;
     private final UserObjectMapper userObjectMapper;
+    private final DorisTableAccessService tableAccessService;
+    private final Clock clock;
+
+    @Autowired
+    public PortalSearchService(SpaceAccessService spaces, DatasourceSubjectAccessService datasourceAccess,
+            PortalSearchMapper searchMapper, UserObjectMapper userObjectMapper,
+            DorisTableAccessService tableAccessService) {
+        this(spaces, datasourceAccess, searchMapper, userObjectMapper, tableAccessService, Clock.systemDefaultZone());
+    }
+
+    PortalSearchService(SpaceAccessService spaces, DatasourceSubjectAccessService datasourceAccess,
+            PortalSearchMapper searchMapper, UserObjectMapper userObjectMapper,
+            DorisTableAccessService tableAccessService, Clock clock) {
+        this.spaces = spaces;
+        this.datasourceAccess = datasourceAccess;
+        this.searchMapper = searchMapper;
+        this.userObjectMapper = userObjectMapper;
+        this.tableAccessService = tableAccessService;
+        this.clock = clock;
+    }
 
     public SearchResponse search(String modeRaw, String q, String typeRaw, String scopeRaw, String spaceIdRaw,
             String sourceIdRaw, String layer, String owner, Integer pageRaw, Integer sizeRaw) {
@@ -53,7 +78,7 @@ public class PortalSearchService {
         Map<Long, String> spaceNames = loadSpaceNames(allowedSpaces);
         Set<String> favKeys = loadFavoriteKeys(principal, allowedSpaces);
         List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, spaceNames, favKeys);
-        List<SearchItem> tables = filterTables(allTables, sourceId, null, layer, null, null, owner, true);
+        List<SearchItem> tables = filterTables(allTables, sourceId, null, layer, null, null, owner, true, false);
         List<SearchItem> workflows = loadWorkflows(allowedSpaces, kw, favKeys);
         List<SearchItem> tasks = loadTasks(allowedSpaces, kw, favKeys);
         SearchCounts counts = new SearchCounts(tables.size() + workflows.size() + tasks.size(), tables.size(), workflows.size(), tasks.size());
@@ -87,17 +112,37 @@ public class PortalSearchService {
 
     public CatalogTablesResponse catalogTables(String spaceIdRaw, String sourceIdRaw, String db, String layer,
             String businessDomain, String dataDomain, String owner, String q, Integer pageRaw, Integer sizeRaw) {
+        return catalogTables(spaceIdRaw, sourceIdRaw, db, layer, businessDomain, dataDomain, owner, q, pageRaw, sizeRaw, false, "default");
+    }
+
+    public CatalogTablesResponse catalogTables(String spaceIdRaw, String sourceIdRaw, String db, String layer,
+            String businessDomain, String dataDomain, String owner, String q, Integer pageRaw, Integer sizeRaw,
+            boolean favoriteOnly, String sortRaw) {
         CurrentPrincipal principal = requirePrincipal();
+        String sort = normEnum(sortRaw, "default", SORTS, "sort");
         Long spaceId = ObjectRef.parseOptionalPositiveId(spaceIdRaw, "spaceId");
         List<Long> allowedSpaces = spaces.readable(spaceId).stream().sorted().toList();
         Long sourceId = validateSource(sourceIdRaw, spaceId, allowedSpaces);
         int page = normPage(pageRaw), size = normSize(sizeRaw);
-        if (allowedSpaces.isEmpty()) return new CatalogTablesResponse(List.of(), 0, page, size, EMPTY_FACETS);
+        if (allowedSpaces.isEmpty()) return new CatalogTablesResponse(List.of(), 0, page, size, EMPTY_FACETS, Map.of(), null);
         String kw = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
         boolean requireHit = !kw.isEmpty();
         List<SearchItem> allTables = loadVisibleTables(allowedSpaces, kw, loadSpaceNames(allowedSpaces), loadFavoriteKeys(principal, allowedSpaces));
-        List<SearchItem> filtered = filterTables(allTables, sourceId, db, layer, businessDomain, dataDomain, owner, requireHit);
-        return new CatalogTablesResponse(paginate(filtered, page, size), filtered.size(), page, size, buildFacets(allTables, requireHit));
+        List<SearchItem> filtered = filterTables(allTables, sourceId, db, layer, businessDomain, dataDomain, owner, requireHit, favoriteOnly);
+        SearchFacets facets = buildFacets(allTables, requireHit);
+        if (filtered.isEmpty()) return new CatalogTablesResponse(List.of(), 0, page, size, facets, Map.of(), null);
+
+        Map<String, CatalogTableMetrics> allMetrics = loadCatalogMetrics(filtered);
+        Long maxAccessCount30d = allMetrics.values().stream()
+                .map(CatalogTableMetrics::accessCount30d).filter(Objects::nonNull).max(Long::compareTo).orElse(null);
+        List<SearchItem> sorted = sortCatalogTables(filtered, allMetrics, sort);
+        List<SearchItem> pageItems = paginate(sorted, page, size);
+        Map<String, CatalogTableMetrics> pageMetrics = new LinkedHashMap<>();
+        pageItems.forEach(item -> {
+            CatalogTableMetrics m = allMetrics.get(item.ref().id());
+            if (m != null) pageMetrics.put(item.ref().id(), m);
+        });
+        return new CatalogTablesResponse(pageItems, sorted.size(), page, size, facets, pageMetrics, maxAccessCount30d);
     }
 
     private List<SearchItem> loadVisibleTables(List<Long> allowedSpaces, String kw, Map<Long, String> spaceNames, Set<String> favKeys) {
@@ -222,7 +267,7 @@ public class PortalSearchService {
     }
 
     private List<SearchItem> filterTables(List<SearchItem> tables, Long sourceId, String db, String layer,
-            String bdom, String ddom, String owner, boolean requireHit) {
+            String bdom, String ddom, String owner, boolean requireHit, boolean favoriteOnly) {
         String sid = sourceId == null ? null : String.valueOf(sourceId);
         List<SearchItem> out = new ArrayList<>();
         for (SearchItem t : tables) {
@@ -231,14 +276,74 @@ public class PortalSearchService {
             if (StringUtils.hasText(bdom) && !normDomain(t.businessDomain()).equals(normDomain(bdom))) continue;
             if (StringUtils.hasText(ddom) && !normDomain(t.dataDomain()).equals(normDomain(ddom))) continue;
             if (StringUtils.hasText(owner) && !owner.trim().equals(t.owner())) continue;
-            if (sid != null) {
-                SpaceItem sp = t.spaces().stream().filter(s -> sid.equals(s.sourceId())).findFirst().orElse(null);
-                if (sp == null || (requireHit && sp.hitTypes().isEmpty())) continue;
+            if (sid != null || favoriteOnly) {
+                List<SpaceItem> matched = t.spaces().stream()
+                        .filter(s -> (sid == null || sid.equals(s.sourceId()))
+                                && (!requireHit || !s.hitTypes().isEmpty())
+                                && (!favoriteOnly || s.favorite()))
+                        .toList();
+                if (matched.isEmpty()) continue;
+                SpaceItem sp = matched.get(0);
                 out.add(new SearchItem(sp.ref(), t.name(), t.comment(), sp.spaceName(), sp.favorite(),
-                        t.db(), t.layer(), t.businessDomain(), t.dataDomain(), t.owner(), t.extra(), List.of(sp)));
+                        t.db(), t.layer(), t.businessDomain(), t.dataDomain(), t.owner(), t.extra(), matched));
             } else out.add(t);
         }
         return out;
+    }
+
+    private Map<String, CatalogTableMetrics> loadCatalogMetrics(List<SearchItem> filtered) {
+        List<Long> tableIds = filtered.stream().map(PortalSearchService::tableIdOf).distinct().toList();
+        Map<Long, CatalogTableMeta> metaById = new LinkedHashMap<>();
+        for (int from = 0; from < tableIds.size(); from += META_BATCH_CHUNK) {
+            for (CatalogTableMeta row : searchMapper.selectCatalogTableMeta(
+                    tableIds.subList(from, Math.min(from + META_BATCH_CHUNK, tableIds.size())))) {
+                metaById.put(row.tableId(), row);
+            }
+        }
+        List<CatalogTableTarget> targets = metaById.values().stream()
+                .map(m -> new CatalogTableTarget(m.tableId(), m.clusterId(), m.sourceType(), m.dbName(), m.tableName()))
+                .toList();
+        Map<Long, CatalogTableAccessMetric> accessById = tableAccessService.loadCatalogAccessMetrics(
+                targets, LocalDateTime.now(clock));
+        Map<String, CatalogTableMetrics> out = new LinkedHashMap<>();
+        for (SearchItem item : filtered) {
+            Long id = tableIdOf(item);
+            CatalogTableMeta meta = metaById.get(id);
+            CatalogTableAccessMetric access = accessById.get(id);
+            out.put(item.ref().id(), new CatalogTableMetrics(
+                    access == null ? null : access.accessCount30d(),
+                    access == null ? null : access.coverageStart(),
+                    access != null && access.partialAccessStats(),
+                    access == null ? "UNAVAILABLE" : access.status(),
+                    meta == null ? null : meta.dorisUpdateTime()));
+        }
+        return out;
+    }
+
+    private List<SearchItem> sortCatalogTables(List<SearchItem> filtered, Map<String, CatalogTableMetrics> metrics, String sort) {
+        if ("default".equals(sort)) return filtered;
+        Comparator<SearchItem> cmp = switch (sort) {
+            case "hot_desc" -> Comparator.comparing((SearchItem i) -> accessCount(metrics, i),
+                    Comparator.nullsLast(Comparator.reverseOrder())).thenComparingLong(PortalSearchService::tableIdOf);
+            case "hot_asc" -> Comparator.comparing((SearchItem i) -> accessCount(metrics, i),
+                    Comparator.nullsLast(Comparator.naturalOrder())).thenComparingLong(PortalSearchService::tableIdOf);
+            case "updated_desc" -> Comparator.comparing((SearchItem i) -> updatedAt(metrics, i),
+                    Comparator.nullsLast(Comparator.reverseOrder())).thenComparingLong(PortalSearchService::tableIdOf);
+            case "name" -> Comparator.comparing((SearchItem i) -> i.name().toLowerCase(Locale.ROOT))
+                    .thenComparing(SearchItem::name).thenComparingLong(PortalSearchService::tableIdOf);
+            default -> throw new IllegalArgumentException("不支持的 sort: " + sort);
+        };
+        return filtered.stream().sorted(cmp).toList();
+    }
+
+    private static Long tableIdOf(SearchItem item) { return Long.parseLong(item.ref().id()); }
+    private static Long accessCount(Map<String, CatalogTableMetrics> m, SearchItem i) {
+        CatalogTableMetrics metric = m.get(i.ref().id());
+        return metric == null ? null : metric.accessCount30d();
+    }
+    private static LocalDateTime updatedAt(Map<String, CatalogTableMetrics> m, SearchItem i) {
+        CatalogTableMetrics metric = m.get(i.ref().id());
+        return metric == null ? null : metric.updatedAt();
     }
 
     private SearchFacets buildFacets(List<SearchItem> tables, boolean requireHit) {

@@ -11,12 +11,6 @@
 
 ## 下一步
 
-### 访问统计把平台账号的系统语句算作读访问（2026-12-23）
-
-- **现状**：数据备份期间，平台后台账号执行的 `SHOW PARTITIONS FROM <库>.<表>` 会进入 Doris 审计日志，`DorisAuditAccessSyncService` 把它算成 1 次读访问，表详情的「访问次数」因此多出来。
-- **要做**：同步访问统计时排除 `SHOW` 类系统语句，或排除平台后台账号的语句。
-- **来源**：Doris 2.1.11 兼容性验证，见 [报告](reports/2026-12-23-doris-2.1.11-compat.md)。
-
 ### 表质量规则后续项（2026-12-23）
 
 来源为用户 2026-12-23 确认的[巡检拆分设计](design/2026-12-23-inspection-split-design.md)与[执行计划](plans/2026-12-23-inspection-split-plan.md)。
@@ -209,6 +203,8 @@
 - **用户看不到智能体代其执行的查询历史**（2026-11-10 评审 PR #511 发现）：服务令牌模式下 MCP 查询历史的 `executed_by` 为空，只写 `reported_user_id`（未认证）；查询历史列表对非管理员按 `executed_by` 过滤（`DataQueryService` 查询历史分页），所以普通用户看不到智能体替自己跑的查询，只有管理员可见。需决定是否按 `reported_user_id` 展示（它可被调用方改写，只能作展示，不能当作归属依据），或等 OAuth 访问令牌模式落地后以真实主体记录。见[服务令牌模式设计](design/2026-11-09-mcp-service-token-mode-design.md)。
 
 ## 已完成
+
+- **访问统计跳过 `SHOW` 系统语句（2026-12-23 发现，2026-12-28 完成）**：`DorisAuditAccessSyncService` 增量同步审计日志时跳过以 `SHOW` 开头的语句（如备份期间平台账号执行的 `SHOW PARTITIONS`），不回算历史汇总。见 [目录热度与字段剖析设计](design/2026-12-28-catalog-heat-profiling-design.md#目录热度) 与 [实施计划](plans/2026-12-28-catalog-heat-profiling-plan.md)。
 
 - **已删除的表按表级授权过滤（2026-12-24 完成）**：恢复弹窗、备份点、预检、手动命令和提交，对已删除的表都要求空间账号在 Doris 上还有覆盖这张表的授权（全局、目录、整库或这张表；Doris 按名字记授权，表删掉后授权仍在）。和 Databricks `SHOW TABLES DROPPED`、Snowflake `SHOW TABLES HISTORY` 一样，只列有权限恢复的表。见 [操作说明](handbook/features/data-backup.md)。
 

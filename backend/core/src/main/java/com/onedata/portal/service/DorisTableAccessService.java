@@ -21,8 +21,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -118,8 +120,63 @@ public class DorisTableAccessService {
         return loadDashboardSummary(clusterId, visibleSet, safeHotDays, safeHotLimit, safeColdDays, safeColdLimit);
     }
 
+    public record CatalogTableTarget(Long tableId, Long clusterId, String sourceType, String dbName, String tableName) {}
+    public record CatalogTableAccessMetric(Long accessCount30d, LocalDateTime coverageStart, boolean partialAccessStats, String status) {}
+
     public void evictCache(Long clusterId) {
         summaryCache.evictCluster(clusterId);
+    }
+
+    /** 批量读取目录表的近 30 日访问统计：按所需 Doris 集群一次批查检查点与汇总表，映射回已授权表。 */
+    public Map<Long, CatalogTableAccessMetric> loadCatalogAccessMetrics(Collection<CatalogTableTarget> targets) {
+        return loadCatalogAccessMetrics(targets, LocalDateTime.now());
+    }
+
+    public Map<Long, CatalogTableAccessMetric> loadCatalogAccessMetrics(Collection<CatalogTableTarget> targets, LocalDateTime now) {
+        if (targets == null || targets.isEmpty()) return Map.of();
+        Map<Long, CatalogTableAccessMetric> result = new LinkedHashMap<>();
+        if (!properties.isEnabled()) {
+            for (CatalogTableTarget t : targets) {
+                if (t.tableId() != null) {
+                    result.put(t.tableId(), new CatalogTableAccessMetric(null, null, false, isDorisSource(t.sourceType()) ? "DISABLED" : "UNSUPPORTED"));
+                }
+            }
+            return result;
+        }
+        List<Long> dorisClusterIds = targets.stream()
+                .filter(t -> t.clusterId() != null && isDorisSource(t.sourceType()))
+                .map(CatalogTableTarget::clusterId).distinct().collect(Collectors.toList());
+        Map<Long, DorisAuditAccessCheckpoint> checkpoints = loadCheckpoints(dorisClusterIds);
+        Map<Long, AccessState> states = new HashMap<>();
+        Set<Long> clustersWithSummary = new LinkedHashSet<>();
+        for (Long cid : dorisClusterIds) {
+            DorisAuditAccessCheckpoint cp = checkpoints.get(cid);
+            AccessState state = buildState(cp, 30, now);
+            states.put(cid, state);
+            if (cp != null && cp.getLastSyncedAt() != null
+                    && !"UNAVAILABLE".equalsIgnoreCase(state.status) && !"DISABLED".equalsIgnoreCase(state.status)) {
+                clustersWithSummary.add(cid);
+            }
+        }
+        LocalDate hotStart = windowStart(now.toLocalDate(), 30);
+        Map<String, DashboardTableAccessAggregate> aggregateIndex = clustersWithSummary.isEmpty()
+                ? Collections.emptyMap() : loadAggregateIndex(clustersWithSummary, hotStart, hotStart);
+        for (CatalogTableTarget t : targets) {
+            if (t.tableId() == null) continue;
+            if (!isDorisSource(t.sourceType())) {
+                result.put(t.tableId(), new CatalogTableAccessMetric(null, null, false, "UNSUPPORTED"));
+            } else if (t.clusterId() == null || !StringUtils.hasText(t.dbName()) || !StringUtils.hasText(t.tableName())
+                    || !clustersWithSummary.contains(t.clusterId())) {
+                result.put(t.tableId(), new CatalogTableAccessMetric(null, null, false, "UNAVAILABLE"));
+            } else {
+                AccessState state = states.get(t.clusterId());
+                DashboardTableAccessAggregate agg = aggregateIndex.get(key(t.clusterId(), t.dbName(), extractTableName(t.tableName())));
+                long count = agg == null ? 0L : zeroIfNull(agg.getAccessCount());
+                result.put(t.tableId(), new CatalogTableAccessMetric(
+                        count, state.coverageStart, !("READY".equals(state.status) && state.coverageComplete), state.status));
+            }
+        }
+        return result;
     }
 
     private TableAccessStats loadTableAccessStats(DataTable table,
@@ -263,12 +320,8 @@ public class DorisTableAccessService {
         LocalDate historyStart = coldThreshold.toLocalDate().isBefore(hotStart)
                 ? coldThreshold.toLocalDate()
                 : hotStart;
-        List<DashboardTableAccessAggregate> aggregates = tableAccessDailyMapper.selectDashboardAggregates(
-                new ArrayList<>(clustersWithSummary), hotStart, historyStart);
-        Map<String, DashboardTableAccessAggregate> aggregateIndex = new HashMap<>();
-        for (DashboardTableAccessAggregate aggregate : aggregates) {
-            aggregateIndex.put(key(aggregate.getClusterId(), aggregate.getDbName(), aggregate.getTableName()), aggregate);
-        }
+        Map<String, DashboardTableAccessAggregate> aggregateIndex = loadAggregateIndex(
+                clustersWithSummary, hotStart, historyStart);
 
         List<DashboardTableAccessItem> hotItems = new ArrayList<>();
         List<DashboardTableAccessItem> coldItems = new ArrayList<>();
@@ -300,6 +353,24 @@ public class DorisTableAccessService {
                 .thenComparing(DashboardTableAccessItem::getTableId));
         summary.setLongUnusedTables(coldItems.stream().limit(coldLimit).collect(Collectors.toList()));
         return summary;
+    }
+
+    private Map<String, DashboardTableAccessAggregate> loadAggregateIndex(
+            Collection<Long> clusterIds, LocalDate hotStart, LocalDate historyStart) {
+        if (clusterIds == null || clusterIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<DashboardTableAccessAggregate> aggregates = tableAccessDailyMapper.selectDashboardAggregates(
+                new ArrayList<>(clusterIds), hotStart, historyStart);
+        Map<String, DashboardTableAccessAggregate> index = new HashMap<>();
+        for (DashboardTableAccessAggregate aggregate : aggregates) {
+            index.put(key(aggregate.getClusterId(), aggregate.getDbName(), aggregate.getTableName()), aggregate);
+        }
+        return index;
+    }
+
+    private boolean isDorisSource(String sourceType) {
+        return !StringUtils.hasText(sourceType) || "DORIS".equalsIgnoreCase(sourceType.trim());
     }
 
     private Map<Long, DorisAuditAccessCheckpoint> loadCheckpoints(List<Long> clusterIds) {

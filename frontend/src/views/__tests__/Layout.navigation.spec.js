@@ -300,10 +300,10 @@ describe('Layout 导航与空间切换器可见性', () => {
     expect(switcher().exists()).toBe(true)
     spaces.adminSpaces = null
 
-    await router.push('/catalog?spaceId=1&dim=domain&businessDomain=Sales&page=3')
+    await router.push('/catalog?spaceId=1&dim=domain&businessDomain=Sales&sort=hot_desc&favoriteOnly=1&page=3')
     await flushPromises()
     wrapper.vm.handleSpaceSwitch('2')
     await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ dim: 'domain', spaceId: '2' })
+    expect(router.currentRoute.value.query).toEqual({ dim: 'domain', sort: 'hot_desc', favoriteOnly: '1', spaceId: '2' })
   })
 })

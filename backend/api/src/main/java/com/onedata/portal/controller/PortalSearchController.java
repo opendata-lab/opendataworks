@@ -38,7 +38,10 @@ public class PortalSearchController {
             @RequestParam(required = false) String db, @RequestParam(required = false) String layer,
             @RequestParam(required = false) String businessDomain, @RequestParam(required = false) String dataDomain,
             @RequestParam(required = false) String owner, @RequestParam(required = false) String q,
-            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
-        return Result.success(searchService.catalogTables(spaceId, sourceId, db, layer, businessDomain, dataDomain, owner, q, page, size));
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+            @RequestParam(required = false, defaultValue = "false") boolean favoriteOnly,
+            @RequestParam(required = false, defaultValue = "default") String sort) {
+        return Result.success(searchService.catalogTables(
+                spaceId, sourceId, db, layer, businessDomain, dataDomain, owner, q, page, size, favoriteOnly, sort));
     }
 }
