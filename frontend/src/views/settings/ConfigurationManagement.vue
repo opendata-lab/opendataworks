@@ -16,6 +16,7 @@
       <el-empty v-else-if="!loadingSpaces && !managed.length" :description="isPlatformAdmin ? '暂无可管理的空间' : '没有管理中心访问权限'" />
       <SpaceAdmin v-else-if="activeTab === 'members' && selectedSpace" inline :key="selectedSpace.id" :space="selectedSpace" @revoked="onRevoked" />
       <DataSourceManagement v-else-if="activeTab === 'datasource' && selected != null" :key="selected" :space-id="selected" :space-name="selectedSpace?.name || ''" />
+      <AlertRules v-else-if="activeTab === 'alert-rules' && selected != null" :space-id="selected" :space-name="selectedSpace?.name || ''" />
       <OperationAudit v-else-if="activeTab === 'space-audit' && selected != null" mode="space" :space-id="selected" :space-name="selectedSpace?.name || ''" />
     </template>
     <SpaceList v-else-if="activeTab === 'spaces'" />
@@ -26,6 +27,7 @@
     <MinioConfigManagement v-else-if="activeTab === 'minio'" />
     <RecycleBinSettings v-else-if="activeTab === 'retention'" />
     <AgentSettings v-else-if="activeTab === 'agent'" :readonly="!isPlatformAdmin" />
+    <AlertChannels v-else-if="activeTab === 'alert-channels'" />
     <OperationAudit v-else-if="activeTab === 'audit'" mode="platform" />
   </section>
 </template>
@@ -44,11 +46,13 @@ import DolphinConfig from './DolphinConfig.vue'
 import MinioConfigManagement from './MinioConfigManagement.vue'
 import RecycleBinSettings from './RecycleBinSettings.vue'
 import AgentSettings from './AgentSettings.vue'
+import AlertChannels from './AlertChannels.vue'
+import AlertRules from './AlertRules.vue'
 import OperationAudit from './OperationAudit.vue'
 import SpaceList from '@/views/spaces/SpaceList.vue'
 import SpaceAdmin from '@/views/spaces/SpaceAdmin.vue'
 
-const spaceManagementTabs = ['members', 'datasource', 'space-audit']
+const spaceManagementTabs = ['members', 'datasource', 'alert-rules', 'space-audit']
 const route = useRoute()
 const router = useRouter()
 const authStore = getActivePinia() ? useAuthStore() : null

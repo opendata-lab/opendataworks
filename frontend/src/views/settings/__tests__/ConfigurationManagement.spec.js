@@ -31,6 +31,8 @@ const stubs = {
   DolphinConfig: { template: '<div>Dolphin 配置内容</div>' },
   MinioConfigManagement: { template: '<div>MinIO 环境内容</div>' },
   AgentSettings: { template: '<div>智能助手设置内容</div>' },
+  AlertChannels: { template: '<div data-testid="alert-channels-view">告警通道内容</div>' },
+  AlertRules: { props: ['spaceId', 'spaceName'], template: '<div data-testid="alert-rules-view" :data-space-id="spaceId">告警规则内容</div>' },
   OperationAudit: { props: ['mode', 'spaceId', 'spaceName'], template: '<div data-testid="audit-view" :data-mode="mode" :data-space-id="spaceId">操作审计内容</div>' },
   'el-alert': { props: ['title'], template: '<div data-testid="spaces-load-error">{{ title }}<slot /></div>' },
   'el-button': { template: '<button><slot /></button>' },
@@ -70,6 +72,7 @@ describe('ConfigurationManagement', () => {
     expect(mountView({ tab: 'dolphin' }, pinia).text()).toContain('Dolphin 配置内容')
     expect(mountView({ tab: 'minio' }, pinia).text()).toContain('MinIO 环境内容')
     expect(mountView({ tab: 'agent' }, pinia).text()).toContain('智能助手设置内容')
+    expect(mountView({ tab: 'alert-channels' }, pinia).find('[data-testid="alert-channels-view"]').exists()).toBe(true)
     const auditView = mountView({ tab: 'audit' }, pinia).find('[data-testid="audit-view"]')
     expect(auditView.exists()).toBe(true)
     expect(auditView.attributes('data-mode')).toBe('platform')
@@ -85,12 +88,17 @@ describe('ConfigurationManagement', () => {
     spaces.items = [{ id: 2, name: '研发', role: 'ADMIN' }]
     spaces.loaded = true
 
-    for (const tab of ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'audit']) {
+    for (const tab of ['spaces', 'compute', 'backup', 'users', 'dolphin', 'minio', 'retention', 'agent', 'alert-channels', 'audit']) {
       const wrapper = mountView({ tab }, pinia)
       await flushPromises()
       expect(wrapper.find('[data-testid="members-view"]').exists(), tab).toBe(true)
       wrapper.unmount()
     }
+
+    const alertRules = mountView({ tab: 'alert-rules' }, pinia)
+    await flushPromises()
+    expect(alertRules.get('[data-testid="alert-rules-view"]').attributes('data-space-id')).toBe('2')
+    alertRules.unmount()
 
     const spaceAudit = mountView({ tab: 'space-audit' }, pinia)
     await flushPromises()
