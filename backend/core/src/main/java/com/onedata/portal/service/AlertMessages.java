@@ -52,7 +52,7 @@ public class AlertMessages {
         StringBuilder text = new StringBuilder(e.space()).append(" · ").append(e.name());
         Map.of("rule","规则", "reason","原因", "failedTask","失败节点", "changes","变化", "downstream","受影响下游")
                 .forEach((k, label) -> {
-                    if (body.containsKey(k)) text.append("\n").append(label).append("：").append(body.get(k));
+                    if (body.containsKey(k)) text.append("\n").append(label).append("：").append(readable(k, body.get(k)));
                 });
         var elements = new ArrayList<Map<String, Object>>();
         elements.add(Map.of("tag","div", "text", plain(text.toString())));
@@ -60,6 +60,31 @@ public class AlertMessages {
         if (body.get("downstreamLinks") instanceof Map<?,?> links)
             links.forEach((name, link) -> elements.add(button(name.toString(), link.toString())));
         return new Message(body, Map.of("header", Map.of("title", plain(title)), "elements", elements));
+    }
+
+    /** 卡片正文用中文摘要：删除列 a、b；类型变化 c：INT → BIGINT；列表用顿号连接 */
+    static String readable(String key, Object value) {
+        if ("changes".equals(key) && value instanceof Iterable<?> items) {
+            List<String> dropped = new ArrayList<>(), retyped = new ArrayList<>();
+            for (Object item : items) {
+                var node = item instanceof com.fasterxml.jackson.databind.JsonNode j ? j
+                        : new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(item);
+                String column = node.path("column").asText();
+                if ("TYPE_CHANGED".equals(node.path("change").asText()))
+                    retyped.add(column + "：" + node.path("before").asText() + " → " + node.path("after").asText());
+                else dropped.add(column);
+            }
+            List<String> parts = new ArrayList<>();
+            if (!dropped.isEmpty()) parts.add("删除列 " + String.join("、", dropped));
+            if (!retyped.isEmpty()) parts.add("类型变化 " + String.join("、", retyped));
+            return String.join("；", parts);
+        }
+        if (value instanceof Iterable<?> items) {
+            List<String> names = new ArrayList<>();
+            items.forEach(i -> names.add(i instanceof com.fasterxml.jackson.databind.JsonNode j ? j.asText() : String.valueOf(i)));
+            return String.join("、", names);
+        }
+        return String.valueOf(value);
     }
 
     private static Map<String, Object> button(String name, String url) {

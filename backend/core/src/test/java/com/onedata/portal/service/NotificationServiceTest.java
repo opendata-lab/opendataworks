@@ -533,10 +533,14 @@ class NotificationServiceTest {
 
         var event = new SchemaChangedEvent(1L, 77L, LocalDateTime.of(2026, 12, 17, 7, 0), List.of("note"),
                 List.of(new SchemaChangedEvent.TypeChange("amount", "INT", "BIGINT")));
+        clearInvocations(publisher);
         service.onSchemaChanged(event);
         service.onSchemaChanged(event); // re-delivery of the same version is ignored
-        assertEquals(1, eventsById.size());
+        // both downstream tables get an event (C has no owner -> no in-site recipient), published once per space
+        // after all events exist, so the group summary can list B and C
+        assertEquals(2, eventsById.size());
         assertEquals(List.of(5L), recipients.stream().map(r -> r[1]).toList());
+        verify(publisher, times(1)).publishEvent(any(NotificationEvent.class));
         NotificationEvent ev = eventsById.values().iterator().next();
         assertEquals("schema:77:1:2", ev.getOccurrenceKey());
         assertEquals(CAT_SCHEMA_CHANGED, ev.getCategory());
