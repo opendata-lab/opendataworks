@@ -27,6 +27,22 @@
 - `GET /v1/me/spaces` 查看自己的有效角色，管理员用 `GET /v1/users/{id}/spaces` 查看指定账号。来源 MEMBER 表示显式加入，ALL 表示「所有用户」。
 - 停用或删除门户账号不再逐源撤销数据库权限。若旧个人登录仍可直连，请联系 DBA 回收。
 
+## 批量生成 SeaTunnel 同步草稿
+
+只有本空间 ADMIN 可查看候选、预览和生成。平台管理员也须具备该角色。一次从同一个 MySQL 库接入同一个 Doris 库，两端都要启用数据源、配置同步用户名并采集元数据。管理员须能查看表及全部字段。先在 Doris 建好目标表并采集，重新预览只读取已有元数据。
+
+三个接口均在 `/v1/tasks/batch-sync` 下，查询参数必须带 `spaceId`。
+
+1. 用 `GET /candidates?spaceId=3&sourceId=1&db=shop` 查看源表、主键、估算行数和本空间已有同步节点。已有节点会保留，再次生成会创建独立草稿。
+2. 向 `POST /preview` 提交 `sourceId, db, targetSourceId, targetDb, rows`。每行填 `sourceTableId`，可用 `targetTableId` 和 `mode` 覆盖默认值。表名模板 `template` 默认 `ods_{源库}_{源表}`，并行度 `parallelism` 可选 1、2、4，默认 1。响应的 `targets` 列出可选目标，`rows` 给出实际节点名、同名列对比及检查结果。目标缺少的普通列不会同步。
+3. 确认前再预览一次，逐行填写 `selected`，有问题的行须取消勾选。节点负责人 `ownerUserId` 默认当前管理员，可选本空间启用的开发或管理员用户。传 `workflowId` 加入已有工作流，传 `newWorkflowName` 新建工作流，两者都不传则暂不绑定。
+4. 向 `POST /generate` 提交相同请求，并把最后一次预览返回的 `data` 放入 `confirmed`。服务端重新校验，勾选或映射变化时需重新预览。每张选中的表生成一个草稿和一条源表经任务到目标表的血缘路径。任一创建失败则整批回滚。结果分为 `created` 和 `skipped`，整次生成记一条操作审计。生成不会自动发布或上线。
+
+| 写入方式 | 约束和运行提示 |
+| --- | --- |
+| 按业务日期覆盖（默认 `overwrite`） | 目标为 UNIQUE 或 DUPLICATE。切片列 `partitionColumn` 默认 `dt`，两端须同名且类型兼容。发布前配置工作流全局参数 `biz_date`。先删后写，运行失败后请核对并重跑该切片。 |
+| 按主键更新（`append`） | 仅用于 Doris UNIQUE，目标键与 MySQL 主键必须同名且全部映射。同键写入更新原记录。 |
+
 ## 配置计算源与空间数据源
 
 1. **计算源**（平台管理员，`/v1/compute-sources`）：登记 Doris 地址、端口与平台账号，连不上拒存。空间管理员通过 `GET /v1/compute-sources/options` 只能取得计算源的 ID 和名称用于下拉选择。
