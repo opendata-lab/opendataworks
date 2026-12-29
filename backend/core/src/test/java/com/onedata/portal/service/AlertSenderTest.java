@@ -81,7 +81,7 @@ class AlertSenderTest {
     }
 
     @Test void invalidTargetsNeverPost() {
-        for (String url : List.of("http://192.0.2.1", "https://127.1", "https://[::1]", "https://169.254.169.254",
+        for (String url : List.of("http://127.0.0.1", "https://127.1", "https://[::1]", "https://169.254.169.254",
                 "https://100.100.100.200", "https://user@192.0.2.2", "bad address"))
             assertThatThrownBy(() -> sender.validate(new Target("WEBHOOK", url, null, Map.of())))
                     .isInstanceOf(BusinessException.class).hasMessageNotContaining(url);
@@ -92,5 +92,13 @@ class AlertSenderTest {
                 .hasMessageContaining("请求头");
         assertThatThrownBy(() -> sender.validate(new Target("FEISHU", hook.url(), null, Map.of())))
                 .hasMessageContaining("飞书");
+    }
+
+    @org.junit.jupiter.api.Test
+    void webhookAcceptsPlainHttpButFeishuRequiresHttps() {
+        sender.validate(new Target("WEBHOOK", "http://192.0.2.9/hook", null, java.util.Map.of()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sender.validate(
+                new Target("FEISHU", "http://open.feishu.cn/open-apis/bot/v2/hook/bot-token", null, java.util.Map.of())))
+                .isInstanceOf(com.onedata.portal.exception.BusinessException.class);
     }
 }
