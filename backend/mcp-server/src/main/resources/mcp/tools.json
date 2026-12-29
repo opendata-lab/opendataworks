@@ -784,7 +784,7 @@
   {
     "name": "odw_create_task",
     "title": "创建任务",
-    "description": "Create a draft data-development task (e.g. a SQL or SEATUNNEL batch-sync task). For non-SEATUNNEL tasks, provide inputTableIds (pass [] for no inputs). SQL requires at least one output id. Shell and Python can omit outputTableIds or pass []. For SEATUNNEL tasks, provide task.syncConfig; inputTableIds and outputTableIds may be omitted and are derived from syncConfig.",
+    "description": "Create a draft data-development task (taskType batch, engine dolphin, and dolphinNodeType SQL, SHELL, PYTHON or SEATUNNEL). For non-SEATUNNEL tasks, provide inputTableIds (pass [] for no inputs). SQL requires at least one output id. Shell and Python can omit outputTableIds or pass []. For SEATUNNEL tasks, provide task.syncConfig; inputTableIds and outputTableIds may be omitted and are derived from syncConfig.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -805,13 +805,16 @@
               "type": "string"
             },
             "taskType": {
-              "type": "string"
+              "type": "string",
+              "description": "Task kind: batch or stream (not the node type). Use batch for SQL, SHELL, PYTHON and SEATUNNEL tasks."
             },
             "engine": {
-              "type": "string"
+              "type": "string",
+              "description": "Execution engine: dolphin (the only engine)."
             },
             "dolphinNodeType": {
-              "type": "string"
+              "type": "string",
+              "description": "Node type: SQL, SHELL, PYTHON or SEATUNNEL (batch sync; space admins only)."
             },
             "datasourceName": {
               "type": "string",
@@ -1071,13 +1074,16 @@
               "type": "string"
             },
             "taskType": {
-              "type": "string"
+              "type": "string",
+              "description": "Task kind: batch or stream (not the node type). Use batch for SQL, SHELL, PYTHON and SEATUNNEL tasks."
             },
             "engine": {
-              "type": "string"
+              "type": "string",
+              "description": "Execution engine: dolphin (the only engine)."
             },
             "dolphinNodeType": {
-              "type": "string"
+              "type": "string",
+              "description": "Node type: SQL, SHELL, PYTHON or SEATUNNEL (batch sync; space admins only)."
             },
             "datasourceName": {
               "type": "string",
