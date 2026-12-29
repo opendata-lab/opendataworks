@@ -428,44 +428,23 @@ public class WorkflowCommandService {
     }
 
     private boolean containsSyncTask(List<Long> taskIds) {
-        if (CollectionUtils.isEmpty(taskIds) || dataTaskMapper == null) {
-            return false;
-        }
-        List<DataTask> tasks = dataTaskMapper.selectBatchIds(taskIds);
-        return SyncNodeChangeDetector.hasAnySyncTask(tasks);
+        return !CollectionUtils.isEmpty(taskIds) && dataTaskMapper != null
+                && SyncNodeChangeDetector.hasAnySyncTask(dataTaskMapper.selectBatchIds(taskIds));
     }
 
     private boolean syncTaskBindingsChanged(Long workflowId, List<Long> nextTaskIds) {
-        if (dataTaskMapper == null || workflowTaskRelationMapper == null) {
-            return false;
-        }
-        java.util.Set<Long> beforeIds = workflowTaskRelationMapper.selectList(
-                Wrappers.<WorkflowTaskRelation>lambdaQuery()
-                        .eq(WorkflowTaskRelation::getWorkflowId, workflowId))
-                .stream()
-                .map(WorkflowTaskRelation::getTaskId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
-        java.util.Set<Long> afterIds = CollectionUtils.isEmpty(nextTaskIds)
-                ? Collections.emptySet()
-                : nextTaskIds.stream()
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
-        java.util.Set<Long> changedIds = new java.util.LinkedHashSet<>();
-        for (Long id : beforeIds) {
-            if (!afterIds.contains(id)) {
-                changedIds.add(id);
-            }
-        }
-        for (Long id : afterIds) {
-            if (!beforeIds.contains(id)) {
-                changedIds.add(id);
-            }
-        }
-        if (changedIds.isEmpty()) {
-            return false;
-        }
-        return SyncNodeChangeDetector.hasAnySyncTask(dataTaskMapper.selectBatchIds(changedIds));
+        if (dataTaskMapper == null || workflowTaskRelationMapper == null) return false;
+        java.util.Set<Long> before = workflowTaskRelationMapper.selectList(
+                Wrappers.<WorkflowTaskRelation>lambdaQuery().eq(WorkflowTaskRelation::getWorkflowId, workflowId))
+                .stream().map(WorkflowTaskRelation::getTaskId).filter(Objects::nonNull).collect(Collectors.toSet());
+        java.util.Set<Long> after = CollectionUtils.isEmpty(nextTaskIds) ? java.util.Set.of()
+                : nextTaskIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        java.util.Set<Long> diff = new java.util.LinkedHashSet<>(before);
+        diff.addAll(after);
+        java.util.Set<Long> both = new java.util.HashSet<>(before);
+        both.retainAll(after);
+        diff.removeAll(both);
+        return !diff.isEmpty() && SyncNodeChangeDetector.hasAnySyncTask(dataTaskMapper.selectBatchIds(diff));
     }
 
     private void validateWorkflowGlobalParamsForBatchSync(String globalParams, List<Long> taskIds) {

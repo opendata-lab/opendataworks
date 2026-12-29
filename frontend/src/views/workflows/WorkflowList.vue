@@ -256,8 +256,8 @@
 </template>
 
 <script setup>
-import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
-import { ref, reactive, computed, onMounted, watch, h } from 'vue'
+import { useDevelopment } from '@/views/spaces/development'
+import { ref, reactive, onMounted, watch, h } from 'vue'
 import dayjs from 'dayjs'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -281,9 +281,7 @@ import WorkflowImportDialog from './WorkflowImportDialog.vue'
 import { hasUnpublishedWorkflowDraft } from './workflowDisplay'
 import { SYNC_PUBLISH_DISABLED_TIP } from './workflowVersion'
 
-const dev = useDevelopment()
-const { workflowApi, taskApi, space, canWrite } = dev
-const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
+const { workflowApi, taskApi, space, canWrite, isSpaceAdmin = true } = useDevelopment()
 const router = useRouter()
 const route = useRoute()
 const loading = ref(false)
@@ -553,19 +551,9 @@ const promptOnlineAfterDeploy = async (row, record) => {
   }
 }
 
-const getDeployDisabledReason = (row) => {
-  if (!row) return ''
-  if (!isSpaceAdmin.value && row.touchesSyncNodes) {
-    return SYNC_PUBLISH_DISABLED_TIP
-  }
-  return ''
-}
+const getDeployDisabledReason = (row) => (!isSpaceAdmin && row?.touchesSyncNodes ? SYNC_PUBLISH_DISABLED_TIP : '')
 
-const isDeployDisabled = (row) => {
-  if (!row) return true
-  if (getActionLoading(row.id, 'deploy')) return true
-  return Boolean(getDeployDisabledReason(row))
-}
+const isDeployDisabled = (row) => !row || getActionLoading(row.id, 'deploy') || Boolean(getDeployDisabledReason(row))
 
 const isExecuteDisabled = (row) => {
   if (!row) return true

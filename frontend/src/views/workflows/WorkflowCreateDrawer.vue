@@ -62,7 +62,6 @@
               :key="task.id"
               :label="`${task.taskName} (#${task.id})`"
               :value="task.id"
-              :disabled="isSyncTaskOptionDisabled(task)"
             />
           </el-select>
         </el-form-item>
@@ -109,17 +108,12 @@
 </template>
 
 <script setup>
-import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
+import { useDevelopment } from '@/views/spaces/development'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { notifyError } from '@/utils/errorNotification'
 
-const dev = useDevelopment()
-const { workflowApi, taskApi, space } = dev
-const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
-const isSyncTaskOptionDisabled = (task) => (
-  !isSpaceAdmin.value && String(task?.dolphinNodeType || '').trim().toUpperCase() === 'SEATUNNEL'
-)
+const { workflowApi, taskApi, space } = useDevelopment()
 const props = defineProps({
   modelValue: {
     type: Boolean,

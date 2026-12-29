@@ -76,13 +76,6 @@ public class WorkflowVersionOperationService {
     private final ObjectMapper objectMapper;
     private final WorkflowTableWriterGuard tableWriterGuard;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.onedata.portal.mapper.WorkflowTaskRelationMapper workflowTaskRelationMapper;
-
-    void setWorkflowTaskRelationMapper(com.onedata.portal.mapper.WorkflowTaskRelationMapper workflowTaskRelationMapper) {
-        this.workflowTaskRelationMapper = workflowTaskRelationMapper;
-    }
-
     public WorkflowVersionCompareResponse compare(Long workflowId, WorkflowVersionCompareRequest request) {
         Long spaceId = spaces.workflow(workflowId, false);
         if (request != null) SpaceAccessService.match(spaceId, request.getSpaceId());
@@ -160,7 +153,7 @@ public class WorkflowVersionOperationService {
         SnapshotNormalized target = normalizeSnapshotForRollback(targetVersion);
         spaces.checkTasks(workflow.getSpaceId(), target.getTaskSnapshots().stream()
                 .map(TaskSnapshot::getTaskId).toList());
-        boolean rollbackTouchesSyncNodes = rollbackTouchesSyncNodes(workflow, targetVersion, target);
+        boolean rollbackTouchesSyncNodes = rollbackTouchesSyncNodes(workflow, targetVersion);
         if (rollbackTouchesSyncNodes) {
             spaces.requireAdmin(workflow.getSpaceId(), SYNC_ROLLBACK_ADMIN_MESSAGE);
         }
@@ -261,43 +254,12 @@ public class WorkflowVersionOperationService {
         return response;
     }
 
-    private boolean rollbackTouchesSyncNodes(DataWorkflow workflow, WorkflowVersion targetVersion, SnapshotNormalized target) {
-        List<DataTask> currentTasks = loadCurrentBoundTasks(workflow.getId(), target);
-        return SyncNodeChangeDetector.syncNodesDiffer(
-                currentTasks,
-                workflow.getTaskGroupName(),
-                targetVersion != null ? targetVersion.getStructureSnapshot() : null,
-                objectMapper);
-    }
-
-    private List<DataTask> loadCurrentBoundTasks(Long workflowId, SnapshotNormalized target) {
-        if (dataTaskMapper == null) {
-            return Collections.emptyList();
-        }
-        List<Long> taskIds;
-        if (workflowTaskRelationMapper != null) {
-            taskIds = workflowTaskRelationMapper.selectList(
-                    Wrappers.<com.onedata.portal.entity.WorkflowTaskRelation>lambdaQuery()
-                            .eq(com.onedata.portal.entity.WorkflowTaskRelation::getWorkflowId, workflowId))
-                    .stream()
-                    .map(com.onedata.portal.entity.WorkflowTaskRelation::getTaskId)
-                    .filter(Objects::nonNull)
-                    .distinct()
-                    .collect(Collectors.toList());
-        } else {
-            taskIds = target == null || CollectionUtils.isEmpty(target.getTaskSnapshots())
-                    ? Collections.emptyList()
-                    : target.getTaskSnapshots().stream()
-                            .map(TaskSnapshot::getTaskId)
-                            .filter(Objects::nonNull)
-                            .distinct()
-                            .collect(Collectors.toList());
-        }
-        if (CollectionUtils.isEmpty(taskIds)) {
-            return Collections.emptyList();
-        }
-        List<DataTask> rows = dataTaskMapper.selectBatchIds(taskIds);
-        return rows != null ? rows : Collections.emptyList();
+    private boolean rollbackTouchesSyncNodes(DataWorkflow workflow, WorkflowVersion targetVersion) {
+        WorkflowVersion published = workflow.getLastPublishedVersionId() != null
+                ? workflowVersionMapper.selectById(workflow.getLastPublishedVersionId()) : null;
+        String baselineSnapshot = published != null ? published.getStructureSnapshot() : workflow.getDefinitionJson();
+        return SyncNodeChangeDetector.rollbackTouchesSyncNodes(
+                baselineSnapshot, targetVersion != null ? targetVersion.getStructureSnapshot() : null);
     }
 
     private List<WorkflowTaskBinding> restoreTasks(Long workflowId,
@@ -330,50 +292,6 @@ public class WorkflowVersionOperationService {
                         "回退任务不存在: taskId=" + taskId);
             }
 
-            String rollbackNodeType = readText(taskSnapshot.getNode(), "dolphinNodeType", existing.getDolphinNodeType());
-            boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(rollbackNodeType);
-            if (!isSeatunnel || rollbackTouchesSyncNodes) {
-                DataTask payload = new DataTask();
-                payload.setId(taskId);
-                payload.setTaskName(readText(taskSnapshot.getNode(), "taskName", existing.getTaskName()));
-                payload.setTaskCode(readText(taskSnapshot.getNode(), "platformTaskCode", existing.getTaskCode()));
-                String rollbackTaskType = readText(taskSnapshot.getNode(), "taskType", existing.getTaskType());
-                if (!"batch".equalsIgnoreCase(rollbackTaskType) && !"stream".equalsIgnoreCase(rollbackTaskType)) {
-                    rollbackTaskType = existing.getTaskType();
-                }
-                payload.setTaskType(rollbackTaskType);
-                payload.setEngine(readText(taskSnapshot.getNode(), "engine", existing.getEngine()));
-                payload.setDolphinNodeType(rollbackNodeType);
-                payload.setTaskDesc(readText(taskSnapshot.getNode(), "taskDesc", existing.getTaskDesc()));
-                if (isSeatunnel) {
-                    payload.setTaskSql(null);
-                    payload.setSpaceDatasourceId(null);
-                    payload.setDatasourceName(null);
-                    payload.setDatasourceType(null);
-                    payload.setSyncConfig(resolveRollbackBatchSyncConfig(taskId, taskSnapshot.getNode().get("syncConfig")));
-                } else {
-                    payload.setTaskSql(readText(taskSnapshot.getNode(), "taskSql", existing.getTaskSql()));
-                    payload.setSpaceDatasourceId(readLong(taskSnapshot.getNode(), "spaceDatasourceId", existing.getSpaceDatasourceId()));
-                    payload.setDatasourceName(readText(taskSnapshot.getNode(), "datasourceName", existing.getDatasourceName()));
-                    payload.setDatasourceType(readText(taskSnapshot.getNode(), "datasourceType", existing.getDatasourceType()));
-                }
-                payload.setTaskGroupName(readText(taskSnapshot.getNode(), "taskGroupName", existing.getTaskGroupName()));
-                payload.setDolphinFlag(readText(taskSnapshot.getNode(), "dolphinFlag", existing.getDolphinFlag()));
-                payload.setRetryTimes(readInteger(taskSnapshot.getNode(), "retryTimes", existing.getRetryTimes()));
-                payload.setRetryInterval(readInteger(taskSnapshot.getNode(), "retryInterval", existing.getRetryInterval()));
-                payload.setTimeoutSeconds(readInteger(taskSnapshot.getNode(), "timeoutSeconds", existing.getTimeoutSeconds()));
-                payload.setPriority(readInteger(taskSnapshot.getNode(), "priority", existing.getPriority()));
-                payload.setOwner(StringUtils.hasText(existing.getOwner()) ? existing.getOwner() : operator);
-                payload.setDolphinProcessCode(existing.getDolphinProcessCode());
-                payload.setDolphinTaskCode(existing.getDolphinTaskCode());
-                payload.setDolphinTaskVersion(existing.getDolphinTaskVersion());
-                payload.setWorkflowId(workflowId);
-
-                dataTaskService.restoreVersionTask(payload,
-                        isSeatunnel ? null : taskSnapshot.getInputTableIds(),
-                        isSeatunnel ? null : taskSnapshot.getOutputTableIds());
-            }
-
             WorkflowTaskBinding binding = new WorkflowTaskBinding();
             binding.setTaskId(taskId);
             binding.setEntry(readBoolean(taskSnapshot.getNode(), "entry", null));
@@ -383,6 +301,52 @@ public class WorkflowVersionOperationService {
                 binding.setNodeAttrs(objectMapper.convertValue(nodeAttrs, Map.class));
             }
             bindings.add(binding);
+
+            String rollbackNodeType = readText(taskSnapshot.getNode(), "dolphinNodeType", existing.getDolphinNodeType());
+            boolean isSeatunnel = BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(rollbackNodeType);
+            if (isSeatunnel && !rollbackTouchesSyncNodes) {
+                continue;
+            }
+
+            DataTask payload = new DataTask();
+            payload.setId(taskId);
+            payload.setTaskName(readText(taskSnapshot.getNode(), "taskName", existing.getTaskName()));
+            payload.setTaskCode(readText(taskSnapshot.getNode(), "platformTaskCode", existing.getTaskCode()));
+            String rollbackTaskType = readText(taskSnapshot.getNode(), "taskType", existing.getTaskType());
+            if (!"batch".equalsIgnoreCase(rollbackTaskType) && !"stream".equalsIgnoreCase(rollbackTaskType)) {
+                rollbackTaskType = existing.getTaskType();
+            }
+            payload.setTaskType(rollbackTaskType);
+            payload.setEngine(readText(taskSnapshot.getNode(), "engine", existing.getEngine()));
+            payload.setDolphinNodeType(rollbackNodeType);
+            payload.setTaskDesc(readText(taskSnapshot.getNode(), "taskDesc", existing.getTaskDesc()));
+            if (isSeatunnel) {
+                payload.setTaskSql(null);
+                payload.setSpaceDatasourceId(null);
+                payload.setDatasourceName(null);
+                payload.setDatasourceType(null);
+                payload.setSyncConfig(resolveRollbackBatchSyncConfig(taskId, taskSnapshot.getNode().get("syncConfig")));
+            } else {
+                payload.setTaskSql(readText(taskSnapshot.getNode(), "taskSql", existing.getTaskSql()));
+                payload.setSpaceDatasourceId(readLong(taskSnapshot.getNode(), "spaceDatasourceId", existing.getSpaceDatasourceId()));
+                payload.setDatasourceName(readText(taskSnapshot.getNode(), "datasourceName", existing.getDatasourceName()));
+                payload.setDatasourceType(readText(taskSnapshot.getNode(), "datasourceType", existing.getDatasourceType()));
+            }
+            payload.setTaskGroupName(readText(taskSnapshot.getNode(), "taskGroupName", existing.getTaskGroupName()));
+            payload.setDolphinFlag(readText(taskSnapshot.getNode(), "dolphinFlag", existing.getDolphinFlag()));
+            payload.setRetryTimes(readInteger(taskSnapshot.getNode(), "retryTimes", existing.getRetryTimes()));
+            payload.setRetryInterval(readInteger(taskSnapshot.getNode(), "retryInterval", existing.getRetryInterval()));
+            payload.setTimeoutSeconds(readInteger(taskSnapshot.getNode(), "timeoutSeconds", existing.getTimeoutSeconds()));
+            payload.setPriority(readInteger(taskSnapshot.getNode(), "priority", existing.getPriority()));
+            payload.setOwner(StringUtils.hasText(existing.getOwner()) ? existing.getOwner() : operator);
+            payload.setDolphinProcessCode(existing.getDolphinProcessCode());
+            payload.setDolphinTaskCode(existing.getDolphinTaskCode());
+            payload.setDolphinTaskVersion(existing.getDolphinTaskVersion());
+            payload.setWorkflowId(workflowId);
+
+            dataTaskService.restoreVersionTask(payload,
+                    isSeatunnel ? null : taskSnapshot.getInputTableIds(),
+                    isSeatunnel ? null : taskSnapshot.getOutputTableIds());
         }
         return bindings;
     }

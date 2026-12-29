@@ -1,7 +1,7 @@
 <template>
   <el-drawer
     v-model="visible"
-    :title="!canEditForm ? '任务详情' : isEdit ? '编辑任务' : '创建任务'"
+    :title="!canWrite ? '任务详情' : isEdit ? '编辑任务' : '创建任务'"
     size="50%"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
@@ -10,14 +10,14 @@
   >
     <template #header>
       <div class="task-drawer-header">
-        <span>{{ !canEditForm ? '任务详情' : isEdit ? '编辑任务' : '创建任务' }}</span>
+        <span>{{ !canWrite ? '任务详情' : isEdit ? '编辑任务' : '创建任务' }}</span>
         <FavoriteButton v-if="isEdit && taskObjectRef" :object-ref="taskObjectRef" v-model="taskFavorite" :disabled="!taskFavoriteReady" />
       </div>
     </template>
     <el-form
       v-if="visible"
       v-loading="drawerOpening"
-      :disabled="!canEditForm || loading"
+      :disabled="!canWrite || loading"
       ref="formRef"
       :model="form"
       :rules="rules"
@@ -84,17 +84,7 @@
           style="width: 100%"
         >
           <el-option label="SQL" value="SQL" />
-          <el-option
-            label="SeaTunnel"
-            value="SEATUNNEL"
-            :disabled="!isSpaceAdmin"
-            :title="!isSpaceAdmin ? '同步节点仅空间管理员可创建' : ''"
-          >
-            <span>SeaTunnel</span>
-            <span v-if="!isSpaceAdmin" style="float: right; color: #909399; font-size: 12px">
-              同步节点仅空间管理员可创建
-            </span>
-          </el-option>
+          <el-option label="SeaTunnel" value="SEATUNNEL" :disabled="!isSpaceAdmin" />
           <el-option label="Shell" value="SHELL" />
           <el-option label="Python" value="PYTHON" />
         </el-select>
@@ -166,7 +156,7 @@
 
         <el-form-item label="SQL 脚本" prop="task.taskSql" class="sql-editor-item">
           <div class="sql-workbench">
-            <SqlEditor :read-only="!canEditForm || loading"
+            <SqlEditor :read-only="!canWrite || loading"
               ref="sqlEditorRef"
               v-model="form.task.taskSql"
               class="sql-codemirror"
@@ -630,7 +620,7 @@
         <template v-else>
           <el-form-item label="同步定义" class="sql-editor-item">
             <div class="batch-sync-code-panel">
-              <TextCodeEditor :read-only="!canEditForm"
+              <TextCodeEditor :read-only="!canWrite"
                 :model-value="batchSyncCodeText"
                 class="batch-sync-code-editor"
                 placeholder="请输入 YAML 或 JSON 格式的 SeaTunnel 同步定义"
@@ -745,29 +735,14 @@
     <template #footer>
       <div style="flex: auto">
         <el-button @click="handleClose">取消</el-button>
-        <el-tooltip
-          v-if="canWrite"
-          :disabled="!isSyncRestricted"
-          :content="isEdit ? '同步节点仅空间管理员可编辑' : '同步节点仅空间管理员可创建'"
-        >
-          <span>
-            <el-button
-              type="primary"
-              @click="handleSave"
-              :loading="loading"
-              :disabled="drawerOpening || !canEditForm"
-            >
-              保存
-            </el-button>
-          </span>
-        </el-tooltip>
+        <el-button v-if="canWrite" type="primary" @click="handleSave" :loading="loading" :disabled="drawerOpening">保存</el-button>
       </div>
     </template>
   </el-drawer>
 </template>
 
 <script setup>
-import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
@@ -808,15 +783,7 @@ import {
   syncTaskDatasourceType
 } from './taskEditForm'
 
-const dev = useDevelopment()
-const { workflowApi, taskApi, canWrite, signal, space } = dev
-const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
-const loadedNodeType = ref('')
-const isSyncRestricted = computed(() => (
-  !isSpaceAdmin.value
-  && (isBatchSyncNode.value || loadedNodeType.value === BATCH_SYNC_NODE_TYPE)
-))
-const canEditForm = computed(() => Boolean(canWrite) && !isSyncRestricted.value)
+const { workflowApi, taskApi, canWrite, isSpaceAdmin = true, signal, space } = useDevelopment()
 const SqlEditor = defineAsyncComponent({
   loader: () => import('@/components/SqlEditor.vue'),
   suspensible: false
@@ -2038,7 +2005,6 @@ const effectiveDolphinConfigId = computed(() => (
 
 const open = async (id = null, initialData = {}) => {
   deletedReference.value = false
-  loadedNodeType.value = ''
   const seq = ++drawerOpenSeq
   drawerOpening.value = true
   try {
@@ -2076,7 +2042,6 @@ const open = async (id = null, initialData = {}) => {
         const taskData = (await taskApi.getById(id)) || {}
         if (seq !== drawerOpenSeq || !visible.value) return
         Object.assign(form.task, taskData)
-        loadedNodeType.value = String(taskData.dolphinNodeType || '').trim().toUpperCase()
         form.task.lineageManual = Number(taskData.lineageManual) === 1 ? 1 : 0
         form.task.dolphinFlag = normalizeDolphinFlag(taskData.dolphinFlag)
         originalTaskName.value = form.task.taskName
@@ -2286,7 +2251,7 @@ const promptWorkflowPublishAfterSave = async (workflowId, options = {}) => {
 }
 
 const handleSave = async () => {
-  if (!canEditForm.value || !formRef.value || drawerOpening.value || loading.value) return
+  if (!canWrite || !formRef.value || drawerOpening.value || loading.value) return
 
   if (taskNameError.value) {
     notifyError('请解决任务名称重复问题')

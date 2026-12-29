@@ -68,7 +68,6 @@ public class DataTaskService {
     private static final String DEFAULT_DOLPHIN_FLAG = "YES";
     private static final String DEFAULT_OPERATOR = "system";
     static final String SYNC_NODE_ADMIN_MESSAGE = "同步节点仅空间管理员可创建、编辑或删除，请联系空间管理员";
-    static final String SYNC_PUBLISH_ADMIN_MESSAGE = "本次发布涉及同步节点变更，仅空间管理员可发布，请联系空间管理员";
 
     private enum UpdateSource { SAVE, RUNTIME_SYNC, VERSION_ROLLBACK }
 
@@ -599,9 +598,6 @@ public class DataTaskService {
         if (parentId != null && (parent == null || !Objects.equals(parent.getSpaceId(), target.getSpaceId())))
             throw new com.onedata.auth.exception.ForbiddenException("工作流不属于当前空间");
         dolphinTasks = dolphinTasks.stream().filter(task -> Objects.equals(owners.get(task.getId()), parentId)).toList();
-        if (isBatchSyncNodeType(target.getDolphinNodeType()) || SyncNodeChangeDetector.hasAnySyncTask(dolphinTasks)) {
-            spaces.requireAdmin(target.getSpaceId(), SYNC_PUBLISH_ADMIN_MESSAGE);
-        }
         log.info("找到 {} 个 Dolphin 引擎任务", dolphinTasks.size());
         validatePublishMetadata(dolphinTasks);
         var lineage = getTaskLineage(taskId);

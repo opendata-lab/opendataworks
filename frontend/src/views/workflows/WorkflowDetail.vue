@@ -848,7 +848,7 @@
 </template>
 
 <script setup>
-import { useDevelopment, resolveIsSpaceAdmin } from '@/views/spaces/development'
+import { useDevelopment } from '@/views/spaces/development'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, h, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouter } from 'vue-router'
@@ -903,9 +903,7 @@ import { useVersionMutations } from './composables/useVersionMutations'
 
 const WorkflowQualityCanvas = defineAsyncComponent(() => import('./WorkflowQualityCanvas.vue'))
 
-const dev = useDevelopment()
-const { workflowApi, taskApi, space, canWrite, signal } = dev
-const isSpaceAdmin = computed(() => resolveIsSpaceAdmin(dev))
+const { workflowApi, taskApi, space, canWrite, isSpaceAdmin = true, signal } = useDevelopment()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
@@ -1400,9 +1398,7 @@ const isVersionSelectable = (row) => {
 }
 
 const getRollbackDisabledReason = (row) =>
-  rollbackDisabledReason(row, workflow.value?.workflow?.currentVersionId, {
-    isSpaceAdmin: isSpaceAdmin.value
-  })
+  rollbackDisabledReason(row, workflow.value?.workflow?.currentVersionId, { isSpaceAdmin })
 
 const getVersionDeleteDisabledReason = (row) =>
   versionDeleteDisabledReason(
@@ -1681,19 +1677,9 @@ const promptOnlineAfterDeploy = async (row, record) => {
   }
 }
 
-const getDeployDisabledReason = (row) => {
-  if (!row) return ''
-  if (!isSpaceAdmin.value && row.touchesSyncNodes) {
-    return SYNC_PUBLISH_DISABLED_TIP
-  }
-  return ''
-}
+const getDeployDisabledReason = (row) => (!isSpaceAdmin && row?.touchesSyncNodes ? SYNC_PUBLISH_DISABLED_TIP : '')
 
-const isDeployDisabled = (row) => {
-  if (!row) return true
-  if (getActionLoading(row.id, 'deploy')) return true
-  return Boolean(getDeployDisabledReason(row))
-}
+const isDeployDisabled = (row) => !row || getActionLoading(row.id, 'deploy') || Boolean(getDeployDisabledReason(row))
 
 const isExecuteDisabled = (row) => {
   if (!row) return true
