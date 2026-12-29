@@ -255,11 +255,9 @@ public class WorkflowVersionOperationService {
     }
 
     private boolean rollbackTouchesSyncNodes(DataWorkflow workflow, WorkflowVersion targetVersion) {
-        WorkflowVersion published = workflow.getLastPublishedVersionId() != null
-                ? workflowVersionMapper.selectById(workflow.getLastPublishedVersionId()) : null;
-        String baselineSnapshot = published != null ? published.getStructureSnapshot() : workflow.getDefinitionJson();
-        return SyncNodeChangeDetector.rollbackTouchesSyncNodes(
-                baselineSnapshot, targetVersion != null ? targetVersion.getStructureSnapshot() : null);
+        return SyncNodeChangeDetector.rollbackTouchesSyncNodes(workflow,
+                dataTaskService.listWorkflowTasks(workflow.getId()),
+                targetVersion != null ? targetVersion.getStructureSnapshot() : null);
     }
 
     private List<WorkflowTaskBinding> restoreTasks(Long workflowId,

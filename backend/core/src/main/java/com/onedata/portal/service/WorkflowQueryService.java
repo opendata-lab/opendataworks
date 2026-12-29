@@ -270,9 +270,8 @@ public class WorkflowQueryService {
                 : versions.stream().filter(v -> Objects.equals(v.getId(), workflow.getLastPublishedVersionId())).findFirst()
                         .orElseGet(() -> workflowVersionMapper == null ? null : workflowVersionMapper.selectById(workflow.getLastPublishedVersionId()));
         workflow.setTouchesSyncNodes(SyncNodeChangeDetector.touchesSyncNodesOnPublish(workflow, boundTasks, lastPublished));
-        String baselineSnapshot = lastPublished != null ? lastPublished.getStructureSnapshot() : workflow.getDefinitionJson();
         versions.forEach(v -> v.setRollbackTouchesSyncNodes(
-                SyncNodeChangeDetector.rollbackTouchesSyncNodes(baselineSnapshot, v.getStructureSnapshot())));
+                SyncNodeChangeDetector.rollbackTouchesSyncNodes(workflow, boundTasks, v.getStructureSnapshot())));
     }
 
     private void attachLatestInstanceInfo(List<DataWorkflow> workflows) {

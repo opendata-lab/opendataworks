@@ -1695,6 +1695,11 @@ public class DataTaskService {
         return tableIds.stream().noneMatch(Objects::nonNull);
     }
 
+    List<DataTask> listWorkflowTasks(Long workflowId) {
+        List<Long> taskIds = findTaskIdsByWorkflow(workflowId);
+        return taskIds.isEmpty() ? List.of() : dataTaskMapper.selectBatchIds(taskIds);
+    }
+
     private List<Long> findTaskIdsByWorkflow(Long workflowId) {
         List<WorkflowTaskRelation> relations =
                 workflowTaskRelationMapper.selectList(

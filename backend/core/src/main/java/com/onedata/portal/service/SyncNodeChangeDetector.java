@@ -59,8 +59,11 @@ final class SyncNodeChangeDetector {
         return !current.equals(snapshotSyncTasks(lastPublished.getStructureSnapshot()));
     }
 
-    static boolean rollbackTouchesSyncNodes(String baselineSnapshot, String targetSnapshot) {
-        return !snapshotSyncTasks(baselineSnapshot).equals(snapshotSyncTasks(targetSnapshot));
+    /** 回滚会改动同步节点：当前实际绑定的同步节点（含未发布的修改）与目标版本不同。 */
+    static boolean rollbackTouchesSyncNodes(
+            DataWorkflow workflow, Collection<DataTask> boundTasks, String targetSnapshot) {
+        String workflowTaskGroup = workflow != null ? trimOrNull(workflow.getTaskGroupName()) : null;
+        return !liveSyncTasks(boundTasks, workflowTaskGroup).equals(snapshotSyncTasks(targetSnapshot));
     }
 
     private static Map<Long, SyncTaskContent> liveSyncTasks(Collection<DataTask> tasks, String workflowTaskGroup) {

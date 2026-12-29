@@ -9,7 +9,7 @@ vi.mock('vue-router', () => ({
 
 import WorkflowList from '../WorkflowList.vue'
 import WorkflowDetail from '../WorkflowDetail.vue'
-import { rollbackDisabledReason, SYNC_PUBLISH_DISABLED_TIP } from '../workflowVersion'
+import { rollbackDisabledReason, SYNC_PUBLISH_DISABLED_TIP, SYNC_ROLLBACK_DISABLED_TIP } from '../workflowVersion'
 
 const TooltipStub = {
   name: 'ElTooltip',
@@ -69,7 +69,7 @@ describe('WorkflowList & WorkflowDetail sync-node publish/rollback states', () =
     expect(devDetail.findAll('.header .actions button').find((b) => b.text().trim() === '下线').attributes('disabled')).toBeUndefined()
     devDetail.unmount()
 
-    expect(rollbackDisabledReason({ id: 101, snapshotSchemaVersion: 3, rollbackTouchesSyncNodes: true }, 103, { isSpaceAdmin: false })).toBe(SYNC_PUBLISH_DISABLED_TIP)
+    expect(rollbackDisabledReason({ id: 101, snapshotSchemaVersion: 3, rollbackTouchesSyncNodes: true }, 103, { isSpaceAdmin: false })).toBe(SYNC_ROLLBACK_DISABLED_TIP)
     expect(rollbackDisabledReason({ id: 102, snapshotSchemaVersion: 3, rollbackTouchesSyncNodes: false }, 103, { isSpaceAdmin: false })).toBe('')
     expect(rollbackDisabledReason({ id: 101, snapshotSchemaVersion: 3, rollbackTouchesSyncNodes: true }, 103, { isSpaceAdmin: true })).toBe('')
   })

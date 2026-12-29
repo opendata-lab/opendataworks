@@ -297,7 +297,7 @@ class SyncNodeSpaceAdminTest {
     }
 
     @Test
-    void rollbackGuardsOnlyWhenTargetSyncSnapshotDiffersFromPublished() throws Exception {
+    void rollbackGuardsOnlyWhenTargetSyncSnapshotDiffersFromCurrentTasks() throws Exception {
         WorkflowVersionMapper verMapper = mock(WorkflowVersionMapper.class);
         DataTaskService taskSvc = mock(DataTaskService.class);
         WorkflowService wfSvc = mock(WorkflowService.class);
@@ -318,6 +318,7 @@ class SyncNodeSpaceAdminTest {
         when(verMapper.selectById(105L)).thenReturn(ver(105L, 3, T0, snapshot(List.of(syncV2RuntimeDiff, sqlV1), 8009L)));
         when(verMapper.selectById(104L)).thenReturn(ver(104L, 4, T0, "{}"));
         when(dataTaskMapper.selectBatchIds(anyCollection())).thenReturn(List.of(syncV2, sqlV2));
+        when(taskSvc.listWorkflowTasks(1L)).thenReturn(List.of(syncV2, sqlV2));
         DataWorkflow updated = new DataWorkflow(); updated.setId(1L); updated.setCurrentVersionId(104L);
         when(wfSvc.updateWorkflow(eq(1L), any())).thenReturn(updated);
 
@@ -332,6 +333,12 @@ class SyncNodeSpaceAdminTest {
         loginAs("ADMIN", "user");
         when(batchSync.hydrateForDisplay(any())).thenReturn(new BatchSyncConfig());
         assertDoesNotThrow(() -> svc.rollback(1L, 101L, new WorkflowVersionRollbackRequest()));
+
+        // Unpublished sync change (admin rolled back to v1, not published): restoring the published sync config
+        // is a sync change too, so the developer is blocked (e2e 2026-12-28 found it was allowed and silently skipped).
+        when(taskSvc.listWorkflowTasks(1L)).thenReturn(List.of(syncV1, sqlV2));
+        loginAs("DEVELOPER", "user");
+        assertThrows(ForbiddenException.class, () -> svc.rollback(1L, 102L, new WorkflowVersionRollbackRequest()));
     }
 
     @Test
@@ -377,8 +384,8 @@ class SyncNodeSpaceAdminTest {
 
         WorkflowDetailResponse detail = query.getDetail(1L);
         assertTrue(Boolean.TRUE.equals(detail.getWorkflow().getTouchesSyncNodes()));
-        assertFalse(Boolean.TRUE.equals(detail.getVersions().get(0).getRollbackTouchesSyncNodes()));
-        assertTrue(Boolean.TRUE.equals(detail.getVersions().get(1).getRollbackTouchesSyncNodes()));
+        assertTrue(Boolean.TRUE.equals(detail.getVersions().get(0).getRollbackTouchesSyncNodes()));
+        assertFalse(Boolean.TRUE.equals(detail.getVersions().get(1).getRollbackTouchesSyncNodes()));
         Page<DataWorkflow> page = new Page<>(1, 20); page.setRecords(List.of(wf));
         when(dataWorkflowMapper.selectPage(any(Page.class), any())).thenReturn(page);
         WorkflowQueryRequest qr = new WorkflowQueryRequest(); qr.setSpaceId(SPACE_ID);

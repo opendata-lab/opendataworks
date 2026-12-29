@@ -17,6 +17,7 @@ export const formatDolphinConfigOption = (item) => {
 }
 
 export const SYNC_PUBLISH_DISABLED_TIP = '本次改动涉及同步节点，需空间管理员发布'
+export const SYNC_ROLLBACK_DISABLED_TIP = '恢复这个版本会改动同步节点，需空间管理员操作'
 
 export const rollbackDisabledReason = (row, currentVersionId, options = {}) => {
   const { isSpaceAdmin = true } = options || {}
@@ -34,7 +35,7 @@ export const rollbackDisabledReason = (row, currentVersionId, options = {}) => {
     return '当前版本无需恢复'
   }
   if (!isSpaceAdmin && row?.rollbackTouchesSyncNodes) {
-    return SYNC_PUBLISH_DISABLED_TIP
+    return SYNC_ROLLBACK_DISABLED_TIP
   }
   return ''
 }
