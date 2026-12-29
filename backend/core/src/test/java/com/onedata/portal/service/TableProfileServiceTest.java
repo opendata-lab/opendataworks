@@ -118,6 +118,20 @@ class TableProfileServiceTest {
     }
 
     @Test
+    void dorisViewIsProfiledAsFullTableWithoutShowPartitions() throws Exception {
+        orders.setTableType("VIEW");
+        when(datasourceAccess.openViewerConnection(1L, "sales")).thenReturn(connection);
+        when(datasourceAccess.readableColumns(1L, connection, "sales", "orders")).thenReturn(Set.of("status"));
+
+        OptionsResponse opts = service.options(10L);
+        assertTrue(opts.supported());
+        assertFalse(opts.partitioned());
+        assertTrue(opts.partitions().isEmpty());
+        verify(dorisConnectionService, never()).listPartitions(any(), any(), any(), anyInt());
+        assertThrows(IllegalArgumentException.class, () -> service.preview(10L, new PreviewRequest(List.of(2L), 202L)));
+    }
+
+    @Test
     void optionsDisablesNonDorisWithoutOpeningViewerConnection() throws Exception {
         DorisCluster mysql = new DorisCluster();
         mysql.setId(2L);

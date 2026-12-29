@@ -63,7 +63,8 @@ public class TableProfileService {
                 return new FieldOption(f.getId(), f.getFieldName(), f.getFieldComment(),
                         f.getFieldType(), cat, readable && cat != ColumnCategory.UNSUPPORTED, reason);
             }).toList();
-            PartitionResolution parts = viewerCols.isEmpty()
+            // Doris 视图不支持 SHOW PARTITIONS：按非分区对象处理，只能全表剖析
+            PartitionResolution parts = viewerCols.isEmpty() || isView(table)
                     ? new PartitionResolution(false, null, table.getRowCount(), List.of())
                     : resolvePartitionOptions(table, dorisConnectionService.listPartitions(
                             conn, loc.getDatabase(), loc.getTableName(), QUERY_TIMEOUT_SECONDS));
@@ -72,6 +73,10 @@ public class TableProfileService {
         } catch (SQLException e) {
             throw mapSqlException("读取字段剖析选项失败", e);
         }
+    }
+
+    private static boolean isView(DataTable table) {
+        return table.getTableType() != null && table.getTableType().toUpperCase(java.util.Locale.ROOT).contains("VIEW");
     }
 
     public PreviewResponse preview(Long tableId, PreviewRequest request) {
@@ -176,6 +181,7 @@ public class TableProfileService {
             scope = new ScopeInfo("FULL_TABLE", null, null, null);
             estimatedRows = table.getRowCount();
         } else {
+            if (isView(table)) throw new IllegalArgumentException("视图不支持指定分区");
             List<TablePartitionInfo> raw = dorisConnectionService.listPartitions(
                     conn, loc.getDatabase(), loc.getTableName(), QUERY_TIMEOUT_SECONDS);
             if (!isPartitionedTable(table, raw)) throw new IllegalArgumentException("非分区表不支持指定分区");
