@@ -17,6 +17,20 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
 
+    record SyncReader(Long tableId, Long taskId, String taskName) {}
+
+    @Select("""
+            SELECT DISTINCT r.table_id AS tableId, t.id AS taskId, t.task_name AS taskName
+            FROM table_task_relation r
+            JOIN data_task t ON t.id = r.task_id AND t.deleted = 0
+            JOIN data_table dt ON dt.id = r.table_id AND dt.deleted = 0
+            WHERE r.relation_type = 'read' AND r.deleted = 0 AND t.dolphin_node_type = 'SEATUNNEL'
+              AND t.space_id = #{spaceId} AND dt.cluster_id = #{sourceId} AND dt.db_name = #{db}
+            ORDER BY tableId, taskId
+            """)
+    List<SyncReader> selectSyncReaders(@Param("spaceId") Long spaceId, @Param("sourceId") Long sourceId,
+                                       @Param("db") String db);
+
     record DeletedReference(Long oldId, Long replacementId) {}
 
     record Writer(Long taskId, Long tableId, String tableName, String taskName) {}
@@ -49,7 +63,7 @@ public interface TableTaskRelationMapper extends BaseMapper<TableTaskRelation> {
 
     @Select("<script>SELECT DISTINCT CONCAT_WS('.', dt.db_name, dt.table_name) "
             + WRITE_RELATIONS + WORKFLOW_BINDINGS + ACTIVE_WRITES
-            + "AND wtr.workflow_id != #{workflowId} "
+            + "<if test='workflowId != null'>AND wtr.workflow_id != #{workflowId} </if>"
             + "<if test='taskId != null'>AND r.task_id != #{taskId} </if>"
             + "AND r.table_id IN <foreach collection='tableIds' item='id' open='(' separator=',' close=')'>"
             + "#{id}</foreach></script>")

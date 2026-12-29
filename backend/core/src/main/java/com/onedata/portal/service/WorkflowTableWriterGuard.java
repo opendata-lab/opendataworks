@@ -38,6 +38,10 @@ public class WorkflowTableWriterGuard {
         current.stream().filter(writer -> outputIds.contains(writer.tableId()))
                 .filter(writer -> !alreadyWritten.contains(writer.tableId()))
                 .findFirst().ifPresent(WorkflowTableWriterGuard::reject);
+        return otherWorkflowWarnings(workflowId, taskId, outputIds);
+    }
+
+    List<String> otherWorkflowWarnings(Long workflowId, Long taskId, List<Long> outputIds) {
         return tables.selectOtherWorkflowWrittenTables(workflowId, taskId, outputIds).stream()
                 .map(table -> table + " 已由其他工作流中的任务产出").toList();
     }

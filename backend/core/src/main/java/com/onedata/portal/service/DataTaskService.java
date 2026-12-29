@@ -1601,7 +1601,7 @@ public class DataTaskService {
         return BatchSyncConfigService.NODE_TYPE_SEATUNNEL.equalsIgnoreCase(normalizeText(nodeType));
     }
 
-    private void validateWorkflowGlobalParamsForBatchSync(Long workflowId) {
+    void validateWorkflowGlobalParamsForBatchSync(Long workflowId) {
         if (workflowId == null) {
             return;
         }

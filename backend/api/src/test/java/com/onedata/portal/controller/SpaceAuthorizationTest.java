@@ -262,7 +262,7 @@ class SpaceAuthorizationTest {
     void foreignWorkflowInstanceEndpointsRejectBeforeCallingMonitor() throws Exception {
         var monitor = mock(WorkflowExecutionMonitorService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new TaskExecutionController(access, monitor),
-                new DataTaskController(access, null, null, null),
+                new DataTaskController(access, null, null, null, null),
                 new WorkflowController(access, null, null, null, null, null, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler(), new DataSpaceAdvice(access)).build();
         var viewer = new SpaceMember();

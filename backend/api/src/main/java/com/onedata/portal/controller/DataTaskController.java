@@ -1,5 +1,10 @@
 package com.onedata.portal.controller;
 
+import com.onedata.portal.audit.AuditOperation;
+import com.onedata.portal.audit.OperationAuditContext;
+import com.onedata.portal.dto.task.BatchSyncWizard.*;
+import com.onedata.portal.service.BatchSyncWizardService;
+import com.onedata.portal.service.OperationAuditService;
 import com.onedata.portal.service.SpaceAccessService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.onedata.auth.annotation.RequireAuth;
@@ -37,6 +42,41 @@ public class DataTaskController {
     private final DataTaskService dataTaskService;
     private final DolphinSchedulerService dolphinSchedulerService;
     private final com.onedata.portal.service.DataTableService tables;
+
+    private final BatchSyncWizardService wizard;
+
+    @RequireAuth
+    @GetMapping("/batch-sync/candidates")
+    public Result<List<Candidate>> candidates(@RequestParam Long spaceId, @RequestParam Long sourceId,
+                                              @RequestParam String db) {
+        return Result.success(wizard.candidates(spaceId, sourceId, db));
+    }
+
+    @RequireAuth
+    @PostMapping("/batch-sync/preview")
+    public Result<Preview> preview(@RequestParam Long spaceId, @RequestBody Request request) {
+        return Result.success(wizard.preview(spaceId, request));
+    }
+
+    @RequireAuth
+    @AuditOperation(category = OperationAuditService.CAT_WORKFLOW, action = "BATCH_SYNC_GENERATE", objectType = "WORKFLOW")
+    @PostMapping("/batch-sync/generate")
+    public Result<Generated> generate(@RequestParam Long spaceId, @RequestBody Request request) {
+        var audit = OperationAuditContext.active();
+        if (audit != null) {
+            long count = request.rows() == null ? 0 : request.rows().stream()
+                    .filter(row -> row != null && Boolean.TRUE.equals(row.selected())).count();
+            audit.space(spaceId, spaces.spaceNames().get(spaceId)).putSummary("selectedCount", count);
+        }
+        var result = wizard.generate(spaceId, request);
+        if (audit != null) {
+            audit.putSummary("taskIds", result.created().stream().map(Outcome::taskId).toList())
+                    .putSummary("workflowId", result.workflowId());
+            if (result.workflowId() != null)
+                audit.object("WORKFLOW", result.workflowId().toString(), request.newWorkflowName());
+        }
+        return Result.success(result);
+    }
 
     /** 分页查询任务列表 */
     @RequireAuth
