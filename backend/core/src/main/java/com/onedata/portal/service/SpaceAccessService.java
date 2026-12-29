@@ -115,6 +115,49 @@ public class SpaceAccessService {
         return map;
     }
 
+    /** 仅当当前主体可访问该空间时返回空间名称，避免泄露未验证空间信息。 */
+    public String verifiedSpaceName(Long spaceId) {
+        if (spaceId == null || PrincipalContextHolder.getContext() == null) return null;
+        try {
+            Access scope = access();
+            if (!scope.roles.containsKey(spaceId) && !PrincipalContextHolder.require().isAdmin()) return null;
+            return scope.all.stream().filter(s -> spaceId.equals(s.getId())).map(Space::getName).findFirst().orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    public boolean isMember(Long spaceId) {
+        if (spaceId == null || PrincipalContextHolder.getContext() == null) return false;
+        try {
+            return access().roles.containsKey(spaceId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** 仅当工作流归属指定空间且当前主体是该空间成员时返回名称。 */
+    public String verifiedWorkflowName(Long workflowId, Long spaceId) {
+        if (workflowId == null || workflowId <= 0 || spaceId == null || !isMember(spaceId) || workflows == null) return null;
+        try {
+            DataWorkflow row = workflows.selectById(workflowId);
+            return row != null && spaceId.equals(row.getSpaceId()) ? row.getWorkflowName() : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /** 仅当任务归属指定空间且当前主体是该空间成员时返回名称。 */
+    public String verifiedTaskName(Long taskId, Long spaceId) {
+        if (taskId == null || taskId <= 0 || spaceId == null || !isMember(spaceId) || tasks == null) return null;
+        try {
+            DataTask row = tasks.selectById(taskId);
+            return row != null && spaceId.equals(row.getSpaceId()) ? row.getTaskName() : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private static boolean canDevelop(String role) {
         return "DEVELOPER".equals(role) || "ADMIN".equals(role);
     }

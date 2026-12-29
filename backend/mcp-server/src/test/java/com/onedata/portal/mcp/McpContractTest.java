@@ -534,4 +534,192 @@ class McpContractTest {
         assertEquals("doris_dw", firstRecord.path("syncConfig").path("target").path("datasource").asText());
         assertFalse(firstRecord.has("syncConfigJson"));
     }
+
+    @Test
+    void everyWriteToolInManifestHasAuditMappingAndReadOnlyToolsAreExcluded() {
+        var specs = McpToolHandlers.writeToolAuditSpecs();
+        Set<String> manifestWrites = new LinkedHashSet<>();
+        for (JsonNode tool : schemas.tools()) {
+            String name = tool.path("name").asText();
+            boolean readOnly = tool.path("readOnly").asBoolean();
+            assertEquals(!readOnly, schemas.isWriteTool(name), name);
+            if (!readOnly) manifestWrites.add(name);
+        }
+        assertEquals(manifestWrites, specs.keySet());
+        specs.forEach((name, spec) -> {
+            assertFalse(spec.category().isBlank(), name);
+            assertFalse(spec.action().isBlank(), name);
+            assertFalse(spec.objectType().isBlank(), name);
+        });
+    }
+
+    @Test
+    void mcpAuditsWriteToolSuccessesDenialsAndExcludesReadOnlyTools() throws Exception {
+        var auditRows = new ArrayList<com.onedata.portal.entity.OperationAudit>();
+        var auditMapper = mock(com.onedata.portal.mapper.OperationAuditMapper.class);
+        when(auditMapper.insert(any(com.onedata.portal.entity.OperationAudit.class))).thenAnswer(inv -> {
+            auditRows.add(inv.getArgument(0));
+            return 1;
+        });
+        var sysUserMapper = mock(com.onedata.auth.user.SysUserMapper.class);
+        var svcUser = new com.onedata.auth.user.SysUser();
+        svcUser.setId(7L);
+        svcUser.setUsername("svc-agent");
+        when(sysUserMapper.selectById(7L)).thenReturn(svcUser);
+        var auditService = new OperationAuditService(auditMapper, sysUserMapper, spaces, null, mapper, null);
+        var auditedHandlers = new McpToolHandlers(schemas, mapper, tables, mock(DataTableService.class),
+                mock(LineageService.class), queries, mock(DatasourceSubjectAccessService.class),
+                createTable, tasks, workflows, publish, mock(WorkflowScheduleService.class), spaces, auditService);
+        var toolAccess = mock(McpToolAccessService.class);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .routerFunctions(new McpServerConfiguration().mcpRoutes(schemas, auditedHandlers, toolAccess))
+                .build();
+
+        var serviceOnly = CurrentPrincipal.service(7L, "agent_x", "local:admin");
+        var onBehalf = CurrentPrincipal.serviceUser(42L, "alice", "user",
+                CurrentPrincipal.AUTH_SOURCE_MCP, 7L, "agent_x", "alice");
+        var meta = new com.onedata.portal.audit.OperationAuditContext.RequestMeta("req-mcp-1", onBehalf, "MCP", "10.0.9.5");
+        when(spaces.verifiedSpaceName(19L)).thenReturn("交易");
+        when(spaces.workflowInSpace(11L, 19L)).thenReturn(true);
+        when(spaces.verifiedWorkflowName(11L, 19L)).thenReturn("dws_trade_daily");
+        when(spaces.currentMemberships()).thenReturn(List.of());
+        when(workflows.list(any())).thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
+
+        // 1) HTTP tool unauthorized: write tool audited once as DENIED without unverified space, read-only skipped
+        when(toolAccess.allows(onBehalf, "odw_publish_workflow")).thenReturn(false);
+        when(toolAccess.allows(onBehalf, "odw_list_workflows")).thenReturn(false);
+        String publishBody = mapper.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/call",
+                "params", Map.of("name", "odw_publish_workflow",
+                        "arguments", Map.of("spaceId", 19, "workflowId", 11, "operation", "deploy"))));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, meta)
+                        .content(publishBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        String listBody = mapper.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/call",
+                "params", Map.of("name", "odw_list_workflows", "arguments", Map.of("spaceId", 19))));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, meta)
+                        .content(listBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        assertEquals(1, auditRows.size());
+        var toolDenied = auditRows.get(0);
+        assertEquals("req-mcp-1", toolDenied.getRequestId());
+        assertEquals("SERVICE", toolDenied.getActorType());
+        assertEquals("svc-agent", toolDenied.getActorName());
+        assertEquals(42L, toolDenied.getOnBehalfId());
+        assertEquals("alice", toolDenied.getOnBehalfName());
+        assertEquals("MCP", toolDenied.getSource());
+        assertEquals("odw_publish_workflow", toolDenied.getToolName());
+        assertEquals("WORKFLOW_DEPLOY", toolDenied.getAction());
+        assertEquals("11", toolDenied.getObjectId());
+        assertNull(toolDenied.getSpaceId());
+        assertNull(toolDenied.getObjectName());
+        assertEquals("DENIED", toolDenied.getResult());
+        assertEquals("TOOL_NOT_GRANTED", toolDenied.getReasonCode());
+
+        // 2) Space precheck denial: same-space keeps verified space & workflow name; cross-space stays platform-only
+        when(toolAccess.allows(onBehalf, "odw_publish_workflow")).thenReturn(true);
+        when(toolAccess.allows(onBehalf, "odw_list_workflows")).thenReturn(true);
+        when(spaces.workflow(11L, true)).thenThrow(new com.onedata.auth.exception.ForbiddenException("无权修改"));
+        when(spaces.workflow(22L, true)).thenThrow(new com.onedata.auth.exception.ForbiddenException("资源不属于指定空间"));
+        when(spaces.readable(19L)).thenThrow(new com.onedata.auth.exception.ForbiddenException("无权访问"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, meta)
+                        .content(publishBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        String crossSpaceBody = mapper.writeValueAsString(Map.of("jsonrpc", "2.0", "id", 3, "method", "tools/call",
+                "params", Map.of("name", "odw_publish_workflow",
+                        "arguments", Map.of("spaceId", 19, "workflowId", 22, "operation", "online"))));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, meta)
+                        .content(crossSpaceBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        // Read-only space precheck denial is NOT audited
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, meta)
+                        .content(listBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        assertEquals(3, auditRows.size());
+        assertEquals(19L, auditRows.get(1).getSpaceId());
+        assertEquals("交易", auditRows.get(1).getSpaceName());
+        assertEquals("dws_trade_daily", auditRows.get(1).getObjectName());
+        assertEquals("DENIED", auditRows.get(1).getResult());
+        assertNull(auditRows.get(2).getSpaceId());
+        assertNull(auditRows.get(2).getObjectName());
+        assertEquals("22", auditRows.get(2).getObjectId());
+        assertEquals("WORKFLOW_ONLINE", auditRows.get(2).getAction());
+
+        // 3) Service denial in handlers.call
+        PrincipalContextHolder.setContext(onBehalf);
+        when(publish.publish(eq(11L), any())).thenThrow(new com.onedata.auth.exception.ForbiddenException("仅空间管理员可发布"));
+        var svcDenied = auditedHandlers.call("odw_publish_workflow",
+                Map.of("spaceId", 19, "workflowId", 11, "operation", "deploy"));
+        assertTrue(svcDenied.isError());
+        assertEquals(4, auditRows.size());
+        assertEquals("DENIED", auditRows.get(3).getResult());
+        assertEquals("FORBIDDEN", auditRows.get(3).getReasonCode());
+        assertEquals("dws_trade_daily", auditRows.get(3).getObjectName());
+
+        // 4) Success for service account (deploy) and on-behalf user (online/offline) + read-only excluded
+        reset(publish);
+        when(publish.publish(eq(11L), any())).thenAnswer(inv -> {
+            WorkflowPublishRequest r = inv.getArgument(1);
+            var rec = new com.onedata.portal.entity.WorkflowPublishRecord();
+            rec.setId(500L);
+            rec.setWorkflowId(11L);
+            rec.setVersionId(13L);
+            rec.setOperation(r.getOperation());
+            rec.setStatus("success");
+            return rec;
+        });
+        PrincipalContextHolder.setContext(serviceOnly);
+        assertFalse(auditedHandlers.call("odw_publish_workflow",
+                Map.of("spaceId", 19, "workflowId", 11, "operation", "deploy")).isError());
+        PrincipalContextHolder.setContext(onBehalf);
+        assertFalse(auditedHandlers.call("odw_publish_workflow",
+                Map.of("spaceId", 19, "workflowId", 11, "operation", "online")).isError());
+        assertFalse(auditedHandlers.call("odw_publish_workflow",
+                Map.of("spaceId", 19, "workflowId", 11, "operation", "offline")).isError());
+        assertFalse(auditedHandlers.call("odw_list_my_spaces", Map.of()).isError());
+        assertFalse(auditedHandlers.call("odw_list_workflows", Map.of("spaceId", 19)).isError());
+
+        assertEquals(7, auditRows.size());
+        assertNull(auditRows.get(4).getOnBehalfId());
+        assertEquals("WORKFLOW_DEPLOY", auditRows.get(4).getAction());
+        assertEquals("SUCCESS", auditRows.get(4).getResult());
+        assertEquals(42L, auditRows.get(5).getOnBehalfId());
+        assertEquals("alice", auditRows.get(5).getOnBehalfName());
+        assertEquals("WORKFLOW_ONLINE", auditRows.get(5).getAction());
+        assertEquals("WORKFLOW_OFFLINE", auditRows.get(6).getAction());
+        assertEquals("SUCCESS", auditRows.get(6).getResult());
+
+        // 5) Full HTTP POST /mcp -> SDK boundedElastic thread preserves RequestMeta requestId & ip
+        reset(spaces);
+        when(spaces.verifiedSpaceName(19L)).thenReturn("交易");
+        when(spaces.workflowInSpace(11L, 19L)).thenReturn(true);
+        when(spaces.verifiedWorkflowName(11L, 19L)).thenReturn("dws_trade_daily");
+        var httpMeta = new com.onedata.portal.audit.OperationAuditContext.RequestMeta("req-http-sdk", onBehalf, "MCP", "10.0.9.8");
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/mcp")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .accept(org.springframework.http.MediaType.APPLICATION_JSON, org.springframework.http.MediaType.TEXT_EVENT_STREAM)
+                        .requestAttr(CurrentPrincipal.class.getName(), onBehalf)
+                        .requestAttr(com.onedata.portal.audit.OperationAuditContext.REQUEST_META_ATTR, httpMeta)
+                        .content(publishBody))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        assertEquals(8, auditRows.size());
+        assertEquals("req-http-sdk", auditRows.get(7).getRequestId());
+        assertEquals("10.0.9.8", auditRows.get(7).getIp());
+        assertEquals("dws_trade_daily", auditRows.get(7).getObjectName());
+        assertEquals("SUCCESS", auditRows.get(7).getResult());
+    }
 }

@@ -71,4 +71,11 @@ public interface OperationAuditMapper extends BaseMapper<OperationAudit> {
             <choose><when test="ids != null and ids.size() > 0">id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></when><otherwise>1 = 0</otherwise></choose>
             </script>""")
     int deleteByIds(@Param("ids") Collection<Long> ids);
+
+    @Select("SELECT space_id, space_name FROM operation_audit "
+            + "WHERE category = 'TABLE' AND action = 'TABLE_SOFT_DELETE' "
+            + "AND object_type = 'TABLE' AND object_id = #{objectId} "
+            + "AND result = 'SUCCESS' AND space_id IS NOT NULL "
+            + "ORDER BY occurred_at DESC, id DESC LIMIT 1")
+    OperationAudit selectLatestSoftDeleteSpace(@Param("objectId") String objectId);
 }

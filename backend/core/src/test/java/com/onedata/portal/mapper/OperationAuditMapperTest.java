@@ -166,6 +166,36 @@ class OperationAuditMapperTest {
         assertEquals(List.of(106L), queryIds(detailSql, params("id", 106L, "spaceId", 1L, "minOccurredAt", cutoff)));
     }
 
+    @Test
+    void selectLatestSoftDeleteSpacePicksNewestSuccessfulSoftDeleteWithSpace() throws Exception {
+        try (Statement st = conn.createStatement()) {
+            st.execute("""
+                    INSERT INTO operation_audit VALUES
+                        (201, 'r201', '2026-12-20 10:00:00', 'USER', 5, 'alice', NULL, NULL,
+                         'PORTAL', NULL, '10.0.0.1', 1, '旧空间', 'TABLE', 'TABLE_SOFT_DELETE',
+                         'TABLE', '55', 'dw.t1', 'SUCCESS', NULL, NULL, NULL),
+                        (202, 'r202', '2026-12-20 10:05:00', 'USER', 5, 'alice', NULL, NULL,
+                         'PORTAL', NULL, '10.0.0.1', 2, '新空间', 'TABLE', 'TABLE_SOFT_DELETE',
+                         'TABLE', '55', 'dw.t1', 'SUCCESS', NULL, NULL, NULL),
+                        (203, 'r203', '2026-12-20 10:10:00', 'USER', 5, 'alice', NULL, NULL,
+                         'PORTAL', NULL, '10.0.0.1', 3, '失败空间', 'TABLE', 'TABLE_SOFT_DELETE',
+                         'TABLE', '55', 'dw.t1', 'FAILED', 'INTERNAL_ERROR', NULL, NULL)""");
+        }
+        String sql = selectSql("selectLatestSoftDeleteSpace", String.class).replaceAll("#\\{[^}]+}", "?");
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, "55");
+            try (ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(2L, rs.getLong("space_id"));
+                assertEquals("新空间", rs.getString("space_name"));
+            }
+            ps.setString(1, "999");
+            try (ResultSet rs = ps.executeQuery()) {
+                assertFalse(rs.next());
+            }
+        }
+    }
+
     private static Map<String, Object> params(Object... kv) {
         Map<String, Object> m = new HashMap<>();
         for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);

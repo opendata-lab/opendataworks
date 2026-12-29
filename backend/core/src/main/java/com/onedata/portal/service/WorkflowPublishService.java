@@ -25,7 +25,9 @@ import com.onedata.portal.dto.workflow.runtime.RuntimeTaskDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeTaskEdge;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowDefinition;
 import com.onedata.portal.dto.workflow.runtime.RuntimeWorkflowSchedule;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.entity.DataTask;
 import com.onedata.portal.entity.DataWorkflow;
 import com.onedata.portal.entity.SpaceDatasource;
@@ -122,8 +124,25 @@ public class WorkflowPublishService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SpaceDatasourceMapper spaceDatasourceMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OperationAuditService auditService;
+
     void setSpaceDatasourceMapper(SpaceDatasourceMapper spaceDatasourceMapper) {
         this.spaceDatasourceMapper = spaceDatasourceMapper;
+    }
+
+    void setOperationAuditService(OperationAuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    public static String publishAuditAction(String operation) {
+        if (!StringUtils.hasText(operation)) return "WORKFLOW_PUBLISH";
+        return switch (operation.trim().toLowerCase(Locale.ROOT)) {
+            case "deploy" -> "WORKFLOW_DEPLOY";
+            case "online" -> "WORKFLOW_ONLINE";
+            case "offline" -> "WORKFLOW_OFFLINE";
+            default -> "WORKFLOW_PUBLISH";
+        };
     }
 
     public WorkflowPublishPreviewResponse previewPublish(Long workflowId) {
@@ -176,32 +195,65 @@ public class WorkflowPublishService {
 
     @Transactional
     public WorkflowPublishRecord publish(Long workflowId, WorkflowPublishRequest request) {
-        if (!StringUtils.hasText(request.getOperation())) {
-            throw new IllegalArgumentException("operation is required");
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            if (workflowId != null && workflowId > 0) {
+                audit.object("WORKFLOW", String.valueOf(workflowId), audit.objectName());
+            }
+            if (request != null && StringUtils.hasText(request.getOperation())) {
+                String op = request.getOperation().trim().toLowerCase(Locale.ROOT);
+                audit.action(publishAuditAction(op));
+                if (Set.of("deploy", "online", "offline").contains(op)) {
+                    audit.putSummary("operation", op);
+                }
+            }
         }
-        String operation = request.getOperation().trim().toLowerCase();
-        if ("deploy".equals(operation)) {
-            // deploy 会自动保存当前定义，并可能首次建立运行态绑定。必须在本事务第一次读库前取锁：
-            // 否则外层事务已经建立 RR 快照，WorkflowDeployService 内再加锁也无法让前面的配置解析
-            // 与自动保存重新基于当前数据执行。是否首次部署同样只能读库后才能判断，因此所有 deploy
-            // 在这一层统一串行，保证与 Dolphin 配置写入路径遵守同一锁顺序。
-            runtimeBindingLock.acquire();
-        }
-        try (WorkflowDeployService.PrecheckCacheScope ignored =
-                "deploy".equals(operation) ? workflowDeployService.openPrecheckCacheScope() : null) {
-            return executePublish(workflowId, request, operation);
+        try {
+            if (request == null || !StringUtils.hasText(request.getOperation())) {
+                throw new IllegalArgumentException("operation is required");
+            }
+            String operation = request.getOperation().trim().toLowerCase(Locale.ROOT);
+            if ("deploy".equals(operation)) {
+                // deploy 会自动保存当前定义，并可能首次建立运行态绑定。必须在本事务第一次读库前取锁：
+                // 否则外层事务已经建立 RR 快照，WorkflowDeployService 内再加锁也无法让前面的配置解析
+                // 与自动保存重新基于当前数据执行。是否首次部署同样只能读库后才能判断，因此所有 deploy
+                // 在这一层统一串行，保证与 Dolphin 配置写入路径遵守同一锁顺序。
+                runtimeBindingLock.acquire();
+            }
+            try (WorkflowDeployService.PrecheckCacheScope ignored =
+                    "deploy".equals(operation) ? workflowDeployService.openPrecheckCacheScope() : null) {
+                return executePublish(workflowId, request, operation);
+            }
+        } catch (RuntimeException ex) {
+            if (auditService != null && audit != null) {
+                auditService.finishException(audit, ex);
+            }
+            throw ex;
         }
     }
 
     private WorkflowPublishRecord executePublish(
             Long workflowId, WorkflowPublishRequest request, String operation) {
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
             throw new IllegalArgumentException("Workflow not found: " + workflowId);
         }
+        if (audit != null && workflow.getSpaceId() != null) {
+            Long boundSpace = PrincipalContextHolder.spaceId();
+            if ((boundSpace == null || boundSpace.equals(workflow.getSpaceId()))
+                    && spaces != null && spaces.isMember(workflow.getSpaceId())) {
+                audit.space(workflow.getSpaceId(), spaces.verifiedSpaceName(workflow.getSpaceId()));
+                audit.object("WORKFLOW", String.valueOf(workflowId), workflow.getWorkflowName());
+            }
+        }
         spaces.require(workflow.getSpaceId(), true);
         spaces.bind(workflow.getSpaceId());
         if (request != null) SpaceAccessService.match(workflow.getSpaceId(), request.getSpaceId());
+        if (audit != null) {
+            audit.space(workflow.getSpaceId(), spaces == null ? null : spaces.verifiedSpaceName(workflow.getSpaceId()));
+            audit.object("WORKFLOW", String.valueOf(workflowId), workflow.getWorkflowName());
+        }
         if ("deploy".equals(operation)) {
             if (request.getVersionId() != null
                     && !Objects.equals(request.getVersionId(), workflow.getCurrentVersionId())) {
@@ -225,6 +277,10 @@ public class WorkflowPublishService {
         }
 
         SpaceAccessService.match(version.getWorkflowId(), workflowId);
+        if (audit != null) {
+            audit.putSummary("versionId", version.getId());
+            if (version.getVersionNo() != null) audit.putSummary("versionNo", version.getVersionNo());
+        }
         WorkflowPublishRecord record = new WorkflowPublishRecord();
         record.setSpaceId(workflow.getSpaceId());
         record.setWorkflowId(workflowId);
@@ -257,6 +313,16 @@ public class WorkflowPublishService {
             }
             publishRecordMapper.updateById(record);
             dataWorkflowMapper.updateById(workflow);
+            if (audit != null) {
+                audit.putSummary("operation", record.getOperation());
+                if (record.getVersionId() != null) audit.putSummary("versionId", record.getVersionId());
+                if (record.getId() != null) audit.putSummary("publishRecordId", record.getId());
+                if (record.getEngineWorkflowCode() != null) audit.putSummary("engineWorkflowCode", record.getEngineWorkflowCode());
+                audit.putSummary("publishStatus", record.getStatus());
+                if (!"success".equalsIgnoreCase(record.getStatus()) && auditService != null) {
+                    auditService.finishFailed(audit, "PUBLISH_FAILED");
+                }
+            }
             return record;
         } catch (RuntimeException ex) {
             record.setStatus("failed");
@@ -264,6 +330,10 @@ public class WorkflowPublishService {
             publishRecordMapper.updateById(record);
             workflow.setPublishStatus("failed");
             dataWorkflowMapper.updateById(workflow);
+            if (audit != null) {
+                if (record.getId() != null) audit.putSummary("publishRecordId", record.getId());
+                audit.putSummary("publishStatus", "failed");
+            }
             throw ex;
         }
     }

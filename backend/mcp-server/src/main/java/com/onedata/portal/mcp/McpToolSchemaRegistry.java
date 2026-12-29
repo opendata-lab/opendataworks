@@ -16,6 +16,7 @@ import java.util.*;
 public class McpToolSchemaRegistry {
     private final List<JsonNode> tools;
     private final Map<String, Map<String, Object>> schemas = new LinkedHashMap<>();
+    private final Set<String> writeTools = new LinkedHashSet<>();
     private final JsonSchemaValidator validator = McpJsonDefaults.getSchemaValidator();
     private final ObjectMapper mapper;
 
@@ -25,8 +26,12 @@ public class McpToolSchemaRegistry {
             tools = new ArrayList<>();
             for (JsonNode node : mapper.readTree(in)) {
                 tools.add(node);
+                String name = node.path("name").asText();
+                if (!node.path("readOnly").asBoolean(true)) {
+                    writeTools.add(name);
+                }
                 schemas.put(
-                        node.path("name").asText(),
+                        name,
                         mapper.convertValue(
                                 node.get("inputSchema"),
                                 new com.fasterxml.jackson.core.type.TypeReference<
@@ -37,6 +42,14 @@ public class McpToolSchemaRegistry {
 
     public List<JsonNode> tools() {
         return List.copyOf(tools);
+    }
+
+    public boolean isWriteTool(String name) {
+        return name != null && writeTools.contains(name);
+    }
+
+    public Set<String> writeToolNames() {
+        return Collections.unmodifiableSet(writeTools);
     }
 
     public void validate(String name, JsonNode input) {

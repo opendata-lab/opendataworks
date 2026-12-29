@@ -63,6 +63,7 @@ public class OperationAuditService {
     private final Clock clock;
 
     public record AuditCounts(long all, long bad, long mine) {}
+    public record SpaceRef(Long spaceId, String spaceName) {}
     public record AuditListItem(String id, String requestId, LocalDateTime occurredAt, String actorType,
             String actorId, String actorName, String onBehalfId, String onBehalfName, String source, String toolName,
             Long spaceId, String spaceName, String category, String action, String objectType, String objectId,
@@ -191,6 +192,19 @@ public class OperationAuditService {
     public Optional<AuditDetail> detailSpace(Long spaceId, Long id) {
         requireSpaceAdminSession(spaceId);
         return id != null && id > 0 ? Optional.ofNullable(mapper.selectVisibleById(id, spaceId, now().minusDays(RETENTION_DAYS))).map(this::toDetail) : Optional.empty();
+    }
+
+    /** 查询指定表最近一次成功软删事件记录的原空间；找不到或查询异常返回空（回退平台级）。 */
+    public Optional<SpaceRef> findLatestSoftDeleteSpace(String tableId) {
+        if (!nonBlank(tableId) || mapper == null) return Optional.empty();
+        try {
+            OperationAudit row = mapper.selectLatestSoftDeleteSpace(tableId.trim());
+            if (row == null || row.getSpaceId() == null) return Optional.empty();
+            return Optional.of(new SpaceRef(row.getSpaceId(), row.getSpaceName()));
+        } catch (Exception ex) {
+            log.warn("Audit soft-delete space lookup failed tableId={} errorCode={}", tableId, classifyException(ex).reasonCode());
+            return Optional.empty();
+        }
     }
 
     public int purgeExpired() {

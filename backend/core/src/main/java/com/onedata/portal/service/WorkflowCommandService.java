@@ -188,18 +188,37 @@ public class WorkflowCommandService {
     }
 
     private void deleteWorkflowInternal(Long workflowId, boolean cascadeDeleteTasks, boolean checkAccess) {
+        com.onedata.portal.audit.OperationAuditContext.Handle audit =
+                checkAccess ? com.onedata.portal.audit.OperationAuditContext.active() : null;
+        if (audit != null && workflowId != null && workflowId > 0) {
+            audit.object("WORKFLOW", String.valueOf(workflowId), audit.objectName());
+        }
         if (workflowId == null) {
             throw new IllegalArgumentException("工作流ID不能为空");
         }
 
         DataWorkflow workflow = dataWorkflowMapper.selectById(workflowId);
         if (workflow == null) {
+            if (audit != null) audit.putSummary("noChange", true);
             log.warn("工作流不存在: {}", workflowId);
             return;
         }
 
+        if (audit != null && workflow.getSpaceId() != null) {
+            Long boundSpace = com.onedata.auth.context.PrincipalContextHolder.spaceId();
+            if ((boundSpace == null || boundSpace.equals(workflow.getSpaceId()))
+                    && spaces != null && spaces.isMember(workflow.getSpaceId())) {
+                audit.space(workflow.getSpaceId(), spaces.verifiedSpaceName(workflow.getSpaceId()));
+                audit.object("WORKFLOW", String.valueOf(workflowId), workflow.getWorkflowName());
+            }
+        }
         if (checkAccess) {
             spaces.require(workflow.getSpaceId(), true);
+        }
+        if (audit != null) {
+            audit.space(workflow.getSpaceId(), spaces == null ? null : spaces.verifiedSpaceName(workflow.getSpaceId()));
+            audit.object("WORKFLOW", String.valueOf(workflowId), workflow.getWorkflowName());
+            audit.putSummary("cascadeDeleteTasks", cascadeDeleteTasks);
         }
         List<Long> taskIds = workflowTaskRelationMapper.selectList(
                 Wrappers.<WorkflowTaskRelation>lambdaQuery()
@@ -209,6 +228,9 @@ public class WorkflowCommandService {
                 .filter(Objects::nonNull)
                 .distinct()
                 .collect(Collectors.toList());
+        if (audit != null) {
+            audit.putSummary("taskCount", taskIds.size());
+        }
 
         if (checkAccess) {
             spaces.checkTasks(workflow.getSpaceId(), taskIds);

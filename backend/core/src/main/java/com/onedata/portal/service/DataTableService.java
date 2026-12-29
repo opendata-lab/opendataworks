@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.onedata.auth.context.PrincipalContextHolder;
 import com.onedata.auth.exception.ForbiddenException;
+import com.onedata.portal.audit.OperationAuditContext;
 import com.onedata.portal.dto.MetadataCompleteRequest;
 import com.onedata.portal.dto.MetadataCompleteResponse;
 import com.onedata.portal.dto.TableFreshnessRequest;
@@ -82,6 +84,48 @@ public class DataTableService {
     private final TableMetadataVersionService tableMetadataVersionService;
     private final TaskLineageWriteService taskLineageWriteService;
     private final DatasourceSubjectAccessService datasourceAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OperationAuditService auditService;
+
+    void setOperationAuditService(OperationAuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    public void auditTableTarget(DataTable table) {
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit == null || table == null) return;
+        auditCurrentSpace(audit);
+        TableRef ref = resolveTableRef(table);
+        String dbName = ref != null ? ref.database : table.getDbName();
+        String originName = originTableName(table, ref != null ? ref.tableName : null);
+        audit.object("TABLE", table.getId() != null ? String.valueOf(table.getId()) : audit.objectId(),
+                qualifiedTableName(dbName, originName));
+        if (StringUtils.hasText(dbName)) audit.putSummary("dbName", dbName);
+        if (StringUtils.hasText(originName)) audit.putSummary("originTableName", originName);
+    }
+
+    private void auditCurrentSpace(OperationAuditContext.Handle audit) {
+        if (audit == null || audit.spaceId() != null) return;
+        Long boundSpace = PrincipalContextHolder.spaceId();
+        if (boundSpace != null) {
+            audit.space(boundSpace, spaces == null ? null : spaces.verifiedSpaceName(boundSpace));
+        }
+    }
+
+    private String originTableName(DataTable table, String fallbackActualName) {
+        if (table == null) return fallbackActualName;
+        if (StringUtils.hasText(table.getOriginTableName())) return table.getOriginTableName().trim();
+        if (StringUtils.hasText(fallbackActualName)) return fallbackActualName.trim();
+        return extractActualTableName(table.getDbName(), table.getTableName());
+    }
+
+    private static String qualifiedTableName(String dbName, String tableName) {
+        if (!StringUtils.hasText(tableName)) return null;
+        String t = tableName.trim();
+        if (StringUtils.hasText(dbName) && !t.contains(".")) return dbName.trim() + "." + t;
+        return t;
+    }
 
     public boolean isVisible(DataTable table) {
         return TableVisibility.allowed(datasourceAccess, table);
@@ -409,6 +453,13 @@ public class DataTableService {
     /** 删除表 */
     @Transactional
     public void delete(Long id) {
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            if (audit.objectName() == null && id != null) {
+                auditTableTarget(getById(id));
+            }
+            audit.putSummary("destination", "catalog_deleted");
+        }
         dataTableMapper.deleteById(id);
         log.info("Deleted data table: {}", id);
     }
@@ -517,16 +568,54 @@ public class DataTableService {
     public boolean purgeIfDue(Long id, LocalDateTime now) {
         DataTable table = dataTableMapper.selectOne(new LambdaQueryWrapper<DataTable>()
                 .eq(DataTable::getId, id).last("FOR UPDATE"));
+        int retentionDays = recycleBin.retentionDays();
         if (table == null || !"deprecated".equals(table.getStatus())
                 || table.getDeprecatedAt() == null || table.getPurgeAt() == null
-                || deadline(table, recycleBin.retentionDays()).isAfter(now)
+                || deadline(table, retentionDays).isAfter(now)
                 || !StringUtils.hasText(table.getOriginTableName())
                 || !RecycleBinNames.matches(table.getTableName(), table.getId(), table.getOriginTableName(), table.getDeprecatedAt())) {
             return false;
         }
-        dropPhysicalTableAsPlatform(table);
-        purgeTableMetadata(id);
-        return true;
+        TableRef ref = resolveTableRef(table);
+        String dbName = ref != null ? ref.database : table.getDbName();
+        String recycleName = ref != null ? ref.tableName : table.getTableName();
+        String originName = originTableName(table, recycleName);
+        OperationAuditContext.Handle audit = openAutoPurgeAudit(table.getId(), dbName, originName, recycleName, retentionDays);
+        try {
+            dropPhysicalTableAsPlatform(table);
+            purgeTableMetadata(id);
+            if (audit != null && auditService != null) {
+                audit.addChange("status", "deprecated", "purged");
+                auditService.finishSuccess(audit);
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            if (audit != null && auditService != null) {
+                auditService.finishException(audit, ex);
+            }
+            throw ex;
+        } finally {
+            if (audit != null && auditService != null) {
+                auditService.close(audit);
+            }
+        }
+    }
+
+    private OperationAuditContext.Handle openAutoPurgeAudit(
+            Long tableId, String dbName, String originName, String recycleName, int retentionDays) {
+        if (auditService == null) return null;
+        OperationAuditContext.Handle audit = auditService.openSystem(
+                OperationAuditService.CAT_TABLE, "TABLE_AUTO_PURGE", "TABLE");
+        String objectId = tableId == null ? null : String.valueOf(tableId);
+        auditService.findLatestSoftDeleteSpace(objectId)
+                .ifPresent(space -> audit.space(space.spaceId(), space.spaceName()));
+        audit.object("TABLE", objectId, qualifiedTableName(dbName, originName));
+        if (StringUtils.hasText(dbName)) audit.putSummary("dbName", dbName);
+        if (StringUtils.hasText(originName)) audit.putSummary("originTableName", originName);
+        if (StringUtils.hasText(recycleName)) audit.putSummary("recycleTableName", recycleName);
+        audit.putSummary("purgeMode", "AUTO_EXPIRED");
+        audit.putSummary("retentionDays", retentionDays);
+        return audit;
     }
 
     // Never shorten the deadline promised at deletion. A longer current policy also applies.
@@ -737,6 +826,17 @@ public class DataTableService {
         TableLocation location = requireTableLocation(table);
         String database = location.getDatabase();
         String actualTableName = location.getTableName();
+        String previousStatus = table.getStatus();
+        int retentionDays = recycleBin.retentionDays();
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            auditCurrentSpace(audit);
+            audit.object("TABLE", String.valueOf(table.getId()), qualifiedTableName(database, actualTableName));
+            audit.putSummary("dbName", database);
+            audit.putSummary("originTableName", actualTableName);
+            audit.putSummary("destination", "recycle_bin");
+            audit.putSummary("retentionDays", retentionDays);
+        }
         if (!isConfirmTableNameMatched(confirmTableName, actualTableName)) {
             throw new RuntimeException("确认失败：请输入正确的表名 " + actualTableName);
         }
@@ -745,7 +845,7 @@ public class DataTableService {
             // 生成新表名
             LocalDateTime now = LocalDateTime.now().withNano(0);
             String newTableName = RecycleBinNames.name(table.getId(), now);
-            LocalDateTime purgeAt = now.plusDays(recycleBin.retentionDays());
+            LocalDateTime purgeAt = now.plusDays(retentionDays);
 
             if (engine != null) {
                 engine.handler.renameTable(
@@ -759,6 +859,12 @@ public class DataTableService {
             table.setDeprecatedAt(now);
             table.setPurgeAt(purgeAt);
             update(table);
+            if (audit != null) {
+                audit.putSummary("recycleTableName", newTableName);
+                audit.putSummary("purgeAt", purgeAt.toString());
+                audit.addChange("status", previousStatus, "deprecated");
+                audit.addChange("tableName", actualTableName, newTableName);
+            }
         } catch (Exception e) {
             throw new RuntimeException("删除表失败: " + e.getMessage());
         }
@@ -793,10 +899,22 @@ public class DataTableService {
         if (!StringUtils.hasText(restoreTableName)) {
             throw new RuntimeException("恢复失败：缺少原始表名");
         }
+        String originName = originTableName(table, resolveRestoreTableName(table, tableRef.tableName));
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            auditCurrentSpace(audit);
+            audit.object("TABLE", String.valueOf(table.getId()), qualifiedTableName(tableRef.database, originName));
+            audit.putSummary("dbName", tableRef.database);
+            audit.putSummary("originTableName", originName);
+            audit.putSummary("recycleTableName", tableRef.tableName);
+            audit.putSummary("restoredTableName", restoreTableName);
+        }
         DataTable duplicate =
                 getByDbAndTableName(table.getClusterId(), tableRef.database, restoreTableName);
-        if (duplicate != null || datasourceAccess.isVisible(table.getClusterId(), tableRef.database, restoreTableName))
+        if (duplicate != null || datasourceAccess.isVisible(table.getClusterId(), tableRef.database, restoreTableName)) {
+            if (audit != null && auditService != null) auditService.finishFailed(audit, "NAME_CONFLICT");
             throw new RestoreNameConflict(restoreTableName);
+        }
 
         ResolvedTableEngine engine = resolveSyncedPhysicalEngine(table, clusterId);
         try {
@@ -808,11 +926,18 @@ public class DataTableService {
             // An occupied physical name may not have been collected yet.
             if (e.getCause() instanceof java.sql.SQLException sql &&
                     (sql.getErrorCode() == 1050 || "42S01".equals(sql.getSQLState())
-                            || String.valueOf(sql.getMessage()).toLowerCase(Locale.ROOT).contains("table already exists")))
+                            || String.valueOf(sql.getMessage()).toLowerCase(Locale.ROOT).contains("table already exists"))) {
+                if (audit != null && auditService != null) auditService.finishFailed(audit, "NAME_CONFLICT");
                 throw new RestoreNameConflict(restoreTableName);
+            }
             throw new RuntimeException("恢复表失败: " + e.getMessage(), e);
         }
-        return restoreDeprecatedTable(table, restoreTableName);
+        DataTable restored = restoreDeprecatedTable(table, restoreTableName);
+        if (audit != null) {
+            audit.addChange("status", "deprecated", "active");
+            audit.addChange("tableName", tableRef.tableName, restoreTableName);
+        }
+        return restored;
     }
 
     /** 立即物理删除表。 */
@@ -830,6 +955,18 @@ public class DataTableService {
         if (tableRef == null) {
             throw new RuntimeException("表未配置数据库名，请先设置 dbName 字段");
         }
+        String originName = originTableName(table, tableRef.tableName);
+        int retentionDays = recycleBin.retentionDays();
+        OperationAuditContext.Handle audit = OperationAuditContext.active();
+        if (audit != null) {
+            auditCurrentSpace(audit);
+            audit.object("TABLE", String.valueOf(table.getId()), qualifiedTableName(tableRef.database, originName));
+            audit.putSummary("dbName", tableRef.database);
+            audit.putSummary("originTableName", originName);
+            audit.putSummary("recycleTableName", tableRef.tableName);
+            audit.putSummary("purgeMode", "IMMEDIATE");
+            audit.putSummary("retentionDays", retentionDays);
+        }
         if (!isConfirmTableNameMatched(confirmTableName, tableRef.tableName)) {
             throw new RuntimeException("确认失败：请输入正确的表名 " + tableRef.tableName);
         }
@@ -840,6 +977,9 @@ public class DataTableService {
                 engine.handler.dropTable(engine.clusterId, tableRef.database, tableRef.tableName);
             }
             purgeTableMetadata(id);
+            if (audit != null) {
+                audit.addChange("status", "deprecated", "purged");
+            }
         } catch (Exception e) {
             throw new RuntimeException("立即清理失败: " + e.getMessage());
         }
